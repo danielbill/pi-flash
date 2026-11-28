@@ -2,6 +2,40 @@
 
 All notable changes to released versions live here; see `docs/CHANGELOG规范.md` for the format.
 
+## [0.7.0] - 2026-11-29
+
+Highlights of this release:
+0. This 0.7.0 update mainly accompanies the launch of the Background Auto-Compact (后台上下文自动压缩) plugin
+1. PF plugin settings: the plugin install detail page gains plugin-declared setting components — plugins now have a unified settings UI
+2. The extension update card mixes in Pi-Flash plugin updates: "Update all" batches across both pipelines
+3. Fixed context numbers stuck at pre-compaction values, the detail-card title crash, function-panel expand lag, and four more
+
+### Install & Update
+
+```bash
+npm install -g pi-flash@latest   # same command for first install and updates
+pi-flash
+```
+
+Requires Node.js ≥ 22.19. Alternatively, download the portable zip, unzip and double-click `pi-flash.exe`. Windows x64 only.
+
+### New
+- PF plugin settings: the PF plugin install detail page gains a plugin-declared settings section. Plugins can declare settings in their manifest (model picker / numeric stepper, etc.), rendered and edited uniformly on the extension market's installed page; the Save button is enabled only when dirty and auto-disables after saving. Settings are stored durably at their source (data dir plugin-settings/, removed with the package on uninstall, kept across version upgrades) and mirrored into the plugin's data dir. Plugin description text now ships in the manifest and shows on the installed page. (611c057e, e6e7e97a, a6d43198, 4be9a330, b53009ac)
+- Extension update card mixes in Pi-Flash plugin updates: the card now collects both pi extensions and Pi-Flash plugin updates, with the Pi-Flash row prefixed and pinned last; "Update all" batches across both pipelines (PF chain → pi CLI); update prompts gained a compatibility gate — only new versions installable by the current Pi-Flash are offered. (ed21de6d, 927dcc5a)
+- Hook-type plugins now take effect across all sessions: plugins declaring the all-sessions scope are dynamically injected into every session when enabled (new sessions carry them automatically), and removed on disable/uninstall — no longer limited to the session active at enable time. (1665d563)
+
+### Bug fixes
+- Global lag when expanding the function panel: while expanded, every frame re-did path normalization for all sessions × pins (40 ms per frame measured), making typing visibly stutter. Normalization now uses precomputed key caches; expand idle 30→3.5 ms, typing 34.4→1.75 ms/frame. (c815b22d)
+- Context numbers stuck at pre-compaction values: after a session compaction finished, the capacity ring/context panel kept showing the stale pre-compaction value (e.g. 134K) until the next request. The kernel's post-compaction estimate is now trusted immediately on compaction, and real usage takes over once the next response reports it; PF's own approximation and the ≈ prefix are gone — panel numbers now match the compaction toast at the source. (716a896a, c4cd70aa, 9020247b)
+- Context detail lines contradicting the capacity ring: the ring and the detail lines each used a different metric and contradicted each other on screen (77K/160K vs 69K/1,000K). Ring, menu and details now all read provider-reported actual usage. (64c8e8f9, a48d82ae, 7c3faa82)
+- Detail-card title crash: right-clicking certain sessions' detail cards crashed the process — a truncated layout run boundary panic in the typesetting engine. Fixed at the root by rebuilding layout runs per measurement pass, with a char-boundary guard on run slicing as a fallback; mis-shaped text no longer crashes the process. (39aec453)
+- Function-bar icon not restored after disable→re-enable: disabling evicted the runtime while enabling never reloaded it, so the icon vanished until restart. The enable branch now reloads the runtime, and the function bar refreshes automatically once loading completes. (e37f3f35)
+- Settings/extension-only plugin packages falsely failing with "Enable failed: plugin manifest not found": packages carrying only settings or pi-extension contributions were skipped by the scan pre-filter as pure library packages. The scan pre-filter and the settled-face check now share one source of truth. (25f49371)
+- Nav bar mirrored placement glitches: with the function panel on the left, the nav bar's solid segment hugged the window edge with the transparent gap on the content side, and the summary-card popup had an oversized gap on its right. The transparent gap is now symmetric on both sides, and flyout panels always hug the segment's solid edge. (6c64a058, 176a9523)
+
+### Improvements
+- Bottom status bar readability: background opacity 0.75→0.9; idle status text brightened one step (it was too dim). (04cd4f1f, 6066076a)
+- npm 11.6+/12 first-install note: since npm 12 blocks install scripts by default, the shell's payload-fetch fallback now appends a "this is normal" line so users don't mistake the fallback for a fault; READMEs explain this up front. (623a34f0)
 ## [0.6.5] - 2026-11-27
 
 Highlights of this release:
