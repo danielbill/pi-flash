@@ -12,6 +12,10 @@ use crate::appearance::theme::Theme;
 use crate::i18n::tr;
 use crate::market::pi_native_market::design::Metrics;
 
+/// 描述截断字数（2026-11-29 用户定夺）：卡定高 150px、无 overflow 裁剪，
+/// 长描述会画出卡外盖住 meta 行，超 50 字截断补 …。
+const DESC_MAX_CHARS: usize = 50;
+
 /// 卡片作者行：**域与包名**，从 npm 全名派生（不写死发布人）。
 /// `@scope/name` → `scope · name`；
 /// 无 scope 的包名原样返回。
@@ -22,6 +26,16 @@ fn owner_line(name: &str) -> String {
         }
         _ => name.to_string(),
     }
+}
+
+/// 描述超长截断（超出 `max` 字补省略号；`session::input::area::elide_chars`
+/// 同形口径——`mod area` 私有借不动，market 域自带一份）。
+fn elide_chars(s: &str, max: usize) -> String {
+    let mut out: String = s.chars().take(max).collect();
+    if s.chars().count() > max {
+        out.push('…');
+    }
+    out
 }
 
 pub(super) fn card(
@@ -117,11 +131,12 @@ pub(super) fn card(
             v
         }));
 
-    // ── 描述（无则不渲染；卡宽自然约束换行）──
-    let desc = e
-        .desc
-        .as_ref()
-        .map(|d| gpui::div().text_color(rgb(t.text_dim)).child(d.zh.clone()));
+    // ── 描述（无则不渲染；超 DESC_MAX_CHARS 截断防画出卡外）──
+    let desc = e.desc.as_ref().map(|d| {
+        gpui::div()
+            .text_color(rgb(t.text_dim))
+            .child(elide_chars(&d.zh, DESC_MAX_CHARS))
+    });
 
     // ── meta 行：发布人 · 发布时间 ···· [安装]（同行，贴底）──
     let meta = gpui::div()
@@ -274,4 +289,38 @@ fn bracket(ch: &'static str, t: &'static Theme) -> AnyElement {
         .text_color(rgb(t.accent))
         .child(SharedString::from(ch))
         .into_any_element()
+}
+
+#[cfg(test)]
+mod elide_chars_tests {
+    use super::*;
+
+    #[test]
+    fn short_text_passes_through() {
+        assert_eq!(elide_chars("快捷面板", 50), "快捷面板");
+        assert_eq!(elide_chars("", 50), "");
+    }
+
+    #[test]
+    fn exact_boundary_not_truncated() {
+        let s = "字".repeat(50);
+        assert_eq!(elide_chars(&s, 50), s);
+    }
+
+    #[test]
+    fn over_limit_truncated_with_ellipsis() {
+        let s = "字".repeat(51);
+        let out = elide_chars(&s, 50);
+        assert_eq!(out.chars().count(), 51); // 50 字 + …
+        assert!(out.ends_with('…'));
+    }
+
+    #[test]
+    fn mixed_cjk_ascii_counted_by_chars() {
+        // 中英混排按 Unicode scalar 计数（与 fork.rs / response.rs take(50) 同口径）
+        let s = format!("{}abc", "使".repeat(48)); // 48 + 3 = 51 chars
+        let out = elide_chars(&s, 50);
+        assert_eq!(out.chars().count(), 51);
+        assert!(out.ends_with("ab…"));
+    }
 }
