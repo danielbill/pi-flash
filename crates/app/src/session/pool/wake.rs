@@ -242,9 +242,11 @@ impl Chat {
             };
             n += 1;
             self.bus.stats.batches += 1;
-            // 095-1-T3：任务事件到达且面板开着 → 重读当前会话台账（KB 级）
-            if self.agent_tasks.open && batch.events.iter().any(|e| e.kind.starts_with("task.")) {
+            // 095-1-T3：任务事件到达 → 重读当前会话台账（KB 级）。面板关着
+            // 也要刷，否则 fn bar 的运行数要等用户点开面板才出现。
+            if batch.events.iter().any(|e| e.kind.starts_with("task.")) {
                 self.agent_tasks_sync(cx);
+                cx.notify();
             }
             self.wake_batch(batch, cx);
         }
@@ -255,8 +257,11 @@ impl Chat {
         self.wake_gc();
         // 095-0-B：聚合视图自限 1s 刷新（046 runs / 运行中会话 / 子代理 / 台账）
         self.registry_refresh(cx);
-        // 面板开着时 1s 刷 elapsed（台账不存 elapsed，本地时钟渲染）
-        self.agent_tasks_tick(crate::services::format::now_ms(), cx);
+        // 任务面板：1s mtime 兜底 + 开着时刷 elapsed；子代理面板：账本
+        // 修订号变了就重建（两个按钮的运行数都不依赖用户点开）
+        let now = crate::services::format::now_ms();
+        self.agent_tasks_tick(now, cx);
+        self.subagent_list_tick(cx);
     }
 
     fn wake_batch(&mut self, batch: WakeBatch, cx: &mut gpui::Context<Chat>) {

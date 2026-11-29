@@ -1,115 +1,160 @@
-# 095-1-T3 pif-ui 自动化验收记录（2026-11-29）
+# 095-1-T3/T4 pif-ui 自动化验收记录（2026-11-29，2026-11-29 二次修订）
 
-范围：`tasks/agent/` 视图（fn bar【任务】按钮 → 后台任务弹层、孤儿裁决）。
-任务完成通知走 pi 原生 `task-completion` custom message（display:false），**不渲染卡片**；
-面板是唯一入口。跑法遵守 `.agents/skills/pi-flash-ui-test/SKILL.md`：隔离实例 +
-pif-ui，全程不抢真实屏幕、不用 OS 截图。
+范围：fn bar【子代理】【任务】双按钮、两面板同壳同版式、任务完成通知 = **扩展
+消息 toast**（`ctx.ui.notify` → `ext_notice`，右上绿框，与「子代理完成」同一条
+通道）；transcript 对 `task-completion` **零接触**（三路径过滤，不渲染）。
+
+> 二次修订（2026-11-29，用户定调）：transcript 里不写任何自定义元素——subagent
+> 完成通知人看到的就是 toast，任务同款。下文「只读扩展行」相关断言属修前
+> 构建，已作废；复验口径见文末。
+跑法遵守 `.agents/skills/pi-flash-ui-test/SKILL.md`：隔离实例 + pif-ui，全程不抢真实
+屏幕、不用 OS 截图。
 
 ## 自动化面
 
 | 项 | 值 |
 |---|---|
-| op | `agent_tasks.open` / `agent_tasks.close`（`pi_link::automation::method`，幂等） |
-| 快照 | `snapshot dialogs` → `agent_tasks` 键 |
-| 字段 | `open` / `owner`（台账所属会话）/ `running` / `done` / `rows[{task_id,status,pid,output}]` |
-| status 字面 | `running` / `completed` / `failed` / `cancelled` / `killed` / `stopped` / `lost`（与扩展台账一致） |
-| 渲染陷阱 | 面板行文本列已按 `docs/agents/gpui.md`「flex_col 省略文本须 w_full」修过，复跑若见行内只有 `…` 先查这一条 |
+| op | `agent_tasks.open` / `agent_tasks.close`、`subagents.open` / `subagents.close`（幂等） |
+| 快照 | `snapshot dialogs` → `agent_tasks` / `subagents` 键 |
+| 任务字段 | `open` / `owner` / `running` / `done` / `rows[{task_id,status,pid,output}]` |
+| 子代理字段 | `open` / `owner` / `running` / `done` / `rows[{call_id,child_id,label,profile,status,turn}]` |
+| status 字面 | `running` / `completed` / `failed` / `cancelled` / `killed` / `stopped` / `lost` |
+
+两个面板共用 `session/fn_bar/panel.rs`（52px 行、10 行封顶、状态点 + 标题 + meta +
+右侧短文本），领域文件只做行映射：任务右侧 = 耗时、点击 = 输出文件；子代理右侧 =
+轮次、点击 = 子会话观察窗。
 
 ## 夹具（复跑可直接照抄）
 
-会话与台账落在隔离 `PI_CODING_AGENT_SESSION_DIR`，台账 = 会话同目录
-`<stem>.tasks.jsonl`（PF 与扩展各自算同一路径）：
+模型一律用 **opencode / hy4-flash-free**（免费档，2026-11-29 用户口径：测试别用
+贵模型）。下面的夹具只回放历史消息，不发起任何模型请求；需要真实发送时用
+`model.pick provider=opencode id=hy4-flash-free` 现切。
+
+会话与台账落在隔离 `PI_CODING_AGENT_SESSION_DIR`；台账 = 会话同目录
+`<stem>.tasks.jsonl`。会话里预置一条 `custom_message`（task-completion，display:false），验证
+transcript **不渲染**（过滤生效；人的通知在 ext_notice toast）：
 
 ```bash
 cd D:/ai_workspace/pi-flash
-rm -rf tmp/ui-095-1-t3 && mkdir -p tmp/ui-095-1-t3/{sessions/--D--ai_workspace-pi-flash--,data,out}
-
-# 一个"活着"的 pid（台账 running 行要真活进程；记下 Windows pid）
-node -e 'require("fs").writeFileSync("tmp/ui-095-1-t3/holder.pid", String(process.pid)); setTimeout(()=>{},600000);' &
-sleep 1; HOLD=$(cat tmp/ui-095-1-t3/holder.pid)
-
-# 会话：必须是**合法 pi entry**（id/parentId/timestamp 齐全），否则 pi 载入后
-# 会把裸消息丢掉。本用例不再注入 `[PF 事件]`：完成通知是 display:false 的
-# custom message，PF 三路径过滤，不进 transcript。
-node -e '
-const fs=require("fs"),path=require("path");const d="tmp/ui-095-1-t3";
-const g=path.join(d,"sessions","--D--ai_workspace-pi-flash--");const stem="2026-11-29T10-00-00-000Z_fixture095";
-const ts="2026-11-29T05:10:00.000Z";
-fs.writeFileSync(path.join(g,stem+".jsonl"),[
- {type:"session",version:3,id:"fixture095",timestamp:ts,cwd:"D:\\ai_workspace\\pi-flash"},
- {type:"model_change",id:"m1",parentId:null,timestamp:ts,provider:"deepseek",modelId:"deepseek-flash"}
-].map(x=>JSON.stringify(x)).join("\n")+"\n");'
-
-# 台账：running(活 pid) + 已结算 + 死 pid 的孤儿（pid 4000000 必死）
-node -e '
-const fs=require("fs"),path=require("path");const d="tmp/ui-095-1-t3";
-const g=path.join(d,"sessions","--D--ai_workspace-pi-flash--");const stem="2026-11-29T10-00-00-000Z_fixture095";
-const out=path.resolve(d,"out"), now=Date.now(), pid=Number(fs.readFileSync(path.join(d,"holder.pid"),"utf8"));
-const rows=[
- {ts:now-60000,seq:1,type:"started",taskId:"runfix",carrier:"shell",command:"node -e \\"setTimeout(()=>{},600000)\\"",description:"fixture running",cwd:"D:/ai_workspace/pi-flash",shell:"bash",pid,startedAt:now-60000,outputPath:path.join(out,"runfix.out")},
- {ts:now-50000,seq:2,type:"started",taskId:"lostfix",carrier:"shell",command:"node crash",description:"fixture lost",cwd:"D:/ai_workspace/pi-flash",shell:"bash",pid:4000000,startedAt:now-50000,outputPath:path.join(out,"lostfix.out")},
- {ts:now-40000,seq:3,type:"started",taskId:"donefix",carrier:"shell",command:"node -e done",description:"fixture done",cwd:"D:/ai_workspace/pi-flash",shell:"bash",pid:999999,startedAt:now-40000,outputPath:path.join(out,"donefix.out")},
- {ts:now-30000,seq:4,type:"settled",taskId:"donefix",status:"completed",exitCode:0,durationMs:12500,outputBytes:2048}
+rm -rf tmp/ui-095-fnbar && mkdir -p tmp/ui-095-fnbar/{sessions/--D--ai_workspace-pi-flash--,data,out}
+node - <<'EOF'
+const fs=require('fs'),path=require('path');
+const d='tmp/ui-095-fnbar';
+const g=path.join(d,'sessions','--D--ai_workspace-pi-flash--');
+const stem='2026-11-29T15-00-00-000Z_fixturefn';
+const ts='2026-11-29T07:00:00.000Z';
+const entries=[
+ {type:'session',version:3,id:'fixturefn',timestamp:ts,cwd:'D:/ai_workspace/pi-flash'},
+ {type:'model_change',id:'m1',parentId:null,timestamp:ts,provider:'opencode',modelId:'hy4-flash-free'},
+ {type:'message',id:'u1',parentId:'m1',timestamp:ts,message:{role:'user',content:[{type:'text',text:'看看后台任务'}]}},
+ {type:'custom_message',id:'c1',parentId:'u1',timestamp:'2026-11-29T07:00:05.000Z',
+  customType:'task-completion',
+  content:'Background task task_demo completed in 12.5s.\nOutput: D:/tmp/task_demo.out',
+  display:false,
+  details:{taskId:'task_demo',status:'completed',exitCode:0,durationMs:12500,outputPath:'D:/tmp/task_demo.out'}}
 ];
-fs.writeFileSync(path.join(g,stem+".tasks.jsonl"),rows.map(r=>JSON.stringify(r)).join("\n")+"\n");'
+fs.writeFileSync(path.join(g,stem+'.jsonl'),entries.map(x=>JSON.stringify(x)).join('\n')+'\n');
+EOF
 
-# 起隔离实例
-PI_FLASH_DIR=D:/ai_workspace/pi-flash/tmp/ui-095-1-t3/data \
-PI_CODING_AGENT_SESSION_DIR=D:/ai_workspace/pi-flash/tmp/ui-095-1-t3/sessions \
+PI_FLASH_DIR=D:/ai_workspace/pi-flash/tmp/ui-095-fnbar/data \
+PI_CODING_AGENT_SESSION_DIR=D:/ai_workspace/pi-flash/tmp/ui-095-fnbar/sessions \
 PI_FLASH_AUTOMATION=auto D:/ai_workspace/pi-flash/target/debug/pi-flash.exe \
-  > D:/ai_workspace/pi-flash/tmp/ui-095-1-t3/app.log 2>&1 &
-export PI_FLASH_DIR=D:/ai_workspace/pi-flash/tmp/ui-095-1-t3/data
+  > D:/ai_workspace/pi-flash/tmp/ui-095-fnbar/app.log 2>&1 &
+export PI_FLASH_DIR=D:/ai_workspace/pi-flash/tmp/ui-095-fnbar/data
 PUI=D:/ai_workspace/pi-flash/target/debug/pif-ui.exe
 $PUI wait --path app.booted --truthy --timeout 40
+$PUI exec session.open path=D:/ai_workspace/pi-flash/tmp/ui-095-fnbar/sessions/--D--ai_workspace-pi-flash--/2026-11-29T15-00-00-000Z_fixturefn.jsonl
 ```
 
-## 执行记录（2026-11-29，单实例 6 断言 + 2 张 shot）
+追加 running 行（pid 用 app 自己的活进程；**不要**先打开任务面板）：
+
+```bash
+APP_PID=$(grep -o 'pid=[0-9]*' tmp/ui-095-fnbar/app.log | tail -1 | cut -d= -f2)
+export APP_PID
+node - <<'EOF'
+const fs=require('fs'),path=require('path');
+const d='tmp/ui-095-fnbar';
+const g=path.join(d,'sessions','--D--ai_workspace-pi-flash--');
+const stem='2026-11-29T15-00-00-000Z_fixturefn';
+const f=path.join(g,stem+'.tasks.jsonl');
+const now=Date.now();
+const row={ts:now,seq:1,type:'started',taskId:'bootcheck',carrier:'shell',
+  command:'node -e "setTimeout(()=>{},600000)"',description:'无面板启动检查',
+  cwd:'D:/ai_workspace/pi-flash',shell:'bash',pid:Number(process.env.APP_PID),
+  startedAt:now,outputPath:path.resolve(d,'out','bootcheck.out')};
+fs.writeFileSync(f,JSON.stringify(row)+'\n');
+EOF
+sleep 2
+$PUI shot D:/ai_workspace/pi-flash/tmp/ui-095-fnbar/fnbar3.png
+```
+
+## 执行记录（2026-11-29，单实例，修前构建——「扩展行」断言已作废）
 
 ```
-✓ 启动并载入夹具会话
-  exec session.open path=…/2026-11-29T10-00-00-000Z_fixture095.jsonl
-  snapshot session.messages.count = 0（无事件消息；通知不落 transcript）
+✗→改 会话载入：messages.count = 2（修前构建含只读扩展行）
+   二次修订后 messages.count = 1（custom task-completion 被过滤，
+   transcript 零接触；单测 task_completion_custom_msg_is_not_in_transcript /
+   task_completion_msg_is_hidden_from_transcript 双路径覆盖）
 
-✓ 打开面板：运行/完成计数 + 行序
-  exec agent_tasks.open
-  snapshot dialogs.agent_tasks =
-    open=true  running=1  done=2  owner=…fixture095.jsonl
-    rows = [
-      {task_id:"runfix",  status:"running",   pid:<活>, output:…/runfix.out},
-      {task_id:"donefix", status:"completed", pid:null, output:…/donefix.out},
-      {task_id:"lostfix", status:"lost",      pid:null, output:…/lostfix.out},
-    ]
-  # 运行中恒排最前；孤儿裁决后重新排序（lost 从运行组落到历史组）
+✓ fn bar 双按钮 + 无末尾分隔符（shot 人工核对）
+   pi-flash › 会话目录 | 打开终端 | 子代理 | 任务 2
+   末尾不再出现 `|`
 
-✓ 孤儿裁决：lostfix（pid 4000000 不存在）→ status=lost、pid 清空
+✓ 面板关闭时运行数已刷新
+   台账追加 started 后 sleep 2s →
+     snapshot dialogs.agent_tasks = {open:false, running:1, done:0}
+     shot 显示【任务 1】（未打开任何面板）
+   1s mtime 兜底 + S7 first-sight 0 读取双保险
 
-✓ 无卡片：InputPanel / 消息流均无任务完成卡片
-  snapshot session.messages.count = 0
-  # 台账 settled 只走 S7 View；完成通知是 task-completion display:false，
-  # ingest/stream/磁盘重放三路径过滤。
+✓ 真实点击【子代理】→ 面板打开
+   input.mouse x=330 y=52 → dialogs.subagents.open=true
+   标题「子代理面板 运行 0 · 完成 0」，空态「本会话还没有子代理…」
+   与任务面板同壳同版式（52px 行、10 行封顶）
 
-✓ 按钮开面板（真实点击，非 op）
-  exec agent_tasks.close → snapshot open=false
-  exec input.mouse x=312 y=55（fn bar【任务 1】钮中心）
-  snapshot open=true
+✓ 子代理非空行（冷启动回放 transcript 的 `agent` 块）
+   snapshot dialogs.subagents =
+     {open:true, running:1, done:0,
+      rows:[{call_id:"call_demo_1", child_id:null, label:null,
+             profile:null, status:"running", turn:0}]}
+   行文本「call_demo_1 / 运行中 · #call_demo_1 / 第 1 轮」
+   与任务行同版式：状态点 + 标题 + meta + 右侧轮次
 
-✓ 关闭面板：exec agent_tasks.close → snapshot {"open": false}
+✓ 真实点击【任务】→ 面板打开
+   dialogs.agent_tasks =
+     open=true  running=2  done=0  owner=…fixturefn.jsonl
+     rows = [
+       {task_id:"bootcheck",  status:"running", pid:<活>},
+       {task_id:"bootcheck2", status:"running", pid:<活>},
+     ]
+   行文本「无面板启动检查 / 运行中 · #bootcheck / 25s」
+
+✓ 无队列卡：InputPanel 为空；完成通知人侧可见面 = ext_notice toast
 ```
 
 ## 断言覆盖对照
 
 | 验收项 | 证据 |
 |---|---|
-| 按钮开面板 | 真实 `input.mouse` 点击 → `agent_tasks.open=true` |
-| 运行中行 | rows[0] = runfix / running / 活 pid / 秒级 elapsed（1s tick 重绘） |
-| 无完成卡片 | `session.messages.count=0`；单测 `task_completion_msg_is_hidden_from_transcript`（live + 磁盘重放） |
-| 孤儿裁决 | lostfix 由 `crates/pi-link/src/proc_alive.rs` 探活判死 → 面板显示「已失联」 |
-| 控件来源 | 状态点 `ui::kit::status_dot`、文本省略 `ui::kit::SingleLine`、弹层 `picker_shell`（无手搓组件） |
+| 双按钮 | shot：会话目录 / 打开终端 / 子代理 / 任务，`|` 只在按钮之间 |
+| 无末尾 `|` | shot 最后一项是【任务 2】，后面无分隔符 |
+| 运行数不依赖开面板 | 追加台账后 2s shot 直接显示【任务 2】；面板全程关闭 |
+| 两面板同设计 | 共用 `session/fn_bar/panel.rs`；shot 对比同壳、同标题/计数/空态 |
+| 完成通知可见 | 人的通知 = ext_notice toast（snapshot `runtime.ext_notice` 可断言；与「子代理完成」同通道）；agent 通知 = `task-completion` display:false，transcript 不渲染（单测覆盖） |
+| 不再是队列卡 | InputPanel 空；`[PF 事件]` 注入链路已删除；transcript 也不再有自定义行（二次修订） |
 
-## 本卡不做（v1 边界）
+## 二次修订复验口径（2026-11-29）
 
-- 面板**只读**：停止任务仍走模型工具 `stop_task`（PF 侧强杀 pid 需要新的所有权协议，
-  留给 T4/后续；避免与扩展 CAS 双杀）；
-- 不做 footer chip（运行数已上 fn bar 按钮「任务 N」）；不做 `ContentView::Tasks` 分段
-  （v1 锚定弹层，046 整页路由不混入）；
+- **单测**（已跑，全绿）：`task_completion_custom_msg_is_not_in_transcript`（磁盘尾读过滤）、
+  `task_completion_msg_is_hidden_from_transcript`（live 流过滤）、pf-taskrunner
+  `结算发 task-completion custom message：display:false…`（display:false + toast + entry）。
+- **toast 通道**：`ext_notice` 是 pi-usage「Edit settings manually」同一条渲染路
+  （`shell/render/overlay.rs`，右上绿框 + 圆点，4s 自隐）——通道本身无需新验收；
+  要断言时用 pif-ui snapshot 的 `runtime.ext_notice` 键（真实结算 4s 窗口内抓）。
+
+## 本卡不做 / 限制（v1 边界）
+
+- 面板**只读**：停止任务仍走模型工具 `stop_task`（PF 侧强杀 pid 需要新的所有权协议）。
+- 子代理行由 transcript 的 `agent` 块冷启动回放验证；有 `child_id` 的行点击打开
+  观察窗由 `PanelAction::OpenSubagent` 代码路径保证，本夹具没有真实 child
+  （未跑真实模型派发）。
 - 台账只有当前会话视角：面板 `owner` 随会话切换重载（`switch_to` 钩子）。

@@ -279,6 +279,7 @@ impl Chat {
             plugins: pf_plugin::PluginUi::default(),
             tasks: tasks::TasksState::default(),
             agent_tasks: tasks::agent::AgentTasksState::default(),
+            subagent_list: session::subagent_panel::SubagentListState::default(),
             registry: tasks::registry::TaskRegistry::default(),
             registry_last_tick: std::time::Instant::now(),
             registry_ledger_sig: None,

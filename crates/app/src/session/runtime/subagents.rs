@@ -106,6 +106,9 @@ pub(crate) struct SubagentLedger {
     /// 派发顺序（去重后的 `tool_call_id`）；点阵按它取记录
     order: Vec<String>,
     by_call: HashMap<String, ChildRecord>,
+    /// 账本修订号（095-1 统一面板）：任何写入都 +1，Chat 的 120ms 泵只比
+    /// 这个数决定是否重建子代理列表，不每拍遍历记录。
+    rev: u64,
 }
 
 impl SubagentLedger {
@@ -133,6 +136,7 @@ impl SubagentLedger {
                 .and_then(|a| a.get("profile"))
                 .and_then(|v| v.as_str())
                 .map(str::to_string);
+            self.bump();
             return true;
         }
         self.order.push(tool_call_id.to_string());
@@ -154,6 +158,7 @@ impl SubagentLedger {
                 branch_gen,
             },
         );
+        self.bump();
         true
     }
 
@@ -218,6 +223,7 @@ impl SubagentLedger {
                 );
             }
         }
+        self.bump();
         true
     }
 
@@ -234,6 +240,7 @@ impl SubagentLedger {
             return false;
         }
         rec.child_id = Some(cid.to_string());
+        self.bump();
         true
     }
 
@@ -251,6 +258,7 @@ impl SubagentLedger {
                     return false;
                 }
                 rec.status = status;
+                self.bump();
                 return true;
             }
         }
@@ -268,6 +276,7 @@ impl SubagentLedger {
     pub(crate) fn retain_branch(&mut self, branch_gen: u64) {
         self.by_call.retain(|_, rec| rec.branch_gen == branch_gen);
         self.order.retain(|k| self.by_call.contains_key(k));
+        self.bump();
     }
 
     /// 快照重建：清空后从 transcript 的 `agent` 块回放（历史轮次）。嵌套
@@ -298,6 +307,7 @@ impl SubagentLedger {
                 );
             }
         }
+        self.bump();
     }
 
     /// 按轮投影：第 n 项 = 第 n 轮的点（被拒的调用不占点；末轮无点不补空槽）。
@@ -316,6 +326,15 @@ impl SubagentLedger {
             out[rec.turn].push(rec.status.tone());
         }
         out
+    }
+
+    fn bump(&mut self) {
+        self.rev = self.rev.wrapping_add(1);
+    }
+
+    /// 列表同步用修订号（只读；不做渲染数据）。
+    pub(crate) fn revision(&self) -> u64 {
+        self.rev
     }
 
     /// 快照迭代（095-0-B 聚合视图读；按派发顺序，`(tool_call_id, 记录)`）。

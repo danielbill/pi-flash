@@ -168,9 +168,41 @@ pub(super) fn dialogs_surface(chat: &Chat, cx: &Context<Chat>) -> Value {
                 })).collect::<Vec<_>>(),
             })
         } else {
-            json!({"open": false})
+            // 关着也报计数：UI 测试要证明「不点开面板，按钮运行数也刷新」
+            json!({
+                "open": false,
+                "running": at.running_count(),
+                "done": at.done_count(),
+            })
         }
     };
+    // 044：子代理列表面板（与任务面板同壳同行；pif-ui 断言两按钮/两列表）
+    let subagents = {
+        let sl = &chat.subagent_list;
+        if sl.open {
+            json!({
+                "open": true,
+                "owner": sl.owner.as_ref().map(|p| p.display().to_string()),
+                "running": sl.running_count(),
+                "done": sl.done_count(),
+                "rows": sl.rows.iter().map(|r| json!({
+                    "call_id": r.call_id,
+                    "child_id": r.child_id,
+                    "label": r.label,
+                    "profile": r.profile,
+                    "status": crate::tasks::registry::subagent_status(r.status).as_str(),
+                    "turn": r.turn,
+                })).collect::<Vec<_>>(),
+            })
+        } else {
+            json!({
+                "open": false,
+                "running": sl.running_count(),
+                "done": sl.done_count(),
+            })
+        }
+    };
+
     // 095-0-B 聚合视图（只读四源；pif-ui 断言 running 数与行状态）
     let task_registry = json!({
         "running": chat.registry.running,
@@ -192,6 +224,7 @@ pub(super) fn dialogs_surface(chat: &Chat, cx: &Context<Chat>) -> Value {
         // 095-1-T3 会话后台任务面板（open = 弹层开着；rows = 台账投影，
         // status 同扩展线缆字面；owner = 台账所属会话文件）——pif-ui 用
         "agent_tasks": agent_tasks,
+        "subagents": subagents,
         // 扩展阻塞弹窗队头 id/方法（#7 排队语义 + test/ext-ui 台架断言用）。
         // 键名不能叫 ext_dialog：下方布尔（Some=有弹窗）同名会把它覆盖，
         // 富对象一直是死字段（json! 后键覆盖前键）

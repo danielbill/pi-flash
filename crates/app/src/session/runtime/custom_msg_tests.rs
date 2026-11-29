@@ -82,7 +82,8 @@ fn hidden_custom_msg_keeps_display_flag(cx: &mut TestAppContext) {
     });
 }
 
-/// 任务完成通知只给 agent：live 流也不落表（用户定调：不要卡片）。
+/// 任务完成通知只给 agent：live 流不落 transcript（人的通知 = `ctx.ui.notify`
+/// 扩展消息 toast，与 pf-subagents 同一条通道；磁盘尾读同款过滤）。
 #[gpui::test]
 fn task_completion_msg_is_hidden_from_transcript(cx: &mut TestAppContext) {
     let rt = cx.new(|_| {

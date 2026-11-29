@@ -12,10 +12,18 @@ interface FakePi {
 	tools: Map<string, { name: string; description: string; execute: (...args: unknown[]) => Promise<unknown> }>;
 	hooks: Map<string, (...args: unknown[]) => unknown>;
 	messages: Array<{ message: Record<string, unknown>; options?: Record<string, unknown> }>;
+	entries: Array<{ type: string; data: unknown }>;
+	notices: string[];
 }
 
 function mountFakePi(): FakePi {
-	const fake: FakePi = { tools: new Map(), hooks: new Map(), messages: [] };
+	const fake: FakePi = {
+		tools: new Map(),
+		hooks: new Map(),
+		messages: [],
+		entries: [],
+		notices: [],
+	};
 	const pi = {
 		registerTool: (def: never) => {
 			const d = def as { name: string; description: string; execute: (...args: unknown[]) => Promise<unknown> };
@@ -27,16 +35,20 @@ function mountFakePi(): FakePi {
 		sendMessage: (message: Record<string, unknown>, options?: Record<string, unknown>) => {
 			fake.messages.push({ message, options });
 		},
+		appendEntry: (type: string, data: unknown) => {
+			fake.entries.push({ type, data });
+		},
 	};
 	pfTaskrunner(pi as never);
 	return fake;
 }
 
-function ctxOf(dir: string, idle = true): ExtensionContext {
+function ctxOf(dir: string, idle = true, fake?: FakePi): ExtensionContext {
 	return {
 		cwd: dir,
 		sessionManager: { sessionFile: join(dir, "sess.jsonl") },
 		isIdle: () => idle,
+		ui: { notify: (message: string) => fake?.notices.push(message) },
 	} as unknown as ExtensionContext;
 }
 
@@ -111,11 +123,11 @@ test("session_start 打开台账；shutdown(quit) 全杀并落 settled", async (
 	}
 });
 
-test("结算发 task-completion custom message：display:false、空闲 triggerTurn", async () => {
+test("结算发 task-completion custom message：display:false、appendEntry + toast、空闲 triggerTurn", async () => {
 	const { dir, cleanup } = makeTmpDir();
 	try {
 		const fake = mountFakePi();
-		const ctx = ctxOf(dir);
+		const ctx = ctxOf(dir, true, fake);
 		await fake.hooks.get("session_start")?.({ type: "session_start", reason: "startup" }, ctx);
 		const run = fake.tools.get("run_async");
 		assert.ok(run);
@@ -132,6 +144,10 @@ test("结算发 task-completion custom message：display:false、空闲 triggerT
 		assert.match(String(sent.message.content), new RegExp(taskId));
 		assert.equal((sent.message.details as { taskId: string }).taskId, taskId);
 		assert.deepEqual(sent.options, { triggerTurn: true });
+		assert.equal(fake.entries[0]?.type, "task-settled");
+		assert.equal((fake.entries[0]?.data as { taskId: string }).taskId, taskId);
+		assert.equal(fake.notices.length, 1);
+		assert.match(fake.notices[0] ?? "", new RegExp(taskId));
 	} finally {
 		cleanup();
 	}
@@ -141,7 +157,7 @@ test("流式中结算走 steer，不抢当前轮", async () => {
 	const { dir, cleanup } = makeTmpDir();
 	try {
 		const fake = mountFakePi();
-		const ctx = ctxOf(dir, false);
+		const ctx = ctxOf(dir, false, fake);
 		await fake.hooks.get("session_start")?.({ type: "session_start", reason: "startup" }, ctx);
 		const run = fake.tools.get("run_async");
 		assert.ok(run);

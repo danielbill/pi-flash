@@ -3,7 +3,7 @@
 对应卡 `pi-flash-6o3g`；设计稿 `095-1-异步任务系统.md` §4.5、§8.1，`095-0-事件总线与完成唤醒.md` §4-A。
 
 本卡只做两件事：
-1. **通知接线**：任务台账 `<会话>.tasks.jsonl` 的新增行 → 总线（三类行全 `View`，只刷任务面板）；扩展结算后 `pi.sendMessage({customType:"task-completion", display:false})`，空闲 `triggerTurn`、流式 `steer`（同 subagent）。
+1. **通知接线**：任务台账 `<会话>.tasks.jsonl` 的新增行 → 总线（三类行全 `View`，只刷任务面板）；扩展结算后走 subagent 同款三件套：`appendEntry("task-settled")` + `ctx.ui.notify`（人的通知 = 扩展消息 toast）+ `pi.sendMessage({customType:"task-completion", display:false})`（只给 agent），空闲 `triggerTurn`、流式 `steer`；PF transcript 零接触（三路径过滤，2026-11-29 二改）。
 2. **sleep 守卫**（照 zcode，不自创变体）：`pi.on("tool_call")` 拦前台 `sleep N ≥ 25s`，拒绝文案指向 `run_async`，阈值常量与 `run_async` 描述同源。
 
 ## 1. 自动化（每次改动必跑）
@@ -14,7 +14,7 @@ cd extensions/pf-taskrunner && node --test test/*.test.ts
 
 # Rust 侧
 cargo build -p app
-RUST_MIN_STACK=16777216 cargo test -p app --bin pi-flash      # 637 绿
+RUST_MIN_STACK=16777216 cargo test -p app --bin pi-flash      # 638 绿
 RUST_MIN_STACK=16777216 cargo test -p pi-link --lib           # 309 绿（台账路径反解）
 ```
 
@@ -29,12 +29,12 @@ RUST_MIN_STACK=16777216 cargo test -p pi-link --lib           # 309 绿（台账
 | `test/index.test.ts` | `tool_call` + `bash sleep 30` | 返回 `{block:true, reason}` 且含 `run_async` |
 | 同上 | `sleep 20` / 非 bash 工具 / 无 input | 放行（返回 undefined） |
 | 同上 | `PF_TASKRUNNER_SHELL=cmd.exe` + `sleep 300` | cmd 方言放行 |
-| 同上 | 结算 → `sendMessage` | `task-completion`、`display:false`、details 带 taskId；空闲 `triggerTurn`、流式 `steer` |
+| 同上 | 结算 → `appendEntry` + `notify` + `sendMessage` | `task-completion`、`display:false`、details 带 taskId；空闲 `triggerTurn`、流式 `steer` |
 | `services/eventbus/sources/task_file.rs` | 三种行 | started/updated/settled 全 `View`；eventId 带 seq |
 | 同上 | 坏行 / 非台账路径 | 静默跳过，绝不投给错会话 |
 | 同上 | 游标增量 + 半行 + UTF-8 跨块 + 轮转 | 只吐完整新行，中文不劈 |
-| `session/runtime/custom_msg_tests.rs` | `task_completion_msg_is_hidden_from_transcript` | live 流不落表 |
-| `session/messages/model/actual_ctx_tests.rs` | 同上（磁盘重放） | 重开会话也不落表 |
+| `session/runtime/custom_msg_tests.rs` | `task_completion_msg_is_hidden_from_transcript` | live 流不落 transcript（人的通知 = toast） |
+| `session/messages/model/actual_ctx_tests.rs` | `task_completion_custom_msg_is_not_in_transcript`（磁盘重放） | 重开会话也不渲染，transcript 零接触 |
 | `session/pool/wake.rs` | `view_events_never_touch_the_session` | View 批在池/不在池都不注入 |
 
 ## 2. 真机链路（手动，配 `PI_FLASH_TASKRUNNER=1`）
@@ -47,14 +47,16 @@ PI_FLASH_TASKRUNNER=1 PI_FLASH_PERF=1 cargo run -p app
 
 1. **run_async → pi 原生唤醒**
    - 会话里让 agent 调 `run_async("sleep 3 && echo hi")`，工具立即返回、turn 结束；
-   - 约 3s 后会话自动起一轮；模型收到 `task-completion` custom message（**transcript 不显示消息卡**）；
+   - 约 3s 后会话自动起一轮；模型收到 `task-completion` custom message（display:false）；
+   - 用户在屏幕右上看到扩展消息 toast「后台任务完成 · task_x · 3.0s」（与「子代理完成」同款），
+     **transcript 无任何新增元素、没有 InputPanel 队列卡**；
    - 任务面板同步显示 done（台账 → S7 View）。
 2. **台账即视图**
    - `<PF数据目录>/pfctx.log` 的 `eventbus` tag 只应见 `view`/`refresh`，**不应再出现 `inject kind=task.settled`**；
    - `[perf] eventbus.s7` 是读+解析段耗时，用于面板刷新预算。
-3. **无卡片**
-   - InputPanel 不出现 `[PF 事件|…]` 队列卡；消息流无「后台任务完成」系统卡；
-   - 任务终态只在任务面板可查。
+3. **通知只在 toast 与面板**
+   - InputPanel 不出现 `[PF 事件|…]` 队列卡；消息流**零新增元素**（custom message 已过滤）；
+   - 任务终态在 toast（瞬时）与任务面板（持久）可查，面板仍是操作入口。
 4. **fork**
    - native 通知由 pi 会话自身承载，PF 不再对完成通知做 gen 判定；S7 全 View，fork 后旧分支只影响面板历史行，不产生注入。
 

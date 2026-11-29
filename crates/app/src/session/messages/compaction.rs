@@ -11,6 +11,7 @@ use crate::Chat;
 use crate::appearance::theme;
 use crate::editor::markdown;
 use crate::i18n::{tf, tr};
+
 use crate::ui::icon;
 
 /// pi-web parseCompactionSummary parity：剥离尾部的
@@ -81,6 +82,9 @@ fn parse_compaction_summary(summary: &str) -> (String, Vec<String>, Vec<String>)
 }
 
 /// Role::Custom 渲染（v56-6 c28；mod.rs 分发入口）。
+/// 注意：`task-completion` 不在这里渲染——任务完成通知只给 agent（模型）+
+/// toast（ext_notice，与 subagent 同一条扩展消息通道），transcript 零接触
+/// （msgs_from_tail / ingest / stream 三处同款过滤，用户定调 2026-11-29）。
 pub(crate) fn render_custom_msg(
     m: &Msg,
     msg_ix: usize,

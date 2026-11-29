@@ -36,11 +36,14 @@ Rust 侧对应 `pi_link::paths::agent_task_ledger_path` / `agent_task_output_dir
 
 ## 三条边界
 
-1. **通知走 pi 原生渠道**：结算先写台账 + claim，再由 `index.ts` 发
-   `pi.sendMessage({customType:"task-completion", display:false})`；空闲
-   `triggerTurn`、流式 `steer`（同 subagent）。PF 不再向用户队列注入 Prompt。
-2. **不碰 transcript**：started/updated 只进 `tasks.jsonl`；会话里只落一条
-   终态 custom message（display:false，模型可见、UI 不渲染）。
+1. **通知走 pi 原生渠道（与 pf-subagents 完全同款）**：结算先写台账 + claim，
+   再由 `index.ts` 走三件套——`appendEntry("task-settled")`（面板当帧切终态）+
+   `ctx.ui.notify`（**人的通知 = 扩展消息 toast**，「子代理完成」同一条通道）+
+   `pi.sendMessage({customType:"task-completion", display:false})`（只给
+   agent）；空闲 `triggerTurn`、流式 `steer`。PF 不再向用户队列注入 Prompt。
+2. **transcript 零接触**：started/updated 只进 `tasks.jsonl`；终态 custom
+   message 只给模型读，PF 三路径过滤不渲染（2026-11-29 二改：不在会话
+   渲染层写任何自定义元素）。
 3. **崩溃不假装收尾**：pi 被 SIGKILL 时 `session_shutdown` 不会触发，台账留下
    `started` 待裁决；PF 侧用 pid 探活判 `lost`。正常退出（`reason=quit`）才全杀。
 

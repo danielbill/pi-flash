@@ -33,6 +33,9 @@ pub(crate) struct Chat {
     /// 会话后台任务视图（095-1-T3）：台账投影 + 面板开合 + 完成卡片。
     /// 与 `tasks` 平级——两者都是「任务」这个顶层域的视图，状态体不合并。
     pub(crate) agent_tasks: tasks::agent::AgentTasksState,
+    /// 子代理列表面板（044 / 2026-11-29）：fn bar【子代理】按钮 + 与任务面板
+    /// 同一套设计。数据面 = 当前活跃 runtime 的子代理账本，不另存事实源。
+    pub(crate) subagent_list: session::subagent_panel::SubagentListState,
     /// 跨源任务聚合视图（095-0-B）：只读四源、变迁即发总线事件。
     /// 与 `tasks`/`agent_tasks` 平级（视图在任务域，事实源仍在各记账方）。
     pub(crate) registry: tasks::registry::TaskRegistry,

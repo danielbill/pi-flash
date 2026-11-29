@@ -7,11 +7,13 @@
 //! - [`orphan`]：running 行 pid 探活，死了判 lost（只改视图，不写台账）；
 //! - [`panel`]：fn bar【任务】按钮的锚定弹层。
 //!
-//! 任务完成通知走 pi 原生 custom message（`task-completion`，display:false），
-//! 只给 agent，不在 transcript 里渲染卡片；人要看状态走面板。
+//! 任务完成通知与 pf-subagents 完全同款：agent 通知 = pi 原生 custom
+//! message（`task-completion`，display:false，PF 三路径过滤不渲染）；人的
+//! 通知 = `ctx.ui.notify` 扩展消息 toast；状态详情走本面板。
 //!
-//! 刷新点：面板打开、收到 task.* 事件（且面板开着）、切会话。运行中行的
-//! elapsed 由面板按本地时钟渲染（1s tick），台账不存 elapsed（§4.2）。
+//! 刷新点：面板打开、收到 task.* 事件（面板关着也刷按钮数字）、切会话、
+//! 1s mtime 兜底。运行中行的 elapsed 由面板按本地时钟渲染（1s tick），台账
+//! 不存 elapsed（§4.2）。
 
 pub(crate) mod ledger;
 pub(crate) mod orphan;
@@ -34,6 +36,10 @@ pub(crate) struct AgentTasksState {
     pub(crate) owner: Option<PathBuf>,
     /// elapsed 的 1s tick 上次时刻
     last_tick_ms: i64,
+    /// 台账 mtime 兜底探测上次时刻（面板关着也要让按钮数字自己出现）
+    last_probe_ms: i64,
+    /// 当前台账的 (len, mtime_ms) 签名：未变不重读
+    ledger_sig: Option<(u64, i64)>,
     /// 面板列表滚动
     pub(crate) scroll: gpui::ScrollHandle,
 }
@@ -46,6 +52,8 @@ impl Default for AgentTasksState {
             rows: Vec::new(),
             owner: None,
             last_tick_ms: 0,
+            last_probe_ms: 0,
+            ledger_sig: None,
             scroll: gpui::ScrollHandle::new(),
         }
     }
@@ -73,15 +81,16 @@ impl Chat {
     /// 重载当前会话的台账视图（只读文件；KB 级，点击/事件时调用）。
     pub(crate) fn agent_tasks_sync(&mut self, cx: &mut gpui::Context<Self>) {
         let session = self.agent_tasks_session(cx);
-        let (rows, lost) = match session.as_deref() {
+        let (rows, lost, sig) = match session.as_deref() {
             Some(path) => {
                 let ledger_path = pi_link::paths::agent_task_ledger_path(path);
+                let sig = ledger_sig(&ledger_path);
                 let mut rows = ledger::load(&ledger_path);
                 let lost = orphan::apply(&mut rows);
                 // 裁决后重新排序：lost 行从「运行中」组落到历史组
-                (ledger::shape(rows), lost)
+                (ledger::shape(rows), lost, sig)
             }
-            None => (Vec::new(), 0),
+            None => (Vec::new(), 0, None),
         };
         if lost > 0 {
             // 只进日志：视图裁决不写台账，避免与扩展双写
@@ -92,39 +101,70 @@ impl Chat {
         }
         self.agent_tasks.rows = rows;
         self.agent_tasks.owner = session;
+        self.agent_tasks.ledger_sig = sig;
     }
 
     /// fn bar【任务】按钮：开/关面板（打开时同步台账）。
     pub(crate) fn agent_tasks_toggle(&mut self, cx: &mut gpui::Context<Self>) {
         self.agent_tasks.open = !self.agent_tasks.open;
         if self.agent_tasks.open {
+            // fn bar 两个面板互斥：同一时刻只锚一个
+            self.subagent_list.open = false;
             self.agent_tasks_sync(cx);
         }
         cx.notify();
     }
 
-    /// 面板开着时 1s 刷一次 elapsed（120ms 泵里调用；返回是否 notify）。
+    /// 120ms 泵调用：面板关着也要探测台账变化（按钮运行数不能等点开），
+    /// 面板开着且运行中时 1s 刷 elapsed。返回是否 notify。
     pub(crate) fn agent_tasks_tick(&mut self, now_ms: i64, cx: &mut gpui::Context<Self>) -> bool {
-        if !self.agent_tasks.open || self.agent_tasks.running_count() == 0 {
-            return false;
+        let mut dirty = false;
+        // 1s mtime 兜底：S7 首见从 0 读，但 watcher 也可能漏拍；这里只
+        // stat，不读文件。
+        if now_ms - self.agent_tasks.last_probe_ms >= 1000 {
+            self.agent_tasks.last_probe_ms = now_ms;
+            let sig = self
+                .agent_tasks_session(cx)
+                .map(|p| ledger_sig(&pi_link::paths::agent_task_ledger_path(&p)))
+                .unwrap_or(None);
+            if sig != self.agent_tasks.ledger_sig {
+                self.agent_tasks_sync(cx);
+                dirty = true;
+            }
         }
-        if now_ms - self.agent_tasks.last_tick_ms < 1000 {
-            return false;
+        if self.agent_tasks.open
+            && self.agent_tasks.running_count() > 0
+            && now_ms - self.agent_tasks.last_tick_ms >= 1000
+        {
+            self.agent_tasks.last_tick_ms = now_ms;
+            dirty = true;
         }
-        self.agent_tasks.last_tick_ms = now_ms;
-        // 台账只在事件到达时变；tick 只驱动 elapsed 重绘，不重读文件
-        cx.notify();
-        true
+        if dirty {
+            cx.notify();
+        }
+        dirty
     }
 
-    /// 切会话/事件到达时调用：面板开着且台账属主变了就重载。
+    /// 切会话/事件到达时调用：台账属主变了就重载（面板关着也要更新按钮数字）。
     pub(crate) fn agent_tasks_on_session_change(&mut self, cx: &mut gpui::Context<Self>) {
-        if !self.agent_tasks.open {
-            return;
-        }
         let session = self.agent_tasks_session(cx);
         if session != self.agent_tasks.owner {
             self.agent_tasks_sync(cx);
+            cx.notify();
         }
     }
+}
+
+/// 台账文件签名（len, mtime_ms）；不存在 = None。
+fn ledger_sig(path: &std::path::Path) -> Option<(u64, i64)> {
+    std::fs::metadata(path).ok().map(|m| {
+        (
+            m.len(),
+            m.modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_millis() as i64)
+                .unwrap_or(0),
+        )
+    })
 }

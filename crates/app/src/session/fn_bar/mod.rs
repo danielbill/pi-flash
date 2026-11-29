@@ -2,6 +2,8 @@
 
 use super::*;
 
+pub(crate) mod panel;
+
 /// 会话功能栏（2026-10-11：topbar ⋯ 菜单撤下拉改常驻条）：会话 tab 下方
 /// 36px 操作条，版式对齐文件标签下方的 file_nav_bar（同下边框、同
 /// pl12/pr8；2026-10-21 用户定案：栏高 36，不再与 file_nav_bar 32px 同高）。2026-10-16 系统提示词 / 会话工具集两钮迁入上下文用量面板
@@ -98,6 +100,32 @@ pub(crate) fn session_fn_bar(
                 }
             }),
         ))
+        .child(fn_bar_sep(t))
+        // 044【子代理】：与【任务】并列的两个按钮（2026-11-29 用户定夺），
+        // 同一套面板设计；运行中数目上标，打开时点亮。
+        .child({
+            let slot = chat.subagent_list.anchor.clone();
+            let on = chat.subagent_list.open;
+            let running = chat.subagent_list.running_count();
+            let label: gpui::SharedString = if running > 0 {
+                format!("{} {running}", tr("subagent.tab")).into()
+            } else {
+                tr("subagent.tab").into()
+            };
+            div()
+                .relative()
+                .child(fn_bar_btn(
+                    "sfbar-subagents",
+                    "bot",
+                    label,
+                    on,
+                    cx.listener(|this, _: &gpui::MouseDownEvent, _w, cx| {
+                        this.subagent_list_toggle(cx);
+                    }),
+                ))
+                .child(crate::PillBtns::tracker(&slot))
+        })
+        .child(fn_bar_sep(t))
         // 095-1-T3【任务】：会话后台任务面板（运行中数目上标；打开时点亮）
         .child({
             let slot = chat.agent_tasks.anchor.clone();
@@ -121,10 +149,18 @@ pub(crate) fn session_fn_bar(
                 ))
                 .child(crate::PillBtns::tracker(&slot))
         })
-        .child(fn_bar_sep(t))
         // 线的操作栏注入簇（模版注入点 ①，插件功能线 = 自有 icon 三色 +
-        // 启停开关/说明文字 + 新建会话 + 重新绑定；002 操作栏定序）
-        .children(skin.fn_bar.map(|f| f(chat, cx)))
+        // 启停开关/说明文字 + 新建会话 + 重新绑定；002 操作栏定序）。只在
+        // 真有注入簇时才加分隔符——否则末尾会多一个 `|`（2026-11-29 用户
+        // 验收问题 1）。
+        .children(skin.fn_bar.map(|f| {
+            div()
+                .flex()
+                .items_center()
+                .child(fn_bar_sep(t))
+                .child(f(chat, cx))
+                .into_any_element()
+        }))
         // 插件功能栏注册槽（契约 v3 fn_bar）：**功能栏右侧**（002，弹性占位
         // 把插件 icon 推到右端；注册序从右到左），点击回环 command（env 带会话键）
         .child(div().flex_1())

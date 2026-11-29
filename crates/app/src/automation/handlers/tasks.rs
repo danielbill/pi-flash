@@ -53,6 +53,24 @@ pub(super) fn dispatch(
             cx.notify();
             ok()
         }
+        // 044：子代理列表面板（与任务面板同款 op；snapshot 断言面见
+        // settings_dialogs 的 subagents 键）
+        method::SUBAGENTS_OPEN => {
+            if !chat.subagent_list.open {
+                chat.subagent_list_toggle(cx);
+            } else {
+                chat.subagent_list_sync(cx);
+                cx.notify();
+            }
+            ok()
+        }
+        method::SUBAGENTS_CLOSE => {
+            if chat.subagent_list.open {
+                chat.subagent_list_toggle(cx);
+            }
+            cx.notify();
+            ok()
+        }
         _ => Err((
             "unknown_method".into(),
             format!("未知 method: {m}（清单见 pi_link::automation::method）"),

@@ -18,13 +18,16 @@
 //!
 //! [`NavData`]: crate::session::runtime::NavData
 
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
-use gpui::{div, prelude::*, px, rgb};
+use gpui::{ScrollHandle, div, prelude::*, px, rgb};
 
 use crate::Chat;
 use crate::appearance::theme::theme as T;
 use crate::session::Block;
+use crate::session::runtime::ChildStatus;
 
 /// 导航数据面宿主标记。
 ///
@@ -34,6 +37,115 @@ use crate::session::Block;
 /// 的存在语义（自动化快照 `subagent_panel` 字段与「会话激活过」判定）。
 #[derive(Clone, Default)]
 pub(crate) struct SubagentPanel;
+
+/// fn bar【子代理】列表面板的一行（数据面 = 当前活跃 runtime 的
+/// [`crate::session::runtime::SubagentLedger`]；不另存事实源）。
+#[derive(Clone, Debug)]
+pub(crate) struct SubagentListRow {
+    pub call_id: String,
+    pub child_id: Option<String>,
+    pub label: Option<String>,
+    pub profile: Option<String>,
+    pub status: ChildStatus,
+    /// 派发轮序（0 基；显示时 +1）
+    pub turn: usize,
+}
+
+/// 子代理列表面板状态（`Chat` 直属字段 `subagent_list`）。
+///
+/// 与 [`crate::tasks::agent::AgentTasksState`] 同构：open/anchor/owner/scroll
+/// 都由 fn bar 与 120ms 泵驱动；`rev` 是账本修订号，泵只比数字，不遍历记录。
+pub(crate) struct SubagentListState {
+    pub(crate) open: bool,
+    pub(crate) anchor: Rc<RefCell<Option<gpui::Bounds<gpui::Pixels>>>>,
+    pub(crate) rows: Vec<SubagentListRow>,
+    pub(crate) owner: Option<PathBuf>,
+    pub(crate) scroll: ScrollHandle,
+    rev: u64,
+}
+
+impl Default for SubagentListState {
+    fn default() -> Self {
+        Self {
+            open: false,
+            anchor: Rc::new(RefCell::new(None)),
+            rows: Vec::new(),
+            owner: None,
+            scroll: ScrollHandle::new(),
+            rev: 0,
+        }
+    }
+}
+
+impl SubagentListState {
+    pub(crate) fn running_count(&self) -> usize {
+        self.rows
+            .iter()
+            .filter(|r| matches!(r.status, ChildStatus::Running))
+            .count()
+    }
+
+    pub(crate) fn done_count(&self) -> usize {
+        self.rows.len() - self.running_count()
+    }
+}
+
+impl Chat {
+    /// 从当前活跃 runtime 的账本重建列表行（只读内存，零读盘）。
+    pub(crate) fn subagent_list_sync(&mut self, cx: &mut gpui::Context<Self>) {
+        let session = self.agent_tasks_session(cx);
+        let (rows, rev) = match self.pool.runtimes.get(&self.pool.active_key) {
+            Some(rt) => {
+                let r = rt.read(cx);
+                let rev = r.subagents.revision();
+                let rows = r
+                    .subagents
+                    .records()
+                    .map(|(call_id, rec)| SubagentListRow {
+                        call_id: call_id.to_string(),
+                        child_id: rec.child_id.clone(),
+                        label: rec.label.clone(),
+                        profile: rec.profile.clone(),
+                        status: rec.status,
+                        turn: rec.turn,
+                    })
+                    .collect();
+                (rows, rev)
+            }
+            None => (Vec::new(), 0),
+        };
+        self.subagent_list.rows = rows;
+        self.subagent_list.owner = session;
+        self.subagent_list.rev = rev;
+    }
+
+    /// fn bar【子代理】按钮：开/关面板（打开时同步账本）。
+    pub(crate) fn subagent_list_toggle(&mut self, cx: &mut gpui::Context<Self>) {
+        self.subagent_list.open = !self.subagent_list.open;
+        if self.subagent_list.open {
+            // fn bar 两个面板互斥：同一时刻只锚一个
+            self.agent_tasks.open = false;
+            self.subagent_list_sync(cx);
+        }
+        cx.notify();
+    }
+
+    /// 120ms 泵调用：账本修订号或会话属主变了才重建（面板关闭也更新，
+    /// 否则按钮上的运行数要等用户点开才出现）。返回是否 notify。
+    pub(crate) fn subagent_list_tick(&mut self, cx: &mut gpui::Context<Self>) -> bool {
+        let rev = match self.pool.runtimes.get(&self.pool.active_key) {
+            Some(rt) => rt.read(cx).subagents.revision(),
+            None => 0,
+        };
+        let session = self.agent_tasks_session(cx);
+        if session == self.subagent_list.owner && rev == self.subagent_list.rev {
+            return false;
+        }
+        self.subagent_list_sync(cx);
+        cx.notify();
+        true
+    }
+}
 
 impl Chat {
     /// 设置-子代理页模块开关翻转 → 进程面生效。工具清单是 spawn 参数
@@ -203,6 +315,15 @@ pub(crate) fn project_turn_agent_calls(
     turn_agents
 }
 
+/// 面板 meta 用的短 id：短 id 原样，长 id 只留末尾 8 字符。
+pub(crate) fn short_id(s: &str) -> String {
+    let n = s.chars().count();
+    if n <= 12 {
+        return s.to_string();
+    }
+    s.chars().skip(n - 8).collect()
+}
+
 /// 导航轮卡第三行（044-0 验收⑥①）：`[bot] ●●●●`——点数 = 该轮子代理数，
 /// 点色 = 会话列表状态槽口径（[`DotTone`]，7px 同列表彩点）；bot icon =
 /// MD(16)（2026-11-08 用户定夺）。
@@ -240,6 +361,7 @@ pub(crate) fn turn_agents_row(tones: &[DotTone]) -> gpui::AnyElement {
 }
 
 /// 第三行状态点色（会话列表状态槽口径）。
+pub(crate) mod panel;
 pub(crate) mod rows;
 pub(crate) use rows::DotTone;
 use rows::{dot_color, dot_tone_of};

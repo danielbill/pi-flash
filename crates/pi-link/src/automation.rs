@@ -103,6 +103,9 @@ pub mod method {
     /// 095-1-T3 会话后台任务面板（UI 测试用；snapshot dialogs 面上报 agent_tasks 卡）
     pub const AGENT_TASKS_OPEN: &str = "agent_tasks.open";
     pub const AGENT_TASKS_CLOSE: &str = "agent_tasks.close";
+    /// 044 子代理列表面板（UI 测试用；snapshot dialogs 面上报 subagents 卡）
+    pub const SUBAGENTS_OPEN: &str = "subagents.open";
+    pub const SUBAGENTS_CLOSE: &str = "subagents.close";
     pub const SETTINGS_OPEN: &str = "settings.open";
     pub const SETTINGS_CLOSE: &str = "settings.close";
     /// 040 扩展页：直调安装（UI 测试用；source 支持整条 `pi install …`）

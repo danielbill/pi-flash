@@ -243,3 +243,21 @@ fn tones_come_from_the_shared_six_state_mapping() {
         assert_eq!(child.tone(), tone);
     }
 }
+
+/// 列表面板的刷新信号：任何会改变行内容的写都要推进修订号（120ms 泵只
+/// 比数字，不遍历记录）。同值重复写入不推进，避免无意义重绘。
+#[test]
+fn revision_tracks_visible_mutations() {
+    let mut led = SubagentLedger::default();
+    let r0 = led.revision();
+    led.start("t1", AGENT_TOOL, None, 0, None, 0);
+    let r1 = led.revision();
+    assert!(r1 > r0, "派发要推进修订号");
+    led.touch("t1", &serde_json::json!({ "child_id": "c1" }));
+    let r2 = led.revision();
+    assert!(r2 > r1, "补 child_id 要推进修订号");
+    assert!(!led.touch("t1", &serde_json::json!({ "child_id": "c1" })));
+    assert_eq!(led.revision(), r2, "同值不推进");
+    led.settle("c1", Some("completed"), 0);
+    assert!(led.revision() > r2, "终态要推进修订号");
+}

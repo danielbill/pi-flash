@@ -58,6 +58,7 @@ pub(super) const TABLE: &[(&str, &str, &str, &str)] = &[
     ("subagent.aborted", "已中止", "已中止", "Aborted"),
     ("subagent.max_turns", "轮次用尽", "輪次用盡", "Out of turns"),
     ("subagent.row.turns", "轮", "輪", " turns"),
+    ("subagent.row.turn", "第 {n} 轮", "第 {n} 輪", "Turn {n}"),
     ("subagent.row.msgs", "言", "言", " msgs"),
     ("subagent.row.tools", "工具", "工具", " tools"),
     ("subagent.failed", "失败", "失敗", "Failed"),

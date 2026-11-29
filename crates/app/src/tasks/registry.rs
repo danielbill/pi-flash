@@ -365,7 +365,8 @@ impl crate::Chat {
 
         // 当前会话的 095-1 台账（文件未变不重读）
         if let Some(path) = self.agent_tasks_session(cx) {
-            let sig = std::fs::metadata(&path).ok().map(|m| {
+            let ledger = pi_link::paths::agent_task_ledger_path(&path);
+            let sig = std::fs::metadata(&ledger).ok().map(|m| {
                 (
                     m.len(),
                     m.modified()
@@ -377,7 +378,7 @@ impl crate::Chat {
             });
             if sig != self.registry_ledger_sig {
                 self.registry_ledger_sig = sig;
-                for row in super::agent::ledger::load(&path) {
+                for row in super::agent::ledger::load(&ledger) {
                     inputs.push(from_agent_row(&row));
                 }
             }

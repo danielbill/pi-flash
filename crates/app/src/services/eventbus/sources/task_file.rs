@@ -12,10 +12,12 @@
 //! - `started` / `updated` / `settled` 全是 `Delivery::View`（只喂任务视图 T3）；
 //!   完成通知走扩展的 `pi.sendMessage`，不经过总线注入。
 //!
-//! 首次见到某个台账文件时从**文件尾**开始读：PF 启动前已结算的历史任务不该补一轮
-//! 唤醒风暴；历史视图由 T3 直接读台账文件重建，不依赖总线重放。
+//! 首次见到某个台账文件时**从头读**：三类行全是 View，重放历史不会唤醒模型；
+//! 反而必须让新任务的 `started` 行到达，否则面板按钮的运行数要等用户点开。
+//! 历史行由 T3 视图按终态折叠，重复投递无副作用。
 //!
-//! 失败即降级：watcher 起不来只影响「完成唤醒」，视图仍能读文件，总线不成为功能前置。
+//! 失败即降级：watcher 起不来只影响事件驱动的视图刷新；面板打开与 1s mtime
+//! 兜底仍能读文件，总线不成为功能前置。
 
 use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom};
@@ -38,7 +40,7 @@ const UPDATED_TTL: Duration = Duration::from_secs(60);
 /// 完成事件 TTL：5 分钟够一次慢 UI 追平（S1 同口径）
 const SETTLED_TTL: Duration = Duration::from_secs(300);
 
-/// 挂上 S7。`false` = watcher 起不来（只影响唤醒，视图不受影响）。
+/// 挂上 S7。`false` = watcher 起不来（只影响事件驱动刷新，视图有兜底）。
 pub(crate) fn spawn() -> bool {
     let Some(root) = pi_link::sessions::sessions_root() else {
         return false;
@@ -54,7 +56,7 @@ pub(crate) fn spawn() -> bool {
 }
 
 fn run(rx: mpsc::Receiver<PathBuf>, _handle: watcher::FsWatcher) {
-    // 每个台账文件一条读游标（首次见到时把 offset 推到文件尾）
+    // 每个台账文件一条读游标（首次见到时从 0 开始：started 也要到视图）
     let mut cursors: HashMap<PathBuf, Cursor> = HashMap::new();
     loop {
         let Ok(path) = rx.recv() else { return };
@@ -67,16 +69,14 @@ fn run(rx: mpsc::Receiver<PathBuf>, _handle: watcher::FsWatcher) {
             continue;
         }
         if !cursors.contains_key(&path) {
-            // 首见：跳过历史，从尾部开始（见模块注释）
-            let offset = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+            // 首见：从 0 读（全 View，历史重放只刷视图；见模块注释）
             cursors.insert(
                 path.clone(),
                 Cursor {
-                    offset,
+                    offset: 0,
                     carry: Vec::new(),
                 },
             );
-            continue;
         }
         let t0 = Instant::now();
         let mut lines = 0usize;
