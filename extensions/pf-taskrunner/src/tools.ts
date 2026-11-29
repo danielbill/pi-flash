@@ -1,9 +1,11 @@
 /**
- * 四件工具（095-1 §4.1）—— **刻意没有 wait_task**。
+ * 三件工具（095-1 §4.1）—— **刻意没有 wait_task，也没有读输出的工具**。
  *
  * 「等待」是 runtime 的 promise，不是模型的时间片：run_async 立即返回，退出事件
  * 推回来唤醒模型。模型一旦拿到 wait 工具就会把它当 sleep 用，阻塞语义原地复活
  * （zcode 的 `run_in_background` 与 pi 的 subagent 同为 dispatch-and-return）。
+ * 读输出同理不设工具：输出文件路径随 run_async 结果返回，模型用自带 `read`
+ * 工具读尾巴即可（zcode `TaskOutput` DEPRECATED 同向，2026-11-29 用户拍板减工具面）。
  *
  * 描述里的政策句（「不要用短 sleep 轮询」「until 循环交给本工具」）不是装饰：
  * 它是模型决定用哪件工具的第一触点；T2 的 sleep 守卫会把同一政策做成硬拦截。
@@ -11,12 +13,7 @@
 
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 
-import {
-	FOREGROUND_SLEEP_MIN_SECONDS,
-	MAX_QUERY_ROWS,
-	OUTPUT_TAIL_MAX_BYTES,
-	READ_TAIL_DEFAULT_BYTES,
-} from "./constants.ts";
+import { FOREGROUND_SLEEP_MIN_SECONDS, MAX_QUERY_ROWS } from "./constants.ts";
 import type { TaskRunner } from "./runner.ts";
 import { isTerminalStatus, type TaskSnapshot } from "./types.ts";
 
@@ -94,11 +91,11 @@ export function buildToolDefs(runner: TaskRunner): ToolDef[] {
 		name: "run_async",
 		label: "Run Async",
 		description:
-			"Run a shell command in the background and return immediately. Use this for anything slow (builds, test suites, dev servers, log tailing) and for waiting on a condition: `run_async('until grep -q ready build.log; do sleep 2; done')`. You are notified when the task exits. Output goes to a file (never into this conversation) — use read_task_output for progress and query_tasks for status; do not poll with short sleeps.",
+			"Run a shell command in the background and return immediately. Use this for anything slow (builds, test suites, dev servers, log tailing) and for waiting on a condition: `run_async('until grep -q ready build.log; do sleep 2; done')`. You are notified when the task exits. Output goes to a file (never into this conversation) — read that file with the read tool for progress and query_tasks for status; do not poll with short sleeps.",
 		promptSnippet: "Start a long command in the background; you are notified when it exits",
 		promptGuidelines: [
 			`Use run_async instead of a foreground \`bash\` command that sleeps ${FOREGROUND_SLEEP_MIN_SECONDS}s or more, and instead of any sleep-poll loop: launch the wait with run_async and let the completion notification wake you.`,
-			"Do not check progress in a tight loop; query_tasks and read_task_output are for on-demand inspection.",
+			"Do not check progress in a tight loop; query_tasks and reading the output file are for on-demand inspection.",
 		],
 		parameters: {
 			type: "object",
@@ -127,7 +124,7 @@ export function buildToolDefs(runner: TaskRunner): ToolDef[] {
 					`Started ${snap.taskId} (pid ${snap.pid ?? "?"}, ${snap.shell}) — running in background.`,
 					`command: ${shortCommand(snap.command, 200)}`,
 					`output: ${snap.outputPath}`,
-					"You will be notified when it exits (status + duration). Do not sleep-poll: use read_task_output for progress, query_tasks for status.",
+					"You will be notified when it exits (status + duration). Do not sleep-poll: read the output file above for progress, query_tasks for status.",
 				);
 			} catch (error) {
 				return fail(`run_async failed: ${error instanceof Error ? error.message : String(error)}`);
@@ -176,39 +173,6 @@ export function buildToolDefs(runner: TaskRunner): ToolDef[] {
 		},
 	};
 
-	const readTaskOutput: ToolDef = {
-		name: "read_task_output",
-		label: "Read Task Output",
-		description: `Read the tail of a background task's output file. Default ${READ_TAIL_DEFAULT_BYTES / 1024} KiB, max ${OUTPUT_TAIL_MAX_BYTES / 1024} KiB. Large output stays in the file; only the tail enters the conversation.`,
-		promptSnippet: "Read the tail of a background task's output",
-		parameters: {
-			type: "object",
-			properties: {
-				taskId: { type: "string", description: "Task id from run_async / query_tasks." },
-				tailBytes: { type: "number", description: "How many bytes from the end to read." },
-			},
-			required: ["taskId"],
-		},
-		exposure: "direct",
-		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
-			runner.ensureSession(ctx ? sessionFileOf(ctx) : undefined);
-			const taskId = String(params.taskId ?? "").trim();
-			if (!taskId) return fail("read_task_output: `taskId` is required");
-			const tailBytes =
-				typeof params.tailBytes === "number" && params.tailBytes > 0 ? Math.floor(params.tailBytes) : undefined;
-			try {
-				const { snapshot, read } = runner.readOutput(taskId, tailBytes);
-				const head = `${snapshot.taskId} ${snapshot.status} · ${fmtDuration(snapshot.durationMs)} · ${fmtBytes(read.bytes)} total${
-					read.truncated ? " (tail only)" : ""
-				}`;
-				if (!read.text) return ok(head, "(no output yet)");
-				return ok(head, read.text);
-			} catch (error) {
-				return fail(`read_task_output: ${error instanceof Error ? error.message : String(error)}`);
-			}
-		},
-	};
-
 	const stopTask: ToolDef = {
 		name: "stop_task",
 		label: "Stop Task",
@@ -242,9 +206,9 @@ export function buildToolDefs(runner: TaskRunner): ToolDef[] {
 		},
 	};
 
-	return [runAsync, queryTasks, readTaskOutput, stopTask];
+	return [runAsync, queryTasks, stopTask];
 }
 
 export function toolNames(): string[] {
-	return ["run_async", "query_tasks", "read_task_output", "stop_task"];
+	return ["run_async", "query_tasks", "stop_task"];
 }

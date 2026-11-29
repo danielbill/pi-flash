@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
@@ -51,7 +52,7 @@ test("非零退出 → failed，退出码与 stderr 都进台账/输出", async 
 		const done = runner.get(snap.taskId);
 		assert.equal(done?.status, "failed");
 		assert.equal(done?.exitCode, 3);
-		assert.match(runner.readOutput(snap.taskId).read.text, /nope/);
+		assert.ok(done?.outputPath && readFileSync(done.outputPath, "utf8").includes("nope"));
 	} finally {
 		cleanup();
 	}
@@ -156,11 +157,10 @@ test("空命令拒绝", () => {
 	}
 });
 
-test("readOutput 未知任务抛错，未知 stop 抛错（工具层转 isError）", () => {
+test("未知 stop 抛错（工具层转 isError）", () => {
 	const { dir, cleanup } = makeTmpDir();
 	try {
 		const runner = runnerFor(dir);
-		assert.throws(() => runner.readOutput("nope"), /unknown taskId/);
 		assert.throws(() => runner.stop("nope"), /unknown taskId/);
 	} finally {
 		cleanup();

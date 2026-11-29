@@ -13,11 +13,8 @@ export const LEDGER_SUFFIX = ".tasks.jsonl";
 /** 输出目录后缀：`<session 主名>.tasks/`（每个任务一个 `<taskId>.out`）。 */
 export const OUTPUT_DIR_SUFFIX = ".tasks";
 
-/** 读输出尾巴的硬上限：单次回给模型的字节数（大产出走文件，不进上下文）。 */
+/** 读输出尾巴的硬上限：内部 tail 摘要单次最多读的字节（大产出走文件，不进上下文）。 */
 export const OUTPUT_TAIL_MAX_BYTES = 256 * 1024;
-
-/** `read_task_output` 未指定 tailBytes 时的默认值。 */
-export const READ_TAIL_DEFAULT_BYTES = 64 * 1024;
 
 /** 运行中 `updated` 行的最小落盘间隔（签名去重之上再压一层，台账恒 KB 级）。 */
 export const UPDATED_MIN_INTERVAL_MS = 2000;

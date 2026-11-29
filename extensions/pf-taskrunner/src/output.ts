@@ -1,6 +1,7 @@
 /**
  * 输出文件读写 —— **产出永不进内存缓冲**（095-1 §4.2 `persistOutput: "always"`
- * 精神）。registry 只存 path / bytes / tail 引用；模型要看内容时现读尾巴。
+ * 精神）。registry 只存 path / bytes / tail 引用；模型看内容用自带 `read` 工具
+ * 读文件，readTail 只服务台账 tail 摘要。
  */
 
 import { closeSync, openSync, readSync, statSync } from "node:fs";

@@ -1,7 +1,7 @@
 /**
  * pf-taskrunner — extension entry（095-1 T1：骨架）。
  *
- * 只有接线：注册四件工具 + 两个会话钩子。业务在 runner/registry/ledger/bash。
+ * 只有接线：注册三件工具 + 两个会话钩子。业务在 runner/registry/ledger/bash。
  *
  * 三条边界，改代码前先读：
  * 1. **通知走 pi 原生渠道，与 pf-subagents 完全同款**：结算只写台账 +
@@ -49,7 +49,7 @@ function completionContent(snap: TaskSnapshot): string {
 	const exit = snap.exitCode === undefined || snap.exitCode === null ? "" : ` exit=${snap.exitCode}`;
 	const dur = snap.durationMs === undefined ? "" : ` ${(snap.durationMs / 1000).toFixed(1)}s`;
 	const out = snap.outputPath ? `\nOutput: ${snap.outputPath}` : "";
-	return `Background task ${snap.taskId} ${snap.status}${exit}${dur}.${out}\nUse read_task_output("${snap.taskId}") for the tail; query_tasks for status.`;
+	return `Background task ${snap.taskId} ${snap.status}${exit}${dur}.${out}\nRead the output file above for the tail; query_tasks for status.`;
 }
 
 function sessionFileOf(ctx: ExtensionContext): string | undefined {

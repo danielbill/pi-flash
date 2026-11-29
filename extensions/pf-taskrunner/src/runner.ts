@@ -17,7 +17,7 @@ import type { ChildProcess } from "node:child_process";
 import { monotonicMs, spawnShell, terminateTree } from "./bash.ts";
 import { UPDATED_MIN_INTERVAL_MS } from "./constants.ts";
 import { TaskLedger } from "./ledger.ts";
-import { outputBytes, readTail, type TailRead } from "./output.ts";
+import { outputBytes, readTail } from "./output.ts";
 import { ledgerPathForSession, outputPathForTask } from "./paths.ts";
 import { TaskRegistry, type TaskFilter } from "./registry.ts";
 import { resolveShell } from "./shell.ts";
@@ -203,13 +203,6 @@ export class TaskRunner {
 
 	get(taskId: string): TaskSnapshot | undefined {
 		return this.registry.get(taskId);
-	}
-
-	readOutput(taskId: string, tailBytes?: number): { snapshot: TaskSnapshot; read: TailRead } {
-		const snap = this.registry.get(taskId);
-		if (!snap) throw new Error(`unknown taskId: ${taskId}`);
-		if (!snap.outputPath) return { snapshot: snap, read: { text: "", bytes: 0, truncated: false } };
-		return { snapshot: snap, read: readTail(snap.outputPath, tailBytes) };
 	}
 
 	/** 先标终态再 abort（CAS 防 race：自然 exit 先到则本次 stop 变 no-op）。 */

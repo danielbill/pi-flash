@@ -3,17 +3,19 @@
 095-1 异步任务系统：让长命令**脱离当前轮**跑，结束时由 PF 的事件总线唤醒模型——
 不是让模型在 `bash` 里写 `sleep` 循环等结果。
 
-## 工具面（四件，**刻意没有 wait_task**）
+## 工具面（三件，**刻意没有 wait_task，也没有读输出工具**）
 
 | 工具 | 语义 |
 |---|---|
 | `run_async(command, description?, timeoutMs?)` | spawn 后台任务，立即返回 `taskId` + 输出文件路径 |
 | `query_tasks(status?, includeTerminal?, limit?)` | registry 内存快照（状态/耗时/退出码/输出大小） |
-| `read_task_output(taskId, tailBytes?)` | 读输出文件尾巴（默认 64 KiB，上限 256 KiB） |
 | `stop_task(taskId)` | 先标 `stopped` 再杀整棵进程树 |
 
 没有 `wait_task`：等待是 runtime 的 promise，不是模型的时间片。给出 wait 工具，
 模型就会把它当 `sleep` 用，阻塞语义原地复活。
+
+没有读输出工具：输出文件路径随 run_async 结果返回，模型用自带 `read` 工具读尾巴
+即可（zcode `TaskOutput` DEPRECATED 同向；2026-11-29 用户拍板减工具面）。
 
 ## 前台 sleep 守卫（照 zcode，T2）
 

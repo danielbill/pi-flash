@@ -52,9 +52,9 @@ function ctxOf(dir: string, idle = true, fake?: FakePi): ExtensionContext {
 	} as unknown as ExtensionContext;
 }
 
-test("入口注册四件工具 + 两个会话钩子，没有 wait 工具", () => {
+test("入口注册三件工具 + 两个会话钩子，没有 wait / 读输出工具", () => {
 	const fake = mountFakePi();
-	assert.deepEqual([...fake.tools.keys()].sort(), ["query_tasks", "read_task_output", "run_async", "stop_task"]);
+	assert.deepEqual([...fake.tools.keys()].sort(), ["query_tasks", "run_async", "stop_task"]);
 	assert.ok(fake.hooks.has("session_start"));
 	assert.ok(fake.hooks.has("session_shutdown"));
 	for (const name of fake.tools.keys()) assert.ok(!/wait/i.test(name), name);

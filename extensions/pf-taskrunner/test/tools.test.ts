@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
@@ -25,15 +26,15 @@ function defsFor(dir: string) {
 	return { runner, defs, find, ctx: fakeCtx(dir) };
 }
 
-test("工具面就是四件，刻意没有 wait_*（等待属于通知轮）", () => {
-	assert.deepEqual(toolNames(), ["run_async", "query_tasks", "read_task_output", "stop_task"]);
+test("工具面就是三件，刻意没有 wait_* 与读输出工具（等待属于通知轮，读文件走自带 read）", () => {
+	assert.deepEqual(toolNames(), ["run_async", "query_tasks", "stop_task"]);
 	const { defs } = defsFor(makeTmpDir().dir);
-	assert.equal(defs.length, 4);
-	assert.ok(!defs.some((d) => /wait/i.test(d.name)));
+	assert.equal(defs.length, 3);
+	assert.ok(!defs.some((d) => /wait|read/i.test(d.name)));
 	for (const def of defs) assert.equal(def.exposure, "direct");
 });
 
-test("run_async → query_tasks → read_task_output 全链路（真实子进程）", async () => {
+test("run_async → query_tasks 全链路；输出落文件由自带 read 工具读（真实子进程）", async () => {
 	const { dir, cleanup } = makeTmpDir();
 	try {
 		const { runner, find, ctx } = defsFor(dir);
@@ -44,6 +45,8 @@ test("run_async → query_tasks → read_task_output 全链路（真实子进程
 		assert.ok(taskId, started);
 		assert.match(started, /You will be notified when it exits/);
 		assert.match(started, /Do not sleep-poll/);
+		const outputPath = /output: (.+)/.exec(started)?.[1]?.trim();
+		assert.ok(outputPath, "run_async 结果必须带输出文件路径");
 
 		await waitFor(() => {
 			const now = runner.get(taskId);
@@ -54,20 +57,20 @@ test("run_async → query_tasks → read_task_output 全链路（真实子进程
 		assert.match(queryText, /tool-hello|echo/);
 		assert.match(queryText, /completed/);
 
-		const read = await find("read_task_output").execute("call-3", { taskId }, undefined, undefined, ctx);
-		assert.match(read.content.map((c) => c.text).join("\n"), /tool-hello/);
+		// 模型侧读输出 = 自带 read 工具直接读文件（无专用工具）
+		assert.equal(readFileSync(outputPath, "utf8").includes("tool-hello"), true);
 	} finally {
 		cleanup();
 	}
 });
 
-test("run_async 拒绝空命令 / read_task_output 拒绝未知任务，都走 isError", async () => {
+test("run_async 拒绝空命令 / stop_task 拒绝未知任务，都走 isError", async () => {
 	const { dir, cleanup } = makeTmpDir();
 	try {
 		const { find, ctx } = defsFor(dir);
 		const empty = await find("run_async").execute("c", { command: " " }, undefined, undefined, ctx);
 		assert.equal(empty.isError, true);
-		const unknown = await find("read_task_output").execute("c", { taskId: "task_nope" }, undefined, undefined, ctx);
+		const unknown = await find("stop_task").execute("c", { taskId: "task_nope" }, undefined, undefined, ctx);
 		assert.equal(unknown.isError, true);
 		assert.match(unknown.content[0]?.text ?? "", /unknown taskId/);
 	} finally {
