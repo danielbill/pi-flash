@@ -469,3 +469,59 @@ scope = "all-sessions"
     assert_eq!(ids, vec!["hook-only", "settings-only"], "两包都装载");
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+/// 2026-11-29 真机回归：market 安装链 = 台账 npm 名（`@scope/name`）+ 目录名
+/// 形态盘面（`@scope__name/<version>/`）。scan 产出的 `m.pkg` 按字段契约是
+/// **目录名形态**，已安装页对账必须经 `dir_aliases` 展开（host_tabs 同款）——
+/// pf_installed 此前三处直比 npm 名，scoped 包设置区/desc 链/display 回落
+/// 全哑（dev 短名台账侥幸掩盖）。此处钉死：scoped market 布局装载成功 +
+/// 别名桥从台账 npm 名可达。
+#[test]
+fn scan_root_scoped_market_layout_reachable_by_ledger_name() {
+    let tmp = std::env::temp_dir().join(format!("pf-scan-scoped-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    // settings-only v6 包（bac 同形制），market 布局落盘
+    write_manifest(
+        &tmp.join("@pi-flash-plugins__bac/0.1.0"),
+        r#"
+schema = 6
+id = "bac"
+title = { zh = "设置包", en = "Scoped Settings" }
+version = "0.1.0"
+
+[[contributes.settings]]
+id = "limit"
+type = "stepper"
+label = { zh = "上限" }
+min = 100000
+max = 400000
+step = 50000
+default = 200000
+"#,
+    );
+    std::fs::write(
+        tmp.join("@pi-flash-plugins__bac/0.1.0/main.js"),
+        "export function render(){}",
+    )
+    .unwrap();
+
+    // 台账 = npm 名形态（market 安装链真形）
+    let ledger = vec![ledger_entry("@pi-flash-plugins/bac", "0.1.0", false)];
+    let out = scan_root(&tmp, &ledger);
+    assert!(out.stale.is_empty(), "不应有失效包：{:?}", out.stale);
+    assert_eq!(out.manifests.len(), 1, "scoped market 包应装载");
+    let m = &out.manifests[0];
+    assert_eq!(
+        m.pkg, "@pi-flash-plugins__bac",
+        "m.pkg = 目录名形态（字段契约）"
+    );
+    assert!(!m.settings.is_empty(), "settings 段应解析");
+    // 已安装页对账桥（manifest_for 语义）：台账 npm 名经 dir_aliases 必须命中
+    let aliases = pi_link::pf_plugins::dir_aliases("@pi-flash-plugins/bac");
+    assert!(
+        aliases.iter().any(|a| *a == m.pkg),
+        "别名桥必须可达：aliases={aliases:?} pkg={}",
+        m.pkg
+    );
+    let _ = std::fs::remove_dir_all(&tmp);
+}
