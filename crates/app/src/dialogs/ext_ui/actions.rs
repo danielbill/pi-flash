@@ -86,14 +86,14 @@ impl Chat {
                                 r.ext_status.iter_mut().find(|(k, _, _)| *k == status_key)
                             {
                                 item.1 = text;
-                                // 034 呈现时限：写入即续命——活跃键（usage 每 5s
-                                // 刷新）重计时恒常驻，一次性通知从末次写入起算
+                                // 034 呈现时限：写入即续命——持续刷新的键重计时
+                                // 恒常驻，一次性通知从末次写入起算
                                 item.2 = std::time::Instant::now();
                             } else {
                                 r.ext_status
                                     .push((status_key, text, std::time::Instant::now()));
                             }
-                            r.arm_status_expiry(cx); // 到点唤醒排程（最近到期单 timer）
+                            r.arm_status_expiry(cx); // 到点唤醒排程（只排未来到期）
                         });
                     }
                     _ => self

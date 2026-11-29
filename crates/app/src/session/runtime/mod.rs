@@ -275,14 +275,13 @@ pub(crate) struct SessionRuntime {
     /// `resetExtensionUI()`（换会话/重载）里清扩展状态，PF 池子里每个 pi 进程
     /// 各持一份 —— 放 Chat 上会让切会话串味（上一会话的额度行跟到新会话）。
     /// 2026-11-29 呈现时限：条目带写入时刻，`EXT_STATUS_TTL` 内可见、到点直接
-    /// 消失（无渐隐；数据面不摘——ext 的下一次写入/摘除才变）。活跃键（如
-    /// usage 每 5s 刷新）写入即续命，刷新间隔 < TTL 恒常驻；一次性通知（bac）
-    /// 自然老去。
+    /// 消失（无渐隐；数据面不摘——ext 的下一次写入/摘除才变）。持续刷新的
+    /// 键写入即续命，刷新间隔 < TTL 恒常驻；一次性通知（bac）自然老去。
     pub ext_status: Vec<(String, String, std::time::Instant)>,
 
     /// 034 状态项到点唤醒排程（`arm_status_expiry` 的「最近到期单 timer」
-    /// 记账；不存 Task 句柄——重复排程时旧 timer 照常醒来，凭该值辨过期
-    /// 火警，无谓 notify 免了）。
+    /// 记账；只排**未来**到期——过期条目留在数据面，排程认它就是 0 延迟
+    /// busy 自旋，首版事故 app 卡死，2026-11-29）。
     pub status_expiry_scheduled: Option<std::time::Instant>,
 
     /// 031-1 计划模式（扩展是唯一事实源，这里只是 setStatus("pf-plan") 广播
@@ -618,6 +617,22 @@ pub(crate) fn ext_status_visible(
         .filter(|(_, text, at)| !text.is_empty() && now.duration_since(*at) < ttl)
         .map(|(key, text, _)| (key.clone(), text.clone()))
         .collect()
+}
+
+/// 034 到点唤醒的下一次排程时刻（纯函数）：只认**未到期**条目的最早
+/// `写入 + ttl`。过期条目留在数据面（ext 摘除才走），不滤掉会让 min(at+ttl)
+/// 永远落在过去 → 0 延迟 timer → 醒来→notify→重排→……busy 自旋（首版
+/// 事故：app 卡死，2026-11-29）。返回 None = 无未来到期，不排程。
+pub(crate) fn next_status_expiry(
+    items: &[(String, String, std::time::Instant)],
+    now: std::time::Instant,
+    ttl: std::time::Duration,
+) -> Option<std::time::Instant> {
+    items
+        .iter()
+        .filter(|(_, _, at)| *at + ttl > now)
+        .map(|(_, _, at)| *at + ttl)
+        .min()
 }
 
 #[cfg(test)]

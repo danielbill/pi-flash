@@ -196,13 +196,26 @@ impl SessionRuntime {
 
     // ------------------------------------------------------------- 034 状态项呈现时限
 
-    /// 034 状态项呈现时限（2026-11-29 用户定稿：15s，到点直接消失，无渐隐；
-    /// 拷 copy_flash「时刻 + 渲染过滤 + 一次性 notify」三件套）。全局统一常量
-    /// ——进设置页留待后续（Settings 模块勿碰）。
+    /// 034 状态项呈现时限总开关（**模块内 const，默认关**——实测效果待定
+    /// 2026-11-29；要开改 true）。关 = PF 原行为：全部非空条目常驻，无过滤
+    /// 不排程（`arm_status_expiry` 首行即返，零 timer）；开 = 15s 呈现时限
+    /// （渲染过滤 + 到点唤醒 timer，闲置会话准点消失）。
+    pub(crate) const EXT_STATUS_TTL_ON: bool = false;
+
+    /// 呈现时限窗长（`EXT_STATUS_TTL_ON` 开时生效）。
     pub(crate) const EXT_STATUS_TTL: std::time::Duration = std::time::Duration::from_secs(15);
 
-    /// 渲染/自动化快照共用的可见状态项（TTL 过滤 + 非空）。
+    /// 渲染/自动化快照共用的可见状态项（开关关 = 全部非空条目原序返回；
+    /// 开 = TTL 窗内非空条目。排序是各消费侧自己的事）。
     pub(crate) fn visible_ext_status(&self) -> Vec<(String, String)> {
+        if !Self::EXT_STATUS_TTL_ON {
+            return self
+                .ext_status
+                .iter()
+                .filter(|(_, text, _)| !text.is_empty())
+                .map(|(key, text, _)| (key.clone(), text.clone()))
+                .collect();
+        }
         ext_status_visible(
             &self.ext_status,
             std::time::Instant::now(),
@@ -210,19 +223,26 @@ impl SessionRuntime {
         )
     }
 
-    /// 状态项到点唤醒排程：取现存条目最早到期时刻，早于已排程才重排
-    /// （SetStatus 落快照后调用）。到点 notify 一次让渲染重过滤（条目消失），
-    /// 随后给下一个最近到期重排；无条目即歇。不存 Task 句柄——重复排程时
-    /// 旧 timer 照常醒来，凭 `status_expiry_scheduled != Some(at)` 辨过期火警。
-    /// 高频键（usage 5s 刷新）写入本身触发渲染，timer 只是空闲会话准点
-    /// 消失的保险——同时至多一个存活 timer，无轮询。
+    /// 状态项到点唤醒排程（**仅开关开启时生效**——off 首行即返，不产生任何
+    /// timer）：只认未到期条目的最早 `写入+TTL`。过期条目留在数据面不摘，
+    /// 排程若认它，min(at+TTL) 永远落在过去 → 0 延迟 timer → 醒来→notify→
+    /// 重排→……busy 自旋把 app 钉死（首版事故 2026-11-29，修 =
+    /// `next_status_expiry` 只排未来）。早于已排程才重排（SetStatus 落快照
+    /// 后调用）；到点 notify 一次让渲染重过滤，随后重排；无未来到期即歇。
+    /// 不存 Task 句柄——重复排程时旧 timer 照常醒来，凭
+    /// `status_expiry_scheduled != Some(at)` 辨过期火警。持续刷新的键写入
+    /// 本身触发渲染，timer 只是闲置会话准点消失的保险——同时至多一个存活
+    /// timer，无轮询。
     pub(crate) fn arm_status_expiry(&mut self, cx: &mut Context<Self>) {
-        let next = self
-            .ext_status
-            .iter()
-            .map(|(_, _, at)| *at + Self::EXT_STATUS_TTL)
-            .min();
-        let Some(next) = next else {
+        if !Self::EXT_STATUS_TTL_ON {
+            self.status_expiry_scheduled = None;
+            return;
+        }
+        let Some(next) = next_status_expiry(
+            &self.ext_status,
+            std::time::Instant::now(),
+            Self::EXT_STATUS_TTL,
+        ) else {
             self.status_expiry_scheduled = None;
             return;
         };
@@ -247,7 +267,7 @@ impl SessionRuntime {
                 {
                     cx.notify(); // 有条目过线：触发重绘让它消失
                 }
-                r.arm_status_expiry(cx); // 给下一个最近到期重排
+                r.arm_status_expiry(cx); // 还有未到期条目 → 重排；没有 → 歇
             });
         })
         .detach();
