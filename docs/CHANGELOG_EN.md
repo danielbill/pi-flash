@@ -2,6 +2,26 @@
 
 All notable changes to released versions live here; see `docs/CHANGELOG规范.md` for the format.
 
+## [0.7.1] - 2026-11-29
+
+Highlights of this release:
+1. Emergency fix: the plugin settings panel not showing for plugins installed from the market (Background Auto-Compact and other namespaced packages)
+2. Fixed the plugin settings save chain: Save button stuck disabled, saves not persisting
+3. Fixed plugin card descriptions overflowing the card
+
+### Install & Update
+
+```bash
+npm install -g pi-flash@latest   # same command for first install and updates
+pi-flash
+```
+
+Requires Node.js ≥ 22.19. Alternatively, download the portable zip, unzip and double-click `pi-flash.exe`. Windows x64 only.
+
+### Bug fixes
+- Plugin settings panel not showing for market-installed plugins: for plugins with namespaced package names (the @scope/name form, such as Background Auto-Compact) installed from the market, the installed page's settings section, description text and display-name fallback all came up empty — the name reconciliation compared the ledger's npm-form name directly against the manifest's directory-form name and could never match (dev sideloading with short names masked it; exposed on a real machine on 2026-11-29). Reconciliation now goes through the dir_aliases bridge uniformly; regression tests pin the scoped market layout loading and bridge reachability. (380fe8b4)
+- Plugin settings save chain dead: after the settings section was fixed to render, saving still had no effect — the read side and the write side didn't canonicalize the source-of-truth file name, producing two files whose saved values could not be read back; and the draft key never equaled the save/dirty check key, so the Save button stayed disabled forever and saves were silent no-ops. The source file name is now canonicalized via dir_name and the draft key unified to the ledger npm name; regression tests pin this three ways. (9ff9481f)
+- Plugin card description overflowing onto the meta row: market PF plugin cards are fixed-height, and descriptions over 50 chars drew outside the card with no clipping. Long descriptions are now truncated. (27a1a2a3)
 ## [0.7.0] - 2026-11-29
 
 Highlights of this release:
