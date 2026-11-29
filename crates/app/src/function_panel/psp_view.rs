@@ -47,8 +47,7 @@ pub(crate) fn psp_view(
             .w_full()
             .flex()
             .flex_col()
-            .px(px(align::LIST_PX))
-            .pt(px(6.));
+            .px(px(align::LIST_PX));
         let mut rows: Vec<gpui::AnyElement> = Vec::new();
         // 避让位移（020 拖拽）的块归属：Project 行之后的一切行都属于该
         // 项目块（Session 自带下标；Empty/More 跟随最近的 Project 行），
