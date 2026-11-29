@@ -43,19 +43,29 @@ pub(crate) struct WakeBatch {
 }
 
 impl WakeBatch {
-    /// 这批的投递语义：一批只按首条算（S1 广播 / S2 刷新各自单语义，
-    /// 同一目标混两种的情况只会来自未来新增源，届时再细分）。
+    /// 这批的投递语义：一批按**最强**的一条算——同目标里 `task.started`（View）
+    /// 与 `task.settled`（Wake）落到同一个 500ms 窗时必须仍然唤醒。
     pub(crate) fn delivery(&self) -> Delivery {
         self.events
-            .first()
+            .iter()
             .map(|e| e.delivery)
+            .max_by_key(|d| match d {
+                Delivery::View => 0,
+                Delivery::Refresh => 1,
+                Delivery::Wake => 2,
+            })
             .unwrap_or(Delivery::Wake)
     }
 
-    /// 注入正文（同一目标的若干事件拼成一条消息，模型一次看完）
+    /// 注入正文（同一目标的若干事件拼成一条消息，模型一次看完）。
+    /// 混有 Wake 时丢掉 View 行：`task.started` 只是视图信号，不该占模型视线。
     pub(crate) fn text(&self) -> String {
+        let has_wake = self.events.iter().any(|e| e.delivery != Delivery::View);
         let mut out = String::new();
         for ev in &self.events {
+            if has_wake && ev.delivery == Delivery::View {
+                continue;
+            }
             if !out.is_empty() {
                 out.push('\n');
             }
@@ -254,6 +264,31 @@ mod tests {
         assert_eq!(batches[2].target, None);
         assert_eq!(batches[2].events.len(), 2);
         assert_eq!(batches[0].text().lines().count(), 2);
+    }
+
+    #[test]
+    fn batch_delivery_picks_the_strongest_and_text_skips_views() {
+        let started = Envelope::new("task.started", Some("s".into()), "a".into())
+            .with_detail("task:t1")
+            .with_delivery(Delivery::View);
+        let settled = Envelope::new("task.settled", Some("s".into()), "b".into())
+            .with_detail("task:t1 completed")
+            .with_delivery(Delivery::Wake);
+        let mixed = WakeBatch {
+            target: Some("s".into()),
+            events: vec![started.clone(), settled],
+        };
+        assert_eq!(mixed.delivery(), Delivery::Wake);
+        let text = mixed.text();
+        assert!(text.contains("task.settled"));
+        assert!(!text.contains("task.started"));
+
+        let view_only = WakeBatch {
+            target: Some("s".into()),
+            events: vec![started],
+        };
+        assert_eq!(view_only.delivery(), Delivery::View);
+        assert_eq!(view_only.text().lines().count(), 1);
     }
 
     /// 端到端：投递 → 500ms 窗口 → 去重/过期/分组 → 批次出队。

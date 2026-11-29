@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import pfTaskrunner from "../src/index.ts";
+import { resetShellCache } from "../src/shell.ts";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { makeTmpDir, nodeDelayedEcho, nodeEcho, waitFor } from "./helpers.ts";
 
@@ -38,6 +39,43 @@ test("入口注册四件工具 + 两个会话钩子，没有 wait 工具", () =>
 	assert.ok(fake.hooks.has("session_shutdown"));
 	for (const name of fake.tools.keys()) assert.ok(!/wait/i.test(name), name);
 	assert.match(fake.tools.get("run_async")?.description ?? "", /You are notified when the task exits/);
+});
+
+test("tool_call 钩子：sleep 30 被 block，报错指向 run_async", () => {
+	const fake = mountFakePi();
+	const hook = fake.hooks.get("tool_call");
+	assert.ok(hook);
+	const blocked = hook({ toolName: "bash", input: { command: "sleep 30" } }, ctxOf(process.cwd())) as {
+		block?: boolean;
+		reason?: string;
+	};
+	assert.equal(blocked.block, true);
+	assert.match(blocked.reason ?? "", /Blocked: standalone sleep 30\./);
+	assert.match(blocked.reason ?? "", /call run_async/);
+
+	// 阈值以下 / 非 bash 工具 / 非字符串输入：一律放行
+	assert.equal(hook({ toolName: "bash", input: { command: "sleep 20" } }, ctxOf(process.cwd())), undefined);
+	assert.equal(hook({ toolName: "read", input: { command: "sleep 30" } }, ctxOf(process.cwd())), undefined);
+	assert.equal(hook({ toolName: "bash", input: {} }, ctxOf(process.cwd())), undefined);
+});
+
+test("tool_call 钩子：cmd 方言放行（until 不可用）", () => {
+	const prev = process.env.PF_TASKRUNNER_SHELL;
+	process.env.PF_TASKRUNNER_SHELL = "C:\\Windows\\System32\\cmd.exe";
+	resetShellCache();
+	try {
+		const fake = mountFakePi();
+		const hook = fake.hooks.get("tool_call");
+		assert.ok(hook);
+		assert.equal(
+			hook({ toolName: "bash", input: { command: "sleep 300" } }, ctxOf(process.cwd())),
+			undefined,
+		);
+	} finally {
+		if (prev === undefined) delete process.env.PF_TASKRUNNER_SHELL;
+		else process.env.PF_TASKRUNNER_SHELL = prev;
+		resetShellCache();
+	}
 });
 
 test("session_start 打开台账；shutdown(quit) 全杀并落 settled", async () => {

@@ -64,6 +64,16 @@ pub(crate) fn spawn_boot_tasks(cx: &mut gpui::Context<Chat>) {
     if !crate::services::eventbus::sources::external_append::spawn() {
         spawn_external_append_watch(cx);
     }
+    // 095-1 S7：任务台账（`<会话>.tasks.jsonl`）尾部 → 总线 → Wake。台账即
+    // 事件流（扩展零新增 RPC）；watcher 起不来只丢「完成唤醒」，视图仍读文件。
+    // 与 S2 重复监听 sessions 根：两个 watcher 各自过滤自己的文件，收编进
+    // 统一泵留给 095-0-D（现在合并会拆散 S2 的旧路径回退）。
+    if !crate::services::eventbus::sources::task_file::spawn() {
+        pf_context::log(
+            "eventbus",
+            "s7 watcher not started: task completion wake unavailable (views still read files)",
+        );
+    }
     // 空闲退役泵（047 内存削减）：机制本体在 session/retire.rs，启动只拉起
     crate::session::retire::spawn_idle_retire(cx);
     spawn_recents_poll(cx);

@@ -252,6 +252,22 @@ pub fn agent_task_output_dir(session: &Path) -> PathBuf {
     session.with_file_name(format!("{}.tasks", session_stem(session)))
 }
 
+/// 台账 → 会话文件（095-1-T2 S7 唤醒目标反解）：
+/// `…/<主名>.tasks.jsonl` → `…/<主名>.jsonl`。不是台账则 `None`。
+/// 后缀大小写不敏感（与扩展侧写入口径解耦，Windows 上大写也不该失效）。
+pub fn session_file_from_agent_task_ledger(ledger: &Path) -> Option<PathBuf> {
+    const SUFFIX: &str = ".tasks.jsonl";
+    let name = ledger.file_name()?.to_string_lossy();
+    if !name.to_ascii_lowercase().ends_with(SUFFIX) {
+        return None;
+    }
+    let stem = &name[..name.len() - SUFFIX.len()];
+    if stem.is_empty() {
+        return None;
+    }
+    Some(ledger.with_file_name(format!("{stem}.jsonl")))
+}
+
 /// 会话文件名去一层 `.jsonl`（大小写不敏感，其余原样保留）。
 fn session_stem(session: &Path) -> String {
     let name = session
@@ -406,6 +422,32 @@ mod tests {
         assert_eq!(
             agent_task_ledger_path(Path::new("D:/会话/测试.jsonl.bak")),
             Path::new("D:/会话/测试.jsonl.bak.tasks.jsonl")
+        );
+        // 反解：台账 → 会话（S7 唤醒目标）；非台账 / 空主名返回 None
+        assert_eq!(
+            session_file_from_agent_task_ledger(Path::new(
+                "C:/Users/x/.pi/agent/sessions/proj/2026-11-29T10-00-00_uuid.tasks.jsonl"
+            ))
+            .as_deref(),
+            Some(Path::new(
+                "C:/Users/x/.pi/agent/sessions/proj/2026-11-29T10-00-00_uuid.jsonl"
+            ))
+        );
+        assert_eq!(
+            session_file_from_agent_task_ledger(Path::new("D:/会话/A.TASKS.JSONL")),
+            Some(PathBuf::from("D:/会话/A.jsonl"))
+        );
+        assert_eq!(
+            session_file_from_agent_task_ledger(Path::new("D:/会话/A.jsonl")),
+            None
+        );
+        assert_eq!(
+            session_file_from_agent_task_ledger(Path::new("D:/会话/.tasks.jsonl")),
+            None
+        );
+        assert_eq!(
+            session_file_from_agent_task_ledger(Path::new("D:/会话")),
+            None
         );
     }
 

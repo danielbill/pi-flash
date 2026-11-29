@@ -15,6 +15,16 @@
 没有 `wait_task`：等待是 runtime 的 promise，不是模型的时间片。给出 wait 工具，
 模型就会把它当 `sleep` 用，阻塞语义原地复活。
 
+## 前台 sleep 守卫（照 zcode，T2）
+
+`pi.on("tool_call")` 在 `bash` 执行前拦「第一个顶层元素是 `sleep N`（N ≥ 25s）」的
+前台命令，返回 `{block: true, reason}`——进程根本不启动。拒绝文案指向
+`run_async`（until 循环 / 直接后台跑），并明确禁止「拆成小 sleep 绕过」。
+
+- 阈值 `FOREGROUND_SLEEP_MIN_SECONDS = 25` 与 `run_async` 描述**读同一常量**；
+- 只查第一个顶层元素（`echo a; sleep 30` 放行）、`<25s` 放行、`cmd`/`legacy-shell`
+  方言放行、后台不可用放行——自限与 zcode 一致，不做额外花样。
+
 ## 落点（与 PF 侧同规则，两侧各自算、不传参）
 
 会话文件 `…/<主名>.jsonl` 旁：

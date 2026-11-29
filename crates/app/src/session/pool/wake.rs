@@ -6,6 +6,7 @@
 //! | 目标状态 | 动作 | 理由 |
 //! |---|---|---|
 //! | 在池 · 有进程 · 非 observer | 摘要进 090 本地队列（`inject_event_message`） | 与用户输入同一条护栏：忙时排队、空闲即发 |
+//! | 在池 · 但事件只是视图信号（`Delivery::View`） | 只记账（T3 面板自己读台账投影） | 任务 started/updated 不该占模型视线 |
 //! | 不在池但**曾是本池成员**（tab 快照还在） | `open_session` 秒开重开，摘要进待投队列 | 047 空闲退役的对称面：退役是省内存，不是断线 |
 //! | 从没见过（或只有广播） | 只记台账 | 事件不能凭空造进程（外部写手可能塞任意路径） |
 //!
@@ -15,8 +16,10 @@
 //! 内不退役。否则「唤醒 → 30s 任务快窗又退役 → 再唤醒」会打成循环，且
 //! 刚注入的消息跟着 runtime 一起被丢。
 //!
-//! gen fencing 的判定（[`gen_allows`]）在这里就位，A 期恒 0 全放行；
-//! 095-0-C 把真 gen 放进 `SessionRuntime` 后，过期批次自动降级为只记账。
+//! gen fencing 的判定（[`gen_allows`]）在这里就位：S7 的 `task.started` 入总线时
+//! 记下这一代（`started_gen`），`task.settled` 到达时拿**开场那一代**与当前分支
+//! 代号比——fork 后旧代的完成只进历史视图，不注入新分支。A 期两者恒 0 全放行；
+//! 095-0-C 把真 gen 放进 `SessionRuntime` 后，过期批次自动降级。
 
 use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant, SystemTime};
@@ -29,6 +32,8 @@ use crate::services::eventbus::{Delivery, PUMP_BATCH_LIMIT, WakeBatch};
 pub(crate) const WAKE_EXEMPT_TTL: Duration = Duration::from_secs(120);
 /// 台账保留条数（只排障用，不是事实源——事实源在会话文件/任务台账里）
 const LEDGER_LIMIT: usize = 100;
+/// started→settled 的 gen 台账上限（超了就清空，丢精度不丢唤醒）
+const STARTED_GEN_LIMIT: usize = 512;
 
 /// 批次该走哪条分支（纯函数，单测钉死）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,6 +44,8 @@ pub(crate) enum WakeAction {
     Refresh,
     /// 重开：曾是本池成员、已退役
     Reopen,
+    /// 视图：只记录 gen 台账，不惊动会话（task.started / task.updated）
+    View,
     /// 静默：在池但无输入通道（observer 观察窗 / 无进程）
     Silent,
     /// 不认识的目标：只记账
@@ -52,6 +59,10 @@ pub(crate) fn wake_action(
     known: bool,
     delivery: Delivery,
 ) -> WakeAction {
+    // 视图信号到哪都只是视图：不注入、不重读、不 spawn
+    if delivery == Delivery::View {
+        return WakeAction::View;
+    }
     if in_pool {
         if observer || !has_process {
             return WakeAction::Silent;
@@ -59,6 +70,8 @@ pub(crate) fn wake_action(
         return match delivery {
             Delivery::Wake => WakeAction::Inject,
             Delivery::Refresh => WakeAction::Refresh,
+            // 上面已提前返回；这里只是让 match 完整（新增语义必须显式处理）
+            Delivery::View => WakeAction::View,
         };
     }
     // 只有「唤醒」值得开进程；刷新一个不在池的会话 = 白付一次 spawn
@@ -79,7 +92,7 @@ pub(crate) struct PendingWake {
     pub(crate) at: Instant,
 }
 
-/// 一条台账（只读排障面：pif-ui / 日志看得到「事件来过、走的哪条」）。
+/// 一条台账（只读排障面：pif-ui / 日志看得到「事件来过、走的哪条、迟了多久」）。
 pub(crate) struct LedgerEntry {
     pub(crate) at_ms: u64,
     pub(crate) action: &'static str,
@@ -87,12 +100,16 @@ pub(crate) struct LedgerEntry {
     pub(crate) target: Option<String>,
     pub(crate) events: usize,
     pub(crate) event_id: String,
+    /// 入总线 → 投递的延迟（095-1 §10 唤醒预算 p95 < 1.5s 的现场证据）
+    pub(crate) latency_ms: u64,
 }
 
-/// 唤醒器状态（`Chat` 直属字段；总线接收端 + 待投 + 台账 + 计数）。
+/// 唤醒器状态（`Chat` 直属字段；总线接收端 + 待投 + gen 台账 + 台账记录）。
 pub(crate) struct WakeState {
     pub(crate) rx: std::sync::mpsc::Receiver<WakeBatch>,
     pending: HashMap<String, PendingWake>,
+    /// taskId → 开始那一代（`task.started` 盖章；settled 时比对后删）
+    started_gen: HashMap<String, u64>,
     pub(crate) ledger: VecDeque<LedgerEntry>,
     pub(crate) stats: WakeStats,
 }
@@ -103,6 +120,7 @@ pub(crate) struct WakeStats {
     pub(crate) injected: u64,
     pub(crate) refreshed: u64,
     pub(crate) reopened: u64,
+    pub(crate) viewed: u64,
     pub(crate) silent: u64,
     pub(crate) missing: u64,
     pub(crate) dropped_gen: u64,
@@ -113,8 +131,43 @@ impl WakeState {
         Self {
             rx: crate::services::eventbus::start(),
             pending: HashMap::new(),
+            started_gen: HashMap::new(),
             ledger: VecDeque::new(),
             stats: WakeStats::default(),
+        }
+    }
+
+    /// `task.started` 入账：记下「这个任务出生在哪一代」，settled 时据此判 fork。
+    fn note_started_gens(&mut self, batch: &WakeBatch) {
+        for ev in &batch.events {
+            if ev.kind != "task.started" {
+                continue;
+            }
+            if let Some(id) = task_id_of(ev) {
+                self.started_gen.insert(id.to_string(), ev.branch_gen);
+            }
+        }
+        // 队列超容（大量 started 而没 settled：进程被杀/台账被外部截断）：
+        // 整表清空比 O(n) 摘最老更便宜，丢的是 fencing 精度不是唤醒
+        if self.started_gen.len() > STARTED_GEN_LIMIT {
+            self.started_gen.clear();
+        }
+    }
+
+    /// 整批是否放行：每条的代号取「开始那一代」（有记录）否则取事件自带。
+    fn batch_gen_allows(&self, batch: &WakeBatch, current: u64) -> bool {
+        batch_allows(&batch.events, &self.started_gen, current)
+    }
+
+    /// settled 之后这条任务结束，gen 台账不必再留着。
+    fn forget_settled(&mut self, batch: &WakeBatch) {
+        for ev in &batch.events {
+            if ev.kind != "task.settled" {
+                continue;
+            }
+            if let Some(id) = task_id_of(ev) {
+                self.started_gen.remove(id);
+            }
         }
     }
 
@@ -144,12 +197,19 @@ impl WakeState {
             target: batch.target.clone(),
             events: batch.events.len(),
             event_id: first.map(|e| e.event_id.clone()).unwrap_or_default(),
+            latency_ms: first.map(|e| e.age().as_millis() as u64).unwrap_or(0),
         };
         // 台账同时进日志：唤醒是低频事件（每次投递一次），量可控；出问题
-        // 时日志能直接回答「事件到没到、走的哪条分支」
+        // 时日志能直接回答「事件到没到、走的哪条分支、迟了多久」
         let msg = format!(
-            "t={} {} kind={} target={:?} events={} first={}",
-            entry.at_ms, entry.action, entry.kind, entry.target, entry.events, entry.event_id
+            "t={} {} kind={} target={:?} events={} first={} latency_ms={}",
+            entry.at_ms,
+            entry.action,
+            entry.kind,
+            entry.target,
+            entry.events,
+            entry.event_id,
+            entry.latency_ms
         );
         #[cfg(debug_assertions)]
         eprintln!("[wake] {msg}");
@@ -182,16 +242,17 @@ impl Chat {
     }
 
     fn wake_batch(&mut self, batch: WakeBatch, cx: &mut gpui::Context<Chat>) {
-        // gen fencing：过期批次只记账不投递（A 期恒 0，永不触发）
-        if !batch
-            .events
-            .iter()
-            .all(|e| gen_allows(e.branch_gen, self.wake_current_gen(&batch.target, cx)))
-        {
+        // 先把 task.started 盖章入账（不论这条批次最后投不投）
+        self.bus.note_started_gens(&batch);
+        // gen fencing：拿「开始那一代」与当前分支代号比；过期批次只记账不投递
+        let current = self.wake_current_gen(&batch.target, cx);
+        if !self.bus.batch_gen_allows(&batch, current) {
+            self.bus.forget_settled(&batch);
             self.bus.stats.dropped_gen += 1;
             self.bus.push_ledger("dropped_gen", &batch);
             return;
         }
+        self.bus.forget_settled(&batch);
         let Some(target) = batch.target.clone() else {
             // 广播（S1）：A 期没有注入对象，进台账等 B/046 订阅
             self.bus.push_ledger("broadcast", &batch);
@@ -238,6 +299,10 @@ impl Chat {
                     self.bus.stats.missing += 1;
                     self.bus.push_ledger("missing_file", &batch);
                 }
+            }
+            WakeAction::View => {
+                self.bus.stats.viewed += 1;
+                self.bus.push_ledger("view", &batch);
             }
             WakeAction::Silent => {
                 self.bus.stats.silent += 1;
@@ -340,6 +405,33 @@ struct WakeTarget {
     observer: bool,
 }
 
+/// 任务事件的 `detail` 形态是 `task:<taskId> …`（S7 约定）；取第一个词。
+fn task_id_of(env: &crate::services::eventbus::Envelope) -> Option<&str> {
+    env.detail
+        .as_deref()?
+        .strip_prefix("task:")?
+        .split_whitespace()
+        .next()
+}
+
+/// 一条事件的代数：优先「开始那一代」（started 盖章），否则事件自带。
+fn gen_of(env: &crate::services::eventbus::Envelope, started: &HashMap<String, u64>) -> u64 {
+    task_id_of(env)
+        .and_then(|id| started.get(id).copied())
+        .unwrap_or(env.branch_gen)
+}
+
+/// 整批放行判定（纯函数：单测不用造 `WakeState`/gpui 上下文）。
+fn batch_allows(
+    events: &[crate::services::eventbus::Envelope],
+    started: &HashMap<String, u64>,
+    current: u64,
+) -> bool {
+    events
+        .iter()
+        .all(|ev| gen_allows(gen_of(ev, started), current))
+}
+
 fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
@@ -400,5 +492,53 @@ mod tests {
         assert!(gen_allows(0, 0));
         assert!(gen_allows(0, 3));
         assert!(!gen_allows(4, 3));
+    }
+
+    #[test]
+    fn view_events_never_touch_the_session() {
+        for in_pool in [true, false] {
+            for has_process in [true, false] {
+                assert_eq!(
+                    wake_action(in_pool, has_process, false, true, Delivery::View),
+                    WakeAction::View
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn task_id_comes_from_the_locator_detail() {
+        let started = crate::services::eventbus::Envelope::new("task.started", None, "e".into())
+            .with_detail("task:task_abc");
+        assert_eq!(task_id_of(&started), Some("task_abc"));
+        let settled = crate::services::eventbus::Envelope::new("task.settled", None, "e".into())
+            .with_detail("task:task_abc completed exit=0 12.3s output=/o/task_abc.out");
+        assert_eq!(task_id_of(&settled), Some("task_abc"));
+        let other =
+            crate::services::eventbus::Envelope::new("s1", None, "e".into()).with_detail("046/job");
+        assert_eq!(task_id_of(&other), None);
+    }
+
+    /// fencing 的核心用例：任务开场在 gen 2，当前分支 gen 1（fork 后的新分支）→
+    /// 旧代 settled 只进历史；回到 gen 2+ 才放行。
+    #[test]
+    fn started_gen_wins_over_settled_gen() {
+        let started = crate::services::eventbus::Envelope::new("task.started", None, "s".into())
+            .with_detail("task:t1");
+        let settled = crate::services::eventbus::Envelope::new("task.settled", None, "e".into())
+            .with_detail("task:t1 completed");
+        let mut book = HashMap::new();
+        book.insert("t1".to_string(), 2u64);
+        assert!(batch_allows(&[started.clone()], &book, 2));
+        assert!(!batch_allows(&[settled.clone()], &book, 1));
+        assert!(batch_allows(&[settled], &book, 2));
+
+        // 没有 started 记录（PF 接管前开的任务）：退回事件自带代号
+        let unknown = crate::services::eventbus::Envelope::new("task.settled", None, "e".into())
+            .with_detail("task:t2 completed");
+        assert!(batch_allows(&[unknown.clone()], &book, 0));
+        let mut newer = unknown;
+        newer.branch_gen = 3;
+        assert!(!batch_allows(&[newer], &book, 2));
     }
 }

@@ -12,14 +12,18 @@ use std::time::{Duration, Instant};
 
 /// 投递语义：总线的 `target` 只说「投给谁」，这里说「投过去做什么」。
 ///
-/// PF 本地扩展（100-0 §4 只定义了「唤醒」一种）——S2 外部追加只需要目标
-/// 会话重读磁盘尾部，注入一条消息反而是污染（模型没问就会突然被叫醒）。
+/// PF 本地扩展（100-0 §4 只定义了「唤醒」一种）：
+/// - S2 外部追加只需要目标会话重读磁盘尾部，注入一条消息反而是污染；
+/// - 095-1 S7 的 `task.started` / `task.updated` 只喂任务视图（T3），既不该注入
+///   也不该触发会话重读——单列 `View`，唤醒器只记账。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Delivery {
     /// 唤醒：摘要注入目标会话，让 pi 开新一轮
     Wake,
     /// 刷新：只让目标会话重读磁盘尾部（S2 外部追加），不注入任何文本
     Refresh,
+    /// 视图：只进台账/视图投影，不注入、不惊动会话（任务 started/updated）
+    View,
 }
 
 /// 一条瘦事件。
@@ -78,6 +82,11 @@ impl Envelope {
             Some(ttl) => now.duration_since(self.created) >= ttl,
             None => false,
         }
+    }
+
+    /// 从入总线到现在的时长（唤醒路径延迟，095-1 §10 预算 p95 < 1.5s）。
+    pub(crate) fn age(&self) -> Duration {
+        self.created.elapsed()
     }
 
     /// 注入正文：模型看到的一行摘要。**只带定位信息**，不带内容——
