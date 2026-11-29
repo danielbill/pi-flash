@@ -4,6 +4,24 @@
 > 与 `docs/agents/*.md`。`待复验` 条目 = 当前待跑的手工清单。2026-11-11 全文压缩：过程
 > 叙事与返工史删去，需要时查 git 历史。
 
+## 待复验（2026-11-29 修复）——扩展更新提示永动：pi-agent-browser-native「更新全部」成功后提示又回来
+
+- 现象：新会话页「扩展更新」卡恒亮（n=1）；点【更新全部(1)】报成功，重检后提示
+  复现，无限循环。
+- 根因：082 v2 检测与执行 registry 分叉。检测（ureq 直连）硬编码打
+  registry.npmjs.org（latest 0.9.47 > 实装 0.9.46 → 提示）；执行（`pi update --extensions`
+  → `npm install pkg@latest`）走用户 `.npmrc` 配置的 npmmirror（同步滞后 latest 仍 0.9.46
+  → 原样重装、npm exit 0 → 报成功）；op 泵收尾重检 → 提示回归。npmjs 发新版但镜像滞后的
+  整个窗口期内永动，普通用户无法用 `PI_FLASH_NPM_REGISTRY` 自救。
+- 修法（082 v3）：检测 registry base 与执行侧 npm 同源——`PI_FLASH_NPM_REGISTRY` >
+  `npm_config_registry`/`NPM_CONFIG_REGISTRY` env > `<pi-cli-cwd>/.npmrc` > `~/.npmrc`
+  的裸 `registry=` > 默认 npmjs（`npm::resolve_registry_base`，纯函数拆 `resolve_registry_from`
+  + `npmrc_pick` 供测）；鉴权仍不解析（私有源 401 → error 不进 UI，边界不变）。
+- 验证：`cargo test -p app pi_extension_updates` 17/17 绿（含优先级/非法值/末尾斜杠/
+  npmrc 注释-BOM-末条生效-scoped 不取 5 个新用例）；本机 `~/.npmrc` registry=npmmirror，
+  解析后检测 base=镜像 → latest=实装 0.9.46 → 提示消失。**真机待复验**：新会话页不再
+  出「扩展更新」卡；镜像同步 0.9.47 后提示出现且更新后消失。
+
 ## 待复验（2026-11-27 修复）——gpui 截断排版 run 边界错位：右键第一条会话详情卡即崩（六连崩）
 
 - 现象：会话侧栏第一条（「认证都3天了…」）右键弹详情卡瞬间整 app 消失；

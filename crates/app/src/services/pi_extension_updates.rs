@@ -13,8 +13,9 @@
 //! `node_modules/npm`——release 布局（`dist/pi-flash/`）只带 `node.exe`，于是
 //! 整条链在发布版静默失败（每包 error → n=0 → 新会话页按安静原则不渲染），
 //! 表现为「调试有提示、发布版没有」。改 `ureq` 直连 registry：零额外产物、
-//! 无 Windows spawn 陷阱。注册源可用 `PI_FLASH_NPM_REGISTRY` 覆盖（私有镜像）；
-//! `.npmrc` 的 `registry=`/鉴权不解析，私有源包落 error（需 UI 显性展示）。
+//! 无 Windows spawn 陷阱。registry base 与执行侧同源解析（`PI_FLASH_NPM_REGISTRY`
+//! 覆盖 / env / `.npmrc`，见 [`npm::resolve_registry_base`]）；
+//! 私有源鉴权不解析，包落 error（需 UI 显性展示）。
 //!
 //! 执行侧不在这：更新 = `cli.js update --extensions [--extension <src>]`，
 //! 走 settings/pi_extensions.rs 的 `mc_cli_op` 管道（与安装/卸载同路，op 泵收尾）。
@@ -22,6 +23,10 @@
 //! v1 边界：只查全局 settings.json `packages`（与扩展页 global only 对齐）；
 //! npm 钉精确版本 / git 钉 ref / 本地路径 → unsupported；`PI_OFFLINE=1` 全
 //! 部 error；读不到实装版本按 error 容错。
+//!
+//! v3（2026-11-29）：检测 registry base 与执行侧 npm 同源（v2 恒打 npmjs，
+//! 用户 npm 配置了滞后镜像时形成「提示→更新成功→提示又回来」永动，见
+//! [`npm::resolve_registry_base`]）。
 
 use std::collections::VecDeque;
 use std::path::Path;
@@ -166,7 +171,8 @@ fn collect_pf_rows() -> Vec<PfUpdateRow> {
 
 const CMD_TIMEOUT: Duration = Duration::from_secs(10);
 /// 检测全局 settings.json `packages` 全部条目，结果顺序与清单一致。
-pub(crate) fn check_all() -> Vec<PkgUpdateResult> {
+/// `cwd` = pi CLI 更新时的工作目录（npm 项目级 `.npmrc` 取源对齐用；无则跳过）。
+pub(crate) fn check_all(cwd: Option<&Path>) -> Vec<PkgUpdateResult> {
     let sources: Vec<String> = pi_link::config::read_packages(&pi_link::config::settings_path())
         .unwrap_or_default()
         .iter()
@@ -182,10 +188,11 @@ pub(crate) fn check_all() -> Vec<PkgUpdateResult> {
             .collect();
     }
     let agent_dir = pi_link::config::agent_dir();
+    let registry = npm::resolve_registry_base(cwd);
     let results: Vec<PkgUpdateResult> = std::thread::scope(|scope| {
         let handles: Vec<_> = sources
             .iter()
-            .map(|s| scope.spawn(|| check_one(&agent_dir, s)))
+            .map(|s| scope.spawn(|| check_one(&agent_dir, &registry, s)))
             .collect();
         handles.into_iter().filter_map(|h| h.join().ok()).collect()
     });
@@ -203,7 +210,7 @@ pub(crate) fn check_all() -> Vec<PkgUpdateResult> {
     results
 }
 
-fn check_one(agent_dir: &Path, source: &str) -> PkgUpdateResult {
+fn check_one(agent_dir: &Path, registry: &str, source: &str) -> PkgUpdateResult {
     if let Some(npm) = parse_npm_source(source) {
         // 钉死精确版本 → 无法自动检测（pi-web isPluginSourceCheckable 同判）
         if npm
@@ -213,7 +220,7 @@ fn check_one(agent_dir: &Path, source: &str) -> PkgUpdateResult {
         {
             return mk(source, PkgUpdateState::Unsupported);
         }
-        return check_npm(agent_dir, source, npm);
+        return check_npm(agent_dir, registry, source, npm);
     }
     if is_git_source(source) {
         if has_git_ref(source) {
@@ -225,13 +232,13 @@ fn check_one(agent_dir: &Path, source: &str) -> PkgUpdateResult {
     mk(source, PkgUpdateState::Unsupported)
 }
 
-fn check_npm(agent_dir: &Path, source: &str, npm: NpmSource) -> PkgUpdateResult {
+fn check_npm(agent_dir: &Path, registry: &str, source: &str, npm: NpmSource) -> PkgUpdateResult {
     let installed = pi_link::skills::package_install_dir_in(agent_dir, source);
     let current = match read_installed_version(&installed) {
         Ok(v) => v,
         Err(e) => return mk_err(source, e),
     };
-    let doc = match registry_doc(&npm.name, REGISTRY_TIMEOUT) {
+    let doc = match registry_doc(registry, &npm.name, REGISTRY_TIMEOUT) {
         Ok(d) => d,
         Err(e) => return mk_err(source, e),
     };
@@ -403,10 +410,12 @@ impl Chat {
         }
         self.aux.pi_extension_updates.checking = true;
         cx.notify();
+        // cwd 对齐 mc_cli_op（执行侧 npm 的项目级 .npmrc 取源口径，v3 同源）
+        let cwd = self.ws.cwd.clone();
         cx.spawn(async move |this, cx| {
             let results = cx
                 .background_executor()
-                .spawn(async move { check_all() })
+                .spawn(async move { check_all(cwd.as_deref()) })
                 .await;
             let _ = this.update(cx, |c, cx| {
                 c.aux.pi_extension_updates.results = results;

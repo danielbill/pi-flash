@@ -53,15 +53,86 @@ pub(crate) fn read_installed_version(dir: &Path) -> Result<semver::Version, Stri
     semver::Version::parse(raw).map_err(|_| format!("invalid installed version {raw:?}"))
 }
 
-/// 拉取 registry 元数据（裁剪文档）：`GET <registry>/<name>`，scoped 包把 `/`
-/// 编成 `%2F`。基础地址默认 `registry.npmjs.org`，可用
-/// `PI_FLASH_NPM_REGISTRY` 覆盖（私有镜像/代理）；`.npmrc` 不读。
-pub(crate) fn registry_doc(name: &str, timeout: Duration) -> Result<serde_json::Value, String> {
-    let base = std::env::var("PI_FLASH_NPM_REGISTRY")
+/// `.npmrc` 文本里挑裸 `registry=`（ini 形：`#`/`;` 整行注释、**末条生效**
+/// 同 ini 覆盖语义；`@scope:registry=` 是 scoped 专属，不取）。纯文本、可测。
+pub(crate) fn npmrc_pick(text: &str) -> Option<String> {
+    let mut found = None;
+    for line in text.strip_prefix('\u{feff}').unwrap_or(text).lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        if key.trim() == "registry" {
+            found = Some(value.trim().to_string());
+        }
+    }
+    found
+}
+
+/// 读单个 `.npmrc` 文件的裸 `registry=`。
+fn npmrc_registry(path: &Path) -> Option<String> {
+    std::fs::read_to_string(path)
         .ok()
-        .map(|s| s.trim().trim_end_matches('/').to_string())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| REGISTRY_DEFAULT.to_string());
+        .and_then(|t| npmrc_pick(&t))
+}
+
+/// registry base 解析（纯排序核心，可测）：顺序对齐执行侧 npm 的取源
+/// ——PF 显式覆盖最优先，其次 npm 环境变量约定，再项目 `.npmrc`（npm 里
+/// 项目级优先于用户级），最后用户 `~/.npmrc`；全缺省落 npmjs。非法值
+/// （非 http(s)）不算命中，落下一级。
+pub(crate) fn resolve_registry_from(
+    pf_override: Option<String>,
+    env_val: Option<String>,
+    project: Option<String>,
+    user: Option<String>,
+) -> String {
+    let valid = |s: Option<String>| -> Option<String> {
+        let s = s?.trim().to_string();
+        if !s.starts_with("https://") && !s.starts_with("http://") {
+            return None;
+        }
+        Some(s.trim_end_matches('/').to_string()).filter(|s| !s.is_empty())
+    };
+    valid(pf_override)
+        .or_else(|| valid(env_val))
+        .or_else(|| valid(project))
+        .or_else(|| valid(user))
+        .unwrap_or_else(|| REGISTRY_DEFAULT.to_string())
+}
+
+/// 解析检测用的 registry base——**与执行侧（`pi update` → npm）取源同源**。
+/// 082 v3（2026-11-29）：v2 检测恒打 npmjs、执行走用户 npm 配置源，两者
+/// 分叉时（npmmirror 同步滞后）形成「提示 → 更新成功 → 提示又回来」永动。
+/// 优先级：`PI_FLASH_NPM_REGISTRY` > `npm_config_registry`/`NPM_CONFIG_REGISTRY`
+/// > `<cwd>/.npmrc` > `~/.npmrc` > 默认 npmjs。鉴权仍不解析（私有源 401 →
+/// error → 不进 UI）。
+pub(crate) fn resolve_registry_base(cwd: Option<&Path>) -> String {
+    let env_val = std::env::var("npm_config_registry")
+        .or_else(|_| std::env::var("NPM_CONFIG_REGISTRY"))
+        .ok();
+    let home = std::env::var("USERPROFILE")
+        .or_else(|_| std::env::var("HOME"))
+        .ok()
+        .map(std::path::PathBuf::from);
+    resolve_registry_from(
+        std::env::var("PI_FLASH_NPM_REGISTRY").ok(),
+        env_val,
+        cwd.and_then(npmrc_registry),
+        home.as_deref()
+            .and_then(|h| npmrc_registry(&h.join(".npmrc"))),
+    )
+}
+
+/// 拉取 registry 元数据（裁剪文档）：`GET <base>/<name>`，scoped 包把 `/`
+/// 编成 `%2F`。base 由 [`resolve_registry_base`] 解析（与执行侧 npm 同源）。
+pub(crate) fn registry_doc(
+    base: &str,
+    name: &str,
+    timeout: Duration,
+) -> Result<serde_json::Value, String> {
     let url = format!("{base}/{}", name.replace('/', "%2F"));
     // Accept 取 install-v1 裁剪文档（实测 pi-mcp-adapter 全文 115 KB，够用）
     let resp = ureq::AgentBuilder::new()

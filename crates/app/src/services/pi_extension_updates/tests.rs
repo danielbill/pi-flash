@@ -58,6 +58,95 @@ fn missing_targets_are_errors() {
     assert!(latest_from_registry(&doc(), Some("^9.0.0")).is_err());
 }
 
+// ---------------------------------------------------------------------------
+// 082 v3：registry base 同源解析（检测 ↔ 执行 npm 对齐，根因：npmmirror 滞后
+// 时「提示→更新成功→提示又回来」永动）
+// ---------------------------------------------------------------------------
+
+/// PF 显式覆盖 > npm 环境变量 > 项目 .npmrc > 用户 .npmrc
+#[test]
+fn registry_precedence_order() {
+    let r = |pf: Option<&str>, env: Option<&str>, proj: Option<&str>, user: Option<&str>| {
+        resolve_registry_from(
+            pf.map(str::to_string),
+            env.map(str::to_string),
+            proj.map(str::to_string),
+            user.map(str::to_string),
+        )
+    };
+    let npmjs = "https://registry.npmjs.org";
+    let mirror = "https://registry.npmmirror.com";
+    // 全缺省 → npmjs
+    assert_eq!(r(None, None, None, None), npmjs);
+    // 单独存在各归各位
+    assert_eq!(r(Some(mirror), None, None, None), mirror);
+    assert_eq!(r(None, Some(mirror), None, None), mirror);
+    assert_eq!(r(None, None, Some(mirror), None), mirror);
+    assert_eq!(r(None, None, None, Some(mirror)), mirror);
+    // 同存时高优先级胜
+    assert_eq!(
+        r(Some(npmjs), Some(mirror), Some(mirror), Some(mirror)),
+        npmjs
+    );
+    assert_eq!(r(None, Some(npmjs), Some(mirror), Some(mirror)), npmjs);
+    assert_eq!(r(None, None, Some(npmjs), Some(mirror)), npmjs);
+}
+
+/// 非法值（非 http(s) / 空串）不算命中，落下一级
+#[test]
+fn registry_invalid_values_fall_through() {
+    let mirror = "https://registry.npmmirror.com";
+    assert_eq!(
+        resolve_registry_from(None, Some("".into()), Some(mirror.into()), None),
+        mirror
+    );
+    assert_eq!(
+        resolve_registry_from(None, Some("npm".into()), None, Some(mirror.into())),
+        mirror
+    );
+}
+
+/// 末尾 `/` 剪掉（拼接 URL 前统一形状）
+#[test]
+fn registry_trailing_slash_trimmed() {
+    assert_eq!(
+        resolve_registry_from(
+            Some("https://registry.npmmirror.com/".into()),
+            None,
+            None,
+            None
+        ),
+        "https://registry.npmmirror.com"
+    );
+}
+
+/// .npmrc 解析：注释跳过、末条生效（ini 覆盖）、scoped 专属不取
+#[test]
+fn npmrc_pick_rules() {
+    assert_eq!(
+        npmrc_pick("registry=https://registry.npmmirror.com\n"),
+        Some("https://registry.npmmirror.com".into())
+    );
+    // 注释 + 空行 + 首行 BOM
+    assert_eq!(
+        npmrc_pick("\u{feff}; comment\n# c2\n\nregistry=https://a.example\n"),
+        Some("https://a.example".into())
+    );
+    // 末条生效
+    assert_eq!(
+        npmrc_pick("registry=https://old.example\nregistry=https://new.example\n"),
+        Some("https://new.example".into())
+    );
+    // scoped 专属 registry 不是默认源；无 registry → None
+    assert_eq!(npmrc_pick("@scope:registry=https://scoped.example\n"), None);
+    assert_eq!(npmrc_pick("foo=bar\n"), None);
+    // 键值带空格
+    assert_eq!(
+        npmrc_pick("registry = https://spaced.example \n"),
+        Some("https://spaced.example".into())
+    );
+}
+
 /// scoped 来源解析出包名（registry 路径要用）+ 版本范围
 #[test]
 fn parse_scoped_source_keeps_name() {
