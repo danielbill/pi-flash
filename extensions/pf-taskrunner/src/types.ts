@@ -39,7 +39,7 @@ export interface TaskSnapshot {
 	signal?: string | null;
 	outputPath: string;
 	outputBytes: number;
-	/** 通知已认领（CAS）；扩展不发注入，v1 仅内存位（见 registry.claimNotify）。 */
+	/** 通知已认领（CAS）；结算后由 index.ts 发 pi 原生 custom message，v1 仅内存位。 */
 	notified: boolean;
 }
 

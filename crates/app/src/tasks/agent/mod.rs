@@ -5,13 +5,14 @@
 //! 本模块只读、只派生视图：
 //! - [`ledger`]：台账 → 运行中/历史行（started 建、updated 补、settled 收口）；
 //! - [`orphan`]：running 行 pid 探活，死了判 lost（只改视图，不写台账）；
-//! - [`panel`]：fn bar【任务】按钮的锚定弹层；
-//! - [`card`]：`[PF 事件|task.settled|…]` 注入消息在消息流里渲染成的系统卡。
+//! - [`panel`]：fn bar【任务】按钮的锚定弹层。
+//!
+//! 任务完成通知走 pi 原生 custom message（`task-completion`，display:false），
+//! 只给 agent，不在 transcript 里渲染卡片；人要看状态走面板。
 //!
 //! 刷新点：面板打开、收到 task.* 事件（且面板开着）、切会话。运行中行的
 //! elapsed 由面板按本地时钟渲染（1s tick），台账不存 elapsed（§4.2）。
 
-pub(crate) mod card;
 pub(crate) mod ledger;
 pub(crate) mod orphan;
 pub(crate) mod panel;

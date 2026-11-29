@@ -17,13 +17,16 @@
 
 | 场景 | event gen | current | 放行 |
 |---|---|---|---|
-| 普通会话内任务 | 0（盖章=到达时 0） | 0 | ✅ |
-| fork 后新分支新任务 | 1（盖章=到达时 1） | 1 | ✅ |
-| fork 后父分支旧任务结算 | 0（started 盖章） | 1 | ❌ 只记 `dropped_gen` |
-| S2 外部追加 / S1 广播（无分支语义） | 未盖章 | 任意 | ✅ |
+| 普通外部事件（无分支语义） | 未盖章 None | 任意 | ✅ |
+| 会话内事件（盖章=到达时 0） | 0 | 0 | ✅ |
+| fork 后新分支事件 | 1（盖章=到达时 1） | 1 | ✅ |
+| fork 后父分支旧事件 | 0（started 盖章） | 1 | ❌ 只记 `dropped_gen` |
 | 未盖章事件自带 gen > 0（异常源） | 2 | 1 | ❌ 超前不可信 |
 | 排队中的事件注入（fork 前入队） | `Some(0)` | 1 | ❌ flush 丢弃并记 `queue fencing` 日志 |
 | 排队中的用户输入 | `None` | 1 | ✅ |
+
+> 2026-11-29 修订：任务完成通知改走 pi 原生 `sendMessage`（同 subagent），S7 三类行全
+> `View`，**不再经 Wake**；上表保留为 Wake 的通用 gen 语义（外部事件/未来源）。
 
 ## 3. 自动化
 
@@ -44,13 +47,9 @@ RUST_MIN_STACK=16777216 cargo test -p app --bin pi-flash          # 全量
 
 ## 4. 真机（可选，隔离实例）
 
-1. 打开会话 A，发一轮 `run_async("sleep 5")`（或造一条 started 台账行）
-2. 在 agent 回复操作栏点【新分支】→ 分支 B 自动打开（当前分支 gen=1）
-3. 等 A 的任务在后台结算：`pfctx.log` 应出现
-   `eventbus: … action=dropped_gen` 且**不**出现注入消息；
-   `agent_task` 完成卡片仍可从台账读到结果
-4. 在 B 里再跑一个任务并结算：正常唤醒（同代），`[perf] eventbus.wake` 有记录
-5. fork 前若已有排队中的事件注入：分支打开后 `wake: queue fencing: dropped N stale event input(s)`
+> 2026-11-29 修订：任务 settled 已改 pi 原生通知，不再经 Wake；原「任务结算演练」
+> 失效。gen fencing 现由 §3 单测覆盖；真机演练待后续 PF 外部事件源（S1/S2 当前
+> 均为广播/Refresh，不产生 Wake 注入）。
 
 ## 5. 本卡不做
 

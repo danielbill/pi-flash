@@ -4,10 +4,11 @@
  * 只有接线：注册四件工具 + 两个会话钩子。业务在 runner/registry/ledger/bash。
  *
  * 三条边界，改代码前先读：
- * 1. **扩展不发注入**：结算只写台账 + claim，不 sendMessage/triggerTurn（完成
- *    唤醒唯一通路是 095-0 Wake，见 095-1 §3）。
- * 2. **不碰 transcript**：任务事件只进 tasks.jsonl，绝不写会话 JSONL（044-0 的
- *    卡顿前车之鉴）。
+ * 1. **通知走 pi 原生渠道**：结算只写台账 + claim；随后由 `onSettled` 发一条
+ *    `pi.sendMessage({customType:"task-completion", display:false})`，空闲
+ *    `triggerTurn`、流式中 `steer`（与 subagent 同款）。不向 PF 用户队列注入。
+ * 2. **不碰 transcript**：台账是 started/updated 的唯一去处；会话里只落一条
+ *    终态 custom message（display:false，模型可见、UI 不渲染）。
  * 3. **正常退出全杀、崩溃不假装收尾**：pi 被 SIGKILL 时本钩子不会跑，孤儿由
  *    PF 侧 pid 探活裁决（095-1 §6/§7）。
  */
@@ -18,13 +19,24 @@ import { TaskRunner } from "./runner.ts";
 import { isPosixShell, resolveShell } from "./shell.ts";
 import { evaluateForegroundSleep } from "./sleep-guard.ts";
 import { buildToolDefs } from "./tools.ts";
+import type { TaskSnapshot } from "./types.ts";
+
+const TASK_COMPLETION_TYPE = "task-completion";
+
+function completionContent(snap: TaskSnapshot): string {
+	const exit = snap.exitCode === undefined || snap.exitCode === null ? "" : ` exit=${snap.exitCode}`;
+	const dur = snap.durationMs === undefined ? "" : ` ${(snap.durationMs / 1000).toFixed(1)}s`;
+	const out = snap.outputPath ? `\nOutput: ${snap.outputPath}` : "";
+	return `Background task ${snap.taskId} ${snap.status}${exit}${dur}.${out}\nUse read_task_output("${snap.taskId}") for the tail; query_tasks for status.`;
+}
 
 function sessionFileOf(ctx: ExtensionContext): string | undefined {
 	return (ctx.sessionManager as unknown as { sessionFile?: string }).sessionFile;
 }
 
 export default function pfTaskrunner(pi: ExtensionAPI): void {
-	const runner = new TaskRunner();
+	let notifySettled: ((snap: TaskSnapshot) => void) | null = null;
+	const runner = new TaskRunner({ onSettled: (snap) => notifySettled?.(snap) });
 
 	for (const def of buildToolDefs(runner)) {
 		pi.registerTool({
@@ -68,19 +80,40 @@ export default function pfTaskrunner(pi: ExtensionAPI): void {
 		return { block: true, reason: verdict.reason };
 	});
 
-	pi.on("session_start", async (_event, ctx) => {		// 重放开账本（幂等）：进程重启后内存 registry 为空，历史终态从台账重建；
+	pi.on("session_start", async (_event, ctx) => {
+		// 重放开账本（幂等）：进程重启后内存 registry 为空，历史终态从台账重建；
 		// 上一轮遗留 running 保持原样，等 PF 探活判 lost（扩展没有可信的存活视图）。
 		try {
 			runner.ensureSession(sessionFileOf(ctx));
 		} catch {
 			// 台账不可写（只读盘/权限）：工具仍可用，只是没有历史与台账
 		}
+		notifySettled = (snap) => {
+			const idle = typeof ctx.isIdle === "function" ? ctx.isIdle() : true;
+			pi.sendMessage(
+				{
+					customType: TASK_COMPLETION_TYPE,
+					content: completionContent(snap),
+					display: false,
+					details: {
+						taskId: snap.taskId,
+						status: snap.status,
+						exitCode: snap.exitCode ?? null,
+						durationMs: snap.durationMs ?? null,
+						outputPath: snap.outputPath,
+					},
+				},
+				idle ? { triggerTurn: true } : { deliverAs: "steer" },
+			);
+		};
 	});
 
 	pi.on("session_shutdown", async (event) => {
 		// 只有 quit 是「这个会话真的要结束了」；reload/new/resume/fork 之后 pi
 		// 还活着，任务必须继续跑（后台可脱离 turn，不可脱离 session）。
 		if (event.reason === "quit") {
+			// 退出全杀不该再往正在关闭的会话发通知。
+			notifySettled = null;
 			runner.stopAll();
 		}
 	});

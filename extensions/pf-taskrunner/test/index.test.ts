@@ -11,10 +11,11 @@ import { makeTmpDir, nodeDelayedEcho, nodeEcho, waitFor } from "./helpers.ts";
 interface FakePi {
 	tools: Map<string, { name: string; description: string; execute: (...args: unknown[]) => Promise<unknown> }>;
 	hooks: Map<string, (...args: unknown[]) => unknown>;
+	messages: Array<{ message: Record<string, unknown>; options?: Record<string, unknown> }>;
 }
 
 function mountFakePi(): FakePi {
-	const fake: FakePi = { tools: new Map(), hooks: new Map() };
+	const fake: FakePi = { tools: new Map(), hooks: new Map(), messages: [] };
 	const pi = {
 		registerTool: (def: never) => {
 			const d = def as { name: string; description: string; execute: (...args: unknown[]) => Promise<unknown> };
@@ -23,13 +24,20 @@ function mountFakePi(): FakePi {
 		on: (event: string, handler: (...args: unknown[]) => unknown) => {
 			fake.hooks.set(event, handler);
 		},
+		sendMessage: (message: Record<string, unknown>, options?: Record<string, unknown>) => {
+			fake.messages.push({ message, options });
+		},
 	};
 	pfTaskrunner(pi as never);
 	return fake;
 }
 
-function ctxOf(dir: string): ExtensionContext {
-	return { cwd: dir, sessionManager: { sessionFile: join(dir, "sess.jsonl") } } as unknown as ExtensionContext;
+function ctxOf(dir: string, idle = true): ExtensionContext {
+	return {
+		cwd: dir,
+		sessionManager: { sessionFile: join(dir, "sess.jsonl") },
+		isIdle: () => idle,
+	} as unknown as ExtensionContext;
 }
 
 test("入口注册四件工具 + 两个会话钩子，没有 wait 工具", () => {
@@ -98,6 +106,49 @@ test("session_start 打开台账；shutdown(quit) 全杀并落 settled", async (
 			content: Array<{ text: string }>;
 		};
 		assert.match(query.content.map((c) => c.text).join("\n"), new RegExp(`${taskId}\\s+stopped`));
+	} finally {
+		cleanup();
+	}
+});
+
+test("结算发 task-completion custom message：display:false、空闲 triggerTurn", async () => {
+	const { dir, cleanup } = makeTmpDir();
+	try {
+		const fake = mountFakePi();
+		const ctx = ctxOf(dir);
+		await fake.hooks.get("session_start")?.({ type: "session_start", reason: "startup" }, ctx);
+		const run = fake.tools.get("run_async");
+		assert.ok(run);
+		const result = (await run.execute("call", { command: nodeEcho("done") }, undefined, undefined, ctx)) as {
+			content: Array<{ text: string }>;
+		};
+		const taskId = /Started (task_\S+)/.exec(result.content[0]?.text ?? "")?.[1];
+		assert.ok(taskId);
+
+		await waitFor(() => fake.messages.length === 1);
+		const sent = fake.messages[0];
+		assert.equal(sent.message.customType, "task-completion");
+		assert.equal(sent.message.display, false);
+		assert.match(String(sent.message.content), new RegExp(taskId));
+		assert.equal((sent.message.details as { taskId: string }).taskId, taskId);
+		assert.deepEqual(sent.options, { triggerTurn: true });
+	} finally {
+		cleanup();
+	}
+});
+
+test("流式中结算走 steer，不抢当前轮", async () => {
+	const { dir, cleanup } = makeTmpDir();
+	try {
+		const fake = mountFakePi();
+		const ctx = ctxOf(dir, false);
+		await fake.hooks.get("session_start")?.({ type: "session_start", reason: "startup" }, ctx);
+		const run = fake.tools.get("run_async");
+		assert.ok(run);
+		await run.execute("call", { command: nodeEcho("done") }, undefined, undefined, ctx);
+
+		await waitFor(() => fake.messages.length === 1);
+		assert.deepEqual(fake.messages[0].options, { deliverAs: "steer" });
 	} finally {
 		cleanup();
 	}

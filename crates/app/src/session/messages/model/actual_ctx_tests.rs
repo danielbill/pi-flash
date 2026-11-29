@@ -163,3 +163,13 @@ fn display_chain_prefers_actual_then_post_compact_then_stats() {
     );
     assert_eq!(display_chain(None, None, None), None);
 }
+
+#[test]
+fn task_completion_custom_msg_is_not_in_transcript() {
+    let msgs = msgs_from_tail(vec![
+        json!({"type":"message","message":{"role":"custom","customType":"task-completion","display":false,"content":"Background task task_x completed."}}),
+        json!({"type":"message","message":{"role":"user","content":"hi"}}),
+    ]);
+    assert_eq!(msgs.len(), 1, "任务完成通知只给 agent，UI 不落消息");
+    assert_eq!(msgs[0].role, Role::User);
+}

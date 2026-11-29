@@ -81,3 +81,17 @@ fn hidden_custom_msg_keeps_display_flag(cx: &mut TestAppContext) {
         assert_eq!(m.custom_type.as_deref(), Some("some-ext"));
     });
 }
+
+/// 任务完成通知只给 agent：live 流也不落表（用户定调：不要卡片）。
+#[gpui::test]
+fn task_completion_msg_is_hidden_from_transcript(cx: &mut TestAppContext) {
+    let rt = cx.new(|_| {
+        let mut r = SessionRuntime::new("custom-t".into(), PathBuf::from("C:/t"), None);
+        r.sound_on = false;
+        r
+    });
+    feed_custom(&rt, cx, Some("task-completion"), false, None);
+    rt.read_with(cx, |r, _| {
+        assert!(r.messages.is_empty(), "task-completion 不得进入 transcript");
+    });
+}

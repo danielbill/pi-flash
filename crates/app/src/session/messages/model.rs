@@ -344,6 +344,14 @@ pub(crate) fn apply_completion_messages(msgs: &mut [Msg]) -> bool {
 /// 子代理终态 custom 消息类型（扩展 completion.ts 落盘）。
 pub(crate) const COMPLETION_CUSTOM: &str = "subagent-completion";
 
+/// 后台任务终态 custom 消息类型（pf-taskrunner 落盘，模型可见、UI 不渲染）。
+pub(crate) const TASK_COMPLETION_CUSTOM: &str = "task-completion";
+
+/// 任务完成通知只给 agent，不在 PF transcript 里出现（用户定调：不要卡片）。
+pub(crate) fn is_task_completion(custom_type: Option<&str>) -> bool {
+    custom_type == Some(TASK_COMPLETION_CUSTOM)
+}
+
 impl Msg {
     /// 031-1：pi 在「工具执行中被打断」（宿主 Abort/取消）时会把整轮标成
     /// stopReason=="error" + errorMessage="This operation was aborted"——
@@ -522,6 +530,10 @@ pub(crate) fn msgs_from_tail(values: Vec<serde_json::Value>) -> Vec<Msg> {
             "custom" if m["customType"].as_str() == Some(crate::mode::CONTEXT_CUSTOM_TYPE) => {
                 // 031-1：计划提醒是内部指令，磁盘尾读也不进 transcript
                 //（ingest/stream 两路径同款过滤）
+            }
+            "custom" if is_task_completion(m["customType"].as_str()) => {
+                // 095-1：任务完成是 agent 通知，不是用户可见消息；
+                // 面板读台账，transcript 零接触（ingest/stream 同款过滤）。
             }
             "custom" => out.push(Msg {
                 role: Role::Custom,

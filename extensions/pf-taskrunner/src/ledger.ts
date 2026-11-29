@@ -5,7 +5,7 @@
  * 零新增 RPC 协议；扩展崩溃后重启也能靠重放恢复历史终态。
  *
  * 三条纪律：
- * 1. **结算顺序 registry 标终态 → append settled → claim**，台账先行、通知可丢
+ * 1. **结算顺序 registry 标终态 → append settled → claim → pi.sendMessage**，台账先行、通知可丢
  *    （反序会产生「模型知道完成、台账没有」的幽灵态）；
  * 2. `updated` 行双重节流（签名去重 + 最小间隔），台账恒 KB 级；
  * 3. settled 行超 cap 轮转，按任务分组搬运（不能只搬 settled 行——那样历史

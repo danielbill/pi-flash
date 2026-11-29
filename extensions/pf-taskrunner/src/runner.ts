@@ -4,9 +4,9 @@
  * index.ts 只做 pi 接口适配（registerTool + 会话钩子），业务全在这里，单测
  * 直接 new TaskRunner() 就能跑真进程（不 mock spawn）。
  *
- * **扩展不发注入**：结算后只写台账 + claim 通知位，绝不调用 sendMessage /
- * triggerTurn（095-1 §3：完成唤醒唯一通路是 095-0 Wake，扩展侧不出现第二条
- * 特权路径）。
+ * **通知归 pi**：结算后先写台账 + claim，再由 `index.ts` 注入的 `onSettled`
+ * 发一条 pi 原生 custom message（`triggerTurn`/`steer`，同 subagent 渠道）。
+ * 台账仍是视图/恢复的事实源；扩展不直接碰 PF（095-1 §3）。
  */
 
 import { mkdirSync } from "node:fs";
@@ -177,9 +177,15 @@ export class TaskRunner {
 		if (!changed || !snapshot) return;
 		this.#clearTimers(taskId);
 		this.#ledger?.appendSettled(snapshot);
-		this.registry.claimNotify(taskId);
+		const claimed = this.registry.claimNotify(taskId);
 		this.#children.delete(taskId);
-		this.#onSettled?.(snapshot);
+		if (claimed) {
+			try {
+				this.#onSettled?.(snapshot);
+			} catch {
+				// 通知尽力而为：台账已落，面板仍能看到终态。
+			}
+		}
 	}
 
 	#clearTimers(taskId: string): void {

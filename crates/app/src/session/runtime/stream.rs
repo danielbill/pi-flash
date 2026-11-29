@@ -154,6 +154,10 @@ impl SessionRuntime {
                 if custom_type.as_deref() == Some(crate::mode::CONTEXT_CUSTOM_TYPE) {
                     return None;
                 }
+                // 095-1：任务完成 custom message 只给 agent，UI 不落卡。
+                if crate::session::messages::is_task_completion(custom_type.as_deref()) {
+                    return None;
+                }
                 // customType/details 必须落表（pi-flash-9eck）：background
                 // 子代理的终态按 `custom_type=="subagent-completion"` +
                 // `details.childId` 折进派发卡片——此前 live 事件臂丢弃这

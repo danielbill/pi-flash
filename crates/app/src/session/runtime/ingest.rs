@@ -81,6 +81,10 @@ impl SessionRuntime {
                 if msg["customType"].as_str() == Some(crate::mode::CONTEXT_CUSTOM_TYPE) {
                     return;
                 }
+                // 095-1：任务完成 custom message 只给 agent，UI 不落卡。
+                if crate::session::messages::is_task_completion(msg["customType"].as_str()) {
+                    return;
+                }
                 self.messages.push(Msg {
                     role: Role::Custom,
                     bash: None,

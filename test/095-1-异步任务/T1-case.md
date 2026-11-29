@@ -58,6 +58,6 @@ timeout --signal=TERM 15 node vendor/pi/node_modules/@earendil-works/pi-coding-a
 
 ## 6. 本卡**不做**的事（T2/T3 才接）
 
-- 不发注入、不接 Wake（完成唤醒唯一通路是 095-0，扩展只写台账）。
+- T1 只写台账；完成通知（`pi.sendMessage` task-completion）属 T2，且不接 095-0 Wake。
 - sleep 守卫（`pi.on("tool_call")` 拦截）属 T2。
-- PF 侧任务面板 / 孤儿 pid 探活 / 完成卡片属 T3。
+- PF 侧任务面板 / 孤儿 pid 探活属 T3；完成卡片已删除。

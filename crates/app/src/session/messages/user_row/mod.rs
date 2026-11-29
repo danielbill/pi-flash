@@ -56,16 +56,10 @@ pub(crate) fn render_msg(
         // （pi-web 原边框硬编码蓝 rgba(59,130,246,.2)，恰是其默认主题的
         // accent；PF 主题 accent 各异，monokai 黄/夜枭蓝/夜青 teal——
         // 2026-11-25 改为 accent 对齐，硬编码蓝在各主题下出戏）
-        let text = m.plain_text();
-        // 095-1-T3：PF 事件注入（`[PF 事件|…]`）渲染成系统卡，不是用户气泡。
-        // 只接管整条都是事件行的消息；混入任何其它文本 → None 走原渲染。
-        if let Some(card) = crate::tasks::agent::card::event_card(&text, weak) {
-            return col.child(card);
-        }
-
         // v58: 用户消息图片 = 气泡上方独立缩略图行（参考截图 parity，不再
         // 内嵌气泡）：67×67（composer 56 的 +20%）、间隔 5px、右对齐（随
         // 行 items_end）、点击开 ImagePreview 大图弹窗
+        let text = m.plain_text();
         let image_row: Option<gpui::AnyElement> = {
             let mut thumbs: Vec<gpui::AnyElement> = Vec::new();
             for (bi, b) in m.blocks.iter().enumerate() {

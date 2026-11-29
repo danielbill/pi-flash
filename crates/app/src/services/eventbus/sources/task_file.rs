@@ -1,16 +1,16 @@
 //! S7：任务台账（`<会话>.tasks.jsonl`）尾部 → 总线（095-1-T2）。
 //!
 //! 数据链：`pf-taskrunner` 结算写台账（append-only）→ 这里 watcher 读增量行 →
-//! `task.started/updated/settled` envelope → 095-0 Wake。**台账即事件流**：扩展与
-//! PF 之间零新增 RPC，扩展也不发注入（完成唤醒唯一通路是 Wake）。
+//! `task.started/updated/settled` envelope → 任务视图。**台账即事件流**：扩展与
+//! PF 之间零新增 RPC；完成唤醒由扩展发 pi 原生 custom message（`task-completion`，
+//! 同 subagent 渠道），S7 只刷视图，不再向用户队列注入 Prompt。
 //!
 //! 三条约定：
 //! - `eventId = s7.task_file:<taskId>:<seq>`——`seq` 由扩展跨进程单调续号，
 //!   总线幂等表按它去重（重放/双发都靠这一条）；
-//! - `detail = "task:<taskId> …"`——Wake 据此做 gen 盖章（started 那一代 vs 当前
-//!   分支代号），也供注入文本带定位信息；
-//! - `started` / `updated` 是 `Delivery::View`（只喂任务视图 T3，不唤醒模型）；
-//!   只有 `settled` 是 `Wake`。**完成才值得叫醒**。
+//! - `detail = "task:<taskId> …"`——任务视图定位用；S7 不再经 Wake，无注入文本；
+//! - `started` / `updated` / `settled` 全是 `Delivery::View`（只喂任务视图 T3）；
+//!   完成通知走扩展的 `pi.sendMessage`，不经过总线注入。
 //!
 //! 首次见到某个台账文件时从**文件尾**开始读：PF 启动前已结算的历史任务不该补一轮
 //! 唤醒风暴；历史视图由 T3 直接读台账文件重建，不依赖总线重放。
@@ -35,7 +35,7 @@ const CARRY_LIMIT: usize = 1024 * 1024;
 /// 视图事件 TTL：started 留久点（等 settled 来配对），updated 只关心近期
 const STARTED_TTL: Duration = Duration::from_secs(300);
 const UPDATED_TTL: Duration = Duration::from_secs(60);
-/// 完成事件 TTL：5 分钟够一次合批 + 一次慢 UI 追平（S1 同口径）
+/// 完成事件 TTL：5 分钟够一次慢 UI 追平（S1 同口径）
 const SETTLED_TTL: Duration = Duration::from_secs(300);
 
 /// 挂上 S7。`false` = watcher 起不来（只影响唤醒，视图不受影响）。
@@ -149,7 +149,7 @@ fn envelope_for_line(ledger: &Path, line: &str) -> Option<Envelope> {
             Some(
                 Envelope::new("task.settled", Some(target), event_id)
                     .with_detail(format!("task:{task_id} {status}{exit}{dur}{out}"))
-                    .with_delivery(Delivery::Wake)
+                    .with_delivery(Delivery::View)
                     .with_ttl(SETTLED_TTL),
             )
         }
@@ -232,7 +232,7 @@ mod tests {
     }
 
     #[test]
-    fn settled_wakes_started_and_updated_are_view_only() {
+    fn all_task_rows_are_view_only() {
         let ledger = Path::new("D:/sessions/proj/s1.tasks.jsonl");
         let started = envelope_for_line(
             ledger,
@@ -262,7 +262,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(settled.kind, "task.settled");
-        assert_eq!(settled.delivery, Delivery::Wake);
+        assert_eq!(settled.delivery, Delivery::View);
         assert_eq!(settled.event_id, "s7.task_file:task_a:3");
         assert_eq!(
             settled.detail.as_deref(),

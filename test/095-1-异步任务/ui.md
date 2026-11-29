@@ -1,7 +1,8 @@
 # 095-1-T3 pif-ui 自动化验收记录（2026-11-29）
 
-范围：`tasks/agent/` 视图（fn bar【任务】按钮 → 后台任务弹层、完成卡片、
-孤儿裁决）。跑法遵守 `.agents/skills/pi-flash-ui-test/SKILL.md`：隔离实例 +
+范围：`tasks/agent/` 视图（fn bar【任务】按钮 → 后台任务弹层、孤儿裁决）。
+任务完成通知走 pi 原生 `task-completion` custom message（display:false），**不渲染卡片**；
+面板是唯一入口。跑法遵守 `.agents/skills/pi-flash-ui-test/SKILL.md`：隔离实例 +
 pif-ui，全程不抢真实屏幕、不用 OS 截图。
 
 ## 自动化面
@@ -28,16 +29,15 @@ node -e 'require("fs").writeFileSync("tmp/ui-095-1-t3/holder.pid", String(proces
 sleep 1; HOLD=$(cat tmp/ui-095-1-t3/holder.pid)
 
 # 会话：必须是**合法 pi entry**（id/parentId/timestamp 齐全），否则 pi 载入后
-# 会把裸消息丢掉（首跑实测 messages.count 1 → 0）。最后一条 = 完成卡片源。
+# 会把裸消息丢掉。本用例不再注入 `[PF 事件]`：完成通知是 display:false 的
+# custom message，PF 三路径过滤，不进 transcript。
 node -e '
 const fs=require("fs"),path=require("path");const d="tmp/ui-095-1-t3";
 const g=path.join(d,"sessions","--D--ai_workspace-pi-flash--");const stem="2026-11-29T10-00-00-000Z_fixture095";
-const out=path.resolve(d,"out"), ts="2026-11-29T05:10:00.000Z";
+const ts="2026-11-29T05:10:00.000Z";
 fs.writeFileSync(path.join(g,stem+".jsonl"),[
  {type:"session",version:3,id:"fixture095",timestamp:ts,cwd:"D:\\ai_workspace\\pi-flash"},
- {type:"model_change",id:"m1",parentId:null,timestamp:ts,provider:"deepseek",modelId:"deepseek-flash"},
- {type:"message",id:"u1",parentId:"m1",timestamp:ts,message:{role:"user",
-  content:"[PF 事件|task.settled|s7.task_file:donefix:4] task:donefix completed exit=0 12.5s output="+path.join(out,"donefix.out")}}
+ {type:"model_change",id:"m1",parentId:null,timestamp:ts,provider:"deepseek",modelId:"deepseek-flash"}
 ].map(x=>JSON.stringify(x)).join("\n")+"\n");'
 
 # 台账：running(活 pid) + 已结算 + 死 pid 的孤儿（pid 4000000 必死）
@@ -68,7 +68,7 @@ $PUI wait --path app.booted --truthy --timeout 40
 ```
 ✓ 启动并载入夹具会话
   exec session.open path=…/2026-11-29T10-00-00-000Z_fixture095.jsonl
-  snapshot session.messages.count = 1（合法 pi entry，卡片源在）
+  snapshot session.messages.count = 0（无事件消息；通知不落 transcript）
 
 ✓ 打开面板：运行/完成计数 + 行序
   exec agent_tasks.open
@@ -83,10 +83,10 @@ $PUI wait --path app.booted --truthy --timeout 40
 
 ✓ 孤儿裁决：lostfix（pid 4000000 不存在）→ status=lost、pid 清空
 
-✓ 完成卡片：消息流渲染系统卡（shot: card.png）
-  "✓ 后台任务完成 #donefix 12s" + 输出路径行（点击资源管理器定位）
-  # 文本源 = 台账 settled → S7 → Wake 注入的 `[PF 事件|task.settled|…]`；
-  # 整条都是事件行才换卡片，混入用户文本按原气泡渲染（单测钉死）
+✓ 无卡片：InputPanel / 消息流均无任务完成卡片
+  snapshot session.messages.count = 0
+  # 台账 settled 只走 S7 View；完成通知是 task-completion display:false，
+  # ingest/stream/磁盘重放三路径过滤。
 
 ✓ 按钮开面板（真实点击，非 op）
   exec agent_tasks.close → snapshot open=false
@@ -102,8 +102,7 @@ $PUI wait --path app.booted --truthy --timeout 40
 |---|---|
 | 按钮开面板 | 真实 `input.mouse` 点击 → `agent_tasks.open=true` |
 | 运行中行 | rows[0] = runfix / running / 活 pid / 秒级 elapsed（1s tick 重绘） |
-| 完成卡片 | shot `tmp/ui-095-1-t3/card.png`；单测 `card::tests::*` 钉解析/标题/混合文本不吞 |
-| 过期卡片不渲染 | 过期 = gen fencing 在 Wake 就丢弃（095-0 已有单测 `started_gen_wins_over_settled_gen`），**没有注入就没有卡片**；本卡未新增第二条渲染通道 |
+| 无完成卡片 | `session.messages.count=0`；单测 `task_completion_msg_is_hidden_from_transcript`（live + 磁盘重放） |
 | 孤儿裁决 | lostfix 由 `crates/pi-link/src/proc_alive.rs` 探活判死 → 面板显示「已失联」 |
 | 控件来源 | 状态点 `ui::kit::status_dot`、文本省略 `ui::kit::SingleLine`、弹层 `picker_shell`（无手搓组件） |
 
