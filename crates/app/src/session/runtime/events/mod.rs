@@ -193,4 +193,63 @@ impl SessionRuntime {
         })
         .detach();
     }
+
+    // ------------------------------------------------------------- 034 状态项呈现时限
+
+    /// 034 状态项呈现时限（2026-11-29 用户定稿：15s，到点直接消失，无渐隐；
+    /// 拷 copy_flash「时刻 + 渲染过滤 + 一次性 notify」三件套）。全局统一常量
+    /// ——进设置页留待后续（Settings 模块勿碰）。
+    pub(crate) const EXT_STATUS_TTL: std::time::Duration = std::time::Duration::from_secs(15);
+
+    /// 渲染/自动化快照共用的可见状态项（TTL 过滤 + 非空）。
+    pub(crate) fn visible_ext_status(&self) -> Vec<(String, String)> {
+        ext_status_visible(
+            &self.ext_status,
+            std::time::Instant::now(),
+            Self::EXT_STATUS_TTL,
+        )
+    }
+
+    /// 状态项到点唤醒排程：取现存条目最早到期时刻，早于已排程才重排
+    /// （SetStatus 落快照后调用）。到点 notify 一次让渲染重过滤（条目消失），
+    /// 随后给下一个最近到期重排；无条目即歇。不存 Task 句柄——重复排程时
+    /// 旧 timer 照常醒来，凭 `status_expiry_scheduled != Some(at)` 辨过期火警。
+    /// 高频键（usage 5s 刷新）写入本身触发渲染，timer 只是空闲会话准点
+    /// 消失的保险——同时至多一个存活 timer，无轮询。
+    pub(crate) fn arm_status_expiry(&mut self, cx: &mut Context<Self>) {
+        let next = self
+            .ext_status
+            .iter()
+            .map(|(_, _, at)| *at + Self::EXT_STATUS_TTL)
+            .min();
+        let Some(next) = next else {
+            self.status_expiry_scheduled = None;
+            return;
+        };
+        if self
+            .status_expiry_scheduled
+            .is_some_and(|scheduled| scheduled <= next)
+        {
+            return; // 已排的更早或相同：不动
+        }
+        self.status_expiry_scheduled = Some(next);
+        let delay = next.saturating_duration_since(std::time::Instant::now());
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(delay).await;
+            let _ = this.update(cx, |r, cx| {
+                if r.status_expiry_scheduled != Some(next) {
+                    return; // 过期火警：更新的排程已接管
+                }
+                r.status_expiry_scheduled = None;
+                if r.ext_status
+                    .iter()
+                    .any(|(_, _, at)| at.elapsed() >= Self::EXT_STATUS_TTL)
+                {
+                    cx.notify(); // 有条目过线：触发重绘让它消失
+                }
+                r.arm_status_expiry(cx); // 给下一个最近到期重排
+            });
+        })
+        .detach();
+    }
 }

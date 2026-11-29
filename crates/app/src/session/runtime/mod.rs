@@ -274,7 +274,16 @@ pub(crate) struct SessionRuntime {
     /// （到达序；渲染侧按 key 字母序排）。**per-runtime 而不是 Chat 级**：pi 在
     /// `resetExtensionUI()`（换会话/重载）里清扩展状态，PF 池子里每个 pi 进程
     /// 各持一份 —— 放 Chat 上会让切会话串味（上一会话的额度行跟到新会话）。
-    pub ext_status: Vec<(String, String)>,
+    /// 2026-11-29 呈现时限：条目带写入时刻，`EXT_STATUS_TTL` 内可见、到点直接
+    /// 消失（无渐隐；数据面不摘——ext 的下一次写入/摘除才变）。活跃键（如
+    /// usage 每 5s 刷新）写入即续命，刷新间隔 < TTL 恒常驻；一次性通知（bac）
+    /// 自然老去。
+    pub ext_status: Vec<(String, String, std::time::Instant)>,
+
+    /// 034 状态项到点唤醒排程（`arm_status_expiry` 的「最近到期单 timer」
+    /// 记账；不存 Task 句柄——重复排程时旧 timer 照常醒来，凭该值辨过期
+    /// 火警，无谓 notify 免了）。
+    pub status_expiry_scheduled: Option<std::time::Instant>,
 
     /// 031-1 计划模式（扩展是唯一事实源，这里只是 setStatus("pf-plan") 广播
     /// 的投影）：agent 是否处于计划态。工具集不做任何切换（裁决 2）。
@@ -424,6 +433,7 @@ impl SessionRuntime {
             ext_queue: Vec::new(),
             notified_ext_ids: std::collections::HashSet::new(),
             ext_status: Vec::new(),
+            status_expiry_scheduled: None,
             plan_enabled: false,
             plan_pending: None,
             plan_cmd_inflight: None,
@@ -508,6 +518,7 @@ impl SessionRuntime {
                 // 034：扩展状态同理——旧 pi 进程的 setStatus 快照随进程作废，
                 // 新进程重新发（否则 /reload、空闲回收重建后带子上挂旧文案）
                 self.ext_status.clear();
+                self.status_expiry_scheduled = None; // 快照随进程作废，到点唤醒一并歇
                 // 031-1：计划态投影——plan_enabled **不清**：草稿期它是用户
                 // 勾选的意图（spawn 后由此同步扩展），活会话它是投影（新进
                 // 程 session_start 广播会立刻校正）；挂起裁决正文与在途回执
@@ -594,6 +605,21 @@ pub(crate) use types::{
     FlushInFlight, NavData, PendingEcho, QueuedInput, SessionEvent, TurnSummary,
 };
 
+/// 034 状态带可见项（纯函数便于测试）：非空 + 窗内（`now` − 写入时刻 < `ttl`）。
+/// 渲染（`footer_bar::bar`）与自动化快照（`automation/snapshot/runtime.rs`）
+/// 共用同一口径；保到达序（排序是各消费侧自己的事）。
+pub(crate) fn ext_status_visible(
+    items: &[(String, String, std::time::Instant)],
+    now: std::time::Instant,
+    ttl: std::time::Duration,
+) -> Vec<(String, String)> {
+    items
+        .iter()
+        .filter(|(_, text, at)| !text.is_empty() && now.duration_since(*at) < ttl)
+        .map(|(key, text, _)| (key.clone(), text.clone()))
+        .collect()
+}
+
 #[cfg(test)]
 mod all_sessions_mounts_tests;
 #[cfg(test)]
@@ -604,6 +630,8 @@ mod custom_msg_tests;
 mod ext_queue_ttl_tests;
 #[cfg(test)]
 mod ext_source_registered_tests;
+#[cfg(test)]
+mod ext_status_ttl_tests;
 #[cfg(test)]
 mod pending_model_tests;
 #[cfg(test)]

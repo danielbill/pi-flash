@@ -70,16 +70,16 @@ pub(crate) fn bar(chat: &mut Chat, cx: &mut gpui::Context<Chat>) -> Option<gpui:
     }
     let t = T();
     // 读一次运行态：全部非空状态项（key 字母序）+ agent 是否在跑（命令类禁用
-    // 判定）。准入 = 全显示 − 用户静音键（`ext_status_muted`）；动作表只决定
-    // 可点性，不决定显示。
+    // 判定）。准入 = 呈现时限窗内（034：到点直接消失）− 用户静音键
+    // （`ext_status_muted`）；动作表只决定可点性，不决定显示。
     let muted = crate::services::workspace::ext_status_muted_keys();
     let (items, running) = {
         let r = chat.rt().read(cx);
         let mut items: Vec<(String, String, Option<StatusAction>)> = r
-            .ext_status
-            .iter()
-            .filter(|(key, text)| !text.is_empty() && !muted.iter().any(|m| m == key))
-            .map(|(key, text)| (key.clone(), text.clone(), action_of(key)))
+            .visible_ext_status()
+            .into_iter()
+            .filter(|(key, _)| !muted.iter().any(|m| m == key))
+            .map(|(key, text)| (key.clone(), text, action_of(&key)))
             .collect();
         // pi footer 同口径：按 key 字母序（同一组项跨会话顺序稳定）
         items.sort_by(|a, b| a.0.cmp(&b.0));
@@ -296,14 +296,15 @@ pub(crate) fn mgr_menu_layer(
     let pos = pill_anchor_edges(Some(anchor), gpui::size(px(vp.0), px(vp.1)), px(200.));
     let layer = crate::ui::menu::menu_layer(None, &weak, |c, _cx| c.dlg.status_mgr_menu = None);
 
-    // 键清单 = 当前会话状态键 ∪ 静音键（字母序、去重）
+    // 键清单 = 当前会话状态键（呈现时限窗内，034）∪ 静音键（字母序、去重）；
+    // 过期条目已从条上消失，不再进管理菜单
     let muted = crate::services::workspace::ext_status_muted_keys();
     let mut keys: Vec<String> = chat
         .rt()
         .read(cx)
-        .ext_status
-        .iter()
-        .map(|(k, _)| k.clone())
+        .visible_ext_status()
+        .into_iter()
+        .map(|(k, _)| k)
         .collect();
     for m in &muted {
         if !keys.contains(m) {
