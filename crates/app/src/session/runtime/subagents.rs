@@ -244,7 +244,9 @@ impl SubagentLedger {
         }
         pf_context::log(
             "subagents",
-            &format!("settle missed: child={child_id} stop={stop} gen={branch_gen} (other branch?)"),
+            &format!(
+                "settle missed: child={child_id} stop={stop} gen={branch_gen} (other branch?)"
+            ),
         );
         false
     }
