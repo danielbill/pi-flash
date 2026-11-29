@@ -11,11 +11,10 @@ use crate::Chat;
 
 /// 启动期后台任务 + 揭幕闸门（010-启动.md §9）。`Chat::new` 只调这一个入口，
 /// 启动阶段做了什么全在这一节里可见：
-/// 1. 120ms 泵：悬停卡 / 导航 flyout / 状态条过期
-/// 2. 3s 外部追加观察：非空闲 runtime 的文件被外部（pi-web / CLI）追加时重读
-/// 3. 60s 空闲回收：非活动会话进程超 10 分钟未动就杀掉
-/// 4. 30s recents 对账：外部写入者的活跃时间回灌清单
-/// 5. 启动页闸门：pi 附着（或恢复已定案/超时兜底）+ 最短展示 500ms → 揭幕
+/// 1. 120ms 泵：悬停卡 / 导航 flyout / 状态条过期 + G6 派生节拍
+///    （svc outbox 120ms / 插件弹窗 1s 自限 / 3s 外部追加退路 / 30s recents）
+/// 2. 60s 空闲回收：非活动会话进程超 10 分钟未动就杀掉
+/// 3. 启动页闸门：pi 附着（或恢复已定案/超时兜底）+ 最短展示 500ms → 揭幕
 /// 6. 恢复最后会话 + 进入其项目 + 会话清单装载 = spawn_boot_restore
 ///    （010 重设计：进程附着随恢复路径走，无项目态零进程，不再有首帧附着）
 pub(crate) fn spawn_boot_tasks(cx: &mut gpui::Context<Chat>) {
@@ -58,12 +57,10 @@ pub(crate) fn spawn_boot_tasks(cx: &mut gpui::Context<Chat>) {
             eprintln!("[startup] agents/config.json 初始化失败: {e}");
         }
     });
-    spawn_pump_120ms(cx);
     // 095-0 S2：外部会话追加走 fs watcher（只在真有人写时出信号）；
-    // watcher 起不来就去 3s 轮询——总线不能成为功能前置
-    if !crate::services::eventbus::sources::external_append::spawn() {
-        spawn_external_append_watch(cx);
-    }
+    // watcher 起不来就把 3s 轮询挂进 120ms 主泵——总线不能成为功能前置
+    let s2_watch = crate::services::eventbus::sources::external_append::spawn();
+    spawn_pump_120ms(cx, !s2_watch);
     // 095-1 S7：任务台账（`<会话>.tasks.jsonl`）尾部 → 总线 → Wake。台账即
     // 事件流（扩展零新增 RPC）；watcher 起不来只丢「完成唤醒」，视图仍读文件。
     // 与 S2 重复监听 sessions 根：两个 watcher 各自过滤自己的文件，收编进
@@ -78,7 +75,6 @@ pub(crate) fn spawn_boot_tasks(cx: &mut gpui::Context<Chat>) {
     crate::tasks::registry::spawn_scan();
     // 空闲退役泵（047 内存削减）：机制本体在 session/retire.rs，启动只拉起
     crate::session::retire::spawn_idle_retire(cx);
-    spawn_recents_poll(cx);
     spawn_splash_gate(cx);
     spawn_fs_watch_pump(cx);
     // syntect 语法引擎冷加载 ~百 ms 挪出首个 md 渲染帧（第一次渲染卡顿）：
@@ -158,22 +154,59 @@ fn spawn_fs_watch_pump(cx: &mut gpui::Context<Chat>) {
 
 /// 120ms 泵：导航 flyout / 状态条过期（光标闪烁由输入组件自管，
 /// 不再需要 2Hz 切换；会话详情卡 2026-10-15 起改右键召唤，无定时逻辑）。
-fn spawn_pump_120ms(cx: &mut gpui::Context<Chat>) {
+fn spawn_pump_120ms(cx: &mut gpui::Context<Chat>, poll_external: bool) {
     cx.spawn(async move |this, cx| {
-        let mut svc_tick: u32 = 0;
+        // G6 统一节拍（095-0-D）：常驻 timer 只留这一条长跑循环。
+        // 120ms 一拍 = UI 侧精度基准；3s / 30s 由拍数派生（25 / 250 拍），
+        // 语义与原先各自的 timer 相同。**不新增任何常驻 timer**。
+        const TICKS_PER_3S: u64 = 25;
+        const TICKS_PER_30S: u64 = 250;
+        let mut tick: u64 = 0;
         loop {
             cx.background_executor()
                 .timer(std::time::Duration::from_millis(120))
                 .await;
-            // 执行域 outbox 泵（90-6）：本循环 120ms 一拍，泵按 ~360ms 抽一次
-            svc_tick += 1;
-            if svc_tick % 3 == 0 {
-                let _ = this.update(cx, |c, cx| crate::pf_plugin::svc::svc_pump(c, cx));
-            }
-            // 插件弹窗 1s 重取（超时白遮/新码/开关态）：同样挂这条长跑循环
+            tick = tick.wrapping_add(1);
+            // 执行域 outbox 泵（90-6）：120ms 一拍（设计 §4-D：svc 信箱
+            // 120ms 优先——此前借 %3 抽到 ~360ms，远程消息呈现延迟偏大）
+            let _ = this.update(cx, |c, cx| crate::pf_plugin::svc::svc_pump(c, cx));
+            // 插件弹窗 1s 重取（超时白遮/新码/开关态）：内部 1s 自限
             let _ = this.update(cx, |c, cx| c.plugin_popup_tick(cx));
             // 095-0-A：事件总线批次抽干 + 唤醒投递（正常 0 批，微秒级）
             let _ = this.update(cx, |c, cx| c.bus_pump(cx));
+            // S2 退路：watcher 起不来时，外部追加观察由本循环每 3s 派生
+            //（pi-web session-revision parity；有 watcher 时这段零成本）
+            if poll_external && tick % TICKS_PER_3S == 0 {
+                let _ = this.update(cx, |chat, cx| {
+                    let keys: Vec<_> = chat.pool.runtimes.keys().cloned().collect();
+                    for key in keys {
+                        if let Some(rt) = chat.pool.runtimes.get(&key) {
+                            rt.update(cx, |r, cx| r.check_external_append(cx));
+                        }
+                    }
+                });
+            }
+            // 30s recents 对账（003）：外部写入者的活跃时间回灌清单
+            if tick % TICKS_PER_30S == 0 {
+                let exclude = match this.update(cx, |chat, cx| {
+                    chat.pool
+                        .runtimes
+                        .values()
+                        .filter_map(|rt| rt.read(cx).file.clone())
+                        .collect::<Vec<_>>()
+                }) {
+                    Ok(v) => v,
+                    Err(_) => break,
+                };
+                let changed = cx
+                    .background_spawn(
+                        async move { pi_link::recents::poll_recent_sessions(&exclude) },
+                    )
+                    .await;
+                if changed {
+                    let _ = this.update(cx, |_chat, cx| cx.notify());
+                }
+            }
             let ok = this
                 .update(cx, |c, cx| {
                     let mut dirty = false;
@@ -210,60 +243,6 @@ fn spawn_pump_120ms(cx: &mut gpui::Context<Chat>) {
                 .is_ok();
             if !ok {
                 break;
-            }
-        }
-    })
-    .detach();
-}
-
-/// 3s 外部追加观察（pi-web session-revision parity）：非空闲 runtime 的文件被
-/// 外部写入（pi-web / CLI 写同一会话）时重读。运行中的 agent 自己持有文件，
-/// 由 `check_external_append` 内部判断。
-fn spawn_external_append_watch(cx: &mut gpui::Context<Chat>) {
-    cx.spawn(async move |this, cx| {
-        loop {
-            cx.background_executor()
-                .timer(std::time::Duration::from_secs(3))
-                .await;
-            let ok = this
-                .update(cx, |chat, cx| {
-                    for rt in chat.pool.runtimes.values() {
-                        rt.update(cx, |r, cx| r.check_external_append(cx));
-                    }
-                })
-                .is_ok();
-            if !ok {
-                break;
-            }
-        }
-    })
-    .detach();
-}
-
-/// 30s recents 对账（003-session管理）：外部写入者（pi-web / CLI）改了会话文件
-/// 就把活跃时间回灌清单并落盘。活着的 runtime 的文件排除在外——它们的活跃时间
-/// 由事件路径维护，轮询会在 pi 追加时反复重扫。
-fn spawn_recents_poll(cx: &mut gpui::Context<Chat>) {
-    cx.spawn(async move |this, cx| {
-        loop {
-            cx.background_executor()
-                .timer(std::time::Duration::from_secs(30))
-                .await;
-            let exclude = match this.update(cx, |chat, cx| {
-                chat.pool
-                    .runtimes
-                    .values()
-                    .filter_map(|rt| rt.read(cx).file.clone())
-                    .collect::<Vec<_>>()
-            }) {
-                Ok(v) => v,
-                Err(_) => break,
-            };
-            let changed = cx
-                .background_spawn(async move { pi_link::recents::poll_recent_sessions(&exclude) })
-                .await;
-            if changed {
-                let _ = this.update(cx, |_chat, cx| cx.notify());
             }
         }
     })
