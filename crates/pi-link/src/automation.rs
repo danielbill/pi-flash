@@ -100,6 +100,9 @@ pub mod method {
     /// 046 任务管理大卡（UI 测试用；snapshot dialogs 面上报 tasks 卡状态）
     pub const TASKS_OPEN: &str = "tasks.open";
     pub const TASKS_CLOSE: &str = "tasks.close";
+    /// 095-1-T3 会话后台任务面板（UI 测试用；snapshot dialogs 面上报 agent_tasks 卡）
+    pub const AGENT_TASKS_OPEN: &str = "agent_tasks.open";
+    pub const AGENT_TASKS_CLOSE: &str = "agent_tasks.close";
     pub const SETTINGS_OPEN: &str = "settings.open";
     pub const SETTINGS_CLOSE: &str = "settings.close";
     /// 040 扩展页：直调安装（UI 测试用；source 支持整条 `pi install …`）

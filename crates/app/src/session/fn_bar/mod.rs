@@ -98,6 +98,30 @@ pub(crate) fn session_fn_bar(
                 }
             }),
         ))
+        // 095-1-T3【任务】：会话后台任务面板（运行中数目上标；打开时点亮）
+        .child({
+            let slot = chat.agent_tasks.anchor.clone();
+            let on = chat.agent_tasks.open;
+            let running = chat.agent_tasks.running_count();
+            let label: gpui::SharedString = if running > 0 {
+                format!("{} {running}", tr("agent_task.title")).into()
+            } else {
+                tr("agent_task.title").into()
+            };
+            div()
+                .relative()
+                .child(fn_bar_btn(
+                    "sfbar-tasks",
+                    "rotate-clock",
+                    label,
+                    on,
+                    cx.listener(|this, _: &gpui::MouseDownEvent, _w, cx| {
+                        this.agent_tasks_toggle(cx);
+                    }),
+                ))
+                .child(crate::PillBtns::tracker(&slot))
+        })
+        .child(fn_bar_sep(t))
         // 线的操作栏注入簇（模版注入点 ①，插件功能线 = 自有 icon 三色 +
         // 启停开关/说明文字 + 新建会话 + 重新绑定；002 操作栏定序）
         .children(skin.fn_bar.map(|f| f(chat, cx)))
@@ -113,11 +137,12 @@ pub(crate) fn session_fn_bar(
 pub(crate) fn fn_bar_btn(
     id: &'static str,
     icon_name: &'static str,
-    label: &'static str,
+    label: impl Into<gpui::SharedString>,
     on: bool,
     handler: impl Fn(&gpui::MouseDownEvent, &mut gpui::Window, &mut gpui::App) + 'static,
 ) -> gpui::AnyElement {
     let t = T();
+    let label: gpui::SharedString = label.into();
     let hover_fg = if on { t.accent } else { t.text };
     div()
         .id(id)

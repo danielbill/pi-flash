@@ -33,7 +33,8 @@ ed25519-dalek = { version = "2", default-features = false }
 # 051 pif-secret 稳定安装：HKCU Environment\Path 判重/追加（保 REG_EXPAND_SZ 原类型）
 windows-registry = "0.5"
 # WM_SETTINGCHANGE 广播：Explorer/已开终端立即感知新 PATH
-windows-sys = { version = "0.52", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
+# OpenProcess/GetExitCodeProcess：095-1 孤儿任务 pid 探活（proc_alive）
+windows-sys = { version = "0.52", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_System_Threading"] }
 
 [dev-dependencies]
 futures-timer = "3.0.4"

@@ -32,6 +32,7 @@ pub mod paths;
 pub mod pf_plugins;
 pub mod pfctx_manager;
 pub mod probe;
+pub mod proc_alive;
 pub mod projects;
 pub mod protocol;
 pub mod recents;

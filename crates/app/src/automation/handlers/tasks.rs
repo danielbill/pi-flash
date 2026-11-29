@@ -35,6 +35,24 @@ pub(super) fn dispatch(
             cx.notify();
             ok()
         }
+        // 095-1-T3：会话后台任务面板（open/close 幂等；snapshot 断言面见
+        // snapshot::settings_dialogs 的 agent_tasks 键）
+        method::AGENT_TASKS_OPEN => {
+            if !chat.agent_tasks.open {
+                chat.agent_tasks_toggle(cx);
+            } else {
+                chat.agent_tasks_sync(cx);
+                cx.notify();
+            }
+            ok()
+        }
+        method::AGENT_TASKS_CLOSE => {
+            if chat.agent_tasks.open {
+                chat.agent_tasks_toggle(cx);
+            }
+            cx.notify();
+            ok()
+        }
         _ => Err((
             "unknown_method".into(),
             format!("未知 method: {m}（清单见 pi_link::automation::method）"),

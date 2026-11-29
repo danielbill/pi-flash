@@ -152,9 +152,31 @@ pub(super) fn dialogs_surface(chat: &Chat, cx: &Context<Chat>) -> Value {
         serde_json::Value::Null
     };
     // 文件搜索命中随弹窗上报（后台扫盘异步回填，UI 测试据此轮询就绪）
+    let agent_tasks = {
+        let at = &chat.agent_tasks;
+        if at.open {
+            json!({
+                "open": true,
+                "owner": at.owner.as_ref().map(|p| p.display().to_string()),
+                "running": at.running_count(),
+                "done": at.done_count(),
+                "rows": at.rows.iter().map(|r| json!({
+                    "task_id": r.task_id,
+                    "status": r.status.wire(),
+                    "pid": r.pid,
+                    "output": r.output_path,
+                })).collect::<Vec<_>>(),
+            })
+        } else {
+            json!({"open": false})
+        }
+    };
     json!({
         "dialog": dialog,
         "tasks": tasks,
+        // 095-1-T3 会话后台任务面板（open = 弹层开着；rows = 台账投影，
+        // status 同扩展线缆字面；owner = 台账所属会话文件）——pif-ui 用
+        "agent_tasks": agent_tasks,
         // 扩展阻塞弹窗队头 id/方法（#7 排队语义 + test/ext-ui 台架断言用）。
         // 键名不能叫 ext_dialog：下方布尔（Some=有弹窗）同名会把它覆盖，
         // 富对象一直是死字段（json! 后键覆盖前键）

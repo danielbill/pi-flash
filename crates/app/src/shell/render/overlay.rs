@@ -40,6 +40,10 @@ impl Chat {
         if let Some(el) = crate::tasks::popup::menus_overlay(self, &weak_for_dialog, window, cx) {
             root = root.child(el);
         }
+        // 095-1-T3 后台任务面板（fn bar【任务】锚定弹层，v1 只读台账投影）
+        if let Some(el) = crate::tasks::agent::panel::overlay(self, &weak_for_dialog, window, cx) {
+            root = root.child(el);
+        }
         // 契约 v6 统一插件设置（003-1）：已安装页设置区模型/思考下拉——
         // inputpanel 同款 pill_anchor_edges 定位，挂在 dialogs 之前 = 模态之下
         if let Some(el) = market::pf_installed::menus_overlay(self, &weak_for_dialog, window) {

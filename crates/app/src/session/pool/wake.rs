@@ -232,6 +232,10 @@ impl Chat {
             };
             n += 1;
             self.bus.stats.batches += 1;
+            // 095-1-T3：任务事件到达且面板开着 → 重读当前会话台账（KB 级）
+            if self.agent_tasks.open && batch.events.iter().any(|e| e.kind.starts_with("task.")) {
+                self.agent_tasks_sync(cx);
+            }
             self.wake_batch(batch, cx);
         }
         if n > 0 {
@@ -239,6 +243,8 @@ impl Chat {
             crate::perf_span("eventbus.wake", t0);
         }
         self.wake_gc();
+        // 面板开着时 1s 刷 elapsed（台账不存 elapsed，本地时钟渲染）
+        self.agent_tasks_tick(crate::services::format::now_ms(), cx);
     }
 
     fn wake_batch(&mut self, batch: WakeBatch, cx: &mut gpui::Context<Chat>) {

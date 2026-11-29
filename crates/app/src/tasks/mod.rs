@@ -1,5 +1,8 @@
 //! 046 自动任务业务模块（state + store + sched 三件；run 执行链 046-S3）。
 //!
+//! `agent` 子域（095-1-T3）：会话的后台任务视图，与 046 自动任务平级不合并
+//! （task 与 session 互嵌，归属在任务域）。
+//!
 //! - [`sched`]：next_run 五档计算 / claim / settle / recover 业务核心；
 //! - [`store`]：TaskStore 封装（hub → context.db）+ CRUD 面 + 状态面缓存；
 //! - ScheduleSource 实现（[`TasksSource`]）注册进共有调度泵
@@ -8,6 +11,7 @@
 //! log 约定 `[tasks]`：创建/编辑/启停/删除、skip、结算、prune、recover；
 //! 错误（会话创建失败/脚本起进程失败/DB 写失败）error 级带 task id（046-0）。
 
+pub(crate) mod agent;
 pub(crate) mod form;
 pub(crate) mod popup;
 pub(crate) mod run;

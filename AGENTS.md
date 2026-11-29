@@ -82,7 +82,8 @@ crates/app/src/         GPUI 界面（组织方式：Chat = 全应用状态实�
   mode/                   计划模式（031）：dialog/state + plan_mode.ts
   market/                 扩展市场页面 + 三市场分段外壳（040-1/090-4）
   pf_plugin/              PF 插件宿主（090-4；02 契约）
-  tasks/                  自动任务（046）：store/view/form/popup/run/sched
+  tasks/                  任务域：046 自动任务（store/view/form/popup/run/sched）+
+                          095-1 会话后台任务视图（agent/：ledger/orphan/panel/card）
   services/               无 UI 助手（pi-web lib/ parity）：updater（081）/workspace/models_config/
                           file_icons/at_file/file_index/file_tree/format/git/paths_sort/sound/
                           token_probe/watcher/shell_open/asset_evict/pi_extension_updates（082）/session_clean（052）/

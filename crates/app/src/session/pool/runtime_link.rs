@@ -458,6 +458,8 @@ impl Chat {
         if crate::services::workspace::subagent_module_active() {
             self.ensure_subagent_panel(cx);
         }
+        // 095-1-T3：切会话时若任务面板开着，重载新会话的台账视图
+        self.agent_tasks_on_session_change(cx);
         cx.notify();
     }
 }
