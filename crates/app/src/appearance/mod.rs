@@ -213,7 +213,7 @@ pub fn save_font(slot: FontSlot, spec: FontSpec) {
 }
 
 /// 面板字号：界面 chrome 文字的基准。全界面文字经 `ui_size()` 取
-/// 「面板设置值 + (base - 12)」——base 是面板 12px 时代的设计稿值，偏移量
+/// 「面板设置值 + (base - [`UI_BASE`])」——base 是面板设计稿基准值，偏移量
 /// 在任何设置档下不变（绝对像素差模型，字体大小设置.md §1）。默认设置值
 /// 15（= 设置页档位「小」，默认档可选），设置里改字号，整窗界面
 /// 文字（含设置页自身）立刻变化（所见即所得）。
@@ -231,11 +231,16 @@ pub fn sync_ui_scale() {
     );
 }
 
-/// 界面 chrome 文字字号（base = 12px 设计稿值；生效值 = 面板设置值 +
-/// (base - 12)，「设置值-1」这类文档规格即 ui_size(11.)）。
+/// 面板轨设计稿基准 px：[`ui_size`] 的零点（等价于「设置值-0」）。
+/// 字号一律以本常量为变量做加减（`UI_BASE - 1.` 这类），禁止在各处写裸
+/// 字号数字；改基准 = 改这里 + `字体大小设置.md`。
+pub const UI_BASE: f32 = 12.;
+
+/// 界面 chrome 文字字号（生效值 = 面板设置值 + (base - [`UI_BASE`])，
+/// 「设置值-1」这类文档规格即 `ui_size(UI_BASE - 1.)`）。
 pub fn ui_size(base: f32) -> gpui::Pixels {
     let panel = f32::from_bits(PANEL_PX.load(std::sync::atomic::Ordering::Relaxed));
-    gpui::px(panel + (base - 12.0))
+    gpui::px(panel + (base - UI_BASE))
 }
 
 /// 会话区元素字号 = 会话设置值 + delta（字体大小设置.md §2 的

@@ -210,19 +210,22 @@ pub mod fixed {
     pub const MD_OVERSIZE: f32 = 12.;
 }
 
-/// 面板轨 chrome 字号档（`docs/UI设计/字体大小设置.md` §1）：[`crate::appearance::ui_size`]
-/// 的入参 base，生效值 = 面板设置值 + (base − 12)。改动 = 先改规范文档再改这里。
+/// 面板轨 chrome 字号档（`docs/UI设计/字体大小设置.md` §1）：一律以
+/// [`crate::appearance::UI_BASE`]（= 面板设置值）为变量做加减，生效值 =
+/// 面板设置值 + 本档 − UI_BASE。**禁止写裸字号数字**，改动 = 先改规范文档再改这里。
 pub mod font {
-    /// 会话功能栏文字（034：栏首项目名/钮文案/分隔 `|`/观察窗提示条）= 面板字号-1
-    /// （017 定案；项目名另加粗，粗细不在字号档内）。字体**族** = 面板字体族，
+    use crate::appearance::UI_BASE;
+
+    /// 会话功能栏文字（017/034：栏首【项目】名/钮文案/分隔 `|`/观察窗提示条）
+    /// = 面板字号 −1（项目名另加粗，粗细不在字号档内）。字体**族** = 面板字体族，
     /// 由栏根显式 `.font_family(panel_font())` 钉住（会话页根写的是会话字体）。
-    pub const FN_BAR: f32 = 11.;
-    /// 功能栏弹出面板（子代理/任务）标题 = 面板字号。
-    pub const FN_BAR_PANEL_TITLE: f32 = 12.;
+    pub const FN_BAR: f32 = UI_BASE - 1.;
+    /// 功能栏弹出面板（子代理/后台任务）标题 = 面板字号。
+    pub const FN_BAR_PANEL_TITLE: f32 = UI_BASE;
     /// 功能栏弹出面板行标题 = 面板字号-0.5。
-    pub const FN_BAR_PANEL_ROW: f32 = 11.5;
+    pub const FN_BAR_PANEL_ROW: f32 = UI_BASE - 0.5;
     /// 功能栏弹出面板 meta（运行/完成计数、行 meta、行右侧）= 面板字号-1.5。
-    pub const FN_BAR_PANEL_META: f32 = 10.5;
+    pub const FN_BAR_PANEL_META: f32 = UI_BASE - 1.5;
 }
 
 #[cfg(test)]
