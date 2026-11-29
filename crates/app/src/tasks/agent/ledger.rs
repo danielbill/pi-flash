@@ -16,60 +16,21 @@ pub(crate) const HISTORY_LIMIT: usize = 30;
 /// 单次读盘上限（超出读尾段）
 const MAX_READ_BYTES: u64 = 4 * 1024 * 1024;
 
-/// 六态终态 + running（095-0-B 会与 046 `Outcome` 收敛，这里先按线缆字符串映射）。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum AgentStatus {
-    Running,
-    Completed,
-    Failed,
-    Cancelled,
-    Killed,
-    Stopped,
-    Lost,
-}
+/// 统一六态（095-0-B）：与 046 `Outcome`、子代理账本共用
+/// `pf_context::domain::tasks::TaskStatus`，本模块不再自持枚举
+/// （`from_wire` 未知字面 → `lost`；`is_running`/`as_str` 同源）。
+pub(crate) use pf_context::domain::tasks::TaskStatus as AgentStatus;
 
-impl AgentStatus {
-    /// 线缆字符串 → 状态；未知终态按 `lost` 处理（不认识 = 不可信）
-    pub(crate) fn from_wire(s: &str) -> Self {
-        match s {
-            "running" => Self::Running,
-            "completed" => Self::Completed,
-            "failed" => Self::Failed,
-            "cancelled" => Self::Cancelled,
-            "killed" => Self::Killed,
-            "stopped" => Self::Stopped,
-            _ => Self::Lost,
-        }
-    }
-
-    pub(crate) fn is_running(self) -> bool {
-        self == Self::Running
-    }
-
-    /// 线缆字符串（与扩展 `TerminalStatus` 同字面；snapshot/测试断言用）
-    pub(crate) fn wire(self) -> &'static str {
-        match self {
-            Self::Running => "running",
-            Self::Completed => "completed",
-            Self::Failed => "failed",
-            Self::Cancelled => "cancelled",
-            Self::Killed => "killed",
-            Self::Stopped => "stopped",
-            Self::Lost => "lost",
-        }
-    }
-
-    /// i18n 键（`agent_task.status.*`）
-    pub(crate) fn label_key(self) -> &'static str {
-        match self {
-            Self::Running => "agent_task.status.running",
-            Self::Completed => "agent_task.status.completed",
-            Self::Failed => "agent_task.status.failed",
-            Self::Cancelled => "agent_task.status.cancelled",
-            Self::Killed => "agent_task.status.killed",
-            Self::Stopped => "agent_task.status.stopped",
-            Self::Lost => "agent_task.status.lost",
-        }
+/// i18n 键（`agent_task.status.*`；纯 UI 口径，不进 domain）。
+pub(crate) fn label_key(s: AgentStatus) -> &'static str {
+    match s {
+        AgentStatus::Running => "agent_task.status.running",
+        AgentStatus::Completed => "agent_task.status.completed",
+        AgentStatus::Failed => "agent_task.status.failed",
+        AgentStatus::Cancelled => "agent_task.status.cancelled",
+        AgentStatus::Killed => "agent_task.status.killed",
+        AgentStatus::Stopped => "agent_task.status.stopped",
+        AgentStatus::Lost => "agent_task.status.lost",
     }
 }
 
@@ -244,14 +205,31 @@ fn parse(text: &str) -> Vec<AgentTaskRow> {
     rows
 }
 
+/// 文件名是否任务台账（`*.tasks.jsonl`；跨会话扫描过滤用）。
+pub(crate) fn is_task_ledger(path: &Path) -> bool {
+    pi_link::paths::session_file_from_agent_task_ledger(path).is_some()
+}
+
+/// 只读文件尾 `max_bytes`（跨会话扫描：只找还在跑/刚结束的行）。
+pub(crate) fn load_tail(path: &Path, max_bytes: u64) -> Vec<AgentTaskRow> {
+    let Some(text) = read_tail(path, max_bytes) else {
+        return Vec::new();
+    };
+    shape(parse(&text))
+}
+
 /// 读盘（超限读尾段；只保留完整行——半行可能劈在多字节字符中间）。
 fn read_capped(path: &Path) -> Option<String> {
+    read_tail(path, MAX_READ_BYTES)
+}
+
+fn read_tail(path: &Path, max_bytes: u64) -> Option<String> {
     let md = std::fs::metadata(path).ok()?;
     let len = md.len();
     let mut f = std::fs::File::open(path).ok()?;
     let mut tail_only = false;
-    if len > MAX_READ_BYTES {
-        f.seek(SeekFrom::Start(len - MAX_READ_BYTES)).ok()?;
+    if len > max_bytes {
+        f.seek(SeekFrom::Start(len - max_bytes)).ok()?;
         tail_only = true;
     }
     let mut bytes = Vec::new();

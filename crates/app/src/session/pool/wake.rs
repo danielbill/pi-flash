@@ -243,6 +243,8 @@ impl Chat {
             crate::perf_span("eventbus.wake", t0);
         }
         self.wake_gc();
+        // 095-0-B：聚合视图自限 1s 刷新（046 runs / 运行中会话 / 子代理 / 台账）
+        self.registry_refresh(cx);
         // 面板开着时 1s 刷 elapsed（台账不存 elapsed，本地时钟渲染）
         self.agent_tasks_tick(crate::services::format::now_ms(), cx);
     }

@@ -74,6 +74,8 @@ pub(crate) fn spawn_boot_tasks(cx: &mut gpui::Context<Chat>) {
             "s7 watcher not started: task completion wake unavailable (views still read files)",
         );
     }
+    // 095-0-B：跨会话任务台账扫描（后台一次；聚合视图不拖首帧）
+    crate::tasks::registry::spawn_scan();
     // 空闲退役泵（047 内存削减）：机制本体在 session/retire.rs，启动只拉起
     crate::session::retire::spawn_idle_retire(cx);
     spawn_recents_poll(cx);

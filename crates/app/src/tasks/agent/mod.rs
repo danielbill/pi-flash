@@ -62,7 +62,7 @@ impl AgentTasksState {
 
 impl Chat {
     /// 当前活跃会话文件（没有活跃 runtime / 还没起进程 → None）
-    fn agent_tasks_session(&self, cx: &gpui::Context<Self>) -> Option<PathBuf> {
+    pub(crate) fn agent_tasks_session(&self, cx: &gpui::Context<Self>) -> Option<PathBuf> {
         self.pool
             .runtimes
             .get(&self.pool.active_key)

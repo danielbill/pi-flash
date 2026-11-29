@@ -171,7 +171,7 @@ fn row(
         });
     let elapsed = fmt_duration_ms(r.elapsed_ms(now_ms()));
     let meta = {
-        let mut parts = vec![crate::i18n::tr(r.status.label_key()).to_string()];
+        let mut parts = vec![crate::i18n::tr(super::ledger::label_key(r.status)).to_string()];
         parts.push(format!("#{}", r.task_id));
         if r.output_bytes > 0 {
             parts.push(fmt_bytes(r.output_bytes));

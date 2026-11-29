@@ -14,6 +14,7 @@
 pub(crate) mod agent;
 pub(crate) mod form;
 pub(crate) mod popup;
+pub(crate) mod registry;
 pub(crate) mod run;
 pub(crate) mod sched;
 pub(crate) mod session_type;

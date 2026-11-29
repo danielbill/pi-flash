@@ -98,6 +98,77 @@ impl Outcome {
     }
 }
 
+/// 统一任务状态（095-0-B）：`running` + zcode 六终态。
+///
+/// 事实源分册（095-0 §4-B）：046 / 095-1 台账 / 子代理账本各自记账，本枚举
+/// 只收敛**显示口径**——聚合器（tasks/registry.rs）只读不写、不另立事实源。
+/// 线缆字面与 `extensions/pf-taskrunner` 的 `TaskStatus` 一致。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskStatus {
+    /// 运行中（非终态）。
+    Running,
+    Completed,
+    Failed,
+    /// 主动取消（还没真正跑起来即被取消，如并发满被拒 / misfire 跳过）。
+    Cancelled,
+    /// 被强杀（超时、进程组终止）。
+    Killed,
+    /// 被执行方主动停下（用户中断 / 轮次用尽）。
+    Stopped,
+    /// 失联（孤儿 pid 已死且没等到结算）。
+    Lost,
+}
+
+impl TaskStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            TaskStatus::Running => "running",
+            TaskStatus::Completed => "completed",
+            TaskStatus::Failed => "failed",
+            TaskStatus::Cancelled => "cancelled",
+            TaskStatus::Killed => "killed",
+            TaskStatus::Stopped => "stopped",
+            TaskStatus::Lost => "lost",
+        }
+    }
+
+    pub fn is_running(self) -> bool {
+        self == TaskStatus::Running
+    }
+
+    pub fn is_terminal(self) -> bool {
+        !self.is_running()
+    }
+
+    /// 台账/线缆字面解析：未知一律 `lost`（宁可显示失联，不假装在跑）。
+    pub fn from_wire(s: &str) -> Self {
+        match s {
+            "running" => TaskStatus::Running,
+            "completed" => TaskStatus::Completed,
+            "failed" => TaskStatus::Failed,
+            "cancelled" => TaskStatus::Cancelled,
+            "killed" => TaskStatus::Killed,
+            "stopped" => TaskStatus::Stopped,
+            _ => TaskStatus::Lost,
+        }
+    }
+}
+
+/// 046 台账 → 统一状态（timeout 归 killed：都是“被外部切断”；
+/// skipped 归 cancelled：都没真正执行）。
+impl From<Outcome> for TaskStatus {
+    fn from(o: Outcome) -> Self {
+        match o {
+            Outcome::Running => TaskStatus::Running,
+            Outcome::Ok => TaskStatus::Completed,
+            Outcome::Failed => TaskStatus::Failed,
+            Outcome::Timeout => TaskStatus::Killed,
+            Outcome::Skipped => TaskStatus::Cancelled,
+        }
+    }
+}
+
 /// 任务类型（spec_json.kind）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -1180,5 +1251,24 @@ mod tests {
         assert_eq!(Outcome::from_db("timeout").unwrap(), Outcome::Timeout);
         assert!(Trigger::from_db("cron").is_err());
         assert!(Outcome::from_db("pending").is_err());
+    }
+
+    #[test]
+    fn task_status_maps_outcomes_and_wire() {
+        // 046 → 六态：timeout 归 killed、skipped 归 cancelled，running 非终态
+        let pairs = [
+            (Outcome::Running, TaskStatus::Running),
+            (Outcome::Ok, TaskStatus::Completed),
+            (Outcome::Failed, TaskStatus::Failed),
+            (Outcome::Timeout, TaskStatus::Killed),
+            (Outcome::Skipped, TaskStatus::Cancelled),
+        ];
+        for (o, s) in pairs {
+            assert_eq!(TaskStatus::from(o), s);
+            assert_eq!(TaskStatus::from_wire(s.as_str()), s);
+            assert_eq!(s.is_terminal(), o != Outcome::Running);
+        }
+        // 未知线缆字面 = lost（失联不假装在跑）
+        assert_eq!(TaskStatus::from_wire("mystery"), TaskStatus::Lost);
     }
 }

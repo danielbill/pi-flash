@@ -162,7 +162,7 @@ pub(super) fn dialogs_surface(chat: &Chat, cx: &Context<Chat>) -> Value {
                 "done": at.done_count(),
                 "rows": at.rows.iter().map(|r| json!({
                     "task_id": r.task_id,
-                    "status": r.status.wire(),
+                    "status": r.status.as_str(),
                     "pid": r.pid,
                     "output": r.output_path,
                 })).collect::<Vec<_>>(),
@@ -171,9 +171,24 @@ pub(super) fn dialogs_surface(chat: &Chat, cx: &Context<Chat>) -> Value {
             json!({"open": false})
         }
     };
+    // 095-0-B 聚合视图（只读四源；pif-ui 断言 running 数与行状态）
+    let task_registry = json!({
+        "running": chat.registry.running,
+        "subagents_running": chat.registry.subagents_running,
+        "rows": chat.registry.rows.iter().map(|r| json!({
+            "id": r.id,
+            "source": r.source.wire(),
+            "title": r.title,
+            "status": r.status.as_str(),
+            "started_at": r.started_at,
+            "ended_at": r.ended_at,
+            "detail": r.detail,
+        })).collect::<Vec<_>>(),
+    });
     json!({
         "dialog": dialog,
         "tasks": tasks,
+        "task_registry": task_registry,
         // 095-1-T3 会话后台任务面板（open = 弹层开着；rows = 台账投影，
         // status 同扩展线缆字面；owner = 台账所属会话文件）——pif-ui 用
         "agent_tasks": agent_tasks,

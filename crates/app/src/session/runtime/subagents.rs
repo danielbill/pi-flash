@@ -289,9 +289,15 @@ impl SubagentLedger {
         out
     }
 
-    /// 运行中的子代理数（`pf-context::state::StateSnapshot::running_subagents`
-    /// 的喂值点；state store 目前尚未接入 app，接线时从这里取）。
-    #[allow(dead_code)]
+    /// 快照迭代（095-0-B 聚合视图读；按派发顺序，`(tool_call_id, 记录)`）。
+    pub(crate) fn records(&self) -> impl Iterator<Item = (&str, &ChildRecord)> {
+        self.order
+            .iter()
+            .filter_map(|k| self.by_call.get(k).map(|r| (k.as_str(), r)))
+    }
+
+    /// 运行中的子代理数（095-0-B 起由 `tasks/registry.rs` 聚合视图消费，
+    /// 不再 `allow(dead_code)`；`pf-context::state` 接线时也从这里取）。
     pub(crate) fn running_count(&self) -> u32 {
         self.by_call
             .values()

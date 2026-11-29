@@ -279,6 +279,10 @@ impl Chat {
             plugins: pf_plugin::PluginUi::default(),
             tasks: tasks::TasksState::default(),
             agent_tasks: tasks::agent::AgentTasksState::default(),
+            registry: tasks::registry::TaskRegistry::default(),
+            registry_last_tick: std::time::Instant::now(),
+            registry_ledger_sig: None,
+            registry_force_next: false,
             // 095-0-A：总线安装只建通道 + 拉后台线程，不碰盘不阻塞首帧
             bus: crate::session::pool::wake::WakeState::start(),
             aux: AuxUi {
