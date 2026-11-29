@@ -162,6 +162,12 @@ pub(super) fn app_surface(chat: &Chat, window: &gpui::Window, cx: &Context<Chat>
             _ => Value::Null,
         },
         "content_view": content_view_str(chat.layout.content_view),
+        // 插件渲染缓存体量（psp 热路径仪器，2026-11-29 row_cache 无界增长
+        // 卡顿排查）：坏版随 行×插件×秒 线性涨，修复版恒 ≈ 行×插件
+        "plugin_cache_len": json!({
+            "row": chat.plugins.row_cache.len(),
+            "fn_bar": chat.plugins.fn_bar_cache.len(),
+        }),
         // 契约 v3 插件弹窗（pif-ui 断言载体：open/插件/内容树）
         "plugin_popup": match chat.plugins.popup.as_ref() {
             Some(p) => json!({

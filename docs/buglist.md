@@ -713,3 +713,23 @@
 - 修法：整段删除迁移（legacy_agents_dir / migrate_legacy_agents / migrate_agents_from +
   startup/pumps.rs 启动调用 + 2 条迁移测试），不改造成带标记的一次性迁移；旧目录从此不读不迁。
 - 验收：盘上被拷回的 explorer 删一次 → 重启不再出现。
+
+## 输入卡顿（真机「越用越卡、重启才好」）：插件徽标负缓存无界增长（2026-11-29 修，待构建验收）
+
+- 现象：会话列表（功能面板）开着时 InputPanel 打字/移动光标卡顿，agent 空闲也卡；关闭功能面板即
+  愈；文件面板最大化不卡、会话列表最大化超级卡；重启后完全消失。真机状态克隆的隔离环境测不出来
+  ——克隆态没有装载任何插件，而病根恰在插件路径。
+- 根因：psp 每行每帧取插件徽标（`plugin_badge`）与 fn_bar chrome 的 1s TTL 负缓存
+  （`plugins.row_cache` / `fn_bar_cache`）落账只 push 不清：TTL 到期即 miss、miss 即再 push，
+  Vec 以 行×插件×秒 无界增长，每帧行查找 O(总量) 线性扫——真机挂数小时十万条级，每帧几十万次
+  String 比较（秒级帧、光标闪烁帧照付）+ 数百 MB 内存。光标闪烁整窗重建（vendored gpui 无脏检查）
+  是付账通道，dock 关闭 = 行不渲染 = 不调 plugin_badge = 不卡。
+- 复现：`tmp/soak-badge.sh` A/B 台架（3 台架插件 + 真机克隆态）：坏版 row_cache 84→357 条单调
+  爬升（3.5 分钟）、`frame.psp.badge` 1.46→2.01ms；修复版冻结在 21 条（=可见行×插件）、badge
+  1.27→1.39ms 平。另有一组 1 插件 5 分钟曲线 0.94→2.10ms 同证。
+- 修复：`entry::{row_cache_retain, fn_bar_cache_retain}`——miss 落账前同键换位 + 全表过期清扫，
+  badge/fn_bar 三处落账统一过函数；回归 `repeated_miss_stays_bounded`（1000 轮 miss 缓存恒 1 条）。
+- 仪器：`PI_FLASH_PERF=1` 新增 `frame.psp.badge` 探针（徽标取数帧累计）；`snapshot app` 新增
+  `plugin_cache_len.{row,fn_bar}`（状态读、窗口无关）——真机「变卡」投诉先查缓存条数。
+- 备注：同日改名卡 Enter 误插两处 `\n`（7ddb0ffb）疑似本卡顿连带——帧延迟数秒，用户以为未提交
+  连按 Enter。另 11-09 输入卡顿遗留①（pump 批处理 699ms）与本条独立，未涉。

@@ -86,6 +86,9 @@ impl Chat {
                 }
                 _ => None,
             };
+            // 换位不堆叠（entry::row_cache_retain 文档记病根）：miss 每行每
+            // 插件每秒发生，只 push 不清 = 无界增长 + 每帧 O(总量) 线性扫
+            row_cache_retain(&mut self.plugins.row_cache, &pkg, &key, TTL);
             self.plugins.row_cache.push(RowCache {
                 pkg,
                 session_key: key.clone(),

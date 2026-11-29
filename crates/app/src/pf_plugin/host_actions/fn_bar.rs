@@ -109,9 +109,8 @@ impl Chat {
                         Some(Value::String(s)) => s.clone(),
                         _ => String::new(),
                     };
-                    self.plugins
-                        .fn_bar_cache
-                        .retain(|c| !(c.pkg == pkg && c.session_key == session_key));
+                    // 换位 + 过期清扫（entry::fn_bar_cache_retain，2026-11-29）
+                    fn_bar_cache_retain(&mut self.plugins.fn_bar_cache, &pkg, session_key, TTL);
                     self.plugins.fn_bar_cache.push(FnBarCache {
                         pkg: pkg.clone(),
                         session_key: session_key.to_string(),
@@ -125,15 +124,20 @@ impl Chat {
                         out.push((ix, path, tone, tip));
                     }
                 }
-                // 未导出 fn_bar：负缓存一轮（TTL 内不再问）
-                Ok(None) => self.plugins.fn_bar_cache.push(FnBarCache {
-                    pkg: pkg.clone(),
-                    session_key: session_key.to_string(),
-                    icon: String::new(),
-                    tone: String::new(),
-                    tip: String::new(),
-                    at: std::time::Instant::now(),
-                }),
+                // 未导出 fn_bar：负缓存一轮（TTL 内不再问）。换位不堆叠——
+                // 此处原只 push 不清，负缓存条目以每秒一条无界增长（row_cache
+                // 同病，2026-11-29 卡顿主因）
+                Ok(None) => {
+                    fn_bar_cache_retain(&mut self.plugins.fn_bar_cache, &pkg, session_key, TTL);
+                    self.plugins.fn_bar_cache.push(FnBarCache {
+                        pkg: pkg.clone(),
+                        session_key: session_key.to_string(),
+                        icon: String::new(),
+                        tone: String::new(),
+                        tip: String::new(),
+                        at: std::time::Instant::now(),
+                    })
+                }
                 Err(e) => self.plugin_broken(ix, e, cx),
             }
         }

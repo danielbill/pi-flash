@@ -482,5 +482,23 @@ session_pins/sessions 变异点（session_clean / pool::open 删除 / 项目删�
 会静默错位，重算是唯一安全姿势）。
 
 **仪器**：`PI_FLASH_PERF=1` 下 stderr 常备 `frame.dock.psp / frame.dock.files
-/ frame.psp.rows / frame.psp.loop / frame.psp.pinrank` 五探针（mod.rs 渲染
-装配 + psp_view/psp_rows 打点），psp 热路径回归先看这五个数。
+/ frame.psp.rows / frame.psp.loop / frame.psp.pinrank / frame.psp.badge` 六探针（mod.rs 渲染
+装配 + psp_view/psp_rows/徽标取数打点），psp 热路径回归先看这六个数。
+
+**插件徽标/fn_bar 负缓存无界增长（2026-11-29 真机「越用越卡、重启才好」主因，
+行×插件×秒 膨胀）**：psp 每行每帧取插件徽标（psp_view `row_badges` →
+`plugin_badge`）与 fn_bar chrome 都走 1s TTL 负缓存（`plugins.row_cache` /
+`fn_bar_cache`），但落账只 push 不清——TTL 到期即 miss、miss 即再 push，旧
+条目永留：Vec 以**行×插件×秒**无界增长，每帧行查找 O(总量) 线性扫。真机挂
+数小时后十万条级（隔离 A/B 台架：3 台架插件 3.5 分钟 row_cache 84→357 条
+单调爬升、psp.badge 1.46→2.01ms；外推真机 4h×多插件 = 每帧几十万次 String
+比较 + 数百 MB），症状四件套：空闲也卡（光标闪烁整窗重建每帧付扫描）、关
+功能面板即愈（行不渲染则 plugin_badge 不调）、会话列表最大化最狠（可见行
+最多）、重启归零（Vec 随启动清空）；隔离复刻无插件故不复现（2026-11-28
+pin_keys 修复与此独立）。修法 = `entry::{row_cache_retain, fn_bar_cache_retain}`：
+miss 落账前同键换位 + 全表过期清扫，badge/fn_bar 三处落账统一过函数；回归
+`pf_plugin::entry::tests::repeated_miss_stays_bounded`（1000 轮 miss 缓存恒
+1 条）。**不变量：任何「渲染帧取插件数据 + TTL 负缓存」的落账必须换位
+（retain 同键）不堆叠，禁只 push。** 遥测：`snapshot app` 的
+`plugin_cache_len.{row,fn_bar}` 直读缓存条数（状态读，窗口最小化也可取）；
+坏版随时间线性涨、修复版恒 ≈ 可见行×插件——真机「变卡」投诉先查这个数。

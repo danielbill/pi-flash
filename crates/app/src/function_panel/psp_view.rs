@@ -58,6 +58,11 @@ pub(crate) fn psp_view(
         let rows_model = psp_rows(chat);
         crate::perf_span("frame.psp.rows", __t_rows);
         let __t_loop = std::time::Instant::now();
+        // 徽标取数累计（row_badges = 插件 session_list_render 缓存查找 + hook），
+        // 仪器化 2026-11-29 卡顿排查（row_cache 无界增长）。Instant−Duration
+        // 回拨起点让 perf_span 打出的 elapsed 恰为累计值。
+        let __t_badge = std::time::Instant::now();
+        let mut __badge_total = std::time::Duration::ZERO;
         for row in rows_model {
             let block = match &row {
                 PspRow::Project(pi) => {
@@ -75,13 +80,17 @@ pub(crate) fn psp_view(
                 PspRow::Project(pi) => rows.push(project_row(chat, pi, &weak, t)),
                 PspRow::PinnedHeader => rows.push(pinned_header_row(t)),
                 PspRow::Session { p, s } => {
+                    let __t_b = std::time::Instant::now();
                     let badges = row_badges(chat, p, s, cx);
+                    __badge_total += __t_b.elapsed();
                     rows.push(session_row_view(
                         chat, p, s, shift, false, &weak, t, window, cx, &badges,
                     ));
                 }
                 PspRow::PinnedSession { p, s } => {
+                    let __t_b = std::time::Instant::now();
                     let badges = row_badges(chat, p, s, cx);
+                    __badge_total += __t_b.elapsed();
                     rows.push(session_row_view(
                         chat, p, s, shift, true, &weak, t, window, cx, &badges,
                     ));
@@ -130,6 +139,7 @@ pub(crate) fn psp_view(
             }
         }
         crate::perf_span("frame.psp.loop", __t_loop);
+        crate::perf_span("frame.psp.badge", __t_badge - __badge_total);
         // psp 会话列表滚动 + 右缘滚动条。Scrollbar 挂在与滚动容器平级的
         // relative 包裹上（贴 dock 右缘，不吃容器内 10px 留白）；ZED Regular
         // 视觉：只有 thumb 无 track（track 色已在 sync_gpui_tokens 透明化）。

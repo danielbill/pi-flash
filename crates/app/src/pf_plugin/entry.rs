@@ -166,6 +166,32 @@ pub(crate) struct FnBarCache {
     pub at: std::time::Instant,
 }
 
+/// 行徽标缓存换位清扫（2026-11-29 真机卡顿主因修复）：负缓存 miss 落账前
+/// 调用——摘同键旧条目（换位不堆叠）+ 顺手清全表过期条目（反正下轮查找就
+/// 是 miss）。病根：row_cache 落账只 push 不清，而徽标 miss 每行每插件每秒
+/// 都会发生（TTL 1s）——Vec 以 行×插件×秒 无界增长、每帧行查找 O(总量)
+/// 线性扫：真机挂数小时后十万条级，会话列表开着即全局卡顿（重启归零；
+/// 隔离复刻无插件故不复现）。
+pub(crate) fn row_cache_retain(
+    cache: &mut Vec<RowCache>,
+    pkg: &str,
+    session_key: &str,
+    ttl: std::time::Duration,
+) {
+    cache.retain(|c| c.at.elapsed() < ttl && !(c.pkg == pkg && c.session_key == session_key));
+}
+
+/// fn_bar 缓存同款换位清扫：Ok(Some)/Ok(None) 两路落账前都过（Ok(Some) 旧
+/// retain 只摘同键不清过期，Ok(None) 原本只 push 不清——同病同治）。
+pub(crate) fn fn_bar_cache_retain(
+    cache: &mut Vec<FnBarCache>,
+    pkg: &str,
+    session_key: &str,
+    ttl: std::time::Duration,
+) {
+    cache.retain(|c| c.at.elapsed() < ttl && !(c.pkg == pkg && c.session_key == session_key));
+}
+
 /// Chat 上的插件簇（与 aux/ws 等并列的最小簇）。
 #[derive(Default)]
 pub(crate) struct PluginUi {
@@ -355,5 +381,66 @@ pub(crate) fn contrib_icon_path(id: &str, icon: &str) -> SharedString {
         SharedString::from(format!("plugins/{id}/assets/{name}"))
     } else {
         SharedString::from(format!("icons/{icon}.svg"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TTL: std::time::Duration = std::time::Duration::from_millis(1000);
+
+    fn rc(pkg: &str, key: &str, age_ms: u64) -> RowCache {
+        RowCache {
+            pkg: pkg.to_string(),
+            session_key: key.to_string(),
+            badge: None,
+            at: std::time::Instant::now() - std::time::Duration::from_millis(age_ms),
+        }
+    }
+
+    fn fbc(pkg: &str, key: &str, age_ms: u64) -> FnBarCache {
+        FnBarCache {
+            pkg: pkg.to_string(),
+            session_key: key.to_string(),
+            icon: String::new(),
+            tone: String::new(),
+            tip: String::new(),
+            at: std::time::Instant::now() - std::time::Duration::from_millis(age_ms),
+        }
+    }
+
+    /// 2026-11-29 真机卡顿主因回归：徽标/fn_bar 的 miss 每行每插件每秒发生
+    /// （TTL 1s），落账必须换位不堆叠——旧代码只 push 不清，1000 轮 miss =
+    /// 1000 条负缓存，每帧查找随之 O(总量) 线性扫（真机挂数小时十万条级）。
+    #[test]
+    fn repeated_miss_stays_bounded() {
+        let mut cache = Vec::new();
+        for _ in 0..1000 {
+            row_cache_retain(&mut cache, "p", "s", TTL);
+            cache.push(rc("p", "s", 0));
+        }
+        assert_eq!(cache.len(), 1);
+
+        let mut fb = Vec::new();
+        for _ in 0..1000 {
+            fn_bar_cache_retain(&mut fb, "p", "s", TTL);
+            fb.push(fbc("p", "s", 0));
+        }
+        assert_eq!(fb.len(), 1);
+    }
+
+    /// 换位语义：同键旧条目摘走、过期条目顺手清（下轮必 miss）、别键新鲜的留。
+    #[test]
+    fn retain_prunes_expired_and_keeps_fresh_other_keys() {
+        let mut cache = vec![rc("p", "other", 0), rc("p", "other", 2000), rc("p", "s", 0)];
+        row_cache_retain(&mut cache, "p", "s", TTL);
+        assert_eq!(cache.len(), 1);
+        assert_eq!(cache[0].session_key, "other");
+
+        let mut fb = vec![fbc("q", "s", 2000), fbc("q", "keep", 0)];
+        fn_bar_cache_retain(&mut fb, "q", "s", TTL);
+        assert_eq!(fb.len(), 1);
+        assert_eq!(fb[0].session_key, "keep");
     }
 }
