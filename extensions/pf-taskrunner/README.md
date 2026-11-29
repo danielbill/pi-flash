@@ -1,0 +1,52 @@
+# pf-taskrunner
+
+095-1 异步任务系统：让长命令**脱离当前轮**跑，结束时由 PF 的事件总线唤醒模型——
+不是让模型在 `bash` 里写 `sleep` 循环等结果。
+
+## 工具面（四件，**刻意没有 wait_task**）
+
+| 工具 | 语义 |
+|---|---|
+| `run_async(command, description?, timeoutMs?)` | spawn 后台任务，立即返回 `taskId` + 输出文件路径 |
+| `query_tasks(status?, includeTerminal?, limit?)` | registry 内存快照（状态/耗时/退出码/输出大小） |
+| `read_task_output(taskId, tailBytes?)` | 读输出文件尾巴（默认 64 KiB，上限 256 KiB） |
+| `stop_task(taskId)` | 先标 `stopped` 再杀整棵进程树 |
+
+没有 `wait_task`：等待是 runtime 的 promise，不是模型的时间片。给出 wait 工具，
+模型就会把它当 `sleep` 用，阻塞语义原地复活。
+
+## 落点（与 PF 侧同规则，两侧各自算、不传参）
+
+会话文件 `…/<主名>.jsonl` 旁：
+
+- 台账 `…/<主名>.tasks.jsonl`（append-only；行类型 `started` / `updated` / `settled`）
+- 输出 `…/<主名>.tasks/<taskId>.out`（stdout+stderr 直写，永不进内存缓冲）
+
+Rust 侧对应 `pi_link::paths::agent_task_ledger_path` / `agent_task_output_dir`。
+
+## 三条边界
+
+1. **不发注入**：结算只写台账 + claim 通知位，不 `sendMessage`/`triggerTurn`。
+   完成唤醒唯一通路是 095-0 Wake（090 护栏 / 退役豁免 / gen 比对全复用）。
+2. **不碰 transcript**：任务事件只进 `tasks.jsonl`，绝不写会话 JSONL。
+3. **崩溃不假装收尾**：pi 被 SIGKILL 时 `session_shutdown` 不会触发，台账留下
+   `started` 待裁决；PF 侧用 pid 探活判 `lost`。正常退出（`reason=quit`）才全杀。
+
+## 开关与分发
+
+- 开发旗标键 `taskrunner`（`PI_FLASH_TASKRUNNER=1` 强开），**默认关**：T1 骨架
+  阶段生产包不该让模型看见 `run_async`。
+- 分发 = 随包 `extensions/pf-taskrunner`，必须在 `scripts/release.sh` 的
+  `SHIP_EXTS` 登记（漏登记 = 静默缺席，0.5.0 实录）。
+- shell 解析照 pi 自己口径（`docs/shell-aliases.md`）：Windows 依次找 Git Bash
+  固定路径 → `git.exe` 同级 → PATH；Unix `/bin/bash` → PATH `bash` → `sh`。
+  `PF_TASKRUNNER_SHELL` 可覆盖（排障用——模型写的是 bash 语法，落到 cmd.exe 会
+  语法错）。
+
+## 测试
+
+```bash
+cd extensions/pf-taskrunner && node --test test/*.test.ts
+```
+
+单测跑真实子进程（不 mock spawn）；台账用注入时钟测节流与轮转。

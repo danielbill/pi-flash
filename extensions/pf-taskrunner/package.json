@@ -1,0 +1,24 @@
+{
+	"name": "pf-taskrunner",
+	"version": "0.1.0",
+	"description": "Async shell tasks for Pi: dispatch-and-return, ledger-backed, no wait tool.",
+	"type": "module",
+	"main": "src/index.ts",
+	"exports": {
+		".": "./src/index.ts"
+	},
+	"files": [
+		"src"
+	],
+	"scripts": {
+		"test": "node --test test/*.test.ts"
+	},
+	"peerDependencies": {
+		"@earendil-works/pi-coding-agent": "*"
+	},
+	"engines": {
+		"node": ">=22.19.0"
+	},
+	"license": "GPL-3.0-or-later",
+	"private": true
+}

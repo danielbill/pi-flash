@@ -98,12 +98,17 @@ fn node_heap_mb_from_env() -> Option<u64> {
 /// 扩展不挂载 ⇒ `agent` / `subagent_*` 工具压根不注册（真机 2026-11-08：
 /// 关了开关工具还在，因为旧实现在这里只看开发旗标）。开发旗标仍是兜底
 /// 与门（[`crate::subagents::mount_target`]）。
+///
+/// `mount_taskrunner` = 宿主是否允许挂载 095-1 异步任务扩展。同款两层：
+/// 宿主意愿 ∧ [`crate::taskrunner::dev_enabled`]（默认关，T1 骨架阶段生产
+/// 包不挂）。
 pub fn spawn(
     cwd: &Path,
     extra_args: &[&str],
     envs: &[(String, String)],
     mount_subagents: bool,
     mount_pfctx_manager: bool,
+    mount_taskrunner: bool,
 ) -> Result<(PiSession, UnboundedReceiver<Event>), String> {
     let cli = vendor::cli_path().ok_or_else(|| {
         "vendored pi not found — run `npm ci` inside vendor/pi (see PORT_PLAN.md)".to_string()
@@ -189,6 +194,9 @@ pub fn spawn(
     // （hub `agent.self_debug`，默认开），关掉即不挂（工具清单是 spawn 参数，
     // 切换由 app 侧仿 apply_subagent_switch 重绑生效）。
     if let Some(ext) = crate::pfctx_manager::mount_target(mount_pfctx_manager) {
+        cmd.arg("-e").arg(ext);
+    }
+    if let Some(ext) = crate::taskrunner::mount_target(mount_taskrunner) {
         cmd.arg("-e").arg(ext);
     }
     // 执行域（90-6）唯一例外：PF_SVC_CONFIG = 宿主自带 shim 的配置指针（无凭据）

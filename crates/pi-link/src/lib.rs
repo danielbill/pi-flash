@@ -43,6 +43,7 @@ pub mod session_names;
 pub mod sessions;
 pub mod skills;
 pub mod subagents;
+pub mod taskrunner;
 pub mod transcript;
 pub mod vendor;
 

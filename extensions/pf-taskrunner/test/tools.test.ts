@@ -1,0 +1,115 @@
+import assert from "node:assert/strict";
+import { join } from "node:path";
+import { test } from "node:test";
+
+import { TaskRunner } from "../src/runner.ts";
+import { buildToolDefs, toolNames } from "../src/tools.ts";
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { makeTmpDir, nodeDelayedEcho, nodeEcho, nodeFail, waitFor } from "./helpers.ts";
+
+function fakeCtx(dir: string): ExtensionContext {
+	return {
+		cwd: dir,
+		sessionManager: { sessionFile: join(dir, "sess.jsonl") },
+	} as unknown as ExtensionContext;
+}
+
+function defsFor(dir: string) {
+	const runner = new TaskRunner();
+	const defs = buildToolDefs(runner);
+	const find = (name: string) => {
+		const def = defs.find((d) => d.name === name);
+		assert.ok(def, `missing tool ${name}`);
+		return def;
+	};
+	return { runner, defs, find, ctx: fakeCtx(dir) };
+}
+
+test("工具面就是四件，刻意没有 wait_*（等待属于通知轮）", () => {
+	assert.deepEqual(toolNames(), ["run_async", "query_tasks", "read_task_output", "stop_task"]);
+	const { defs } = defsFor(makeTmpDir().dir);
+	assert.equal(defs.length, 4);
+	assert.ok(!defs.some((d) => /wait/i.test(d.name)));
+	for (const def of defs) assert.equal(def.exposure, "direct");
+});
+
+test("run_async → query_tasks → read_task_output 全链路（真实子进程）", async () => {
+	const { dir, cleanup } = makeTmpDir();
+	try {
+		const { runner, find, ctx } = defsFor(dir);
+		const run = await find("run_async").execute("call-1", { command: nodeEcho("tool-hello"), description: "echo" }, undefined, undefined, ctx);
+		assert.equal(run.isError, undefined);
+		const started = run.content.map((c) => c.text).join("\n");
+		const taskId = /Started (task_\S+)/.exec(started)?.[1];
+		assert.ok(taskId, started);
+		assert.match(started, /You will be notified when it exits/);
+		assert.match(started, /Do not sleep-poll/);
+
+		await waitFor(() => {
+			const now = runner.get(taskId);
+			return !!now && now.status !== "running";
+		});
+		const query = await find("query_tasks").execute("call-2", {}, undefined, undefined, ctx);
+		const queryText = query.content.map((c) => c.text).join("\n");
+		assert.match(queryText, /tool-hello|echo/);
+		assert.match(queryText, /completed/);
+
+		const read = await find("read_task_output").execute("call-3", { taskId }, undefined, undefined, ctx);
+		assert.match(read.content.map((c) => c.text).join("\n"), /tool-hello/);
+	} finally {
+		cleanup();
+	}
+});
+
+test("run_async 拒绝空命令 / read_task_output 拒绝未知任务，都走 isError", async () => {
+	const { dir, cleanup } = makeTmpDir();
+	try {
+		const { find, ctx } = defsFor(dir);
+		const empty = await find("run_async").execute("c", { command: " " }, undefined, undefined, ctx);
+		assert.equal(empty.isError, true);
+		const unknown = await find("read_task_output").execute("c", { taskId: "task_nope" }, undefined, undefined, ctx);
+		assert.equal(unknown.isError, true);
+		assert.match(unknown.content[0]?.text ?? "", /unknown taskId/);
+	} finally {
+		cleanup();
+	}
+});
+
+test("stop_task：运行中 → stopped；已完成 → 明确告知 nothing to stop", async () => {
+	const { dir, cleanup } = makeTmpDir();
+	try {
+		const { runner, find, ctx } = defsFor(dir);
+		const long = await find("run_async").execute("c1", { command: nodeDelayedEcho("slow", 30_000) }, undefined, undefined, ctx);
+		const longId = /Started (task_\S+)/.exec(long.content[0]?.text ?? "")?.[1];
+		assert.ok(longId && runner.get(longId));
+		const stopped = await find("stop_task").execute("c2", { taskId: longId }, undefined, undefined, ctx);
+		assert.match(stopped.content[0]?.text ?? "", /Stopped/);
+		const again = await find("stop_task").execute("c3", { taskId: longId }, undefined, undefined, ctx);
+		assert.match(again.content[0]?.text ?? "", /nothing to stop/);
+
+		const quick = await find("run_async").execute("c4", { command: nodeFail("x") }, undefined, undefined, ctx);
+		const quickId = /Started (task_\S+)/.exec(quick.content[0]?.text ?? "")?.[1];
+		assert.ok(quickId);
+		await waitFor(() => runner.get(quickId)?.status === "failed");
+		assert.match((await find("stop_task").execute("c5", { taskId: quickId }, undefined, undefined, ctx)).content[0]?.text ?? "", /already failed/);
+	} finally {
+		cleanup();
+	}
+});
+
+test("query_tasks 支持状态过滤与 limit 上限", async () => {
+	const { dir, cleanup } = makeTmpDir();
+	try {
+		const { runner, find, ctx } = defsFor(dir);
+		const a = await find("run_async").execute("c1", { command: nodeEcho("a") }, undefined, undefined, ctx);
+		const aId = /Started (task_\S+)/.exec(a.content[0]?.text ?? "")?.[1];
+		assert.ok(aId);
+		await waitFor(() => runner.get(aId)?.status === "completed");
+		const onlyRunning = await find("query_tasks").execute("c2", { status: "running" }, undefined, undefined, ctx);
+		assert.match(onlyRunning.content[0]?.text ?? "", /No tasks match/);
+		const capped = await find("query_tasks").execute("c3", { limit: 999 }, undefined, undefined, ctx);
+		assert.match(capped.content[0]?.text ?? "", /snapshot only/);
+	} finally {
+		cleanup();
+	}
+});

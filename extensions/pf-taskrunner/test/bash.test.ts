@@ -1,0 +1,85 @@
+import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+
+import { outputBytes, readTail } from "../src/output.ts";
+import { spawnShell, type ShellHandle } from "../src/bash.ts";
+import { makeTmpDir, nodeDelayedEcho, nodeEcho, nodeFail, waitFor } from "./helpers.ts";
+
+test("spawnShell 直写输出文件，exit 事件带回码", async () => {
+	const { dir, cleanup } = makeTmpDir();
+	try {
+		const out = join(dir, "a.out");
+		const shell = process.env.PF_TASKRUNNER_TEST_SHELL ?? "bash";
+		const handle: ShellHandle = spawnShell(nodeEcho("hello-async"), { cwd: dir, outputPath: out, shell });
+		const code = await new Promise<number | null>((resolve) => handle.child.on("exit", (c) => resolve(c)));
+		assert.equal(code, 0);
+		assert.ok(existsSync(out));
+		assert.match(readTail(out).text, /hello-async/);
+	} finally {
+		cleanup();
+	}
+});
+
+test("失败命令的退出码原样上报（判 failed 的依据）", async () => {
+	const { dir, cleanup } = makeTmpDir();
+	try {
+		const out = join(dir, "b.out");
+		const shell = process.env.PF_TASKRUNNER_TEST_SHELL ?? "bash";
+		const handle = spawnShell(nodeFail("boom"), { cwd: dir, outputPath: out, shell });
+		const code = await new Promise<number | null>((resolve) => handle.child.on("exit", (c) => resolve(c)));
+		assert.equal(code, 3);
+		assert.match(readTail(out).text, /boom/);
+	} finally {
+		cleanup();
+	}
+});
+
+test("readTail 只回尾巴，按字节截断后从换行起解码", async () => {
+	const { dir, cleanup } = makeTmpDir();
+	try {
+		const out = join(dir, "c.out");
+		const shell = process.env.PF_TASKRUNNER_TEST_SHELL ?? "bash";
+		// 三行中文：确保按字节截断不会把多字节字符劈开
+		const handle = spawnShell(`node -e "console.log('第一行'); console.log('第二行'); console.log('第三行')"`, {
+			cwd: dir,
+			outputPath: out,
+			shell,
+		});
+		await new Promise<void>((resolve) => handle.child.on("exit", () => resolve()));
+		const small = readTail(out, 8);
+		assert.equal(small.truncated, true);
+		assert.ok(!small.text.includes("\uFFFD"), "不得出现替换字符（半个字符）");
+		assert.ok(small.text.length > 0);
+		assert.equal(readTail(out, 4096).truncated, false);
+	} finally {
+		cleanup();
+	}
+});
+
+test("outputBytes 对缺失文件返回 0（任务刚 spawn 时文件可能还没建）", () => {
+	const { dir, cleanup } = makeTmpDir();
+	try {
+		assert.equal(outputBytes(join(dir, "missing.out")), 0);
+	} finally {
+		cleanup();
+	}
+});
+
+test("运行中字节数持续增长（updated 行数据源）", async () => {
+	const { dir, cleanup } = makeTmpDir();
+	try {
+		const out = join(dir, "d.out");
+		const shell = process.env.PF_TASKRUNNER_TEST_SHELL ?? "bash";
+		const handle = spawnShell(nodeDelayedEcho("later", 200), { cwd: dir, outputPath: out, shell });
+		await waitFor(() => outputBytes(out) > 0, 10_000);
+		// 退出事件可能在 waitFor 轮询期间就已发出：先查 exitCode 再挂监听，否则等一个永不再来的事件
+		await new Promise<void>((resolve) => {
+			if (handle.child.exitCode !== null) resolve();
+			else handle.child.once("exit", () => resolve());
+		});
+	} finally {
+		cleanup();
+	}
+});

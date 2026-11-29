@@ -1,0 +1,123 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+
+import pfTaskrunner from "../src/index.ts";
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { makeTmpDir, nodeDelayedEcho, nodeEcho, waitFor } from "./helpers.ts";
+
+interface FakePi {
+	tools: Map<string, { name: string; description: string; execute: (...args: unknown[]) => Promise<unknown> }>;
+	hooks: Map<string, (...args: unknown[]) => unknown>;
+}
+
+function mountFakePi(): FakePi {
+	const fake: FakePi = { tools: new Map(), hooks: new Map() };
+	const pi = {
+		registerTool: (def: never) => {
+			const d = def as { name: string; description: string; execute: (...args: unknown[]) => Promise<unknown> };
+			fake.tools.set(d.name, d);
+		},
+		on: (event: string, handler: (...args: unknown[]) => unknown) => {
+			fake.hooks.set(event, handler);
+		},
+	};
+	pfTaskrunner(pi as never);
+	return fake;
+}
+
+function ctxOf(dir: string): ExtensionContext {
+	return { cwd: dir, sessionManager: { sessionFile: join(dir, "sess.jsonl") } } as unknown as ExtensionContext;
+}
+
+test("入口注册四件工具 + 两个会话钩子，没有 wait 工具", () => {
+	const fake = mountFakePi();
+	assert.deepEqual([...fake.tools.keys()].sort(), ["query_tasks", "read_task_output", "run_async", "stop_task"]);
+	assert.ok(fake.hooks.has("session_start"));
+	assert.ok(fake.hooks.has("session_shutdown"));
+	for (const name of fake.tools.keys()) assert.ok(!/wait/i.test(name), name);
+	assert.match(fake.tools.get("run_async")?.description ?? "", /You are notified when the task exits/);
+});
+
+test("session_start 打开台账；shutdown(quit) 全杀并落 settled", async () => {
+	const { dir, cleanup } = makeTmpDir();
+	try {
+		const fake = mountFakePi();
+		const ctx = ctxOf(dir);
+		await fake.hooks.get("session_start")?.({ type: "session_start", reason: "startup" }, ctx);
+		const run = fake.tools.get("run_async");
+		assert.ok(run);
+		const result = (await run.execute("call", { command: nodeDelayedEcho("slow", 30_000) }, undefined, undefined, ctx)) as {
+			content: Array<{ text: string }>;
+		};
+		const taskId = /Started (task_\S+)/.exec(result.content[0]?.text ?? "")?.[1];
+		assert.ok(taskId, result.content[0]?.text);
+
+		await fake.hooks.get("session_shutdown")?.({ type: "session_shutdown", reason: "quit" }, ctx);
+
+		const query = (await fake.tools.get("query_tasks")?.execute("q", {}, undefined, undefined, ctx)) as {
+			content: Array<{ text: string }>;
+		};
+		assert.match(query.content.map((c) => c.text).join("\n"), new RegExp(`${taskId}\\s+stopped`));
+	} finally {
+		cleanup();
+	}
+});
+
+test("shutdown(reload) 不杀任务：后台可脱离 turn，不可脱离 session", async () => {
+	const { dir, cleanup } = makeTmpDir();
+	try {
+		const fake = mountFakePi();
+		const ctx = ctxOf(dir);
+		await fake.hooks.get("session_start")?.({ type: "session_start", reason: "startup" }, ctx);
+		const run = fake.tools.get("run_async");
+		assert.ok(run);
+		const result = (await run.execute("call", { command: nodeDelayedEcho("slow", 30_000) }, undefined, undefined, ctx)) as {
+			content: Array<{ text: string }>;
+		};
+		const taskId = /Started (task_\S+)/.exec(result.content[0]?.text ?? "")?.[1];
+		assert.ok(taskId);
+
+		await fake.hooks.get("session_shutdown")?.({ type: "session_shutdown", reason: "reload" }, ctx);
+		const query = (await fake.tools.get("query_tasks")?.execute("q", { status: "running" }, undefined, undefined, ctx)) as {
+			content: Array<{ text: string }>;
+		};
+		assert.match(query.content.map((c) => c.text).join("\n"), new RegExp(taskId));
+
+		// 收尾（避免 30s 子进程留到测试结束后）
+		await fake.hooks.get("session_shutdown")?.({ type: "session_shutdown", reason: "quit" }, ctx);
+	} finally {
+		cleanup();
+	}
+});
+
+test("重启后台账重放：历史任务可查询（命令来自 started 行）", async () => {
+	const { dir, cleanup } = makeTmpDir();
+	try {
+		const first = mountFakePi();
+		const ctx = ctxOf(dir);
+		await first.hooks.get("session_start")?.({ type: "session_start", reason: "startup" }, ctx);
+		const run = first.tools.get("run_async");
+		assert.ok(run);
+		const res = (await run.execute("c", { command: nodeEcho("hist"), description: "历史" }, undefined, undefined, ctx)) as {
+			content: Array<{ text: string }>;
+		};
+		const taskId = /Started (task_\S+)/.exec(res.content[0]?.text ?? "")?.[1];
+		assert.ok(taskId);
+		// 等结算行落盘（退出事件异步；轮询台账而不是猜时长）
+		const ledger = join(dir, "sess.tasks.jsonl");
+		await waitFor(() => readFileSync(ledger, "utf8").includes('"settled"'), 10_000);
+
+		const second = mountFakePi();
+		await second.hooks.get("session_start")?.({ type: "session_start", reason: "startup" }, ctx);
+		const query = (await second.tools.get("query_tasks")?.execute("q", {}, undefined, undefined, ctx)) as {
+			content: Array<{ text: string }>;
+		};
+		const text = query.content.map((c) => c.text).join("\n");
+		assert.match(text, new RegExp(taskId));
+		assert.match(text, /"历史"/);
+	} finally {
+		cleanup();
+	}
+});

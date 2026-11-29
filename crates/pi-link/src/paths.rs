@@ -238,6 +238,34 @@ pub fn session_ext_file() -> Option<PathBuf> {
     file("session-ext.json")
 }
 
+/// 会话旁异步任务台账 `…/<主名>.tasks.jsonl`（095-1 §5）。
+///
+/// **与 `extensions/pf-taskrunner/src/paths.ts` 的 `ledgerPathForSession` 必须
+/// 同规则**（两侧各自算路径、不传参）：会话文件同目录、文件名 `.jsonl` 换
+/// `.tasks.jsonl`。台账归属会话，删会话随目录走；PF 只读不搬。
+pub fn agent_task_ledger_path(session: &Path) -> PathBuf {
+    session.with_file_name(format!("{}.tasks.jsonl", session_stem(session)))
+}
+
+/// 任务输出目录 `…/<主名>.tasks/`（每个任务一个 `<taskId>.out`）。
+pub fn agent_task_output_dir(session: &Path) -> PathBuf {
+    session.with_file_name(format!("{}.tasks", session_stem(session)))
+}
+
+/// 会话文件名去一层 `.jsonl`（大小写不敏感，其余原样保留）。
+fn session_stem(session: &Path) -> String {
+    let name = session
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    if name.to_ascii_lowercase().ends_with(".jsonl") {
+        // 后缀是纯 ASCII：能安全按字节截断（中文目录名不会被劈）
+        name[..name.len() - ".jsonl".len()].to_string()
+    } else {
+        name
+    }
+}
+
 /// `~/.pi-flash/update-state.json` — 自动更新状态（081）：last_seen_version
 /// （新版本首启判定，开更新日志 tab 的依据）。
 pub fn update_state_file() -> Option<PathBuf> {
@@ -350,6 +378,35 @@ mod tests {
         // 幂等：再跑一次没有任何可搬的
         assert_eq!(migrate_into(&new_dir, &old_dir), 0);
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// 任务台账/输出落点：与扩展侧 `paths.ts` 同规则（会话旁、剥一层 .jsonl）。
+    #[test]
+    fn agent_task_paths_match_extension_rules() {
+        let session = Path::new(
+            "C:/Users/x/.pi/agent/sessions/--D--ai_workspace-pi-flash--/2026-11-29T10-00-00_uuid.jsonl",
+        );
+        assert_eq!(
+            agent_task_ledger_path(session),
+            Path::new(
+                "C:/Users/x/.pi/agent/sessions/--D--ai_workspace-pi-flash--/2026-11-29T10-00-00_uuid.tasks.jsonl"
+            )
+        );
+        assert_eq!(
+            agent_task_output_dir(session),
+            Path::new(
+                "C:/Users/x/.pi/agent/sessions/--D--ai_workspace-pi-flash--/2026-11-29T10-00-00_uuid.tasks"
+            )
+        );
+        // 大小写不敏感、非 .jsonl 原样保留、中文目录名不劈字节
+        assert_eq!(
+            agent_task_ledger_path(Path::new("D:/会话/A.JSONL")),
+            Path::new("D:/会话/A.tasks.jsonl")
+        );
+        assert_eq!(
+            agent_task_ledger_path(Path::new("D:/会话/测试.jsonl.bak")),
+            Path::new("D:/会话/测试.jsonl.bak.tasks.jsonl")
+        );
     }
 
     /// 安装根识别：npm 布局的跨载荷目录覆盖 + 用户项目误伤面检查。

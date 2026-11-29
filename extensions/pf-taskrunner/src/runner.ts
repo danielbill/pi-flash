@@ -1,0 +1,238 @@
+/**
+ * TaskRunner —— 把 registry / ledger / shell 生命周期粘成一个可测对象。
+ *
+ * index.ts 只做 pi 接口适配（registerTool + 会话钩子），业务全在这里，单测
+ * 直接 new TaskRunner() 就能跑真进程（不 mock spawn）。
+ *
+ * **扩展不发注入**：结算后只写台账 + claim 通知位，绝不调用 sendMessage /
+ * triggerTurn（095-1 §3：完成唤醒唯一通路是 095-0 Wake，扩展侧不出现第二条
+ * 特权路径）。
+ */
+
+import { mkdirSync } from "node:fs";
+import { dirname } from "node:path";
+import { randomUUID } from "node:crypto";
+import type { ChildProcess } from "node:child_process";
+
+import { monotonicMs, spawnShell, terminateTree } from "./bash.ts";
+import { UPDATED_MIN_INTERVAL_MS } from "./constants.ts";
+import { TaskLedger } from "./ledger.ts";
+import { outputBytes, readTail, type TailRead } from "./output.ts";
+import { ledgerPathForSession, outputPathForTask } from "./paths.ts";
+import { TaskRegistry, type TaskFilter } from "./registry.ts";
+import { resolveShell } from "./shell.ts";
+import { isTerminalStatus, type TaskSnapshot, type TerminalStatus } from "./types.ts";
+
+export interface StartOptions {
+	command: string;
+	description?: string;
+	cwd: string;
+	sessionFile?: string;
+	timeoutMs?: number;
+	/** 测试注入 shell（默认按 pi 口径解析）。 */
+	shell?: string;
+}
+
+type Intent = "stop" | "timeout";
+
+export class TaskRunner {
+	readonly registry = new TaskRegistry();
+	#ledger: TaskLedger | null = null;
+	#sessionFile: string | null = null;
+	#children = new Map<string, ChildProcess>();
+	#startedMono = new Map<string, number>();
+	#intents = new Map<string, Intent>();
+	#tickers = new Map<string, NodeJS.Timeout>();
+	#timeouts = new Map<string, NodeJS.Timeout>();
+	#onSettled?: (snap: TaskSnapshot) => void;
+
+	/** 测试注入（构造期禁副作用：pi 扩展顶层不能写盘）。 */
+	constructor(options: { ledger?: TaskLedger; onSettled?: (snap: TaskSnapshot) => void } = {}) {
+		this.#ledger = options.ledger ?? null;
+		this.#onSettled = options.onSettled;
+	}
+
+	get sessionFile(): string | null {
+		return this.#sessionFile;
+	}
+
+	get ledger(): TaskLedger | null {
+		return this.#ledger;
+	}
+
+	get ledgerPath(): string | null {
+		return this.#ledger?.file ?? null;
+	}
+
+	/**
+	 * 绑定会话（幂等）：打开台账 + 重放历史。
+	 *
+	 * 重放只填 registry 当投影，**不重建通知链**——上一轮已经通知过的任务不该在
+	 * 新进程里再叫一次（台账先行、通知可丢，095-1 §5）。
+	 */
+	ensureSession(sessionFile: string | undefined): void {
+		if (!sessionFile || this.#sessionFile === sessionFile) return;
+		this.#sessionFile = sessionFile;
+		if (!this.#ledger) this.#ledger = new TaskLedger(ledgerPathForSession(sessionFile));
+		this.#ledger.load();
+		for (const snap of this.#ledger.replay()) {
+			// 重放出来的 running 是「上一进程留下的待裁决」：保持 running，等 PF 探活
+			// 判 lost。扩展自己不判——它没有可信的 pid 存活视图。
+			this.registry.restore(snap);
+		}
+	}
+
+	start(options: StartOptions): TaskSnapshot {
+		this.ensureSession(options.sessionFile);
+		if (!this.#sessionFile) {
+			throw new Error("task ledger unavailable: no pi session file yet");
+		}
+		const command = options.command.trim();
+		if (!command) throw new Error("command is required");
+		const taskId = `task_${randomUUID()}`;
+		const outputPath = outputPathForTask(this.#sessionFile, taskId);
+		mkdirSync(dirname(outputPath), { recursive: true });
+		const shell = options.shell ?? resolveShell();
+		const handle = spawnShell(command, { cwd: options.cwd, outputPath, shell });
+		const snap = this.registry.create({
+			taskId,
+			command,
+			description: options.description,
+			cwd: options.cwd,
+			shell,
+			pid: handle.pid,
+			outputPath,
+		});
+		this.#children.set(taskId, handle.child);
+		this.#startedMono.set(taskId, monotonicMs());
+		this.#ledger?.appendStarted(snap);
+
+		handle.child.on("exit", (code, signal) => this.#onExit(taskId, code, signal));
+		handle.child.on("error", () => this.#finish(taskId, "failed", { exitCode: null, signal: null }));
+
+		const ticker = setInterval(() => this.#tick(taskId), UPDATED_MIN_INTERVAL_MS);
+		ticker.unref?.();
+		this.#tickers.set(taskId, ticker);
+
+		const timeoutMs = options.timeoutMs;
+		if (timeoutMs !== undefined && timeoutMs > 0) {
+			const timer = setTimeout(() => {
+				this.#intents.set(taskId, "timeout");
+				this.#finish(taskId, "killed", { exitCode: null, signal: "SIGKILL" });
+				terminateTree(snap.pid ?? 0);
+			}, timeoutMs);
+			timer.unref?.();
+			this.#timeouts.set(taskId, timer);
+		}
+		return snap;
+	}
+
+	/** 运行中每 2s 落一条 updated（签名去重 + 最小间隔由 ledger 管）。 */
+	#tick(taskId: string): void {
+		const snap = this.registry.get(taskId);
+		if (!snap || isTerminalStatus(snap.status)) return;
+		this.registry.touchOutput(taskId, outputBytes(snap.outputPath));
+		const tail = this.#tailSnippet(snap.outputPath);
+		this.#ledger?.appendUpdated(snap, { tail, truncated: snap.outputBytes > 0 });
+	}
+
+	#tailSnippet(path: string): string | undefined {
+		try {
+			const read = readTail(path, 4096);
+			return read.text ? read.text.slice(-160) : undefined;
+		} catch {
+			return undefined;
+		}
+	}
+
+	#onExit(taskId: string, code: number | null, signal: NodeJS.Signals | null): void {
+		const intent = this.#intents.get(taskId);
+		let status: TerminalStatus;
+		if (intent === "stop") status = "stopped";
+		else if (intent === "timeout") status = "killed";
+		else if (signal) status = "killed";
+		else status = code === 0 ? "completed" : "failed";
+		this.#finish(taskId, status, { exitCode: code, signal });
+	}
+
+	/** 结算一次：registry 冻结 → 台账 → claim → 清定时器。终态已存在则整体 no-op。 */
+	#finish(
+		taskId: string,
+		status: TerminalStatus,
+		extra: { exitCode?: number | null; signal?: string | null } = {},
+	): void {
+		const snap = this.registry.get(taskId);
+		if (!snap) return;
+		const bytes = outputBytes(snap.outputPath);
+		if (!isTerminalStatus(snap.status)) this.registry.touchOutput(taskId, bytes);
+		const started = this.#startedMono.get(taskId);
+		const durationMs = started === undefined ? undefined : Math.max(0, Math.round(monotonicMs() - started));
+		const { snapshot, changed } = this.registry.settle(taskId, {
+			status,
+			endedAt: Date.now(),
+			durationMs,
+			exitCode: extra.exitCode,
+			signal: extra.signal,
+		});
+		if (!changed || !snapshot) return;
+		this.#clearTimers(taskId);
+		this.#ledger?.appendSettled(snapshot);
+		this.registry.claimNotify(taskId);
+		this.#children.delete(taskId);
+		this.#onSettled?.(snapshot);
+	}
+
+	#clearTimers(taskId: string): void {
+		const ticker = this.#tickers.get(taskId);
+		if (ticker) clearInterval(ticker);
+		const timeout = this.#timeouts.get(taskId);
+		if (timeout) clearTimeout(timeout);
+		this.#tickers.delete(taskId);
+		this.#timeouts.delete(taskId);
+	}
+
+	query(filter: TaskFilter = {}): TaskSnapshot[] {
+		return this.registry.all(filter);
+	}
+
+	get(taskId: string): TaskSnapshot | undefined {
+		return this.registry.get(taskId);
+	}
+
+	readOutput(taskId: string, tailBytes?: number): { snapshot: TaskSnapshot; read: TailRead } {
+		const snap = this.registry.get(taskId);
+		if (!snap) throw new Error(`unknown taskId: ${taskId}`);
+		if (!snap.outputPath) return { snapshot: snap, read: { text: "", bytes: 0, truncated: false } };
+		return { snapshot: snap, read: readTail(snap.outputPath, tailBytes) };
+	}
+
+	/** 先标终态再 abort（CAS 防 race：自然 exit 先到则本次 stop 变 no-op）。 */
+	stop(taskId: string): TaskSnapshot {
+		const snap = this.registry.get(taskId);
+		if (!snap) throw new Error(`unknown taskId: ${taskId}`);
+		if (isTerminalStatus(snap.status)) return snap;
+		this.#intents.set(taskId, "stop");
+		this.#finish(taskId, "stopped", { exitCode: null, signal: null });
+		terminateTree(snap.pid ?? 0);
+		return this.registry.get(taskId) ?? snap;
+	}
+
+	/** 退出全杀（095-1 §7 正常退出档）；返回结算数量。崩溃路径不覆盖。 */
+	stopAll(): number {
+		let n = 0;
+		for (const snap of this.registry.all({ includeTerminal: false })) {
+			try {
+				this.stop(snap.taskId);
+				n += 1;
+			} catch {
+				/* 单个失败不阻塞其余收尾 */
+			}
+		}
+		return n;
+	}
+
+	/** 供测试/诊断：当前跟踪的子进程数。 */
+	get childCount(): number {
+		return this.#children.size;
+	}
+}

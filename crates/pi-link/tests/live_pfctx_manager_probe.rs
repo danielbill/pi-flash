@@ -47,6 +47,7 @@ fn agent_calls_pfctx_manager_and_entry_reaches_host() {
         &envs,
         true,
         true,
+        false,
     ) {
         Ok(x) => x,
         Err(e) => {
