@@ -230,7 +230,13 @@ impl Chat {
         }
         match settings_manifest(pkg) {
             Some(m) => {
-                self.aux.market.pf.settings = Some(PfSettingsDraft::materialize(&m));
+                let mut d = PfSettingsDraft::materialize(&m);
+                // 草稿键 = UI 传入的台账 npm 名（对齐 save/dirty 判定）：
+                // materialize 里是 m.pkg（目录名形态），两种形态直比在 scoped
+                // 包上永不相等 → dirty 保存钮永远禁用 / 保存静默 no-op
+                // （2026-11-29 真机：market 装的 bac 设置区修好渲染后仍保存哑）
+                d.pkg = pkg.to_string();
+                self.aux.market.pf.settings = Some(d);
                 true
             }
             None => {

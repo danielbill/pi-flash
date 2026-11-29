@@ -13,8 +13,12 @@ use std::path::PathBuf;
 
 use super::dir_name;
 
+/// 真源文件名经 `dir_name` 归一：调用方拿到的包名有两形态（台账 npm 名
+/// `@scope/name` 与清单 `m.pkg` 目录名 `@scope__name`）——不归一则读
+/// （materialize 传 m.pkg）与写（保存/清理传台账名）落成两个文件，保存的值
+/// 读不回来（2026-11-29 真机：scoped 包设置区渲染修好后仍保存哑）。
 fn store_file(name: &str) -> Option<PathBuf> {
-    crate::paths::plugin_settings_dir().map(|d| d.join(format!("{name}.json")))
+    crate::paths::plugin_settings_dir().map(|d| d.join(format!("{}.json", dir_name(name))))
 }
 
 /// 包层投递镜像落点：`<plugins>/<pkg>/data/settings.json`（包层 data，无版本
@@ -63,5 +67,52 @@ pub fn save(name: &str, values: &serde_json::Map<String, serde_json::Value>) -> 
 pub fn remove(name: &str) {
     if let Some(f) = store_file(name) {
         let _ = std::fs::remove_file(f);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// env 操作进程级：持 test_support::env_lock 与其它动 env / 读 env 的
+    /// 测试串行（守卫全程持有，Drop 先清 env 后放锁）——dev_flags 测试同款。
+    struct DirGuard(std::path::PathBuf, std::sync::MutexGuard<'static, ()>);
+    impl DirGuard {
+        fn new(tag: &str) -> Self {
+            let lock = crate::test_support::env_lock();
+            let dir = std::env::temp_dir()
+                .join(format!("pf-settings-store-{tag}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            unsafe { std::env::set_var("PI_FLASH_DIR", &dir) };
+            Self(dir, lock)
+        }
+    }
+    impl Drop for DirGuard {
+        fn drop(&mut self) {
+            unsafe { std::env::remove_var("PI_FLASH_DIR") };
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// 2026-11-29 真机回归：真源文件名必须对两种包名形态归一——读侧
+    /// （materialize 传清单 `m.pkg` 目录名）与写侧（保存/清理传台账 npm 名）
+    /// 不归一则落成两个文件，保存的值读不回来。npm 形态写 → 目录形态读回、
+    /// 目录形态 remove 删掉 npm 形态写的文件，三向都过同一条 canonical 路。
+    #[test]
+    fn store_file_canonical_across_name_forms() {
+        let _g = DirGuard::new("canonical");
+        let values = serde_json::json!({ "writer": "session" })
+            .as_object()
+            .unwrap()
+            .clone();
+        save("@pi-flash-plugins/bac", &values);
+        let got = load("@pi-flash-plugins__bac");
+        assert_eq!(got.get("writer").and_then(|v| v.as_str()), Some("session"));
+        remove("@pi-flash-plugins__bac");
+        assert!(
+            load("@pi-flash-plugins/bac").is_empty(),
+            "remove 删的是同一份真源"
+        );
     }
 }
