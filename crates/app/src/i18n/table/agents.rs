@@ -151,7 +151,7 @@ pub(super) const TABLE: &[(&str, &str, &str, &str)] = &[
     ("task.limit_reached", "最多保留 20 个任务", "最多保留 20 個任務", "At most 20 tasks"),
     ("task.open_session_tip", "打开最近会话", "開啟最近會話", "Open latest session"),
     // -- 会话后台任务（095-1-T3；与上面 046 自动任务是两个平级视图）
-    ("agent_task.title", "任务", "任務", "Tasks"),
+    ("agent_task.title", "后台任务", "後台任務", "Background tasks"),
     ("agent_task.panel_title", "后台任务", "後台任務", "Background tasks"),
     ("agent_task.panel_counts", "运行 {run} · 完成 {done}", "執行 {run} · 完成 {done}", "{run} running · {done} done"),
     ("agent_task.panel_empty", "当前会话没有后台任务", "目前工作階段沒有後台任務", "No background tasks in this session"),

@@ -6,11 +6,13 @@ use crate::ui::tokens::{font, radius, space};
 pub(crate) mod panel;
 
 /// 会话功能栏（2026-10-11：topbar ⋯ 菜单撤下拉改常驻条）：会话 tab 下方
-/// 36px 操作条，版式对齐文件标签下方的 file_nav_bar（同下边框、同
-/// pl12/pr8；2026-10-21 用户定案：栏高 36，不再与 file_nav_bar 32px 同高）。2026-10-16 系统提示词 / 会话工具集两钮迁入上下文用量面板
-/// （session/input/ctx_tip.rs）；新增「会话目录」（资源管理器打开当前项目
-/// 的 pi 会话组目录，动作同 psp 项目详情卡 explorer 钮）+「打开终端」，
-/// 钮间淡色 `|` 区隔。终端视图开着时终端钮点亮 accent。
+/// 38px 操作条（017 定案），版式对齐文件标签下方的 file_nav_bar（同下边框、同
+/// pl12/pr8）。字体：**族**钉面板字体（[`crate::appearance::panel_font`]）、
+/// 字号 = 面板字号-1（[`font::FN_BAR`]）：栏首【项目】名 + 4 个功能按钮
+/// 会话目录 | 打开终端 | 子代理 | 后台任务（017）。2026-10-16 系统提示词 /
+/// 会话工具集两钮迁入上下文用量面板（session/input/ctx_tip.rs）；「会话目录」
+/// 在资源管理器打开当前项目的 pi 会话组目录（动作同 psp 项目详情卡 explorer
+/// 钮）；钮间淡色 `|` 区隔。终端视图开着时终端钮点亮 accent。
 pub(crate) fn session_fn_bar(
     chat: &mut Chat,
     skin: &template::SessionPageSkin,
@@ -54,14 +56,14 @@ pub(crate) fn session_fn_bar(
     };
     div()
         .id("session-fn-bar")
-        .h(px(36.))
+        .h(px(38.))
         .flex_shrink_0()
         .flex()
         .items_center()
         .pr(px(8.))
         // 字体族必须显式钉回面板字体：本栏挂在会话页根下，那层写的是
         // `.font_family(session_font)`（会话字体），不钉就会跟着会话字体
-        // 走（2026-12-01 用户报障：面板=JetBrains Mono、会话=霞鹜文楷，
+        // 走（2026-11-30 用户报障：面板=JetBrains Mono、会话=霞鹜文楷，
         // 功能栏错显成文楷）
         .font_family(crate::appearance::panel_font().family.clone())
         .border_b_1()
@@ -175,7 +177,7 @@ pub(crate) fn session_fn_bar(
 }
 
 /// 功能栏按钮：icon 在前 + 文案，段内对称 padding（内容居中）；`on` =
-/// 对应面板/视图开着（accent 点亮）。字号 = 面板字号（2026-12-01 用户定案，与面板字体一致）。
+/// 对应面板/视图开着（accent 点亮）。字号 = 面板字号-1、族 = 面板字体（017）。
 pub(crate) fn fn_bar_btn(
     id: &'static str,
     icon_name: &'static str,
