@@ -40,8 +40,9 @@ pub(super) fn session_surface(chat: &Chat, cx: &Context<Chat>) -> Value {
         "state": state_json(&r),
         "messages": messages_json(&r),
         // 扩展 UI 面（test/ext-ui 台架断言出口；数据与渲染同源，见 dialogs/ext_ui.rs）
-        // 034：ext_status 已下沉到运行时（per-session，防切会话串味）
-        "ext_status": r.ext_status.clone(),
+        // 034：ext_status 已下沉到运行时（per-session，防切会话串味）。
+        // 2026-11-29 同口径加呈现时限：只出窗内条目（形状不变 [[key,text],..]）
+        "ext_status": r.visible_ext_status(),
         // 031-1 计划模式投影（pif-ui 断言出口：/plan 切换 → 广播 → record；
         // 菜单勾选与防哑弹回滚都读这两个字段）
         "plan_enabled": r.plan_enabled,
@@ -67,19 +68,20 @@ pub(super) fn session_surface(chat: &Chat, cx: &Context<Chat>) -> Value {
 pub(super) fn status_bar_json(r: &SessionRuntime) -> Value {
     let enabled = crate::services::workspace::session_status_bar_on();
     // 与渲染同一口径：默认全显示；hidden_keys = 用户逐键静音（ext_status_muted），
-    // 无动作键 action = null（纯文本，不可点）
+    // 无动作键 action = null（纯文本，不可点）。visible_ext_status 已做呈现
+    // 时限 + 非空过滤
     let muted = crate::services::workspace::ext_status_muted_keys();
     let mut items: Vec<Value> = Vec::new();
-    let mut hidden: Vec<&str> = Vec::new();
-    for (key, text) in r.ext_status.iter().filter(|(_, text)| !text.is_empty()) {
-        if muted.iter().any(|m| m == key) {
-            hidden.push(key.as_str());
+    let mut hidden: Vec<String> = Vec::new();
+    for (key, text) in r.visible_ext_status() {
+        if muted.iter().any(|m| m == &key) {
+            hidden.push(key);
             continue;
         }
-        let action = crate::session::footer_bar::action_of(key);
+        let action = crate::session::footer_bar::action_of(&key);
         items.push(json!({
             "key": key,
-            "text": truncate(text, 200),
+            "text": truncate(&text, 200),
             "action": action.map(|a| a.tag()),
             "disabled": r.agent_running
                 && matches!(action, Some(crate::session::footer_bar::StatusAction::Command(_))),

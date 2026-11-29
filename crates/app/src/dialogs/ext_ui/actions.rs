@@ -81,19 +81,24 @@ impl Chat {
                 // （空文本 = pi 的 setStatus(key, undefined) = 摘除）。
                 match status_text {
                     Some(text) if !text.is_empty() => {
-                        self.rt().update(cx, |r, _| {
+                        self.rt().update(cx, |r, cx| {
                             if let Some(item) =
-                                r.ext_status.iter_mut().find(|(k, _)| *k == status_key)
+                                r.ext_status.iter_mut().find(|(k, _, _)| *k == status_key)
                             {
                                 item.1 = text;
+                                // 034 呈现时限：写入即续命——持续刷新的键重计时
+                                // 恒常驻，一次性通知从末次写入起算
+                                item.2 = std::time::Instant::now();
                             } else {
-                                r.ext_status.push((status_key, text));
+                                r.ext_status
+                                    .push((status_key, text, std::time::Instant::now()));
                             }
+                            r.arm_status_expiry(cx); // 到点唤醒排程（只排未来到期）
                         });
                     }
                     _ => self
                         .rt()
-                        .update(cx, |r, _| r.ext_status.retain(|(k, _)| *k != status_key)),
+                        .update(cx, |r, _| r.ext_status.retain(|(k, _, _)| *k != status_key)),
                 }
                 cx.notify();
             }
