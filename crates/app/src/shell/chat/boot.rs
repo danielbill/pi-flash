@@ -278,6 +278,8 @@ impl Chat {
             },
             plugins: pf_plugin::PluginUi::default(),
             tasks: tasks::TasksState::default(),
+            // 095-0-A：总线安装只建通道 + 拉后台线程，不碰盘不阻塞首帧
+            bus: crate::session::pool::wake::WakeState::start(),
             aux: AuxUi {
                 ext_widgets: Vec::new(),
                 ext_dialog: None,

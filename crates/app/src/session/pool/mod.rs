@@ -10,6 +10,7 @@ use crate::*;
 pub(crate) mod open;
 pub(crate) mod runtime_link;
 pub(crate) mod session_ops;
+pub(crate) mod wake;
 
 impl Chat {
     pub(crate) fn start_rename(&mut self, path: PathBuf, prefill: String, cx: &mut Context<Self>) {

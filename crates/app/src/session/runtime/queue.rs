@@ -262,6 +262,30 @@ impl SessionRuntime {
         (joined, images)
     }
 
+    /// 095-0 Wake 注入（**Wake 是唯一注入通路**的落地端）：后台事件摘要进
+    /// 本地队列，走与用户输入完全相同的 090 护栏——忙时排队、空闲即发、
+    /// 发不出去由 response 臂回队。
+    ///
+    /// 与 [`Self::enqueue_from_composer`] 的区别：不清草稿/附件、不进 ↑ 历史
+    /// （事件不是用户说过的）、不受「缓冲栏有内容就拒发」限制（那是给人看的
+    /// 尺寸规则；事件排队绝不丢，否则「完成唤醒」会在用户正忙时静默消失）。
+    /// observer 观察窗无输入通道，直接丢（注入 = 第二驱动）。
+    pub(crate) fn inject_event_message(&mut self, text: String, cx: &mut Context<Self>) {
+        if self.observer || text.is_empty() {
+            return;
+        }
+        self.queued_inputs.push(QueuedInput {
+            text,
+            images: Vec::new(),
+            remote: true,
+        });
+        if !self.agent_running {
+            self.flush_local_queue(cx);
+        }
+        self.set_queued_status();
+        cx.notify();
+    }
+
     /// flush：打断槽优先，其次本地队列队首。仅在空闲（!agent_running）且
     /// 非压缩时发。调用点：AgentSettled 臂 / compact response / 入队与打断
     /// 瞬间（空闲即开跑）。发 `Prompt{streaming_behavior: None}`：pi 空闲

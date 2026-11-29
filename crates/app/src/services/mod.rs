@@ -4,6 +4,7 @@
 pub(crate) mod asset_evict;
 pub mod at_file;
 pub mod custom_models_store;
+pub(crate) mod eventbus;
 pub mod file_icons;
 pub mod file_index;
 pub mod file_tree;

@@ -314,8 +314,11 @@ pub(crate) fn spawn_settle(
 ) {
     cx.spawn(async move |this, cx| {
         let outcome = rx.await.unwrap_or_else(|_| JobOutcome::lost());
+        let kind = outcome.kind;
         source.settle(job.clone(), outcome, now_ms());
         remove_in_flight(&job.key);
+        // 095-0-A S1：结算即事件（总线广播，A 期无注入对象——B/046 订阅）
+        crate::services::eventbus::sources::task_settle::publish(source.id(), &job.key, kind);
         let _ = this.update(cx, |chat, cx| {
             chat.tasks_refresh();
             cx.notify();

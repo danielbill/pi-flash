@@ -59,7 +59,11 @@ pub(crate) fn spawn_boot_tasks(cx: &mut gpui::Context<Chat>) {
         }
     });
     spawn_pump_120ms(cx);
-    spawn_external_append_watch(cx);
+    // 095-0 S2：外部会话追加走 fs watcher（只在真有人写时出信号）；
+    // watcher 起不来就去 3s 轮询——总线不能成为功能前置
+    if !crate::services::eventbus::sources::external_append::spawn() {
+        spawn_external_append_watch(cx);
+    }
     // 空闲退役泵（047 内存削减）：机制本体在 session/retire.rs，启动只拉起
     crate::session::retire::spawn_idle_retire(cx);
     spawn_recents_poll(cx);
@@ -156,6 +160,8 @@ fn spawn_pump_120ms(cx: &mut gpui::Context<Chat>) {
             }
             // 插件弹窗 1s 重取（超时白遮/新码/开关态）：同样挂这条长跑循环
             let _ = this.update(cx, |c, cx| c.plugin_popup_tick(cx));
+            // 095-0-A：事件总线批次抽干 + 唤醒投递（正常 0 批，微秒级）
+            let _ = this.update(cx, |c, cx| c.bus_pump(cx));
             let ok = this
                 .update(cx, |c, cx| {
                     let mut dirty = false;

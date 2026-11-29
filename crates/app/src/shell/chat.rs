@@ -30,6 +30,9 @@ pub(crate) struct Chat {
     pub(crate) plugins: pf_plugin::PluginUi,
     /// 自动任务簇（046）：任务/运行状态面（泵与 CRUD 刷新，UI 只读缓存）
     pub(crate) tasks: tasks::TasksState,
+    /// 事件总线与唤醒器（095-0-A）：后台事件 → 合批 → 三分支投递。
+    /// 与 `tasks` 平级——它是基础设施，不是任何业务域的从属态。
+    pub(crate) bus: session::pool::wake::WakeState,
 }
 
 /// 工作区簇（4ea 字段重组）：文件树/fs 监听、编辑器 tab/md 预览、终端、

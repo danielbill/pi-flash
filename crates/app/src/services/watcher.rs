@@ -28,6 +28,42 @@ pub fn watch_dir(dir: &Path, tx: Sender<()>) -> notify::Result<FsWatcher> {
     watch_with(dir, notify::RecursiveMode::NonRecursive, tx)
 }
 
+/// 递归 watch `root` 并**带出具体路径**（095-0 S2：会话追加要知道是哪个
+/// 会话文件动了）。与 [`watch`] 的分工：那个只回答「有没有变化」，这个回答
+/// 「谁变了」——消费端据此只惊动一个会话。
+pub fn watch_paths(root: &Path, tx: Sender<std::path::PathBuf>) -> notify::Result<FsWatcher> {
+    let mut watcher =
+        notify::recommended_watcher(move |res: Result<notify::Event, notify::Error>| {
+            let Ok(ev) = res else { return };
+            if !is_relevant(&ev) {
+                return;
+            }
+            for p in ev.paths {
+                if !is_noise(&p) {
+                    let _ = tx.send(p);
+                }
+            }
+        })?;
+    watcher.watch(root, notify::RecursiveMode::Recursive)?;
+    Ok(watcher)
+}
+
+/// 事件类型筛选（create/modify/remove 才算；access 类噪音丢弃）
+fn is_relevant(ev: &notify::Event) -> bool {
+    matches!(
+        ev.kind,
+        notify::EventKind::Create(_) | notify::EventKind::Modify(_) | notify::EventKind::Remove(_)
+    )
+}
+
+/// `.git` 内部与编辑器临时文件（Zed process_events 过滤段同款）
+fn is_noise(p: &Path) -> bool {
+    p.components().any(|c| c.as_os_str() == ".git")
+        || p.file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.ends_with('~') || (n.starts_with('#') && n.ends_with('#')))
+}
+
 fn watch_with(
     root: &Path,
     mode: notify::RecursiveMode,
@@ -36,22 +72,10 @@ fn watch_with(
     let mut watcher =
         notify::recommended_watcher(move |res: Result<notify::Event, notify::Error>| {
             let Ok(ev) = res else { return };
-            let relevant = matches!(
-                ev.kind,
-                notify::EventKind::Create(_)
-                    | notify::EventKind::Modify(_)
-                    | notify::EventKind::Remove(_)
-            );
-            if !relevant {
+            if !is_relevant(&ev) {
                 return;
             }
-            // .git 内部与编辑器临时文件不触发刷新（Zed process_events 过滤段同款）
-            let interesting = ev.paths.iter().any(|p| {
-                !p.components().any(|c| c.as_os_str() == ".git")
-                    && !p.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
-                        n.ends_with('~') || (n.starts_with('#') && n.ends_with('#'))
-                    })
-            });
+            let interesting = ev.paths.iter().any(|p| !is_noise(p));
             if interesting {
                 // 批内事件只当一次「有变化」信号，消费端负责合批
                 let _ = tx.send(());

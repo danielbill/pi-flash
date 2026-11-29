@@ -115,7 +115,11 @@ pub(crate) fn spawn_idle_retire(cx: &mut gpui::Context<Chat>) {
                             let tab_open = chat.ws.panel_tabs.iter().any(
                                 |t| matches!(t, crate::PanelTab::Task { key: k } if *k == *key),
                             );
-                            let live_service = chat.has_live_service(key, cx);
+                            // 095-0-A：有未兑现唤醒（刚注入 / 重开待投）的会话
+                            // 与活插件同待遇——否则「唤醒 → 30s 任务快窗又退
+                            // 役 → 再唤醒」会打成循环，刚投的消息跟着消失。
+                            let live_service =
+                                chat.has_live_service(key, cx) || chat.wake_exempt(key);
                             let r = rt.read(cx);
                             retire_due(
                                 r.task_owned,
