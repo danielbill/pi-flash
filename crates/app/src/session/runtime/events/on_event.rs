@@ -353,7 +353,10 @@ impl SessionRuntime {
                             // 账本同源：先按 child_id 补终态（后台派发的
                             // toolResult 只是 ack，这里是终态的第一手）
                             let stop = fields["stop_reason"].as_str().map(str::to_string);
-                            if self.subagents.settle(&cid, stop.as_deref()) {
+                            if self
+                                .subagents
+                                .settle(&cid, stop.as_deref(), self.branch_gen)
+                            {
                                 self.nav_dirty = true;
                             }
                             if crate::session::messages::apply_child_settled(

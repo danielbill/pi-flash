@@ -19,6 +19,12 @@ use pi_link::protocol::Command;
 use crate::AttachedImage;
 use crate::i18n::{tf, tr};
 
+/// 095-0-C 队列 fencing 纯谓词：`None` = 用户输入（永不过闸）；
+/// `Some(g)` = 事件注入，注入时的分支代号不得落后于当前代号。
+pub(crate) fn gen_allows_entry(entry_gen: Option<u64>, current: u64) -> bool {
+    entry_gen.map_or(true, |g| g >= current)
+}
+
 use super::*;
 
 /// 附件 → wire images（与 send.rs 各发送口同形）。
@@ -84,6 +90,7 @@ impl SessionRuntime {
             text: text.clone(),
             images,
             remote: false,
+            branch_gen: None,
         });
         if !text.is_empty() && self.history.last().map(|h| h != &text).unwrap_or(true) {
             self.remember_input(text.clone());
@@ -187,6 +194,7 @@ impl SessionRuntime {
             text: text.clone(),
             images,
             remote: false,
+            branch_gen: None,
         };
         if !text.is_empty() && self.history.last().map(|h| h != &text).unwrap_or(true) {
             self.remember_input(text.clone());
@@ -278,6 +286,7 @@ impl SessionRuntime {
             text,
             images: Vec::new(),
             remote: true,
+            branch_gen: Some(self.branch_gen),
         });
         if !self.agent_running {
             self.flush_local_queue(cx);
@@ -294,6 +303,22 @@ impl SessionRuntime {
     pub(crate) fn flush_local_queue(&mut self, cx: &mut Context<Self>) {
         if self.flush_in_flight.is_some() || self.compacting || self.agent_running {
             return;
+        }
+        // 095-0-C gen fencing：fork 换分支后，旧分支的事件注入条目不得投进
+        // 新分支语境——直接丢（结果仍可在台账/完成卡片看到）。用户输入
+        // （branch_gen=None）永不过闸。
+        let cur_gen = self.branch_gen;
+        let before = self.queued_inputs.len();
+        self.queued_inputs
+            .retain(|q| gen_allows_entry(q.branch_gen, cur_gen));
+        if self.queued_inputs.len() != before {
+            pf_context::log(
+                "wake",
+                &format!(
+                    "queue fencing: dropped {} stale event input(s) (gen<{cur_gen})",
+                    before - self.queued_inputs.len()
+                ),
+            );
         }
         // 打断槽优先（owned），否则取队列队首（留在队列里，由 response 摘）
         let (cmd, interrupt_entry) = if let Some(entry) = self.interrupt_pending.take() {
@@ -366,7 +391,15 @@ mod tests {
             text: text.into(),
             images: Vec::new(),
             remote: false,
+            branch_gen: None,
         }
+    }
+
+    #[test]
+    fn stale_event_inputs_are_fenced() {
+        assert!(gen_allows_entry(None, 3), "用户输入不过闸");
+        assert!(gen_allows_entry(Some(3), 3), "同代放行");
+        assert!(!gen_allows_entry(Some(2), 3), "父分支注入在 fork 后作废");
     }
 
     #[test]

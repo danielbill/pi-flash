@@ -71,6 +71,7 @@ fn idle_delivery_pins_like_normal_send(cx: &mut TestAppContext) {
             text: "插队".into(),
             images: Vec::new(),
             remote: false,
+            branch_gen: None,
         });
         r.queue_send_now(0, cx);
         assert_eq!(
@@ -104,6 +105,7 @@ fn stale_deltas_merge_into_old_assistant(cx: &mut TestAppContext) {
             text: "插".into(),
             images: Vec::new(),
             remote: false,
+            branch_gen: None,
         });
         r.queue_send_now(0, cx);
         assert!(r.stream_cut, "运行中打断置切断标记");

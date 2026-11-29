@@ -136,7 +136,7 @@ impl SessionRuntime {
             // 消息的 details（camelCase，扩展 onCompleted 落盘）。
             if let Some(cid) = msg["details"]["childId"].as_str() {
                 let stop = msg["details"]["stopReason"].as_str();
-                if self.subagents.settle(cid, stop) {
+                if self.subagents.settle(cid, stop, self.branch_gen) {
                     self.nav_dirty = true;
                 }
             }

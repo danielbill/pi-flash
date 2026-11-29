@@ -62,6 +62,10 @@ pub(crate) struct SessionRuntime {
     /// 同 cwd 草稿。置位点：spawn_agent_turn、open_task_session
     /// （046-T 可交互任务页签，task 姿态直铸）。
     pub task_owned: bool,
+    /// 分支代号（095-0-C，与进程 `epoch` 正交）：每次 fork/clone 落成后
+    /// +1。事件在发生侧盖章、投递侧比对——`gen < current` 视为「父分支
+    /// 的事件」，只记台账不注入（防 fork 出的分支收到父分支完成唤醒）。
+    pub branch_gen: u64,
     /// 会话 type 属性（046，2026-11-22 拍板 user/sub/task）：spawn 期注入
     /// env `PF_SESSION_TYPE`，session_type.ts 扩展据此落 pf/session-type
     /// custom entry 进会话文件（显示口径的事实源在文件里）。None = user。
@@ -378,6 +382,7 @@ impl SessionRuntime {
             pager: ChatList::new(),
             collapsed: std::collections::HashMap::new(),
             observer: false,
+            branch_gen: 0,
             task_owned: false,
             session_type: None,
             phase_waiting: false,

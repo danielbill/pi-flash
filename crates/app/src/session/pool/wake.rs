@@ -81,9 +81,11 @@ pub(crate) fn wake_action(
     }
 }
 
-/// gen fencing：事件代号不新于当前分支代号即放行（A 期两者恒 0）。
+/// gen fencing（095-0-C）：事件代号与当前分支代号**相等**才放行。
+/// 小于 = 父分支遗留（fork 后不得进子分支语境）；大于 = 别的分支先跑到了
+/// 下一代（本会话还没跟上，同样不可信）。
 pub(crate) fn gen_allows(event_gen: u64, current_gen: u64) -> bool {
-    event_gen <= current_gen
+    event_gen == current_gen
 }
 
 /// 待投（`text = Some`）或已投未兑现（`text = None`）的唤醒。
@@ -138,13 +140,21 @@ impl WakeState {
     }
 
     /// `task.started` 入账：记下「这个任务出生在哪一代」，settled 时据此判 fork。
-    fn note_started_gens(&mut self, batch: &WakeBatch) {
+    /// 给 `task.started` 盖章：事件没带代号（S7 的常态——watcher 线程不知道
+    /// 会话代数）时用**到达时**目标会话的当前代号。到达时刻即 PF 首次观测
+    /// 到「这个任务开始了」，此后 fork 出的新分支不该再收到它。
+    fn note_started_gens(&mut self, batch: &WakeBatch, current: u64) {
         for ev in &batch.events {
             if ev.kind != "task.started" {
                 continue;
             }
             if let Some(id) = task_id_of(ev) {
-                self.started_gen.insert(id.to_string(), ev.branch_gen);
+                let stamp = if ev.branch_gen > 0 {
+                    ev.branch_gen
+                } else {
+                    current
+                };
+                self.started_gen.insert(id.to_string(), stamp);
             }
         }
         // 队列超容（大量 started 而没 settled：进程被杀/台账被外部截断）：
@@ -250,10 +260,10 @@ impl Chat {
     }
 
     fn wake_batch(&mut self, batch: WakeBatch, cx: &mut gpui::Context<Chat>) {
-        // 先把 task.started 盖章入账（不论这条批次最后投不投）
-        self.bus.note_started_gens(&batch);
-        // gen fencing：拿「开始那一代」与当前分支代号比；过期批次只记账不投递
+        // gen fencing：拿「开始那一代」与当前分支代号比；过期批次只记账不投递。
+        // 先算当前代号，再给本批的 task.started 盖章（未带代号 → 用当前代）。
         let current = self.wake_current_gen(&batch.target, cx);
+        self.bus.note_started_gens(&batch, current);
         if !self.bus.batch_gen_allows(&batch, current) {
             self.bus.forget_settled(&batch);
             self.bus.stats.dropped_gen += 1;
@@ -366,24 +376,28 @@ impl Chat {
         }
     }
 
+    /// 事件目标 → runtime 池键：先当池键，再按会话文件路径反查（S2 只给路径）。
+    fn wake_key_for(&self, target: &str, cx: &gpui::Context<Chat>) -> String {
+        if self.pool.runtimes.contains_key(target) {
+            return target.to_string();
+        }
+        self.pool
+            .runtimes
+            .iter()
+            .find(|(_, rt)| {
+                rt.read(cx)
+                    .file
+                    .as_deref()
+                    .map(|p| p.as_os_str() == target)
+                    .unwrap_or(false)
+            })
+            .map(|(k, _)| k.clone())
+            .unwrap_or_else(|| target.to_string())
+    }
+
     /// 目标解析：先当池键，再按会话文件路径反查（S2 只给路径）。
     fn wake_target(&self, target: &str, cx: &gpui::Context<Chat>) -> WakeTarget {
-        let key = if self.pool.runtimes.contains_key(target) {
-            target.to_string()
-        } else {
-            self.pool
-                .runtimes
-                .iter()
-                .find(|(_, rt)| {
-                    rt.read(cx)
-                        .file
-                        .as_deref()
-                        .map(|p| p.as_os_str() == target)
-                        .unwrap_or(false)
-                })
-                .map(|(k, _)| k.clone())
-                .unwrap_or_else(|| target.to_string())
-        };
+        let key = self.wake_key_for(target, cx);
         let rt = self.pool.runtimes.get(&key);
         WakeTarget {
             key,
@@ -395,9 +409,17 @@ impl Chat {
         }
     }
 
-    /// 当前分支代号（095-0-C 填真值；A 期恒 0 = 全放行）。
-    fn wake_current_gen(&self, _target: &Option<String>, _cx: &gpui::Context<Chat>) -> u64 {
-        0
+    /// 当前分支代号（095-0-C）：目标会话 runtime 的 `branch_gen`。
+    /// 广播（`target=None`）恒 0 = 全放行；目标不在池里也放行（没进程可注入，
+    /// 分支判定交给重开路径的会话身份）。
+    fn wake_current_gen(&self, target: &Option<String>, cx: &gpui::Context<Chat>) -> u64 {
+        let Some(t) = target else { return 0 };
+        let key = self.wake_key_for(t, cx);
+        self.pool
+            .runtimes
+            .get(&key)
+            .map(|r| r.read(cx).branch_gen)
+            .unwrap_or(0)
     }
 
     /// 退役泵用的豁免查询（只读，供 `retire_due` 的 live 闸）。
@@ -422,11 +444,19 @@ fn task_id_of(env: &crate::services::eventbus::Envelope) -> Option<&str> {
         .next()
 }
 
-/// 一条事件的代数：优先「开始那一代」（started 盖章），否则事件自带。
-fn gen_of(env: &crate::services::eventbus::Envelope, started: &HashMap<String, u64>) -> u64 {
-    task_id_of(env)
-        .and_then(|id| started.get(id).copied())
-        .unwrap_or(env.branch_gen)
+/// 一条事件的代数：任务事件取「开始那一代」（started 盖章），其它事件用
+/// 事件自带值；`None` = **未盖章**（S1/S2 这类没有分支语义的事件，放行）。
+///
+/// 关键：任务在 gen 0 开始时盖章 `Some(0)`，与「没盖章」不是一回事——
+/// fork 到 gen 1 后，父分支开跑的任务结算必须被挡下（`Some(0) != 1`）。
+fn gen_of(
+    env: &crate::services::eventbus::Envelope,
+    started: &HashMap<String, u64>,
+) -> Option<u64> {
+    if let Some(id) = task_id_of(env) {
+        return Some(started.get(id).copied().unwrap_or(env.branch_gen));
+    }
+    (env.branch_gen > 0).then_some(env.branch_gen)
 }
 
 /// 整批放行判定（纯函数：单测不用造 `WakeState`/gpui 上下文）。
@@ -435,9 +465,10 @@ fn batch_allows(
     started: &HashMap<String, u64>,
     current: u64,
 ) -> bool {
-    events
-        .iter()
-        .all(|ev| gen_allows(gen_of(ev, started), current))
+    events.iter().all(|ev| match gen_of(ev, started) {
+        None => true,
+        Some(g) => gen_allows(g, current),
+    })
 }
 
 fn now_ms() -> u64 {
@@ -496,10 +527,37 @@ mod tests {
     }
 
     #[test]
-    fn gen_fencing_is_monotonic() {
+    fn gen_fencing_requires_same_generation() {
         assert!(gen_allows(0, 0));
-        assert!(gen_allows(0, 3));
-        assert!(!gen_allows(4, 3));
+        assert!(gen_allows(3, 3));
+        assert!(!gen_allows(0, 3), "父分支遗留不得放行");
+        assert!(!gen_allows(4, 3), "超前代号不可信");
+    }
+
+    /// 095-0-C：fork 出子分支（current=1）后，父分支盖章的事件（gen=0）
+    /// 整批放行判定必须为 false —— 只记账不注入。
+    #[test]
+    fn parent_branch_events_do_not_enter_forked_branch() {
+        // started 盖章 = 任务开跑那一代；fork 后 current=1，父代任务不得注入
+        let mut started = HashMap::new();
+        started.insert("t1".to_string(), 0u64);
+        let env = || {
+            crate::services::eventbus::Envelope::new(
+                "task.settled",
+                Some("t".into()),
+                "e".to_string(),
+            )
+            .with_detail("task:t1 completed")
+        };
+        assert!(batch_allows(&[env()], &started, 0));
+        assert!(!batch_allows(&[env()], &started, 1));
+        // 未盖章事件（S2 之类）恒放行：没分支语义
+        let plain = crate::services::eventbus::Envelope::new(
+            "external_append",
+            Some("t".into()),
+            "e2".to_string(),
+        );
+        assert!(batch_allows(&[plain], &started, 7));
     }
 
     #[test]

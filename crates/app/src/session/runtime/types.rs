@@ -65,6 +65,10 @@ pub(crate) struct QueuedInput {
     pub images: Vec<crate::AttachedImage>,
     /// 远程插件来的条目（与 composer 同一漏斗；卡片渲染不区分，仅排障用）
     pub remote: bool,
+    /// 095-0-C gen fencing：`Some(g)` = 事件注入条目，携带注入时刻的分支代号；
+    /// flush 前与当前 `branch_gen` 比对，过期条目直接丢（不投进 fork 出的
+    /// 错分支）。用户输入 = `None`，永不过闸。
+    pub branch_gen: Option<u64>,
 }
 
 /// 「立即/插话」的打断投递在途关联：

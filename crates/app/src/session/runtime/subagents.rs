@@ -227,7 +227,10 @@ impl SubagentLedger {
 
     /// 按 `child_id` 补终态（`subagent-settled` 条目 / `subagent-completion`
     /// 消息）：后台派发的 toolResult 只是 ack，终态走这两条。
-    pub(crate) fn settle(&mut self, child_id: &str, stop: Option<&str>) -> bool {
+    ///
+    /// 不命中 = 该 child 属于别的分支/别的会话（fork 后账本只留本代）：
+    /// 显式按代数记一条台账，不再当「良性空转」静默吞掉（095-0-C）。
+    pub(crate) fn settle(&mut self, child_id: &str, stop: Option<&str>, branch_gen: u64) -> bool {
         let Some(stop) = stop else { return false };
         let status = ChildStatus::from_stop(stop);
         for rec in self.by_call.values_mut() {
@@ -239,6 +242,10 @@ impl SubagentLedger {
                 return true;
             }
         }
+        pf_context::log(
+            "subagents",
+            &format!("settle missed: child={child_id} stop={stop} gen={branch_gen} (other branch?)"),
+        );
         false
     }
 

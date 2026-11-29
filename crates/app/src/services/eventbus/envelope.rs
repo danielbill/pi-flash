@@ -66,6 +66,12 @@ impl Envelope {
         self
     }
 
+    #[cfg(test)]
+    pub(crate) fn with_branch_gen(mut self, branch_gen: u64) -> Self {
+        self.branch_gen = branch_gen;
+        self
+    }
+
     pub(crate) fn with_detail(mut self, detail: impl Into<String>) -> Self {
         self.detail = Some(detail.into());
         self

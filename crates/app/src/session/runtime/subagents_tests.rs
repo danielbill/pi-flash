@@ -115,12 +115,12 @@ fn settle_by_child_id_fills_the_terminal_state() {
     );
     assert_eq!(led.turn_tones()[0], vec![DotTone::Muted], "ack 仍是运行中");
 
-    assert!(led.settle("c1", Some("completed")));
+    assert!(led.settle("c1", Some("completed"), 0));
     assert_eq!(led.turn_tones()[0], vec![DotTone::Notice]);
     // 幂等：同值再来不报变更（否则每帧 nav 重建）
-    assert!(!led.settle("c1", Some("completed")));
+    assert!(!led.settle("c1", Some("completed"), 0));
     // 未知 child 不报变更
-    assert!(!led.settle("nope", Some("completed")));
+    assert!(!led.settle("nope", Some("completed"), 0));
 }
 
 /// 派发轮序**定格**在派发那一刻：之后到达的消息（含新一轮 User）不会把
@@ -185,6 +185,6 @@ fn running_update_only_fills_child_id() {
     ));
     assert_eq!(led.turn_tones()[0], vec![DotTone::Muted], "running 不上色");
     // 有了 child_id 才收得到后台结算
-    assert!(led.settle("c1", Some("max_turns")));
+    assert!(led.settle("c1", Some("max_turns"), 0));
     assert_eq!(led.turn_tones()[0], vec![DotTone::Warn]);
 }
