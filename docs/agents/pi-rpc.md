@@ -143,6 +143,28 @@
 - **活进程目录快照永不刷新**：pi 只在 spawn 时读一次 models.dev 目录缓存（`models-store.json`，TTL 过期才在新 spawn 重取），长驻进程的新 spawn 之后上架的模型**永远不存在**于其快照——而 PF 菜单目录来自 `models_by_cwd`（同 cwd 后写进程覆盖）与 PF 自有缓存（启动即刷），可能比目标进程的新。于是菜单里有、点击被 pi 拒、旧版 PF 只落 catch-all 状态行（`set_model failed: …`，用户感知即「点了没反应」）。PF 兜底（response.rs set_model 错误臂）：识别 `Model not found` 串 → 空闲（`!agent_running && !compacting`）时记 `pending_model` + `spawn_attached` 重绑（spawn 重读磁盘目录，`--model` 必可解析；`--session` 复接不丢消息）；运行中/其余错误只 toast。**升级复核点**：`"Model not found: "` 前缀串变了兜底就退化成只报错（无害），在 rpc-mode.js `case "set_model"` 处复核文案。
 - **错误串解析唯一落点** = response.rs `stale_model_from_error`（商 id 不含 `/`，模型 id 可含——openrouter `thinkingmachines/inkling-2-small`，`split_once` 取商）。
 
+## 扩展能力边界（095-1-T0 spike 实测，2026-11-29）
+
+`extensions/pf-taskrunner` 的异步任务系统压在六项能力上，逐项实测结论如下（探针 `test/095-1-异步任务/probe-ext.ts`，复跑方式见同目录 `spike.md`）。**六项全部成立，无需走降级路径**；两条结论（2、4）附带 T1 必须落实的注意点。
+
+| # | 能力 | 结论 | 证据锚点 |
+|---|---|---|---|
+| 1 | 工具立即返回、事后再唤醒模型 | ✔ 041 机制已被生产验证 | `extensions/pf-subagents/src/index.ts:842-844`：`pi.sendMessage(msg, ctx.isIdle() ? { triggerTurn: true } : { deliverAs: "steer" })`；`execute` 一旦 resolve，tool result 立即落 transcript，后台工作继续在扩展进程内跑 |
+| 2 | `child_process` / detached spawn | ✔ node 内建模块可用 | 实测探针输出 `load: spawn=function`（`-e` 载入的 TS 里 `import { spawn } from "node:child_process"`）；本仓 `pf-subagents` 已用 `node:fs/os/path`；pi 官方例 `examples/extensions/interactive-shell.ts:23` 同款 |
+| 3 | 当前会话文件路径 / cwd | ✔ `ctx.sessionManager` 直给 | 实测 `session_start reason=startup` 时 `getSessionFile()=…\sessions\--D--…--\2026-11-29T…_<uuid>.jsonl`、`getSessionDir()`、`getCwd()=D:\ai_workspace\pi-flash`、`getSessionId()` 全部有值（docs/extensions.md `ctx.sessionManager` 节） |
+| 4 | 退出收尾钩子 | ✔ 优雅退出有，崩溃没有 | 实测 SIGTERM 与 stdin EOF 都触发 `session_shutdown reason=quit`；docs: `reason ∈ quit/reload/new/resume/fork`，退出覆盖 Ctrl+C、Ctrl+D、SIGHUP、SIGTERM（extensions.md:393）；`ctx.shutdown()` 亦先发事件再退 |
+| 5 | 工具结果进会话 transcript | ✔ 标准 toolResult | 实测会话 jsonl：`{"role":"toolResult","toolCallId":…,"toolName":"bash","content":[…],"isError":false}` —— 后台化返回的「已派发 task id」因此语境完整、resume 后仍在 |
+| 6 | 加载 / 分发改扩展 | ✔ 与 051/044-3 同一条路 | `pi --help` 实测 `--extension, -e <path>`（可多次，`--no-extensions/-ne` 下显式 `-e` 仍生效）；PF 侧四步定位照抄 `crates/pi-link/src/subagents.rs:17`（`REL = "extensions/pf-subagents/src/index.ts"`）+ `client.rs:186` 挂 `-e` |
+
+T1 必须落实的两点：
+
+1. **子进程归属（第 2 项的下半段）**：`spawn` 出来的 bash 是 **pi 进程的子进程**，父进程被 SIGKILL 时不随之收尾（Windows 无进程组级联），所以 `detached: true` + 自己的 pid 台账（`tasks.jsonl`）+ PF 侧探活三件缺一不可 —— 这正是 095-1 退出三档里「崩溃孤儿保留 + 裁决」的物理前提。
+2. **崩溃路径没有钩子（第 4 项的自限）**：SIGKILL / 断电 / 宿主 OOM 时不发 `session_shutdown`，扩展来不及收尾；此时台账里的 `running` 条目只能靠 PF 侧 reload 时 pid 探活判定 `lost`。别把「退出必收尾」当不变量写进 T1 代码。
+
+另：`pi_extension_updates`（082）管的是 npm 扩展的升级，**不适用**本仓内置扩展；pf-taskrunner 的分发 = 随包分发 + `scripts/release.sh` 的 `SHIP_EXTS` 登记（漏登记 = 静默缺席，0.5.0 实录）。
+
+**`-e` 路径陷阱（2026-11-29 实测）**：`-e` 传「相对路径 + 中文目录」时 pi **静默不加载**该扩展（无报错无日志，和没传一样）；同一文件传绝对路径正常。PF 挂扩展一律用绝对路径（`client.rs:186`），不受影响；手工调试/测试脚本必须 `$(pwd)/…`。
+
 ## 调试
 
 - `PI_FLASH_RPC_LOG` 开线缆日志。
