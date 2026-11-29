@@ -5,13 +5,16 @@ import { test } from "node:test";
 
 import { outputBytes, readTail } from "../src/output.ts";
 import { spawnShell, type ShellHandle } from "../src/bash.ts";
+import { resolveShell } from "../src/shell.ts";
 import { makeTmpDir, nodeDelayedEcho, nodeEcho, nodeFail, waitFor } from "./helpers.ts";
 
 test("spawnShell 直写输出文件，exit 事件带回码", async () => {
 	const { dir, cleanup } = makeTmpDir();
 	try {
 		const out = join(dir, "a.out");
-		const shell = process.env.PF_TASKRUNNER_TEST_SHELL ?? "bash";
+		// 默认用 resolveShell()（生产同款解析）：Windows 上钉到 Git bash——数值 fd
+		// 陷阱正是 Git bash + libuv 组合才触发，测 PATH 上的 WSL bash 会漏网
+		const shell = process.env.PF_TASKRUNNER_TEST_SHELL ?? resolveShell();
 		const handle: ShellHandle = spawnShell(nodeEcho("hello-async"), { cwd: dir, outputPath: out, shell });
 		const code = await new Promise<number | null>((resolve) => handle.child.on("exit", (c) => resolve(c)));
 		assert.equal(code, 0);
@@ -26,7 +29,7 @@ test("失败命令的退出码原样上报（判 failed 的依据）", async () 
 	const { dir, cleanup } = makeTmpDir();
 	try {
 		const out = join(dir, "b.out");
-		const shell = process.env.PF_TASKRUNNER_TEST_SHELL ?? "bash";
+		const shell = process.env.PF_TASKRUNNER_TEST_SHELL ?? resolveShell();
 		const handle = spawnShell(nodeFail("boom"), { cwd: dir, outputPath: out, shell });
 		const code = await new Promise<number | null>((resolve) => handle.child.on("exit", (c) => resolve(c)));
 		assert.equal(code, 3);
@@ -40,7 +43,7 @@ test("readTail 只回尾巴，按字节截断后从换行起解码", async () =>
 	const { dir, cleanup } = makeTmpDir();
 	try {
 		const out = join(dir, "c.out");
-		const shell = process.env.PF_TASKRUNNER_TEST_SHELL ?? "bash";
+		const shell = process.env.PF_TASKRUNNER_TEST_SHELL ?? resolveShell();
 		// 三行中文：确保按字节截断不会把多字节字符劈开
 		const handle = spawnShell(`node -e "console.log('第一行'); console.log('第二行'); console.log('第三行')"`, {
 			cwd: dir,
@@ -71,7 +74,7 @@ test("运行中字节数持续增长（updated 行数据源）", async () => {
 	const { dir, cleanup } = makeTmpDir();
 	try {
 		const out = join(dir, "d.out");
-		const shell = process.env.PF_TASKRUNNER_TEST_SHELL ?? "bash";
+		const shell = process.env.PF_TASKRUNNER_TEST_SHELL ?? resolveShell();
 		const handle = spawnShell(nodeDelayedEcho("later", 200), { cwd: dir, outputPath: out, shell });
 		await waitFor(() => outputBytes(out) > 0, 10_000);
 		// 退出事件可能在 waitFor 轮询期间就已发出：先查 exitCode 再挂监听，否则等一个永不再来的事件
