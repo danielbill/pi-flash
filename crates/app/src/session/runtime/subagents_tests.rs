@@ -51,14 +51,14 @@ fn call(id: &str, name: &str) -> Block {
 fn nested_dispatch_makes_a_dot_like_a_direct_call() {
     let mut led = SubagentLedger::default();
     // 直调：模型自己发的 agent 调用
-    assert!(led.start("t1", AGENT_TOOL, None, 0, None));
+    assert!(led.start("t1", AGENT_TOOL, None, 0, None, 0));
     // 嵌套：codemode 块 t2 内部派出 3 个
     for n in 1..=3 {
         let id = format!("t2/{n}");
-        assert!(led.start(&id, AGENT_TOOL, Some("t2"), 0, None));
+        assert!(led.start(&id, AGENT_TOOL, Some("t2"), 0, None, 0));
     }
     // 非派发工具不上账
-    assert!(!led.start("t9", "bash", None, 0, None));
+    assert!(!led.start("t9", "bash", None, 0, None, 0));
     assert_eq!(led.len(), 4);
     assert_eq!(led.turn_tones(), vec![vec![DotTone::Muted; 4]]);
 }
@@ -68,9 +68,9 @@ fn nested_dispatch_makes_a_dot_like_a_direct_call() {
 #[test]
 fn rejected_dispatch_leaves_no_dot() {
     let mut led = SubagentLedger::default();
-    led.start("t1/1", AGENT_TOOL, Some("t1"), 0, None);
+    led.start("t1/1", AGENT_TOOL, Some("t1"), 0, None, 0);
     let details = serde_json::json!({ "error_code": "CAPACITY_REACHED" });
-    assert!(led.finish("t1/1", AGENT_TOOL, true, Some(&details), 0));
+    assert!(led.finish("t1/1", AGENT_TOOL, true, Some(&details), 0, 0));
     assert!(
         led.turn_tones().iter().all(|t| t.is_empty()),
         "被拒不占点：{:?}",
@@ -89,9 +89,9 @@ fn finish_paints_the_terminal_tone() {
         ("d", "error", DotTone::Danger),
     ];
     for (id, stop, _) in cases {
-        led.start(id, AGENT_TOOL, None, 0, None);
+        led.start(id, AGENT_TOOL, None, 0, None, 0);
         let details = serde_json::json!({ "child_id": format!("c-{id}"), "stop_reason": stop });
-        led.finish(id, AGENT_TOOL, stop == "error", Some(&details), 0);
+        led.finish(id, AGENT_TOOL, stop == "error", Some(&details), 0, 0);
     }
     assert_eq!(
         led.turn_tones()[0],
@@ -104,13 +104,14 @@ fn finish_paints_the_terminal_tone() {
 #[test]
 fn settle_by_child_id_fills_the_terminal_state() {
     let mut led = SubagentLedger::default();
-    led.start("t1", AGENT_TOOL, None, 0, None);
+    led.start("t1", AGENT_TOOL, None, 0, None, 0);
     // ack：status=started + child_id，不算终态
     led.finish(
         "t1",
         AGENT_TOOL,
         false,
         Some(&serde_json::json!({ "child_id": "c1", "status": "started" })),
+        0,
         0,
     );
     assert_eq!(led.turn_tones()[0], vec![DotTone::Muted], "ack 仍是运行中");
@@ -128,9 +129,9 @@ fn settle_by_child_id_fills_the_terminal_state() {
 #[test]
 fn dispatch_turn_is_fixed_at_dispatch_time() {
     let mut led = SubagentLedger::default();
-    led.start("t1", AGENT_TOOL, None, 1, None);
+    led.start("t1", AGENT_TOOL, None, 1, None, 0);
     // 后续轮次再派
-    led.start("t2", AGENT_TOOL, None, 2, None);
+    led.start("t2", AGENT_TOOL, None, 2, None, 0);
     let tones = led.turn_tones();
     assert_eq!(tones.len(), 3, "第 0 轮无点也占位（序号不得塌缩）");
     assert!(tones[0].is_empty());
@@ -155,17 +156,17 @@ fn seed_from_transcript_dedupes_with_live_events() {
         ),
     ];
     let mut led = SubagentLedger::default();
-    led.reset_and_seed(&msgs);
+    led.reset_and_seed(&msgs, 0);
     assert_eq!(led.len(), 1, "只有直调的块能回放");
     assert_eq!(led.turn_tones()[0], vec![DotTone::Muted]);
 
     // 重放同一条 start（快照与事件撞车）：不重复记账
-    assert!(led.start("t1", AGENT_TOOL, None, 0, None));
+    assert!(led.start("t1", AGENT_TOOL, None, 0, None, 0));
     assert_eq!(led.len(), 1);
     assert_eq!(led.turn_tones()[0].len(), 1);
 
     // 嵌套派发在实时路径上补进来，落在同一轮
-    assert!(led.start("t2/1", AGENT_TOOL, Some("t2"), 0, None));
+    assert!(led.start("t2/1", AGENT_TOOL, Some("t2"), 0, None, 0));
     assert_eq!(led.len(), 2);
     assert_eq!(led.turn_tones()[0].len(), 2);
 }
@@ -174,7 +175,7 @@ fn seed_from_transcript_dedupes_with_live_events() {
 #[test]
 fn running_update_only_fills_child_id() {
     let mut led = SubagentLedger::default();
-    led.start("t1", AGENT_TOOL, None, 0, None);
+    led.start("t1", AGENT_TOOL, None, 0, None, 0);
     assert!(led.touch(
         "t1",
         &serde_json::json!({ "child_id": "c1", "status": "running" })
@@ -187,4 +188,58 @@ fn running_update_only_fills_child_id() {
     // 有了 child_id 才收得到后台结算
     assert!(led.settle("c1", Some("max_turns"), 0));
     assert_eq!(led.turn_tones()[0], vec![DotTone::Warn]);
+}
+
+/// 095-1-T4：fork 后旧代记录不渲染（历史由新分支 transcript 重新 seed）。
+#[test]
+fn fork_drops_old_branch_records() {
+    let mut led = SubagentLedger::default();
+    led.start("old", AGENT_TOOL, None, 0, None, 0);
+    led.start("new", AGENT_TOOL, None, 0, None, 1);
+    led.retain_branch(1);
+    let tones = led.turn_tones();
+    assert_eq!(tones.len(), 1);
+    assert_eq!(tones[0].len(), 1, "只剩当前分支那一条");
+    assert_eq!(led.len(), 1);
+}
+
+/// 095-1-T4：旧代 child 的终态不再改写本分支记录（只记 miss 台账）。
+#[test]
+fn settle_requires_same_branch() {
+    let mut led = SubagentLedger::default();
+    led.start("t1", AGENT_TOOL, None, 0, None, 0);
+    led.finish(
+        "t1",
+        AGENT_TOOL,
+        false,
+        Some(&serde_json::json!({ "child_id": "c1", "status": "started" })),
+        0,
+        0,
+    );
+    assert!(!led.settle("c1", Some("completed"), 1), "父分支终态不注入");
+    assert_eq!(led.turn_tones()[0], vec![DotTone::Muted]);
+    assert!(led.settle("c1", Some("completed"), 0));
+    assert_eq!(led.turn_tones()[0], vec![DotTone::Notice]);
+}
+
+/// 095-1-T4：点色走统一六态映射（registry::subagent_status），视图只定色。
+#[test]
+fn tones_come_from_the_shared_six_state_mapping() {
+    use crate::tasks::registry::subagent_status;
+    use pf_context::domain::tasks::TaskStatus;
+    for (child, status, tone) in [
+        (ChildStatus::Running, TaskStatus::Running, DotTone::Muted),
+        (
+            ChildStatus::Completed,
+            TaskStatus::Completed,
+            DotTone::Notice,
+        ),
+        (ChildStatus::Aborted, TaskStatus::Stopped, DotTone::Warn),
+        (ChildStatus::MaxTurns, TaskStatus::Stopped, DotTone::Warn),
+        (ChildStatus::Error, TaskStatus::Failed, DotTone::Danger),
+        (ChildStatus::Rejected, TaskStatus::Cancelled, DotTone::Muted),
+    ] {
+        assert_eq!(subagent_status(child), status);
+        assert_eq!(child.tone(), tone);
+    }
 }

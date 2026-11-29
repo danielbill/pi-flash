@@ -42,14 +42,19 @@ pub(crate) enum ChildStatus {
 }
 
 impl ChildStatus {
+    /// 点色：**统一六态**（095-0-B `registry::subagent_status` 是唯一映射，
+    /// 本函数只做「六态 → 视图色」，不另立语义）。运行中保持中性灰——后台
+    /// 交付下轮可能先收尾，accent 会让已结束的轮看起来还在活动。
     pub(crate) fn tone(self) -> DotTone {
-        match self {
-            ChildStatus::Running => DotTone::Muted,
-            ChildStatus::Completed => DotTone::Notice,
-            ChildStatus::Aborted | ChildStatus::MaxTurns => DotTone::Warn,
-            ChildStatus::Error => DotTone::Danger,
-            // 被 [`ChildStatus::drawn`] 挡掉，走到这里只作兜底
-            ChildStatus::Rejected => DotTone::Muted,
+        use pf_context::domain::tasks::TaskStatus;
+        match crate::tasks::registry::subagent_status(self) {
+            TaskStatus::Running => DotTone::Muted,
+            TaskStatus::Completed => DotTone::Notice,
+            TaskStatus::Failed => DotTone::Danger,
+            TaskStatus::Killed | TaskStatus::Lost => DotTone::Warn,
+            // aborted / max_turns / rejected：没跑出结果，灰/橙按视图定
+            TaskStatus::Stopped => DotTone::Warn,
+            TaskStatus::Cancelled => DotTone::Muted,
         }
     }
 
@@ -91,6 +96,9 @@ pub(crate) struct ChildRecord {
     pub profile: Option<String>,
     pub child_id: Option<String>,
     pub status: ChildStatus,
+    /// 派发时所在分支代号（095-0-C/D4）：fork 后旧代记录不再渲染、不再收
+    /// 终态（settle 会记 miss 台账）。
+    pub branch_gen: u64,
 }
 
 #[derive(Debug, Default)]
@@ -109,6 +117,7 @@ impl SubagentLedger {
         parent_tool_call_id: Option<&str>,
         turn: usize,
         args: Option<&serde_json::Value>,
+        branch_gen: u64,
     ) -> bool {
         if tool_name != AGENT_TOOL || tool_call_id.is_empty() {
             return false;
@@ -142,6 +151,7 @@ impl SubagentLedger {
                     .map(str::to_string),
                 child_id: None,
                 status: ChildStatus::Running,
+                branch_gen,
             },
         );
         true
@@ -156,6 +166,7 @@ impl SubagentLedger {
         is_error: bool,
         details: Option<&serde_json::Value>,
         fallback_turn: usize,
+        branch_gen: u64,
     ) -> bool {
         if tool_name != AGENT_TOOL || tool_call_id.is_empty() {
             return false;
@@ -202,6 +213,7 @@ impl SubagentLedger {
                         profile: None,
                         child_id,
                         status,
+                        branch_gen,
                     },
                 );
             }
@@ -234,7 +246,7 @@ impl SubagentLedger {
         let Some(stop) = stop else { return false };
         let status = ChildStatus::from_stop(stop);
         for rec in self.by_call.values_mut() {
-            if rec.child_id.as_deref() == Some(child_id) {
+            if rec.child_id.as_deref() == Some(child_id) && rec.branch_gen == branch_gen {
                 if rec.status == status {
                     return false;
                 }
@@ -251,9 +263,16 @@ impl SubagentLedger {
         false
     }
 
+    /// fork 落地后调用：只保留当前分支的记录（旧代记录属于父分支——
+    /// 不渲染、也不再接受终态；历史由新分支 transcript 重新 seed）。
+    pub(crate) fn retain_branch(&mut self, branch_gen: u64) {
+        self.by_call.retain(|_, rec| rec.branch_gen == branch_gen);
+        self.order.retain(|k| self.by_call.contains_key(k));
+    }
+
     /// 快照重建：清空后从 transcript 的 `agent` 块回放（历史轮次）。嵌套
     /// 派发在 transcript 里没有块，历史点无法回放（本会话实时路径不受影响）。
-    pub(crate) fn reset_and_seed(&mut self, msgs: &[Msg]) {
+    pub(crate) fn reset_and_seed(&mut self, msgs: &[Msg], branch_gen: u64) {
         self.order.clear();
         self.by_call.clear();
         for (turn, calls) in crate::session::subagent_panel::project_turn_agent_calls(msgs)
@@ -274,6 +293,7 @@ impl SubagentLedger {
                         profile: None,
                         child_id: None,
                         status: ChildStatus::from_tone(tone),
+                        branch_gen,
                     },
                 );
             }

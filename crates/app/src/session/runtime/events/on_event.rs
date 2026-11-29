@@ -285,6 +285,7 @@ impl SessionRuntime {
                     parent_tool_call_id.as_deref(),
                     turn,
                     args.as_ref(),
+                    self.branch_gen,
                 ) {
                     self.nav_dirty = true;
                     cx.notify();
@@ -301,10 +302,14 @@ impl SessionRuntime {
             } => {
                 let turn = self.current_turn();
                 let details = result.as_ref().and_then(|r| r.get("details"));
-                if self
-                    .subagents
-                    .finish(&tool_call_id, &tool_name, is_error, details, turn)
-                {
+                if self.subagents.finish(
+                    &tool_call_id,
+                    &tool_name,
+                    is_error,
+                    details,
+                    turn,
+                    self.branch_gen,
+                ) {
                     self.nav_dirty = true;
                     cx.notify();
                 }

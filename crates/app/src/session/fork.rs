@@ -199,6 +199,9 @@ impl SessionRuntime {
         // 只可能发生在同一个 SessionRuntime 上，落地即 +1；此后旧代事件
         // （父分支的完成唤醒）只会进台账，不再注入。
         self.branch_gen = self.branch_gen.saturating_add(1);
+        // 旧代子代理记录属于父分支：不渲染、不再收终态（历史由新分支
+        // transcript 重新 seed，gen 盖新代）
+        self.subagents.retain_branch(self.branch_gen);
         self.branch_tree = None;
         self.active_user_entry_ids.clear();
         // 换了条会话（分支）：锚点必须退役——留着就会把新分支里「最后一条用户

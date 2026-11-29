@@ -248,7 +248,8 @@ impl SessionRuntime {
         // 子代理账本随权威快照重建（内存态：丢了大不了重建）。历史只能
         // 从 transcript 的 `agent` 块回放——嵌套派发在 transcript 里没有
         // 块（见 `runtime/subagents.rs` 模块文档）。
-        self.subagents.reset_and_seed(&self.messages);
+        self.subagents
+            .reset_and_seed(&self.messages, self.branch_gen);
         self.nav_dirty = true;
         // 权威内容落定（哪怕带回 0 条——真空会话不能永久钉在加载页）
         self.messages_loaded = true;
