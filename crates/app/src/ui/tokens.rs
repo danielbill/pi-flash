@@ -210,6 +210,20 @@ pub mod fixed {
     pub const MD_OVERSIZE: f32 = 12.;
 }
 
+/// 面板轨 chrome 字号档（`docs/UI设计/字体大小设置.md` §1）：[`crate::appearance::ui_size`]
+/// 的入参 base，生效值 = 面板设置值 + (base − 12)。改动 = 先改规范文档再改这里。
+pub mod font {
+    /// 会话功能栏文字（034：栏首项目名/钮文案/分隔 `|`/观察窗提示条）=
+    /// 面板字号（2026-12-01 用户定案：与面板字体一致；项目名另加粗，粗细不在字号档内）。
+    pub const FN_BAR: f32 = 12.;
+    /// 功能栏弹出面板（子代理/任务）标题 = 面板字号。
+    pub const FN_BAR_PANEL_TITLE: f32 = 12.;
+    /// 功能栏弹出面板行标题 = 面板字号-0.5。
+    pub const FN_BAR_PANEL_ROW: f32 = 11.5;
+    /// 功能栏弹出面板 meta（运行/完成计数、行 meta、行右侧）= 面板字号-1.5。
+    pub const FN_BAR_PANEL_META: f32 = 10.5;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -351,6 +365,16 @@ mod tests {
                 fixed::MD_OVERSIZE,
             ],
             [11., 10., 12., 12.]
+        );
+        // 面板轨 chrome 字号档（字体大小设置.md §1；fn bar 域）
+        assert_eq!(
+            [
+                font::FN_BAR,
+                font::FN_BAR_PANEL_TITLE,
+                font::FN_BAR_PANEL_ROW,
+                font::FN_BAR_PANEL_META,
+            ],
+            [12., 12., 11.5, 10.5]
         );
     }
 }

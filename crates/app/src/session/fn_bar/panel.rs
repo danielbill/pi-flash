@@ -13,7 +13,7 @@ use gpui::{AnyElement, SharedString, div, px, rgb};
 use crate::appearance::theme::Theme;
 use crate::session::picker_shell::{empty_row, picker_card, pill_anchor_edges};
 use crate::ui::kit::{SingleLine, status_dot};
-use crate::ui::tokens::{btn, ib, radius, space};
+use crate::ui::tokens::{font, ib, panel_ctrl, radius, space};
 use pf_context::domain::tasks::TaskStatus;
 
 pub(crate) const PANEL_W: f32 = 380.;
@@ -123,7 +123,8 @@ fn header(
     let weak_close = weak.clone();
     let title = title.to_string();
     div()
-        .h(px(btn::LG_H + space::SP2))
+        // 2026-11-30 用户定案：标题栏 38 = dock 控制栏同高（§5.12 BAR_H）
+        .h(px(panel_ctrl::BAR_H))
         .px(px(space::SP5))
         .flex()
         .items_center()
@@ -132,14 +133,14 @@ fn header(
         .border_color(rgb(t.border))
         .child(
             div()
-                .text_size(crate::appearance::ui_size(12.))
+                .text_size(crate::appearance::ui_size(font::FN_BAR_PANEL_TITLE))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(rgb(t.text))
                 .child(SharedString::from(title)),
         )
         .child(
             div()
-                .text_size(crate::appearance::ui_size(10.5))
+                .text_size(crate::appearance::ui_size(font::FN_BAR_PANEL_META))
                 .text_color(rgb(t.text_dim))
                 .child(SharedString::from(crate::i18n::tf(
                     "agent_task.panel_counts",
@@ -217,7 +218,7 @@ fn row(
                 .gap(px(space::SP1))
                 .child(
                     div()
-                        .text_size(crate::appearance::ui_size(11.5))
+                        .text_size(crate::appearance::ui_size(font::FN_BAR_PANEL_ROW))
                         .text_color(rgb(t.text))
                         .w_full()
                         .single_line()
@@ -225,7 +226,7 @@ fn row(
                 )
                 .child(
                     div()
-                        .text_size(crate::appearance::ui_size(10.5))
+                        .text_size(crate::appearance::ui_size(font::FN_BAR_PANEL_META))
                         .text_color(rgb(t.text_dim))
                         .w_full()
                         .single_line()
@@ -234,7 +235,7 @@ fn row(
         )
         .child(
             div()
-                .text_size(crate::appearance::ui_size(10.5))
+                .text_size(crate::appearance::ui_size(font::FN_BAR_PANEL_META))
                 .text_color(rgb(t.text_dim))
                 .child(SharedString::from(r.right.clone())),
         )

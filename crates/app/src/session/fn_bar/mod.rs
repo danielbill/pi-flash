@@ -1,6 +1,7 @@
 //! 会话域功能栏（034）：session_fn_bar 装配与 fn_bar_btn 通用按钮。
 
 use super::*;
+use crate::ui::tokens::{font, radius, space};
 
 pub(crate) mod panel;
 
@@ -58,6 +59,11 @@ pub(crate) fn session_fn_bar(
         .flex()
         .items_center()
         .pr(px(8.))
+        // 字体族必须显式钉回面板字体：本栏挂在会话页根下，那层写的是
+        // `.font_family(session_font)`（会话字体），不钉就会跟着会话字体
+        // 走（2026-12-01 用户报障：面板=JetBrains Mono、会话=霞鹜文楷，
+        // 功能栏错显成文楷）
+        .font_family(crate::appearance::panel_font().family.clone())
         .border_b_1()
         .border_color(gpui::rgba(crate::appearance::theme::border_alpha(t, 0x66)))
         // 左距 23：栏首项目名与 topbar 会话 tab 的 icon 墨迹对齐
@@ -71,7 +77,7 @@ pub(crate) fn session_fn_bar(
                 .mr(px(4.))
                 .child(
                     div()
-                        .text_size(crate::appearance::ui_size(11.5))
+                        .text_size(crate::appearance::ui_size(font::FN_BAR))
                         .font_weight(gpui::FontWeight::BOLD)
                         .text_color(rgb(t.text))
                         .child(project),
@@ -169,7 +175,7 @@ pub(crate) fn session_fn_bar(
 }
 
 /// 功能栏按钮：icon 在前 + 文案，段内对称 padding（内容居中）；`on` =
-/// 对应面板/视图开着（accent 点亮）。
+/// 对应面板/视图开着（accent 点亮）。字号 = 面板字号（2026-12-01 用户定案，与面板字体一致）。
 pub(crate) fn fn_bar_btn(
     id: &'static str,
     icon_name: &'static str,
@@ -184,11 +190,12 @@ pub(crate) fn fn_bar_btn(
         .id(id)
         .flex()
         .items_center()
-        .gap(px(6.))
-        .px(px(8.))
-        .py(px(4.))
-        .rounded(px(6.))
-        .text_size(crate::appearance::ui_size(11.5))
+        .gap(px(space::SP3))
+        .px(px(space::SP4))
+        .py(px(space::SP2))
+        .rounded(px(radius::CTRL))
+        .font_family(crate::appearance::panel_font().family.clone())
+        .text_size(crate::appearance::ui_size(font::FN_BAR))
         .text_color(rgb(if on { t.accent } else { t.text_muted }))
         .cursor_pointer()
         .hover(move |s| s.bg(rgb(t.bg_hover)).text_color(rgb(hover_fg)))
@@ -205,7 +212,7 @@ pub(crate) fn fn_bar_btn(
 /// 功能栏钮间淡化分隔（文字竖线，text_faint 档）。
 fn fn_bar_sep(t: &'static crate::appearance::theme::Theme) -> gpui::AnyElement {
     div()
-        .text_size(crate::appearance::ui_size(11.))
+        .text_size(crate::appearance::ui_size(font::FN_BAR))
         .text_color(rgb(t.text_faint))
         .child(SharedString::from(tr("session.separator")))
         .into_any_element()
@@ -255,7 +262,8 @@ pub(crate) fn observer_notice(t: &crate::appearance::theme::Theme) -> gpui::AnyE
         .flex()
         .items_center()
         .justify_center()
-        .text_size(crate::appearance::ui_size(11.))
+        .font_family(crate::appearance::panel_font().family.clone())
+        .text_size(crate::appearance::ui_size(font::FN_BAR))
         .text_color(rgb(t.text_dim))
         .child(tr("subagent.observer"))
         .into_any_element()
