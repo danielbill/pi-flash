@@ -41,6 +41,9 @@ pub struct TextInput {
     /// 多行固定行数档（auto_grow(n, n)，内件自算高）：None = 普通 multiline
     ///（容器 170px 固定高）。
     lines: Option<usize>,
+    /// Enter = 提交（不插换行，vendor InputState::enter_submits）：多行显示
+    /// 但单行语义的输入框（会话改名卡——标题不该含换行）用。
+    submit_on_enter: bool,
     /// 紧凑档（22px 高 + XSmall 内距）：文件树行内改名用，塞进 24px 行
     compact: bool,
     /// 平面档（无组件底色/边框）：行内编辑的 chrome（边框/底色）由所在
@@ -91,6 +94,7 @@ impl TextInput {
             numeric: false,
             multiline: false,
             lines: None,
+            submit_on_enter: false,
             compact: false,
             flat: false,
             form: false,
@@ -143,6 +147,13 @@ impl TextInput {
     pub fn lines(mut self, n: usize) -> Self {
         self.multiline = true;
         self.lines = Some(n.max(1));
+        self
+    }
+
+    /// Enter = 提交（多行框不插换行，Shift+Enter 同）：多行显示但单行语义
+    /// 的输入框用（会话改名卡）。提交链照走 on_submit（PressEnter）。
+    pub fn submit_on_enter(mut self) -> Self {
+        self.submit_on_enter = true;
         self
     }
 
@@ -309,6 +320,7 @@ impl TextInput {
         }
         let placeholder = self.placeholder.clone().unwrap_or_default();
         let masked = self.masked;
+        let submit_on_enter = self.submit_on_enter;
         let state = cx.new(|scx| {
             let mut st = InputState::new(window, scx).placeholder(placeholder);
             if masked {
@@ -320,6 +332,9 @@ impl TextInput {
                     Some(n) => st.auto_grow(n, n),
                     None => st.multi_line(),
                 };
+            }
+            if submit_on_enter {
+                st = st.enter_submits();
             }
             st
         });

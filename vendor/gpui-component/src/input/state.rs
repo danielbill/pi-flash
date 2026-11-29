@@ -373,6 +373,9 @@ pub struct InputState {
     pub(super) disabled: bool,
     pub(super) masked: bool,
     pub(super) clean_on_escape: bool,
+    /// pi-flash patch：宿主声明「Enter = 提交」的多行框（会话改名卡）——
+    /// enter() 不插换行，只 emit PressEnter（wrapper on_submit 链照走）
+    pub(super) enter_submits: bool,
     pub(super) soft_wrap: bool,
     /// v57: 宿主在编辑器外渲染命令/技能 chip（ZCode 原子节点 parity）。
     /// 编辑器文本为空时按退格 = 删除整个 chip（经 on_chip_backspace 回调）
@@ -528,6 +531,7 @@ impl InputState {
             disabled: false,
             masked: false,
             clean_on_escape: false,
+            enter_submits: false,
             soft_wrap: true,
             chip_active: false,
             on_chip_backspace: None,
@@ -1145,6 +1149,15 @@ impl InputState {
         self
     }
 
+    /// pi-flash patch：多行框声明「Enter = 提交」——enter() 不再插入换行，
+    /// 仅 emit `InputEvent::PressEnter`（宿主 on_submit 链）。用于「多行
+    /// 显示（长标题折行）但单行语义（标题不该含换行）」的输入框，如会话
+    /// 改名卡；普通多行框（composer 等）不受影响。
+    pub fn enter_submits(mut self) -> Self {
+        self.enter_submits = true;
+        self
+    }
+
     /// Set the soft wrap mode for multi-line input, default is true.
     pub fn soft_wrap(mut self, wrap: bool) -> Self {
         debug_assert!(self.mode.is_multi_line());
@@ -1616,7 +1629,11 @@ impl InputState {
             // `- [ ] ` 任务续行、空列表项 Enter 退列表；默认缩进改 zed 语义：
             // 当前行缩进截到光标列，贴缩进末尾时清残留空白）；
             // 非 code_editor（composer 等）维持裸换行，行为不变
-            if self.mode.is_code_editor() {
+            if self.enter_submits {
+                // pi-flash patch：宿主声明 Enter = 提交的多行框（会话改名
+                // 卡）：不插换行，只走末尾的 PressEnter emit（wrapper
+                // on_submit 链）；Shift+Enter 同语义（换行路径全封）
+            } else if self.mode.is_code_editor() {
                 self.enter_newline_assist(window, cx);
             } else {
                 self.replace_text_in_range_silent(None, "\n", window, cx);

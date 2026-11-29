@@ -48,6 +48,19 @@ fn norm(s: &str) -> String {
     s.replace('/', "\\").to_lowercase()
 }
 
+/// 会话名净化：换行族（`\n`/`\r`）拍平成空格并收敛空白。PF 所有标题渲染
+/// 位（psp 行 / 详情卡 / 页签）都是单行槽，多行名只会把行槽撑成多行
+/// （2026-11-29 真机：改名卡 Enter 误存两处 `\n`，列表行三行高）。写侧
+/// （set_at）与读侧（get_at/overlay_map）双侧都过——写侧防新增，读侧
+/// 治愈历史坏账，改完这版旧脏名即自愈。
+pub fn sanitize_name(name: &str) -> String {
+    if name.contains(['\n', '\r']) {
+        name.split_whitespace().collect::<Vec<_>>().join(" ")
+    } else {
+        name.to_string()
+    }
+}
+
 // ---------------------------------------------------------------------------
 // IO（file 注入形，公开封装走 file_path()；测试用 temp 夹具直打内层）
 // ---------------------------------------------------------------------------
@@ -107,7 +120,7 @@ fn prune_missing(map: &mut Map) {
 fn set_at(file: &Path, path: &Path, name: &str) {
     let mut map = load_map_at(file);
     let key = norm(path.to_string_lossy().as_ref());
-    let trimmed = name.trim();
+    let trimmed = sanitize_name(name.trim());
     if trimmed.is_empty() {
         map.remove(&key); // 空名 = 清除（pi setSessionName 同语义）
     } else {
@@ -135,7 +148,7 @@ fn remove_at(file: &Path, path: &Path) {
 fn get_at(file: &Path, path: &Path) -> Option<String> {
     cached_map_at(file)
         .get(&norm(path.to_string_lossy().as_ref()))
-        .map(|r| r.name.clone())
+        .map(|r| sanitize_name(&r.name))
 }
 
 // ---------------------------------------------------------------------------
@@ -223,9 +236,9 @@ pub fn overlay(infos: &mut [SessionInfo]) {
 fn overlay_map(map: &Map, infos: &mut [SessionInfo]) {
     for s in infos.iter_mut() {
         if let Some(row) = map.get(&norm(s.path.to_string_lossy().as_ref())) {
-            let n = row.name.trim();
+            let n = sanitize_name(row.name.trim());
             if !n.is_empty() {
-                s.name = Some(n.to_string());
+                s.name = Some(n);
             }
         }
     }
@@ -291,6 +304,36 @@ mod tests {
         set_at(&file, &sess, "   "); // trim 后空 = 摘行
         assert_eq!(get_at(&file, &sess), None);
         assert!(load_map_at(&file).is_empty());
+    }
+
+    #[test]
+    fn newline_name_is_flattened() {
+        // 2026-11-29 真机事故：改名卡多行输入 Enter 误插 \n 落账，psp 行
+        // 被撑成三行高。写侧拍平落账 + 读侧同值（历史坏账自愈）。
+        let root = temp_root("snames-nl");
+        let file = root.join("names.json");
+        let sess = root.join("a.jsonl");
+        std::fs::write(&sess, "{}").unwrap();
+
+        set_at(&file, &sess, "AI写作-clone4\ntest\nbac优化");
+        assert_eq!(
+            get_at(&file, &sess),
+            Some("AI写作-clone4 test bac优化".into())
+        );
+        let map = load_map_at(&file);
+        assert_eq!(
+            map.values().next().unwrap().name,
+            "AI写作-clone4 test bac优化"
+        );
+
+        // overlay 读出口同净化（扫描器挂账路径）
+        let mut infos = vec![info(&sess, None)];
+        overlay_map(&load_map_at(&file), &mut infos);
+        assert_eq!(infos[0].name.as_deref(), Some("AI写作-clone4 test bac优化"));
+
+        // 纯空白/换行名仍是摘行（trim 后空语义不破坏）
+        set_at(&file, &sess, "  \n  ");
+        assert_eq!(get_at(&file, &sess), None);
     }
 
     #[test]

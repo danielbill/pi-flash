@@ -36,8 +36,15 @@ impl Chat {
             .unwrap_or_default();
         let weak_ok = cx.entity().downgrade();
         let weak_esc = weak_ok.clone();
-        // 三行高输入区：会话名可长，单行放不下；auto_grow(3,3) 内件自算高
-        let input = cx.new(|cx| crate::ui::TextInput::new(cx).lines(3).select_all_on_focus());
+        // 三行高输入区：会话名可长，单行放不下；auto_grow(3,3) 内件自算高。
+        // submit_on_enter：多行显示但单行语义——Enter 只提交不插换行
+        //（2026-11-29：Enter 误插 \n 落账，列表行被撑成三行高）
+        let input = cx.new(|cx| {
+            crate::ui::TextInput::new(cx)
+                .lines(3)
+                .submit_on_enter()
+                .select_all_on_focus()
+        });
         input.update(cx, |ti, cx| ti.set_value(title, cx));
         input.update(cx, |ti, _cx| {
             let weak_ok = weak_ok.clone();
@@ -264,6 +271,9 @@ impl Chat {
         cx: &mut Context<Self>,
     ) {
         self.dlg.hover_card = None;
+        // 换行族拍平（submit_on_enter 已挡键入口；这里兜粘贴多行 + 内存
+        // 乐观写也同值——台账 set 内部还有一道同函数净化）
+        let name = pi_link::session_names::sanitize_name(&name);
         if name.is_empty() {
             cx.notify();
             return;
