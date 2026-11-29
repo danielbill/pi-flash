@@ -14,6 +14,7 @@ cargo test -p pi-link                           # 协议/路径测试都在 pi-l
 - UI 测试：agent 调试 UI 一律走 pif-ui 自动化链路（`.agents/skills/pi-flash-ui-test/SKILL.md`），禁抢真实屏幕/鼠标/键盘，禁 OS 截图
 
 # 铁律
+- 禁用worktree
 - **快是第一卖点**：启动/首帧/输入/渲染热路径**禁止同步重活**，一律后台线程 + 过揭幕，能沉成缓存的必经缓存（自校验、失配自动回退）；改热路径要带实测数字（`Instant`/`[perf]` 计时进日志）
 - **内置pi**：vendored `@earendil-works/pi-coding-agent`，**不读 PATH/系统 pi**；升级 = bump `vendor/pi/package.json` + VERSION + 跑 pi-link 符合性测试（wire 陷阱与升级复核点见 `docs/agents/pi-rpc.md`）；开发期 `PI_FLASH_VENDOR_DIR`（换整个 vendor 形状目录）/ `PI_FLASH_NODE`（换 node 运行时）可覆盖
 - 完成任务保证编译通过后提交git并push，验收交给用户，禁非授权UI测试
