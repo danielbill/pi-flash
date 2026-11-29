@@ -33,6 +33,21 @@ use crate::ui::kit::{
     LIST_W, config_switch, detail_shell, field, sidebar_item, sidebar_list, sidebar_shell,
 };
 
+/// 清单 ↔ 台账包名对账：`m.pkg` 是**目录名形态**（台账 name 经
+/// `pf_plugins::dir_name` 转写，manifest/mod.rs pkg 字段契约），台账 name 是
+/// npm 形态（`@scope/name`）——直比在 market 装的 scoped 包上永远不中
+/// （dev 短名台账侥幸掩盖；2026-11-29 真机：market 装的 bac 设置区 / desc 链 /
+/// display 回落三处全哑）。经 `dir_aliases` 展开比对，host_tabs 同款。
+pub(crate) fn manifest_for<'a>(
+    manifests: &'a [crate::pf_plugin::PluginManifest],
+    name: &str,
+) -> Option<&'a crate::pf_plugin::PluginManifest> {
+    let aliases = pf_plugins::dir_aliases(name);
+    manifests
+        .iter()
+        .find(|m| aliases.iter().any(|a| *a == m.pkg))
+}
+
 /// 一条已装插件（台账 × 索引 display 补全后的展示行）。
 struct InstalledItem {
     name: String,
@@ -64,12 +79,7 @@ pub(crate) fn body(chat: &Chat, weak: &gpui::WeakEntity<Chat>, m: &Metrics) -> A
                 let display = ix
                     .entry(&l.name)
                     .map(|e| e.display.zh.clone())
-                    .or_else(|| {
-                        manifests
-                            .iter()
-                            .find(|m| m.pkg == l.name)
-                            .map(|m| m.title_zh.clone())
-                    })
+                    .or_else(|| manifest_for(&manifests, &l.name).map(|m| m.title_zh.clone()))
                     // 被拒清单 parse 不过、manifest_title_for 也拿不到：用扫描期
                     // peek 出的标题
                     .or_else(|| stale_entry.map(|s| s.title_zh.clone()))
@@ -332,9 +342,7 @@ fn detail_pane(
     // 说明来源链（契约 v6）：清单 desc（已装版本真源；dev 侧载不走索引 =
     // 唯一来源）→ 市场索引 desc（存量旧包）→ —
     let lang2 = crate::i18n::lang_ix() == 2;
-    let manifest_desc = crate::pf_plugin::scan_manifests()
-        .into_iter()
-        .find(|m| m.pkg == item.name)
+    let manifest_desc = manifest_for(&crate::pf_plugin::scan_manifests(), &item.name)
         .filter(|m| !m.desc_zh.is_empty())
         .map(|m| {
             lang2

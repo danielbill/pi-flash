@@ -180,10 +180,12 @@ pub(crate) fn default_value(f: &SettingsField) -> PfSettingValue {
 // ---------------------------------------------------------------------------
 
 /// 找选中插件的带设置清单（停用插件被 scan 过滤 → None，设置区随行隐身）。
+/// pkg 是台账 npm 形态——对账走 [`super::manifest_for`] 别名展开（m.pkg 是
+/// 目录名形态；直比在 market 装的 scoped 包上永远不中，设置区整段隐身）。
 fn settings_manifest(pkg: &str) -> Option<PluginManifest> {
-    crate::pf_plugin::scan_manifests()
-        .into_iter()
-        .find(|m| m.pkg == pkg && !m.settings.is_empty())
+    super::manifest_for(&crate::pf_plugin::scan_manifests(), pkg)
+        .filter(|m| !m.settings.is_empty())
+        .cloned()
 }
 
 /// 当前生效值（草稿优先，回落 default ⊕ store）。
