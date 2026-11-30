@@ -77,14 +77,8 @@ pub(crate) fn render_dialogs(
     if let Some(Dialog::FileDirty { paths }) = chat.dlg.dialog.as_ref() {
         root = root.child(render_file_dirty(chat, weak, paths, t));
     }
-    if let Some(Dialog::TaskCommand {
-        task_id,
-        command,
-        scroll,
-    }) = chat.dlg.dialog.as_ref()
-    {
-        root = root.child(render_task_command(chat, weak, task_id, command, scroll, t));
-    }
+    // TaskCommand 不在此挂：它是会话弹窗，以 InputPanel 为居中基准，
+    // 走 session/mod.rs 会话域居中浮层槽（挂全窗根会被左右侧栏挤偏）。
     root
 }
 
@@ -93,9 +87,12 @@ pub(crate) fn render_dialogs(
 /// 只展示台账里的命令原文（台账只有 command，不存 cwd/env）；宽 500，
 /// 高随内容、封顶 500（超出出滚动条，2026-11-30 用户定稿）。尺寸走常量
 /// （UI组件规范 §10：交互链里禁裸几何字面量）。
+/// 挂载点 = session/mod.rs 会话域居中浮层槽（以 InputPanel 为居中基准，
+/// 与 ask_card/插件弹窗同一份居中机制；挂全窗根会被左右侧栏挤偏——
+/// 2026-11-30 用户截图定案）。
 const TASK_CMD_MAX: f32 = 500.;
 
-fn render_task_command(
+pub(crate) fn render_task_command(
     chat: &Chat,
     weak: &gpui::WeakEntity<Chat>,
     task_id: &str,

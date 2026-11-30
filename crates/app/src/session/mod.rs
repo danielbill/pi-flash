@@ -285,6 +285,19 @@ pub(crate) fn main_column(
                 if let Some(req) = chat.aux.ext_dialog.clone() {
                     wrap = wrap.child(render_ext_dialog(chat, req, weak));
                 }
+                // 095-1 任务命令弹窗（fn bar【后台任务】点标题）：以
+                // InputPanel 为居中基准——会话域居中浮层槽统一机制，
+                // 挂全窗根会被左右侧栏挤偏（2026-11-30 用户截图定案）。
+                if let Some(crate::Dialog::TaskCommand {
+                    task_id,
+                    command,
+                    scroll,
+                }) = chat.dlg.dialog.as_ref()
+                {
+                    wrap = wrap.child(crate::dialogs::render_task_command(
+                        chat, weak, task_id, command, scroll, t,
+                    ));
+                }
                 // 031-1 计划审批弹窗：挂最后（模态压非模态）——宽度=
                 // 会话区 100%、高度 90% 上下居中（chat-wrap absolute
                 // inset_0 随中栏定界；dock/topbar/statusbar 不在内）。
