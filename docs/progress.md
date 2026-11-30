@@ -625,3 +625,22 @@
   aborted+phase=interrupted / 会话自报 aborted / 打断续跑算完成 / max_turns 优先 4 条）；
   扩展全量 191 条中 10 条失败系他人进行中的 profile 文案（stash 验证 HEAD 同样失败）。
   真机复验清单见 `docs/buglist.md` 2026-11-30 条。
+
+## 2026-11-30 fix(052)：主会话删除级联回收子代理子会话（73ec5e91）
+
+- **背景**：用户问询确认现状——手动删主会话只删主文件，transcript 引用的
+  子代理子会话全部残留；自动清理按 mtime 全量扫不分类型，pin 老主会话时
+  子会话被先清（断链），Task 会话也被独立清。
+- **根因**：委派事实不落盘（pi-flash-9eck）、子会话 marker 无爹指针——
+  「子找爹」不可行，级联只能删主时从主文件反查。
+- **落位**：pi-link 新增 sessions/cascade.rs（collect_subagent_session_files：
+  原始 jsonl 行级扫 session_file 字段，三源去重，归一后限 root 下 .jsonl
+  防注入）；pool::delete_session 先扫后删，子会话 trash 进回收站 +
+  purge_session_state 摘台账；stale_session_files 收窄只选
+  SessionKind::User（Sub 随主生死 / Task 归 046）；052 与手动删除台账
+  清单抽 Chat::purge_session_state 同源。
+- **取舍**：嵌套派发有损收集不到的孤儿 Sub 会躺盘（低频小文件）——断链
+  伤害远大于孤儿垃圾；根除方向 = 子会话 marker 落父路径（需迁移存量）。
+  记录于 docs/模块设计/052-会话管理.md「子代理子会话级联」节。
+- **验证**：cascade 收集 + stale kind 过滤新增 3 测；pi-link 313/313、
+  app 645/645 全绿，check 零新增警告。
