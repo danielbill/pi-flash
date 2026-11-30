@@ -608,3 +608,20 @@
 - **验收**：`cargo check -p app` 零警告；app 432 + pi-link 269 全绿（pf_plugin
   40 条：清单解析/扫描/资产别名/宿主协议）。装载/面板渲染冒烟待用户真机复验
   （bd pi-flash-itlq.8）。
+
+## 2026-11-30 fix(pf-subagents)：人工打断子代理透传 aborted 停因（656eab25）
+
+- **现象**：面板【停止】掊掉长跑子代理 → 行显「完成 5s」、通知 `stopReason:"completed"`、
+  结言=开工第一句（用户实证 sub-3）——三方都无法区分「真跑完」和「被掊」。
+- **根因**：pi `session.abort()` 不让 prompt() reject（被掊 run 正常收尾），`LocalChild.result()`
+  的 `#failure` 空+预算未超 → 落 completed；停因真值在 `agent_settled{aborted}` 事件里，
+  `#onEvent` 只消费 `message_end`。
+- **修法**：LocalChild 停因追踪——`agent_settled{aborted}` 置位（真源）/ `agent_start`
+  清零（停因只描述最后一段 run）/ `interrupt()` 先置位再 abort（scripted 兑底）；
+  `result()` 判定 `#failure` → `max_turns`（预算自伤优先，防被误报成用户中断）→
+  `aborted` → `completed`。前后台交付路径共用 result()，一处修好两头受益；Rust 下游
+  （dot_tone 橙点 / TaskStatus::Stopped / was-stopped 结言+续跑提示）本就支持 aborted，零改动。
+- **验证**：`node --test test/local-provider.test.ts` 28/28 绿（新增打断报
+  aborted+phase=interrupted / 会话自报 aborted / 打断续跑算完成 / max_turns 优先 4 条）；
+  扩展全量 191 条中 10 条失败系他人进行中的 profile 文案（stash 验证 HEAD 同样失败）。
+  真机复验清单见 `docs/buglist.md` 2026-11-30 条。
