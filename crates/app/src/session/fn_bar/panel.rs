@@ -48,6 +48,10 @@ pub(crate) const DOT_COL: f32 = 15.;
 /// 仅运行中有钮）
 pub(crate) const STOP_COL: f32 = 40.;
 
+/// 副行状态文本定宽（2026-11-30 用户定稿：100，状态写完就换行位，
+/// 运行时长列随之左对齐成列）
+pub(crate) const STATUS_COL: f32 = 100.;
+
 /// 行高 = 标题行（面板设置字号原值 ×1.25）+ 副行（10 ×1.25）+ 两行间距
 /// ([`ROW_LINE_GAP`]) + 上下留白 ×2（[`ROW_PAD_Y`]）。2026-11-30 用户令
 /// 「上下 padding 该处自定义」后行高改自持公式，不再折算模型列表
@@ -276,10 +280,11 @@ fn row(
         })
         .child(SharedString::from(r.title.clone()));
 
-    // 副行：状态 + 运行时长，文字一律正常灰（色已前置到点列，模型列表
-    // id 行同字号同行距）
+    // 副行：状态 + 运行时长，文字一律正常灰（色已前置到点列）。状态定宽
+    // [`STATUS_COL`]，时长列随之对齐（2026-11-30 用户定稿）
     let mut meta = div().flex().items_center().gap(px(space::SP2)).child(
         div()
+            .w(px(STATUS_COL))
             .text_size(meta_fs)
             .line_height(gpui::relative(1.25))
             .text_color(rgb(t.text_dim))
@@ -362,6 +367,7 @@ mod tests {
         assert_eq!(BAR_GAP, 2.);
         assert_eq!(DOT_COL, 15.);
         assert_eq!(STOP_COL, 40.);
+        assert_eq!(STATUS_COL, 100.);
         assert_eq!(ROW_LINE_GAP, 6.);
         assert_eq!(ROW_PAD_Y, 10.);
     }
