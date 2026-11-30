@@ -644,3 +644,16 @@
   记录于 docs/模块设计/052-会话管理.md「子代理子会话级联」节。
 - **验证**：cascade 收集 + stale kind 过滤新增 3 测；pi-link 313/313、
   app 645/645 全绿，check 零新增警告。
+
+## 2026-11-30 fix(sessions)：脚本任务日志随会话级联删除（dc469a7c）
+
+- **问题**：异步任务两类——子代理委派（上一条已级联）与脚本任务（095-1
+  pf-taskrunner）。脚本任务落盘 = 台账 `<名>.tasks.jsonl` + 输出目录
+  `<名>.tasks/`，扩展 append-only 从不删，此前删会话两条路径都不碰 → 永残留；
+  且 stale 自动清理把台账当超期用户会话误清（后缀尾巴也是 jsonl、头扫缺省
+  User）——主会话活跃时任务历史先丢。
+- **修法**：`cascade::session_artifact_files`（存在的台账+输出目录，主+子会话
+  各自旁路都收）；`delete_session` 与自动清理同接线（自动清理删主前反查级联，
+  防孤儿）；`stale_session_files` 经 `paths::is_agent_task_ledger` 排除台账。
+- **验证**：新增 3 测（台账跳过/artifact 清单/判定），pi-link 315/315、app 651 绿，
+  check 零新增警告。设计记录：052「脚本任务日志级联」节。
