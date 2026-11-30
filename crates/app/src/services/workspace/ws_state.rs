@@ -141,13 +141,19 @@ pub struct WindowState {
     pub maximized: bool,
 }
 
+/// psp dock 宽度边界（px，2026-11-30 用户令上限 500→550）：拖拽钳制
+/// （body_shell resizer）、双击复位、读盘钳制（ui_state）三处同源——
+/// 禁再裸写数字，改边界只动这里。
+pub const SLP_W_MIN: f32 = 300.;
+pub const SLP_W_MAX: f32 = 550.;
+
 /// v54 shell layout state (psp width/modes/panes + collapsed project groups),
 /// one JSON blob under `__ui` in the workspace memory file.
 #[derive(Debug, Clone, PartialEq)]
 pub struct UiState {
     /// active statusbar panel: "sessions" | "files" | "git"
     pub panel: String,
-    /// psp dock width in px (300–500)
+    /// psp dock width in px ([`SLP_W_MIN`]–[`SLP_W_MAX`])
     pub slp_w: f32,
     /// panels + statusbar hidden (Obsidian-style collapse)
     pub panes_hidden: bool,
@@ -222,7 +228,7 @@ pub fn ui_state() -> UiState {
         slp_w: v
             .get("slp_w")
             .and_then(|w| w.as_f64())
-            .map(|w| (w as f32).clamp(300., 500.))
+            .map(|w| (w as f32).clamp(SLP_W_MIN, SLP_W_MAX))
             .unwrap_or(d.slp_w),
         panes_hidden: v
             .get("panes_hidden")

@@ -3,6 +3,7 @@
 //! 功能面板可置左（默认）或置右（设置-界面「放置功能面板」）：置右时两栏
 //! 换序、resizer/分隔线镜像、窗口控制钮迁 panel 段标题栏（titlebar.rs）。
 
+use crate::services::workspace::{SLP_W_MAX, SLP_W_MIN};
 use crate::*;
 
 impl Chat {
@@ -33,9 +34,9 @@ impl Chat {
                     if let Some((start_x, start_w)) = c.layout.slp_drag {
                         let dx = f32::from(ev.position.x) - start_x;
                         c.layout.slp_w = if c.layout.panel_right {
-                            (start_w - dx).clamp(300., 500.)
+                            (start_w - dx).clamp(SLP_W_MIN, SLP_W_MAX)
                         } else {
-                            (start_w + dx).clamp(300., 500.)
+                            (start_w + dx).clamp(SLP_W_MIN, SLP_W_MAX)
                         };
                         cx.notify();
                     }
@@ -108,7 +109,8 @@ impl Chat {
                     MouseButton::Left,
                     cx.listener(|this, ev: &gpui::MouseDownEvent, _w, cx| {
                         if ev.click_count == 2 {
-                            this.layout.slp_w = 300.;
+                            // 双击复位 = 回到最小宽（边界同源 ws_state::SLP_W_MIN）
+                            this.layout.slp_w = SLP_W_MIN;
                             this.persist_ui();
                             cx.notify();
                         } else {
