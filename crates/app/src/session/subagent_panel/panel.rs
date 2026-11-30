@@ -71,6 +71,7 @@ pub(crate) fn overlay(
     if !chat.subagent_list.open {
         return None;
     }
+    let __t = std::time::Instant::now();
     let anchor = chat
         .subagent_list
         .anchor
@@ -93,7 +94,7 @@ pub(crate) fn overlay(
         .iter()
         .map(|r| row(r, now, can_stop))
         .collect();
-    Some(panel::overlay(
+    let el = panel::overlay(
         weak,
         window,
         PanelKind::Subagents,
@@ -101,5 +102,9 @@ pub(crate) fn overlay(
         anchor,
         bar,
         &rows,
-    ))
+    );
+    // 压测仪器（PI_FLASH_PERF 门控）：打开态每帧一次；关闭态在上面的
+    // 早退里，零开销
+    crate::perf_span("frame.fnbar.subagents", __t);
+    Some(el)
 }

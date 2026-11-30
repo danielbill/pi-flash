@@ -113,6 +113,7 @@ impl Chat {
     ///
     /// 排序：运行中置顶，结束行按完成时刻在下方倒序（用户定稿 2026-11-30）。
     pub(crate) fn subagent_list_sync(&mut self, cx: &mut gpui::Context<Self>) {
+        let __t = std::time::Instant::now();
         let session = self.agent_tasks_session(cx);
         let (mut rows, rev) = match self.pool.runtimes.get(&self.pool.active_key) {
             Some(rt) => {
@@ -141,6 +142,8 @@ impl Chat {
         self.subagent_list.rows = rows;
         self.subagent_list.owner = session;
         self.subagent_list.rev = rev;
+        // 压测仪器（PI_FLASH_PERF 门控）：账本映射 + 排序
+        crate::perf_span("tasks.subagent_sync", __t);
     }
 
     /// fn bar【子代理】按钮：开/关面板（打开时同步账本）。

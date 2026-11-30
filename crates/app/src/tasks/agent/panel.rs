@@ -54,6 +54,7 @@ pub(crate) fn overlay(
     if !chat.agent_tasks.open {
         return None;
     }
+    let __t = std::time::Instant::now();
     let anchor = chat.agent_tasks.anchor.borrow().map(|b| crate::PillAnchor {
         center_x: b.origin.x + b.size.width / 2.,
         top: b.origin.y,
@@ -72,7 +73,7 @@ pub(crate) fn overlay(
         .iter()
         .map(|r| row(r, now, can_stop))
         .collect();
-    Some(panel::overlay(
+    let el = panel::overlay(
         weak,
         window,
         PanelKind::Tasks,
@@ -80,7 +81,11 @@ pub(crate) fn overlay(
         anchor,
         bar,
         &rows,
-    ))
+    );
+    // 压测仪器（PI_FLASH_PERF 门控）：打开态每帧一次；关闭态在上面的
+    // 早退里，零开销
+    crate::perf_span("frame.fnbar.tasks", __t);
+    Some(el)
 }
 
 #[cfg(test)]

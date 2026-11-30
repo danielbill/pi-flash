@@ -77,6 +77,7 @@ impl Chat {
 
     /// 重载当前会话的台账视图（只读文件；KB 级，点击/事件时调用）。
     pub(crate) fn agent_tasks_sync(&mut self, cx: &mut gpui::Context<Self>) {
+        let __t = std::time::Instant::now();
         let session = self.agent_tasks_session(cx);
         let (rows, lost, sig) = match session.as_deref() {
             Some(path) => {
@@ -99,6 +100,8 @@ impl Chat {
         self.agent_tasks.rows = rows;
         self.agent_tasks.owner = session;
         self.agent_tasks.ledger_sig = sig;
+        // 压测仪器（PI_FLASH_PERF 门控）：整读 + parse + 孤儿裁决 + 排序
+        crate::perf_span("tasks.ledger_sync", __t);
     }
 
     /// fn bar【任务】按钮：开/关面板（打开时同步台账）。
