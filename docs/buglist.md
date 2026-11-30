@@ -4,6 +4,28 @@
 > 与 `docs/agents/*.md`。`待复验` 条目 = 当前待跑的手工清单。2026-11-11 全文压缩：过程
 > 叙事与返工史删去，需要时查 git 历史。
 
+## 待复验（2026-11-30 修复）——人工打断子代理被报成「完成」：stopReason 不透传 aborted
+
+- 现象：子代理面板【停止】掊掉长跑子代理后，面板行显示「完成 5s」、通知链报
+  `stopReason: "completed"`，「结言」是它开工第一句话（截断前最后一段文本）——
+  通知/面板/模型三方都无法区分「真跑完」和「被掊」（用户复现实证 sub-3）。
+- 根因：pf-subagents 扩展 `backends/local.ts` `LocalChild.result()`：pi 的
+  `session.abort()` **不会让 prompt() reject**（被掊的 run 正常收尾），于是
+  `#failure` 为空、预算未超 → 落 completed 分支；停因真值只存在于
+  `agent_settled {aborted}` 事件里，而 `#onEvent` 只消费 `message_end`。
+- 修法：LocalChild 追踪中止态——① `#onEvent` 增消费 `agent_settled{aborted}`
+  （真源）与 `agent_start`（新 run 清零，停因只描述最后一段 run）；② `interrupt()`
+  先置位再 abort（不回事件的会话兑底）；③ `result()` 判定顺序 `#failure` →
+  `#budget.exceeded`（max_turns 必须在前，否则预算自伤被误报成用户中断）→
+  `#aborted` → completed。前后台两条交付路径都经 result()，一处修好两头受益；
+  下游（面板橙点/Stopped 卡片/「was stopped before it finished」结言）本就支持
+  aborted，零改动。
+- 验证：`node --test test/local-provider.test.ts` 28/28 绿，新增 4 条（打断报
+  aborted+descriptor phase=interrupted / 会话自报 aborted / 打断后续跑算完成 /
+  max_turns 优先于 aborted）；扩展全量 191 条中 10 条失败系他人进行中的
+  profile 文案工作（stash 验证 HEAD 同样失败）。**真机待复验**：面板停止 →
+  行显「已打断」橙点、toast「子代理结束（aborted）」、结言带续跑提示。
+
 ## 待复验（2026-11-29 修复）——扩展更新提示永动：pi-agent-browser-native「更新全部」成功后提示又回来
 
 - 现象：新会话页「扩展更新」卡恒亮（n=1）；点【更新全部(1)】报成功，重检后提示

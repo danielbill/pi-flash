@@ -181,6 +181,11 @@ class LocalChild implements ChildHandle {
 	/** Cumulative token usage across the child's assistant turns (B1: 面板运行
 	 * 中就要出 token；settle 的 result.usage 也走这份累计，同口径). */
 	#usage: UsageSum | undefined;
+	/** The last run ended aborted（interrupt/abort，pi-flash 通知链缺陷修复）。
+	 * 真源 = 会话自己的 `agent_settled {aborted}` 事件；`interrupt()` 同步置位
+	 * 兜底不发事件的会话（scripted/异常后端）；新一轮开始即清零——停因永远
+	 * 只描述**最后一**段 run。 */
+	#aborted = false;
 	#watchers: Array<(progress: ChildProgress) => void> = [];
 	/** Background-delivery completion hook, armed by the manager (onRunDone). */
 	#onRunDone: (() => void) | undefined;
@@ -207,7 +212,18 @@ class LocalChild implements ChildHandle {
 	}
 
 	#onEvent(event: unknown): void {
-		const record = event as MessageEndEvent;
+		const record = event as MessageEndEvent & { aborted?: boolean };
+		// 停因追踪：agent_start 开新 run（旧停因作废），agent_settled 带
+		// `aborted`（agent-session.js _emitAgentSettled 在 prompt() resolve **前**
+		// 同步派发，settle 读标志零竞态）。
+		if (record?.type === "agent_start") {
+			this.#aborted = false;
+			return;
+		}
+		if (record?.type === "agent_settled") {
+			this.#aborted = record.aborted === true;
+			return;
+		}
 		if (record?.type !== "message_end") return;
 		if (record.message?.role !== "assistant") return;
 		this.#budget?.assistantTurn(record.message);
@@ -288,6 +304,7 @@ class LocalChild implements ChildHandle {
 
 	async accept(prompt: string): Promise<void> {
 		// Admission means "the child took the task", not "the child finished it".
+		this.#aborted = false;
 		this.#run = this.#session.prompt(prompt).catch((error: unknown) => {
 			this.#failure = error;
 		});
@@ -302,6 +319,8 @@ class LocalChild implements ChildHandle {
 
 	async send(message: string): Promise<void> {
 		if (this.#disposed) throw new SubagentError(SubagentErrorCode.ADMISSION_CLOSED, "child disposed");
+		// 新 run 抹掉上一段的停因：stop_reason 只描述最后一段 run。
+		this.#aborted = false;
 		this.#run = this.#session.prompt(message).catch((error: unknown) => {
 			this.#failure = error;
 		});
@@ -316,6 +335,9 @@ class LocalChild implements ChildHandle {
 	}
 
 	async interrupt(): Promise<void> {
+		// 先置位再 abort：不回事件的会话（scripted 后端）也有兜底真值；真会话
+		// 随后的 agent_settled{aborted:true} 与之一致。
+		this.#aborted = true;
 		await this.#session.abort();
 	}
 
@@ -343,6 +365,20 @@ class LocalChild implements ChildHandle {
 				childId: this.id,
 				text: this.#session.lastAssistantText() ?? "",
 				stopReason: "max_turns",
+				usage,
+				stats,
+				durationMs,
+			};
+		}
+		// An interrupted run resolves WITHOUT throwing (pi aborts the stream, the
+		// prompt promise settles normally) — the old code fell through to
+		// "completed" here, so a panel stop was reported as a normal finish and
+		// nobody could tell "really done" from "cut off" (通知链缺陷, 2026-11-30).
+		if (this.#aborted) {
+			return {
+				childId: this.id,
+				text: this.#session.lastAssistantText() ?? "",
+				stopReason: "aborted",
 				usage,
 				stats,
 				durationMs,

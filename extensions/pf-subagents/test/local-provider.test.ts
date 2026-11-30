@@ -25,6 +25,11 @@ class ScriptedSession implements ChildSession {
 		this.#hold = options.hold ?? false;
 	}
 
+	/** Emit one `agent_settled`; the real session flashes this before prompt() resolves. */
+	emitSettled(aborted: boolean): void {
+		for (const listener of this.#listeners) listener({ type: "agent_settled", aborted });
+	}
+
 	/** Emit one `message_end`; the turn limiter counts assistant turns only. */
 	emitAssistantTurn(options: { toolCall?: boolean; textCount?: number; toolCount?: number; usage?: unknown } = {}): void {
 		let content: Array<{ type: string; text?: string; name?: string }>;
@@ -167,6 +172,62 @@ describe("LocalProvider", () => {
 		await activation.interrupt();
 		assert.equal(sessions[0].aborts, 1);
 		await activation.wait();
+	});
+
+	// 通知链缺陷（pi-flash 2026-11-30）：pi 的 abort 让 prompt() 正常 resolve，
+	// 旧代码在这里落 completed——面板人工打断被报成「完成」，结言只是截断前
+	// 的最后一段文本，通知和面板都分不清「真跑完」和「被掊」。打断必须透传
+	// aborted。ScriptedSession 不回任何事件：这条只测 interrupt() 的置位兑底。
+	it("reports aborted when interrupted mid-run, not completed", async () => {
+		const { manager, sessions } = setup({ hold: true });
+		const activation = await manager.start(baseRequest({ provider: "spawn" }));
+		await activation.interrupt();
+		sessions[0].settle("好的，开始逐目录统计。");
+		const result = await activation.wait();
+		assert.equal(result.stopReason, "aborted");
+		assert.equal(result.text, "好的，开始逐目录统计。");
+		assert.equal(manager.descriptors()[0].phase, "interrupted");
+	});
+
+	// 真会话的停因真值在 agent_settled{aborted}（dispose/shutdown 等不经
+	// interrupt() 的内部中止也走这里）。prompt() 在该事件之后才 resolve，
+	// 先发事件再 settle 就是真实时序。
+	it("trusts the session's own agent_settled aborted flag", async () => {
+		const { manager, sessions } = setup({ hold: true });
+		const activation = await manager.start(baseRequest({ provider: "spawn" }));
+		sessions[0].emitSettled(true);
+		sessions[0].settle("partial");
+		const result = await activation.wait();
+		assert.equal(result.stopReason, "aborted");
+	});
+
+	// 停因只描述最后一段 run：打断后续跑的新 run 照常算 completed。
+	it("clears the abort flag when a follow-up run starts", async () => {
+		const { manager, sessions } = setup({ hold: true });
+		const activation = await manager.start(baseRequest({ provider: "spawn" }));
+		await activation.interrupt();
+		await activation.send("continue");
+		sessions[0].settle("partial"); // run 1 ends (interrupted); settle waits on run 2
+		sessions[0].settle("finished for real");
+		const result = await activation.wait();
+		assert.equal(result.stopReason, "completed");
+		assert.equal(result.text, "finished for real");
+	});
+
+	// 预算自伤（TurnBudget 直接 session.abort()）也会带出 agent_settled
+	// {aborted:true}——判定顺序必须 max_turns 在前，否则预算掐断被误报成
+	// 用户中断。
+	it("keeps max_turns ahead of the abort flag", async () => {
+		const { manager, sessions } = setup({ hold: true });
+		const activation = await manager.start(baseRequest({ provider: "spawn", maxTurns: 2 }));
+		sessions[0].emitAssistantTurn();
+		sessions[0].emitAssistantTurn(); // budget hit -> steer
+		sessions[0].emitAssistantTurn({ toolCall: true }); // ignored the steer -> abort
+		assert.equal(sessions[0].aborts, 1);
+		sessions[0].emitSettled(true);
+		sessions[0].settle("partial");
+		const result = await activation.wait();
+		assert.equal(result.stopReason, "max_turns");
 	});
 
 	it("reports a start failure with a stable code", async () => {
