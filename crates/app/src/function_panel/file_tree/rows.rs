@@ -40,7 +40,8 @@ pub(crate) fn tree_row(
     let editing = editing.filter(|e| {
         matches!(&e.kind, crate::function_panel::TreeEditKind::Rename { path } if same_path(path, &row.path))
     });
-    // 082 选中态：10% 前景薄纱常驻（与 psp 会话行选中同色系）；编辑态
+    // 082 选中态：10% 前景薄纱常驻（与 psp 会话行选中同色系）+ 1px accent
+    // 描边（2026-11-08 用户定夺：选中底太淡，主题色描边提显著性）；编辑态
     // 行让位给校验边框，不再叠选中底
     let selected = selected && editing.is_none();
     let sel_bg = gpui::rgba((t.text << 8) | 0x1a);
@@ -65,7 +66,13 @@ pub(crate) fn tree_row(
         // 让整行内容抖 1px，改名框尤其明显；这里只换色不动布局
         .border_1()
         .border_color(gpui::transparent_black())
-        .when(selected, |d| d.bg(sel_bg).hover(move |s| s.bg(sel_bg)))
+        // 选中 = 薄纱底 + accent 描边（边框临挂临摘会让整行内容抖 1px，
+        // 故 border_1 恒挂、这里只换色，见上方基样式注释）
+        .when(selected, |d| {
+            d.bg(sel_bg)
+                .border_color(rgb(t.accent))
+                .hover(move |s| s.bg(sel_bg))
+        })
         .when(!selected, |d| {
             d.hover(|s| s.bg(rgb(t.bg_hover)).border_color(rgb(t.bg_hover)))
         });

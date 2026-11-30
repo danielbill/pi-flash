@@ -238,13 +238,14 @@ composer 胶囊（rounded16、pt10 pb7、AutoGrow 3–10 行）为既有特例�
 
 | 列表类型 | 行高 | 选中态 | hover 态 |
 |---|---|---|---|
-| 紧凑（文件树） | 24 | 无 | bg_hover |
+| 紧凑（文件树） | 24 | 中性薄纱底 + 1px accent 描边（多选高亮，见下） | bg_hover |
 | 标准（设置侧栏、picker、字体列表） | 30 | bg_selected + Semibold | bg_hover |
-| 主列表（psp 会话行） | 34（色条 32，上下各内缩 1px，相邻条间留 2px） | bg_selected + Semibold | bg_selected 同色（更浅不变） |
+| 主列表（psp 会话行） | 34（色条 32，上下各内缩 1px，相邻条间留 2px） | 中性薄纱底 + 1px accent 描边 + Semibold | 中性薄纱底（无描边，同色更浅不变） |
 | 弹窗选择行（项目选择） | 40 | 行尾 check | bg_hover |
 | 任务列表（046） | 36，行间另加 4 间距（SP2） | bg_selected + Semibold | bg_hover |
 
 - **选中态统一 bg_selected**（psp 主列表例外：中性前景薄纱，见 §8）。
+- **选中行 1px accent 描边（2026-11-08 用户定夺）**：仅两类——psp 会话行选中（挂绝对定位色条上，不动行体布局）与文件树多选高亮（行框 border_1 恒挂、只换色不抖行）；bg_selected 系列表（设置侧栏/picker 等）不加。
 - psp 行高 34 = 真行高，选中/悬停色条 32 与行高分离（上下各内缩 1px），不用 mb 补偿。
 - 行内结构：pl10 pr10 gap8；图标 ICON_SM(14)；时间/数字列定宽右对齐。
 

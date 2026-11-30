@@ -99,7 +99,8 @@ pub(crate) fn session_row_view(
     // ---- ZCode TaskListItem 样式 parity（源码实测值）----
     // 列表 p-3 留白 + 行 pl-2.5/pr-1/py-1 + space-y-0.5 行距 + rounded-lg；
     // 选中/悬停 = 中性前景薄纱（10% / 5%，非 accent——accent 底会与毛玻璃
-    // overlay 互相染色）；标题溢出 = 尾部 24px 渐隐，**量宽确认溢出才挂**
+    // overlay 互相染色；2026-11-08 用户定夺：薄纱底不够醒目，选中行另加
+    // 1px accent 描边，bg 仍保中性）；标题溢出 = 尾部 24px 渐隐，**量宽确认溢出才挂**
     // （短标题不糊尾）。overlay 尾色 = 行底合成视觉色（不透明）：透明端必
     // 须同色 a=0，透明黑会在 HSL 插值中段产生暗带。
     let row_sel = gpui::rgba((t.text << 8) | 0x1a); // 10%（悬停与选中同色）
@@ -169,7 +170,11 @@ pub(crate) fn session_row_view(
                         .top(px(1.))
                         .bottom(px(1.))
                         .rounded(px(8.))
-                        .when(is_active, |d| d.bg(row_sel))
+                        // 选中 = 薄纱底 + 1px accent 描边（描边挂在绝对定位
+                        // 色条上，不动行体布局）；悬停只有薄纱底
+                        .when(is_active, |d| {
+                            d.bg(row_sel).border_1().border_color(rgb(t.accent))
+                        })
                         .when(!is_active, |d| d.group_hover("psrow", |s| s.bg(row_sel))),
                 )
                 .on_mouse_down(MouseButton::Left, move |_, _, cx| {
