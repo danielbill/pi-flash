@@ -161,17 +161,25 @@ pub(crate) const MODEL_PICKER_ROWS: usize = 12;
 /// 「窗口没了/卡死」，日志里什么都没有——用户只能看到“崩了”，开发者连
 /// 哪个文件哪一行都拿不到（2026-10-18 实际踩过：一次输入路径的借用 panic
 /// 耗掉整轮排查）。把 panic 消息 + 位置 + backtrace 写进
-/// `<PF 目录>/logs/crash-<ts>.log`，下次启动就能直接读。
+/// `<PF 目录>/logs/crash-<ts>-<pid>-<seq>.log`，下次启动就能直接读。
+///
+/// 文件名带进程内自增 seq：同一次崩溃里「原 panic → unwind 撞不可 unwind
+/// 边界 → 卫 panic」会连写两份（std 对卫 panic 不再跑 hook 的前提下仍可能
+/// 双写，如 foreign exception 直入 nounwind 边界的场景），秒级时间戳同名
+/// 会互相覆盖——2026-11-30 删除会话两连崩，原 panic 的真实位置（trash 的
+/// CoInitializeEx RPC_E_CHANGED_MODE）被卫 panic 覆盖，排查多绕一圈。
 ///
 /// 所有失败一律返回 None：本函数也跑在 panic 处理路径上，不能自己再抛。
 pub(crate) fn write_crash_log(info_text: &str) -> Option<PathBuf> {
+    static SEQ: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let dir = pi_link::paths::ensure_dir()?.join("logs");
     std::fs::create_dir_all(&dir).ok()?;
     let ts = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    let path = dir.join(format!("crash-{ts}.log"));
+    let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let path = dir.join(format!("crash-{ts}-{}-{seq}.log", std::process::id()));
     let body = format!(
         "pi-flash crash\ntime: {ts}\npid: {}\n\n{info_text}\n\nbacktrace:\n{}\n",
         std::process::id(),
@@ -457,5 +465,23 @@ mod crash_log_tests {
         );
         assert!(body.contains("backtrace:"), "缺 backtrace 段: {body}");
         std::fs::remove_file(&path).ok();
+    }
+
+    /// 同秒双写不得互相覆盖（2026-11-30 事故锁）：一次崩溃两连写（原 panic
+    /// + 卫 panic），秒级同名文件后者覆盖前者 = 原 panic 真实位置丢失（真机
+    /// 实锤：trash CoInitializeEx panic 的位置被 nounwind 卫 panic 盖掉）。
+    /// 文件名必须含进程内 seq，两次写入各得一份、两份消息并存。
+    #[test]
+    fn crash_log_same_second_double_write_keeps_both() {
+        let a = write_crash_log("first panic: 真实根因在这条").expect("写盘失败");
+        let b = write_crash_log("second panic: panic in a function that cannot unwind")
+            .expect("写盘失败");
+        assert_ne!(a, b, "同秒双写文件名撞车: {a:?}");
+        let body_a = std::fs::read_to_string(&a).expect("读回失败");
+        let body_b = std::fs::read_to_string(&b).expect("读回失败");
+        assert!(body_a.contains("first panic: 真实根因在这条"));
+        assert!(body_b.contains("second panic: panic in a function that cannot unwind"));
+        std::fs::remove_file(&a).ok();
+        std::fs::remove_file(&b).ok();
     }
 }

@@ -289,4 +289,12 @@ trash（Windows 回收站删除）必须**只在 `background_spawn` 线程池线
 **范式**（抄 `function_panel/file_actions_delete.rs::tree_delete_commit`）：
 1. 主线程只做状态准备 + `cx.spawn`；
 2. 真删包 `cx.background_spawn` + `catch_unwind(AssertUnwindSafe(|| trash::delete(..)))` 双保险（trash 内部再 panic 也降级成 Err）；
-3. 完成回 `this.update` 收尾。存量违规点用 `grep -rn "trash::delete" crates/app/src` 查（现仅 agents/settings 与 session_clean/file_actions 三处，全在后台）。
+3. 完成回 `this.update` 收尾。存量违规点用 `grep -rn "trash::delete" crates/app/src` 查。
+
+**2026-11-30 再犯**：`73ec5e91` 级联删除把 `trash::delete` 直写进
+`pool::open.rs::delete_session`（UI 线程）——本节 2026-11-10 就已写明两个方向都会炸，
+新代码引入第三方 IO 前先 `grep -rn "trash::delete"` 过一遍范式。同事故还暴露崩溃日志
+缺陷：同一次崩溃「原 panic + nounwind 卫 panic」两连写，秒级同名文件互相覆盖把原
+panic 真实位置毁掉（删会话两连崩只看到 `panic in a function that cannot unwind`，
+靠 CrashDumps + pdbtool 从栈内存反推）——write_crash_log 文件名已加进程内 seq。
+dump 定位手法见 buglist 2026-11-30 条（python minidump 扫栈 + pdb crate 解 RVA）。

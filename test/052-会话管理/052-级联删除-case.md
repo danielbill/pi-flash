@@ -46,9 +46,12 @@ cargo test -p pi-link stale_session_files_skips_agent_task_ledger
 ## 3. 消费方同源（人工核对）
 
 - `pool::open.rs::delete_session`：`cascade_delete_targets` 先于 `remove_file`；
-  子会话 trash + `purge_session_state`；artifacts trash。
+  子会话/产物 trash **走 gpui 后台池线程**（UI 线程是 STA，trash 的
+  `CoInitializeEx(MTA)` 在 UI 线程必 panic → 撞 WndProc nounwind 边界整 app
+  abort，2026-11-30 两连崩，见 `docs/buglist.md` 同日条）；`purge_session_state`
+  回主线程、仅对 trash 成功的子会话执行。
 - `services/session_clean.rs::spawn_session_auto_clean`：同源函数、删主前构建
-  清单（防孤儿）、toast 数只计主会话。
+  清单（防孤儿）、toast 数只计主会话；天然已在后台线程。
 - 测试里删除演练用 `fs::remove_*` 模拟 trash 语义；回收站搬运本身归 app
   （pi-link 只保证清单完整），真机复核见 `docs/buglist.md` 2026-11-30 条。
 

@@ -4,6 +4,36 @@
 > 与 `docs/agents/*.md`。`待复验` 条目 = 当前待跑的手工清单。2026-11-11 全文压缩：过程
 > 叙事与返工史删去，需要时查 git 历史。
 
+## 待复验（2026-11-30 修复）——删除带子会话/脚本任务的会话整 app 消失（两连崩）：trash 在 UI 线程撞 COM apartment
+
+- 现象：删除「有级联目标」的会话（子代理子会话或脚本任务产物非空）点确认后
+  整 app 闪退；无级联目标的会话删除正常。`~/.pi-flash/logs/` 同签名 crash log
+  ×2（16:27 / 18:34），正文只剩 `panic in a function that cannot unwind`
+  ——原 panic 真实位置被同秒同名覆盖（见下）。Windows 事件日志 0xc0000409
+  + 数据 7，faulting offset 两连崩完全一致（0x2cacdf4）。
+- 根因：`73ec5e91`（今日级联删除）首次把 `trash::delete` 带上 **UI 线程**。
+  UI 线程被 gpui `OleInitialize` 成 **STA**（platform.rs:93），而 Cargo.toml
+  给 trash 定的是 `coinit_multithreaded`（后台池线程必须 MTA，见该注释）——
+  trash 5.2.9 `ensure_com_initialized` 的 thread_local 首用在此线程跑
+  `CoInitializeEx(MTA)` → **RPC_E_CHANGED_MODE (0x80010106)** → trash
+  `panic!("Call to CoInitializeEx failed...")`（windows.rs:344）→ unwind 撞
+  gpui WndProc `extern "system"` nounwind 边界 → Rust guard `panic_cannot_unwind`
+  → abort。crash log 同秒双写（原 panic + 卫 panic）秒级文件名同名互相覆盖，
+  原始位置丢失——崩溃日志文件名改带进程内 seq（`crash-<ts>-<pid>-<seq>.log`）。
+- 定位手法（可复用，buglist 2026-10-17 条同款 + 增强）：CrashDumps 转储 + python
+  `minidump` 库扫栈内存取全模块返回地址 + `pdb` crate 公共符号表（tmp/crash-1130/pdbtool）
+  逐 RVA 解名；PDB 无私有符号时公共符号退化为「最近导出」需按邻域判读。
+- 修法：`pool::open.rs::delete_session` 回收站搬运（子会话 + 脚本任务产物）移到
+  gpui 后台池线程（`cx.background_executor().spawn`，与 052 自动清理同款通道，
+  后台线程 COM 已是 MTA 不 panic）；`purge_session_state` 改回主线程、仅在
+  trash 成功后执行（保住「trash 失败该子会话留在列表」旧语义）；主文件
+  `remove_file` 本就无 COM 保持同步。
+- 验证：cargo test -p pi-link 317 绿 / -p app 642 绿（含 crash log 同秒双写
+  两份并存的回归锁）。**真机待复验**：删除「光计算」等带子会话的会话不再崩、
+  子会话与产物进回收站。
+- 备注：Nov 22 两条 `input/element.rs:936` char boundary 崩溃属另一族（gpui-component
+  输入元素 seg 切片未过字符边界，11-19 已有两例同签名），未修，另行跟踪。
+
 ## 已修（2026-11-30，73ec5e91）——主会话删除不级联子代理子会话 / 自动清理误清在引用子会话
 
 - 现象（用户问询确认现状）：① 手动删除主会话只删主文件，transcript 里

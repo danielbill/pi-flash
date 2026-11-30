@@ -492,16 +492,59 @@ impl Chat {
             Ok(_) => {
                 // 级联子会话：回收站搬运（级联无人确认，更要可恢复；trash
                 // 失败——句柄占用等——只跳过该文件，不回滚主删除）。台账
-                // 摘除与主会话同源（purge_session_state，只对会话文件）
-                for child in targets.sessions.iter().skip(1) {
-                    let _ = trash::delete(child);
-                    self.purge_session_state(child);
-                }
-                // 脚本任务日志随会话走：台账 + 输出目录（清单已含主+每个子
-                // 会话旁的产物；扩展 append-only 从不删，这里是唯一清理入口）
-                for artifact in &targets.artifacts {
-                    let _ = trash::delete(artifact);
-                }
+                // 摘除与主会话同源（purge_session_state，只对会话文件）。
+                // **回收站搬运必须在后台线程**（engineering.md「trash 禁上
+                // 主线程」）：UI 线程被 gpui OleInitialize 成 STA，trash 的
+                // thread_local CoInitializeEx(MTA)（Cargo.toml 定的
+                // coinit_multithreaded，后台池线程必须）在 STA 上必返
+                // RPC_E_CHANGED_MODE → trash panic → unwind 撞 gpui WndProc
+                // nounwind 边界 → 整 app abort（真机事故 2026-11-30 两连崩，
+                // 73ec5e91 引入违规点）。tree_delete_commit 同款范式：后台
+                // spawn + catch_unwind 双保险 + 回主线程收尾；purge 仅对
+                // trash 成功的子会话执行，保住「trash 失败该子会话留在列表」
+                // 的旧语义。
+                let children: Vec<PathBuf> = targets.sessions.iter().skip(1).cloned().collect();
+                let artifacts = targets.artifacts.clone();
+                cx.spawn(async move |this, cx| {
+                    let trashed = cx
+                        .background_spawn(async move {
+                            let mut ok = Vec::with_capacity(children.len());
+                            for child in &children {
+                                let r =
+                                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                        trash::delete(child)
+                                    }))
+                                    .unwrap_or_else(|_| {
+                                        Err(trash::Error::Unknown {
+                                            description: "trash::delete panicked".into(),
+                                        })
+                                    });
+                                if r.is_ok() {
+                                    ok.push(child.clone());
+                                }
+                            }
+                            for artifact in &artifacts {
+                                let _ =
+                                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                        trash::delete(artifact)
+                                    }))
+                                    .unwrap_or_else(|_| {
+                                        Err(trash::Error::Unknown {
+                                            description: "trash::delete panicked".into(),
+                                        })
+                                    });
+                            }
+                            ok
+                        })
+                        .await;
+                    let _ = this.update(cx, |c, cx| {
+                        for child in &trashed {
+                            c.purge_session_state(child);
+                        }
+                        cx.notify();
+                    });
+                })
+                .detach();
                 self.set_status("session deleted".into(), cx);
             }
             Err(e) => {
