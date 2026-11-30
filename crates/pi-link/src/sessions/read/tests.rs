@@ -86,6 +86,31 @@ fn stale_session_files_skips_sub_and_task_kinds() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// 2026-11-30：脚本任务台账（095-1 `<主名>.tasks.jsonl`）后缀尾巴也是
+/// jsonl、头扫无 session marker（缺省 User），不排除会被当超期用户会话
+/// 清掉——主会话活跃时任务历史先丢。输出目录后缀非 jsonl 天然不入选。
+#[test]
+fn stale_session_files_skips_agent_task_ledger() {
+    let root = temp_root("stale-ledger");
+    let past = std::time::SystemTime::now() - std::time::Duration::from_secs(10 * 86_400);
+    let user = write_session(&root, "D:\\proj-a", "u1", BODY);
+    let ledger = user.with_file_name("u1.tasks.jsonl");
+    std::fs::write(&ledger, "{\"type\":\"started\"}\n").unwrap();
+    for p in [&user, &ledger] {
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(p)
+            .unwrap()
+            .set_modified(past)
+            .unwrap();
+    }
+    let cutoff = std::time::SystemTime::now() - std::time::Duration::from_secs(3 * 86_400);
+    let hits = stale_session_files(&root, cutoff);
+    assert!(hits.iter().any(|p| p == &user), "User 会话照常入选");
+    assert!(!hits.iter().any(|p| p == &ledger), "台账不是会话，跳过");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 #[test]
 fn tail_messages_window_and_cap() {
     let root = temp_root("tail");

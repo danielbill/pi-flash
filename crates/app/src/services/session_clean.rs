@@ -78,12 +78,13 @@ impl Chat {
             protect.push(f);
         }
         cx.spawn(async move |this, cx| {
-            let removed = cx
+            let (removed, mains) = cx
                 .background_executor()
                 .spawn(async move {
-                    let mut removed = Vec::new();
+                    let mut removed = Vec::new(); // 删除成功的会话文件（主 + 级联子），主线程摘状态
+                    let mut mains = 0usize;
                     let Some(root) = pi_link::sessions::sessions_root() else {
-                        return removed;
+                        return (removed, mains);
                     };
                     let cutoff = std::time::SystemTime::now()
                         - std::time::Duration::from_secs(days * 86_400);
@@ -91,18 +92,32 @@ impl Chat {
                         if protect.iter().any(|p| same_path(p, &path)) {
                             continue;
                         }
+                        // 级联必须在主文件删除前收集：引用源就是主文件本身
+                        // （与手动删除同口径，否则主被清后子会话/脚本任务产物
+                        // 永成孤儿）。台账/输出随各自会话走（子会话旁也可能有）
+                        let mut victims = vec![path.clone()];
+                        victims.extend(pi_link::sessions::collect_subagent_session_files(&path));
                         // 单文件失败（句柄被占等）只跳过该会话，不中断整批
                         if trash::delete(&path).is_ok() {
-                            removed.push(path);
+                            for v in victims.iter().skip(1) {
+                                let _ = trash::delete(v);
+                            }
+                            for v in &victims {
+                                for artifact in pi_link::sessions::session_artifact_files(v) {
+                                    let _ = trash::delete(&artifact);
+                                }
+                            }
+                            mains += 1;
+                            removed.extend(victims);
                         }
                     }
-                    removed
+                    (removed, mains)
                 })
                 .await;
             if removed.is_empty() {
                 return;
             }
-            let n = removed.len();
+            let n = mains;
             let _ = this.update(cx, |c, cx| {
                 for path in &removed {
                     // 状态摘除清单统一走 purge_session_state（与

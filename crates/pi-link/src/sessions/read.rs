@@ -474,7 +474,9 @@ pub fn list_sessions_for_cwd(cwd: &str, max: usize) -> Vec<SessionInfo> {
 /// 话生死——子会话不认 pin，若按 mtime 独立清理，pin 老主会话的子会话会
 /// 被先清掉（观察窗/续跑断链）；主会话被删时由
 /// [`collect_subagent_session_files`] 级联（cascade.rs）。Task（046 任务
-/// 会话）归任务域管理，同样不在此清。
+/// 会话）归任务域管理，同样不在此清。脚本任务台账（095-1
+/// `<主名>.tasks.jsonl`）不是会话，显式排除（输出目录后缀非 jsonl 天然
+/// 不入选；两者随会话生死，cascade::session_artifact_files）。
 pub fn stale_session_files(root: &Path, cutoff: SystemTime) -> Vec<PathBuf> {
     let mut out = Vec::new();
     let Ok(groups) = std::fs::read_dir(root) else {
@@ -491,6 +493,13 @@ pub fn stale_session_files(root: &Path, cutoff: SystemTime) -> Vec<PathBuf> {
             }
             let Ok(md) = f.metadata() else { continue };
             if md.is_file() && md.modified().is_ok_and(|m| m < cutoff) {
+                // 脚本任务台账不是会话：`<主名>.tasks.jsonl` 后缀尾巴也是
+                // jsonl，头扫又无 session marker（缺省 User），不排除的话
+                // 会被当超期用户会话清掉——主会话活跃时任务历史先丢。
+                // 台账/输出随会话生死（cascade::session_artifact_files）
+                if crate::paths::is_agent_task_ledger(&p) {
+                    continue;
+                }
                 // 非用户会话不独立清理（Sub 随主生死 / Task 归 046）
                 if super::info::session_kind(&p) != super::info::SessionKind::User {
                     continue;

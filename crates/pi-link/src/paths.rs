@@ -268,6 +268,14 @@ pub fn session_file_from_agent_task_ledger(ledger: &Path) -> Option<PathBuf> {
     Some(ledger.with_file_name(format!("{stem}.jsonl")))
 }
 
+/// 这是不是一个脚本任务台账（而非会话文件）。台账与 `.jsonl` 会话同目录
+/// 同后缀尾巴，mtime 又跟随任务更新——按 mtime 扫会话的消费者
+/// （052 自动清理）必须显式排除，否则台账会被当超期用户会话清掉
+/// （2026-11-30 实陷：主会话活跃时任务历史先丢）。
+pub fn is_agent_task_ledger(path: &Path) -> bool {
+    session_file_from_agent_task_ledger(path).is_some()
+}
+
 /// 会话文件名去一层 `.jsonl`（大小写不敏感，其余原样保留）。
 fn session_stem(session: &Path) -> String {
     let name = session
@@ -449,6 +457,11 @@ mod tests {
             session_file_from_agent_task_ledger(Path::new("D:/会话")),
             None
         );
+        // 台账判定（052 自动清理排除用）：同规则、大小写不敏感
+        assert!(is_agent_task_ledger(Path::new("D:/会话/A.tasks.jsonl")));
+        assert!(is_agent_task_ledger(Path::new("D:/会话/A.TASKS.JSONL")));
+        assert!(!is_agent_task_ledger(Path::new("D:/会话/A.jsonl")));
+        assert!(!is_agent_task_ledger(Path::new("D:/会话/.tasks.jsonl")));
     }
 
     /// 安装根识别：npm 布局的跨载荷目录覆盖 + 用户项目误伤面检查。

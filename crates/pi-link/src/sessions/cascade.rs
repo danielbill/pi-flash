@@ -21,6 +21,7 @@ use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 
 use super::info::{canonical_session_path_in, sessions_root};
+use crate::paths::{agent_task_ledger_path, agent_task_output_dir};
 
 /// 生产入口：限定在默认 sessions root 下（见 [`collect_in_root`]）。
 pub fn collect_subagent_session_files(main: &Path) -> Vec<PathBuf> {
@@ -70,6 +71,20 @@ pub(super) fn collect_in_root(root: &Path, main: &Path) -> Vec<PathBuf> {
         }
     }
     hits.into_iter().collect()
+}
+
+/// 会话旁的脚本任务产物（095-1）：台账 `…/<主名>.tasks.jsonl` + 输出目录
+/// `…/<主名>.tasks/`，只返回磁盘上存在的。子代理子会话同样可能跑脚本任务
+/// （产物落在子会话旁），所以级联删除要对主会话和每个子会话都调本函数。
+/// 扩展侧 append-only 从不删，这里是唯一的清理入口。
+pub fn session_artifact_files(session: &Path) -> Vec<PathBuf> {
+    [
+        agent_task_ledger_path(session),
+        agent_task_output_dir(session),
+    ]
+    .into_iter()
+    .filter(|p| p.exists())
+    .collect()
 }
 
 /// 递归收集 JSON 值里所有 `session_file` 字段（对象逐键 / 数组逐项）。
@@ -144,6 +159,26 @@ mod tests {
         let root = temp_root("cascade-ghost");
         assert!(collect_in_root(&root, &ghost).is_empty());
         assert!(collect_subagent_session_files(&ghost).is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn artifacts_lists_existing_ledger_and_output_dir_only() {
+        use crate::paths::{agent_task_ledger_path, agent_task_output_dir};
+        let root = temp_root("cascade-artifacts");
+        let parent = write_session(&root, "D:\\proj-a", "parent2", "{}\n");
+        let clean = write_session(&root, "D:\\proj-a", "clean2", "{}\n");
+        // 旁路产物：台账 + 输出目录（含一个 .out）；目录空也纳入（一并回收）
+        std::fs::write(agent_task_ledger_path(&parent), "{\"type\":\"started\"}\n").unwrap();
+        let outdir = agent_task_output_dir(&parent);
+        std::fs::create_dir_all(&outdir).unwrap();
+        std::fs::write(outdir.join("t1.out"), "hello").unwrap();
+
+        let hits = session_artifact_files(&parent);
+        assert_eq!(hits.len(), 2, "台账 + 输出目录都在");
+        assert!(hits.contains(&agent_task_ledger_path(&parent)));
+        assert!(hits.contains(&outdir));
+        assert!(session_artifact_files(&clean).is_empty(), "无产物 → 空");
         let _ = std::fs::remove_dir_all(&root);
     }
 }

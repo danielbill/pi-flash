@@ -492,9 +492,17 @@ impl Chat {
                 // 级联子会话：回收站搬运（级联无人确认，更要可恢复；trash
                 // 失败——句柄占用等——只跳过该文件，不回滚主删除）。台账
                 // 摘除与主会话同源（purge_session_state）
-                for child in cascade {
+                for child in &cascade {
                     let _ = trash::delete(&child);
                     self.purge_session_state(&child);
+                }
+                // 脚本任务日志（095-1）随会话走：台账 + 输出目录。子会话
+                // 也可能跑脚本任务（产物落子会话旁），主 + 每个子会话都收；
+                // 扩展 append-only 从不删，这里是唯一清理入口
+                for s in std::iter::once(&path).chain(cascade.iter()) {
+                    for artifact in pi_link::sessions::session_artifact_files(s) {
+                        let _ = trash::delete(&artifact);
+                    }
                 }
                 self.set_status("session deleted".into(), cx);
             }
