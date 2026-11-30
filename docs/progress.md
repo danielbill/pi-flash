@@ -657,3 +657,11 @@
   防孤儿）；`stale_session_files` 经 `paths::is_agent_task_ledger` 排除台账。
 - **验证**：新增 3 测（台账跳过/artifact 清单/判定），pi-link 315/315、app 651 绿，
   check 零新增警告。设计记录：052「脚本任务日志级联」节。
+
+## 2026-11-30 test(sessions)：级联删除端到端用例（ee3e3b5c）
+
+- **场景**：主会话（3 源引 2 子会话 + 2 个后台脚本任务：台账 5 行事件/2 个
+  .out）+ 子会话自带任务 + 无关邻居 → 删除主会话后 3 会话+4 产物全清、邻居完好。
+- **落位**：`CascadeTargets`/`cascade_delete_targets`（pi-link 单一真相源，
+  手动删除/自动清理两消费点切换）；验收判据 `test/052-会话管理/052-级联删除-case.md`。
+- **验证**：pi-link 317/317（含场景测试+无旁文件测试）、app 651 绿，check 零新增警告。
