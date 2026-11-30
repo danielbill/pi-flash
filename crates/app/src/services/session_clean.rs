@@ -92,23 +92,20 @@ impl Chat {
                         if protect.iter().any(|p| same_path(p, &path)) {
                             continue;
                         }
-                        // 级联必须在主文件删除前收集：引用源就是主文件本身
-                        // （与手动删除同口径，否则主被清后子会话/脚本任务产物
-                        // 永成孤儿）。台账/输出随各自会话走（子会话旁也可能有）
-                        let mut victims = vec![path.clone()];
-                        victims.extend(pi_link::sessions::collect_subagent_session_files(&path));
+                        // 级联清单必须在主文件删除前构建：引用源就是主文件本
+                        // 身（与手动删除同源 cascade_delete_targets，否则主被
+                        // 清后子会话/脚本任务产物永成孤儿）
+                        let targets = pi_link::sessions::cascade_delete_targets(&path);
                         // 单文件失败（句柄被占等）只跳过该会话，不中断整批
                         if trash::delete(&path).is_ok() {
-                            for v in victims.iter().skip(1) {
-                                let _ = trash::delete(v);
+                            for p in targets.sessions.iter().skip(1) {
+                                let _ = trash::delete(p);
                             }
-                            for v in &victims {
-                                for artifact in pi_link::sessions::session_artifact_files(v) {
-                                    let _ = trash::delete(&artifact);
-                                }
+                            for artifact in &targets.artifacts {
+                                let _ = trash::delete(artifact);
                             }
                             mains += 1;
-                            removed.extend(victims);
+                            removed.extend(targets.sessions);
                         }
                     }
                     (removed, mains)

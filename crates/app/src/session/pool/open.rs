@@ -448,8 +448,9 @@ impl Chat {
     pub(crate) fn delete_session(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         self.dlg.confirm_delete = None;
         let key = path.to_string_lossy().to_string();
-        // 级联收集必须在主文件删除前：引用源就是主文件本身
-        let cascade = pi_link::sessions::collect_subagent_session_files(&path);
+        // 级联清单必须在主文件删除前构建：引用源就是主文件本身
+        //（sessions = 主+子会话；artifacts = 各会话旁的脚本任务台账/输出，095-1）
+        let targets = pi_link::sessions::cascade_delete_targets(&path);
         let was_active = self
             .pool
             .runtimes
@@ -491,18 +492,15 @@ impl Chat {
             Ok(_) => {
                 // 级联子会话：回收站搬运（级联无人确认，更要可恢复；trash
                 // 失败——句柄占用等——只跳过该文件，不回滚主删除）。台账
-                // 摘除与主会话同源（purge_session_state）
-                for child in &cascade {
-                    let _ = trash::delete(&child);
-                    self.purge_session_state(&child);
+                // 摘除与主会话同源（purge_session_state，只对会话文件）
+                for child in targets.sessions.iter().skip(1) {
+                    let _ = trash::delete(child);
+                    self.purge_session_state(child);
                 }
-                // 脚本任务日志（095-1）随会话走：台账 + 输出目录。子会话
-                // 也可能跑脚本任务（产物落子会话旁），主 + 每个子会话都收；
-                // 扩展 append-only 从不删，这里是唯一清理入口
-                for s in std::iter::once(&path).chain(cascade.iter()) {
-                    for artifact in pi_link::sessions::session_artifact_files(s) {
-                        let _ = trash::delete(&artifact);
-                    }
+                // 脚本任务日志随会话走：台账 + 输出目录（清单已含主+每个子
+                // 会话旁的产物；扩展 append-only 从不删，这里是唯一清理入口）
+                for artifact in &targets.artifacts {
+                    let _ = trash::delete(artifact);
                 }
                 self.set_status("session deleted".into(), cx);
             }
