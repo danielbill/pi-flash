@@ -32,7 +32,7 @@ fn_bar 位于会话标签下方
 | 按钮 | `fn_bar_btn(id, icon, label, on, enabled, handler)`：`enabled=false` → text_faint、无 hover、点不动（无内容 disable 态） |
 | 面板壳/行 | `session/fn_bar/panel.rs`（两个菜单唯一共享实现）：宽 400、`VListHeight::Capped(500)`、行高 52、`ui::vlist`（设置-模型-模型列表同款，自带滚动条）；卡片 `.font_family(panel_font())` + `ui_size(font::FN_BAR)` |
 | 定位 | 顶缘 = fn bar 下沿 + 2px；水平 = 按钮锚点中点（无锚点右缘兜底 24）；越界 clamp 8 |
-| 行 | 模型列表同款行版式：行高 = `settings::models::list::model_list_row_h()` 同一函数、左 12 / 右 24 / gap 8、行间分隔线 `list_row_divider(12., 24.)`、名称行 ui(11) / 副行 ui(10)、行距 1.25；第一行标题（有动作才可点 + accent hover），第二行「状态（四桶色：成功青 / 错误红 / 叫停·意外中止黄 / 取消灰） 时长」；停止钮 = 行右槽（模型列表开关同位，`ui::kit::icon_btn`，仅运行中出现） |
+| 行 | 模型列表同款行版式：行高 = `settings::models::list::model_list_row_h()` 同一函数、左 12 / 右 24 / gap 8、行间分隔线 `list_row_divider(12., 24.)`、名称行 ui(11) / 副行 ui(10)、行距 1.25；第一行标题（有动作才可点 + accent hover），第二行「状态点 状态 时长」——四桶色只落 `status_dot` 点，文字一律正常灰（2026-11-30 用户令）；停止钮 = 行右槽（模型列表开关同位，`ui::kit::icon_btn`，仅运行中出现） |
 | 排序 | 运行中置顶；结束行按完成时刻倒序（子代理 `settled_at_ms`，任务 `ledger::shape` 已按 `key_ms` 排） |
 | 子代理点击 | `open_subagent_session_window(child)`（观察窗） |
 | 任务点击 | `Dialog::TaskCommand`（500×500，mono 正文、正文区滚动，`scroll` 句柄随弹窗存活） |

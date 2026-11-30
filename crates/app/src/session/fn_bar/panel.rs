@@ -10,8 +10,8 @@
 //! - 与 fn bar 下沿 2px、水平对按钮居中；
 //! - 行版式照抄模型列表（行高同公式、左 12/右 24/gap 8、行间分隔线、
 //!   名称 11 / 副行 10、行距 1.25）；
-//! - 行两行：标题 / 「状态 运行时长」；停止钮 = 行右槽（模型列表开关同位）、
-//!   仅运行中；
+//! - 行两行：标题 / 「状态点 状态 运行时长」；停止钮 = 行右槽（模型列表开关
+//!   同位）、仅运行中；色只画点，文字一律正常灰（2026-11-30）；
 //! - 无内容时按钮 disable（开合判定在各自 `*_toggle`），菜单打不开。
 //!
 //! 纪律：面板只渲染领域状态里的缓存行，不自己读盘；刷新点在各自 mod.rs
@@ -21,13 +21,14 @@ use gpui::prelude::*;
 use gpui::{AnyElement, SharedString, Window, div, px, rgb};
 
 use crate::appearance::theme::Theme;
-use crate::ui::kit::{SingleLine, icon_btn};
+use crate::ui::kit::{SingleLine, icon_btn, status_dot};
 use crate::ui::tokens::{font, radius, space};
 use crate::ui::vlist::{VListHeight, vlist};
 use pf_context::domain::tasks::TaskStatus;
 
 /// 统一状态色由 [`crate::tasks::registry::status_color`] 提供（四桶语义：
-/// 成功青 / 错误红 / 叫停与意外中止黄 / 取消灰，所有任务一视同仁）。
+/// 成功青 / 错误红 / 叫停与意外中止黄 / 取消灰）。色只落在行首状态点
+/// （[`status_dot`]），**不上文字**（2026-11-30 用户令：颜色是画点的）。
 pub(crate) use crate::tasks::registry::status_color;
 
 /// 面板宽（用户定稿 2026-11-30：400）
@@ -250,14 +251,21 @@ fn row(
         })
         .child(SharedString::from(r.title.clone()));
 
-    // 副行：状态（四桶色）+ 运行时长（模型列表 id 行同字号同行距）
-    let mut meta = div().flex().items_center().gap(px(space::SP2)).child(
-        div()
-            .text_size(meta_fs)
-            .line_height(gpui::relative(1.25))
-            .text_color(rgb(color))
-            .child(SharedString::from(r.status_text.clone())),
-    );
+    // 副行：状态点 + 状态 + 运行时长。2026-11-30 用户令：四桶色只用来画
+    // 点（[`status_dot`]），状态/时长文字一律正常灰（模型列表 id 行同款），
+    // 不再上色。
+    let mut meta = div()
+        .flex()
+        .items_center()
+        .gap(px(space::SP2))
+        .child(status_dot(color))
+        .child(
+            div()
+                .text_size(meta_fs)
+                .line_height(gpui::relative(1.25))
+                .text_color(rgb(t.text_dim))
+                .child(SharedString::from(r.status_text.clone())),
+        );
     if !r.duration.is_empty() {
         meta = meta.child(
             div()
