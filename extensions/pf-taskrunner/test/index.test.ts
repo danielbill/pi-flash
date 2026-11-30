@@ -14,6 +14,7 @@ interface FakePi {
 	messages: Array<{ message: Record<string, unknown>; options?: Record<string, unknown> }>;
 	entries: Array<{ type: string; data: unknown }>;
 	notices: string[];
+	commands: Map<string, { description: string }>;
 }
 
 function mountFakePi(): FakePi {
@@ -23,6 +24,7 @@ function mountFakePi(): FakePi {
 		messages: [],
 		entries: [],
 		notices: [],
+		commands: new Map(),
 	};
 	const pi = {
 		registerTool: (def: never) => {
@@ -37,6 +39,9 @@ function mountFakePi(): FakePi {
 		},
 		appendEntry: (type: string, data: unknown) => {
 			fake.entries.push({ type, data });
+		},
+		registerCommand: (name: string, def: { description: string }) => {
+			fake.commands.set(name, def);
 		},
 	};
 	pfTaskrunner(pi as never);
@@ -57,6 +62,7 @@ test("入口注册三件工具 + 两个会话钩子，没有 wait / 读输出工
 	assert.deepEqual([...fake.tools.keys()].sort(), ["query_tasks", "run_async", "stop_task"]);
 	assert.ok(fake.hooks.has("session_start"));
 	assert.ok(fake.hooks.has("session_shutdown"));
+	assert.ok(fake.commands.has("pf-task-stop"), "行内停止钮依赖 /pf-task-stop 扩展命令");
 	for (const name of fake.tools.keys()) assert.ok(!/wait/i.test(name), name);
 	assert.match(fake.tools.get("run_async")?.description ?? "", /You are notified when the task exits/);
 });
