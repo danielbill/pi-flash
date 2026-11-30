@@ -7,6 +7,19 @@ use gpui::SharedString;
 
 use crate::Chat;
 
+/// 034 扩展通知 toast 单条（`ctx.ui.notify` → ext notice 通道）。队列行为
+/// 见 `Chat::ext_notice_push`（dialogs/ext_ui/actions.rs，pi-web NoticeShelf
+/// parity）。
+pub(crate) struct ExtNotice {
+    /// 单调序号：ElementId 去重（各条滚动态隔离）+ pif-ui 快照断言
+    pub(crate) id: u64,
+    pub(crate) message: String,
+    /// 0=info/success（绿）1=warning（黄）2=error（红）
+    pub(crate) ty: u8,
+    /// 队首倒计时截止点：成为队首那一刻刷新；非队首不消费
+    pub(crate) deadline: std::time::Instant,
+}
+
 /// One extension widget block (mono lines, pi-web widget rendering).
 pub(crate) fn render_ext_widget(
     lines: &[String],

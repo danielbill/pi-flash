@@ -78,6 +78,17 @@ export default function (pi) {
 		},
 	});
 
+	// notify 批量（C13 队列化）：同步连发 7 条 > 在屏上限 5，断言 FIFO
+	// 牺牲最老两条（burst-1/2 不在屏）、余 5 条向下堆叠、队首 5s 逐条退场
+	pi.registerCommand("ext-notify-burst", {
+		description: "Fire 7 notifies in one handler (queue overflow)",
+		handler: async (_args, ctx) => {
+			for (let i = 1; i <= 7; i++) {
+				ctx.ui.notify(`ext-notify: burst-${i}`, "info");
+			}
+		},
+	});
+
 	// setTitle（zi2s.9）：映射 OS 窗口标题（pi-web document.title parity）
 	pi.registerCommand("ext-title", {
 		description: "Set window title via ctx.ui.setTitle",

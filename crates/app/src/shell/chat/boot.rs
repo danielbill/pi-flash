@@ -292,7 +292,8 @@ impl Chat {
                 ext_dialog_info_scroll: gpui::ScrollHandle::new(),
                 ext_dialog_op_scroll: gpui::ScrollHandle::new(),
                 ext_dialog_waiting: Vec::new(),
-                ext_notice: None,
+                ext_notices: Vec::new(),
+                ext_notice_seq: 0,
                 ask: None,
                 // 问卷卡「自定义答案」内嵌输入：flat 档（无边框/无内件底色），
                 // 选中态的 chrome 由宿主行提供（用户定稿：输入区不要 box-in-box）

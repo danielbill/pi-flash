@@ -42,7 +42,16 @@ pub(crate) struct AuxUi {
     pub(crate) ask: Option<ask_card::AskCard>,
     /// 问卷卡「自定义答案」输入框（active 题内嵌，切题时同步存量）
     pub(crate) ask_input: gpui::Entity<TextInput>,
-    pub(crate) ext_notice: Option<(String, u8)>,
+    /// 034 ext notice 通知队列（pi-web NoticeShelf parity）：右上向下堆叠，
+    /// 在屏上限 5（超出牺牲最老一条）、队首自成为队首起计 5s，到期由 120ms
+    /// 泵走 `Chat::ext_notice_tick` 收。此前是单槽 Option 覆盖 + 每次 push
+    /// 各起一个独立 4s 定时器互杀——多条通知只活最后一条且显示不足 4s，
+    /// 已对齐 pi-web 改队列。悬停暂停与 180ms 退场动画 pi-web 有、PF 无
+    /// （toast 无交互态；GPUI 无现成退场通道）。条目类型见
+    /// dialogs/ext_ui.rs `ExtNotice`。
+    pub(crate) ext_notices: Vec<crate::dialogs::ext_ui::ExtNotice>,
+    /// ext notice 单调序号发生器（见 [`ExtNotice::id`]）
+    pub(crate) ext_notice_seq: u64,
     /// 081 自动更新状态（新会话页 inputpanel 右下版本号位消费）
     pub(crate) update: services::updater::UpdateState,
     /// 081 更新日志 tab 数据（新版本首启自动打开；None = 无页）

@@ -4,6 +4,49 @@
 use crate::*;
 
 impl Chat {
+    // 034 ext notice 队列参数（pi-web NoticeShelf parity）：在屏上限 5 条、
+    // 每条自成为队首起计 5s（NOTICE_VISIBLE_MS）。悬停暂停/退场动画 PF 无。
+    const EXT_NOTICE_MAX_VISIBLE: usize = 5;
+    const EXT_NOTICE_VISIBLE: std::time::Duration = std::time::Duration::from_millis(5000);
+
+    /// 034 ext notice 入队（`ctx.ui.notify`）：右上向下堆叠，超出
+    /// [`EXT_NOTICE_MAX_VISIBLE`] 即弹掉队首腾位（pi-web 满时把最老一条标
+    /// 退场、新条进 pending——净效果同款 FIFO 牺牲最老一条，PF 无动画
+    /// 直接弹）。
+    pub(crate) fn ext_notice_push(&mut self, message: String, ty: u8, cx: &mut Context<Self>) {
+        self.aux.ext_notice_seq += 1;
+        if self.aux.ext_notices.len() >= Self::EXT_NOTICE_MAX_VISIBLE {
+            self.aux.ext_notices.remove(0);
+        }
+        self.aux.ext_notices.push(crate::ext_ui::ExtNotice {
+            id: self.aux.ext_notice_seq,
+            message,
+            ty,
+            deadline: std::time::Instant::now() + Self::EXT_NOTICE_VISIBLE,
+        });
+        cx.notify();
+    }
+
+    /// 034 ext notice 队首到期 tick（120ms 泵驱动，不新增常驻 timer）：
+    /// pi-web 只对最老一条计时同款——到期弹队首，下一条从现在重新计满 5s
+    /// （「从成为队首起算」，堆叠越深活得越久）。返回有变动供泵合 dirty。
+    pub(crate) fn ext_notice_tick(&mut self) -> bool {
+        let mut dirty = false;
+        while self
+            .aux
+            .ext_notices
+            .first()
+            .is_some_and(|n| n.deadline <= std::time::Instant::now())
+        {
+            self.aux.ext_notices.remove(0);
+            if let Some(next) = self.aux.ext_notices.first_mut() {
+                next.deadline = std::time::Instant::now() + Self::EXT_NOTICE_VISIBLE;
+            }
+            dirty = true;
+        }
+        dirty
+    }
+
     // -----------------------------------------------------------------------
     // extension UI protocol (rpc-mode extension_ui_request surface)
     // -----------------------------------------------------------------------
@@ -141,20 +184,10 @@ impl Chat {
                     Some("error") => 2,
                     _ => 0,
                 };
-                self.aux.ext_notice = Some((message, ty));
-                cx.notify();
-                // auto-dismiss (pi-web notice toast)
-                cx.spawn(async move |this, cx| {
-                    cx.background_executor()
-                        .timer(std::time::Duration::from_secs(4))
-                        .await;
-                    let _ = this.update(cx, |c, cx| {
-                        if c.aux.ext_notice.take().is_some() {
-                            cx.notify();
-                        }
-                    });
-                })
-                .detach();
+                // 034 通知队列（pi-web NoticeShelf parity）：入队即绘，到期
+                // 由 120ms 泵收（见 ext_notice_push/tick）——此前单槽覆盖 +
+                // 每次 push 各起独立 4s timer 互杀，多条只活最后一条，已废
+                self.ext_notice_push(message, ty, cx);
             }
             ExtUiMethod::SetTitle { title } => {
                 // 窗口标题映射（zi2s.9，pi-web document.title parity）：render

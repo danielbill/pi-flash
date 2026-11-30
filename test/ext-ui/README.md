@@ -32,6 +32,7 @@ bash test/ext-ui/run.sh C1 C7    # 只跑指定用例
 | C10 setTitle | snapshot window.title = "PF ext title ✓"（OS 标题映射） | PASS（zi2s.9：render 帧 apply-diff 落 set_window_title） | zi2s.9 ✓ |
 | C11 034 状态带 | `session.status_bar.{enabled,visible,items[].action}`、`mcp` 键在 items 且 action=null（默认全显示）+ `session.status_act key=usage` → wire 有 `/usage` prompt | 待跑（034 P1/P2） | 034 |
 | C12 ask 问卷卡键盘模型 | mock 注入整卷 toolCall + 3 串行阻塞 select → keys 走真实派发：数字直选 done↑ + Enter 跳未答题 active 0→1→2 + 全答完提交 → wire 三笔 value（Alpha / "1" / Yes）+ 卡片清空 | PASS（Tab 已砍——与 Enter 表观重叠，用户拍板删除；Root 层 `tab→Tab` 吞键陷阱记录在 docs/agents/gpui.md keymap 节） | ask 卡键盘模型定版 |
+| C13 ext notice 队列 | 连发 7 条 notify → 在屏只剩 5 条（burst-1/2 FIFO 牺牲）、burst-3..7 向下堆叠（shot 留档）；队首 burst-3 满 5s 退场剩 4 条、burst-7 仍在 | PASS（原单槽覆盖 + 独立 4s timer 互杀，多条只活最后一条——已对齐 pi-web NoticeShelf：上限 5、队首倒计时 5s、120ms 泵收） | ext notice 队列化 |
 
 \** C4 基线曾 FAIL：**editor 多行 prefill 直接崩掉整个应用**（GPUI
 `text argument should not contain newlines` panic）——单行 TextInput 阶段
@@ -46,7 +47,9 @@ prefill 原样、Enter 提交（剥组件自插换行，composer 同款）。
    会立即 spawn（pool.rs），wire spawn 行先于发送出现。
 2. **守门**：发送 /ext-* 前必须 grep wire 确认 spawn 行含 fake-ext.ts，
    否则漏成普通 prompt 真调模型（issue7 实踩：烧配额）。
-3. `ext_notice` 4 秒自动消失：先断言它，再等 waiting 收场。
+3. `ext_notices` 队列（snapshot `runtime.ext_notices` 数组）：队首 5 秒
+   自动消失、在屏上限 5 条向下堆叠（pi-web NoticeShelf parity）；先断言
+   它，再等 waiting 收场。
 4. 真实 pi 的**内置 mcp 扩展也会 setStatus("mcp")**，且带 ANSI——C2/C3 的
    断言只认自己的键（usage/ansi），不假设全表为空。
 5. Git Bash：`--arg text=/ext-*` 必须 `MSYS2_ARG_CONV_EXCL='*'` 前缀

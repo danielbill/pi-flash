@@ -236,6 +236,10 @@ fn spawn_pump_120ms(cx: &mut gpui::Context<Chat>, poll_external: bool) {
                             dirty = true;
                         }
                     }
+                    // 034 ext notice 队首倒计时（pi-web NoticeShelf parity）
+                    if c.ext_notice_tick() {
+                        dirty = true;
+                    }
                     if dirty {
                         cx.notify();
                     }

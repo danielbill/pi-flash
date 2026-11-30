@@ -55,11 +55,12 @@ pub(super) fn session_surface(chat: &Chat, cx: &Context<Chat>) -> Value {
             .iter()
             .map(|(k, lines, above)| json!({"key": k, "lines": lines, "above_editor": above}))
             .collect::<Vec<_>>(),
-        "ext_notice": chat
+        "ext_notices": chat
             .aux
-            .ext_notice
-            .as_ref()
-            .map(|(msg, ty)| json!({"message": msg, "type": ty})),
+            .ext_notices
+            .iter()
+            .map(|n| json!({"id": n.id, "message": n.message, "type": n.ty}))
+            .collect::<Vec<_>>(),
     })
 }
 

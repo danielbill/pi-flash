@@ -123,8 +123,8 @@ case_c1() { # notify 冒烟：命令收场链路（基线 PASS）
   MSYS2_ARG_CONV_EXCL='*' P exec session.send --arg text=/ext-notify >/dev/null
   local rc=0
   await_wire 'ext-notify: hello' 8 || rc=1
-  # notice 4s 自动消失：先断言它，再等收场
-  jcheck session 'd.ext_notice && d.ext_notice.message.includes("hello")' || rc=1
+  # notice 队列（pi-web parity）：队首 5s 自动消失，先断言它，再等收场
+  jcheck session 'Array.isArray(d.ext_notices) && d.ext_notices.some(n => n.message.includes("hello"))' || rc=1
   P wait --path session.waiting --eq false --timeout 15 >/dev/null || rc=1
   P wait --path dialogs.ext_dialog --eq false --timeout 5 >/dev/null || rc=1
   await_wire 'disposition":"handled' 5 || rc=1
@@ -362,6 +362,28 @@ case_c12() { # ask 问卷卡键盘模型：数字直选 + Enter 跳未答题/全
   return $rc
 }
 
+case_c13() { # ext notice 队列化（pi-web NoticeShelf parity）：溢出 FIFO 牺牲最老 + 队首 5s 逐条退场
+  start_app real || return 1
+  mount_fake_ext && assert_ext_mounted || { quit_app; return 1; }
+  local rc=0
+  MSYS2_ARG_CONV_EXCL='*' P exec session.send --arg text=/ext-notify-burst >/dev/null
+  P wait --path session.waiting --eq false --timeout 15 >/dev/null || rc=1
+  # 同拍连发 7 条 > 上限 5：burst-1/2 被 FIFO 牺牲，屏上 burst-3..7 五条
+  jcheck session 'd.ext_notices.length === 5' || rc=1
+  jcheck session 'JSON.stringify(d.ext_notices).includes("burst-3") && JSON.stringify(d.ext_notices).includes("burst-7")' || rc=1
+  jcheck session '!JSON.stringify(d.ext_notices).includes("burst-1") && !JSON.stringify(d.ext_notices).includes("burst-2")' || rc=1
+  P shot "$CUR_OUT/notices.png" >/dev/null 2>&1 || true   # 留档：右上向下堆叠
+  # 队首退场：burst-3 满 5s 消失（120ms 泵收），余 4 条、burst-7 仍在
+  local drained=0
+  for i in $(seq 1 30); do
+    jcheck session 'd.ext_notices.length === 4 && !JSON.stringify(d.ext_notices).includes("burst-3") && JSON.stringify(d.ext_notices).includes("burst-7")' && drained=1 && break
+    sleep 0.3
+  done
+  [ "$drained" = 1 ] || { echo "  [notices] 队首 5s 未退场或顺序错乱"; rc=1; }
+  quit_app
+  return $rc
+}
+
 # ------------------------------------------------------------------ main --
 desc_of() {
   case "$1" in
@@ -377,10 +399,11 @@ desc_of() {
     C10) echo "setTitle 映射窗口标题（zi2s.9）" ;;
     C11) echo "034 底部状态带：可见性 + 可点项动作" ;;
     C12) echo "ask 问卷卡键盘模型：数字直选 + Enter 跳题/提交（Tab 已砍）" ;;
+    C13) echo "ext notice 队列：溢出 FIFO 牺牲最老 + 队首 5s 退场（pi-web parity）" ;;
   esac
 }
 
-CASES="${*:-C1 C2 C3 C4 C5 C6 C7 C8 C9 C10 C11 C12}"
+CASES="${*:-C1 C2 C3 C4 C5 C6 C7 C8 C9 C10 C11 C12 C13}"
 mkdir -p "$OUTBASE"
 for C in $CASES; do
   CUR="$C"; CUR_OUT="$OUTBASE/$C"; CUR_PFDATA="$CUR_OUT/pfdata"; CUR_WIRE="$CUR_OUT/wire.log"

@@ -147,7 +147,7 @@ $PUI shot D:/ai_workspace/pi-flash/tmp/ui-095-fnbar/fnbar3.png
 | 无末尾 `|` | shot 最后一项是【任务 2】，后面无分隔符 |
 | 运行数不依赖开面板 | 追加台账后 2s shot 直接显示【任务 2】；面板全程关闭 |
 | 两面板同设计 | 共用 `session/fn_bar/panel.rs`；shot 对比同壳、同标题/计数/空态 |
-| 完成通知可见 | 人的通知 = ext_notice toast（snapshot `runtime.ext_notice` 可断言；与「子代理完成」同通道）；agent 通知 = `task-completion` display:false，transcript 不渲染（单测覆盖） |
+| 完成通知可见 | 人的通知 = ext notice toast（snapshot `runtime.ext_notices` 数组可断言，取末条；与「子代理完成」同通道）；agent 通知 = `task-completion` display:false，transcript 不渲染（单测覆盖） |
 | 不再是队列卡 | InputPanel 空；`[PF 事件]` 注入链路已删除；transcript 也不再有自定义行（二次修订） |
 
 ## 二次修订复验口径（2026-11-29）
@@ -155,9 +155,10 @@ $PUI shot D:/ai_workspace/pi-flash/tmp/ui-095-fnbar/fnbar3.png
 - **单测**（已跑，全绿）：`task_completion_custom_msg_is_not_in_transcript`（磁盘尾读过滤）、
   `task_completion_msg_is_hidden_from_transcript`（live 流过滤）、pf-taskrunner
   `结算发 task-completion custom message：display:false…`（display:false + toast + entry）。
-- **toast 通道**：`ext_notice` 是 pi-usage「Edit settings manually」同一条渲染路
-  （`shell/render/overlay.rs`，右上绿框 + 圆点，4s 自隐）——通道本身无需新验收；
-  要断言时用 pif-ui snapshot 的 `runtime.ext_notice` 键（真实结算 4s 窗口内抓）。
+- **toast 通道**：`ext_notices` 是 pi-usage「Edit settings manually」同一条渲染路
+  （`shell/render/overlay.rs`，右上绿框 + 圆点，队列化：在屏上限 5 向下堆叠、
+  队首 5s 自隐）——通道本身无需新验收；
+  要断言时用 pif-ui snapshot 的 `runtime.ext_notices` 键（真实结算 5s 窗口内抓）。
 
 ## 本卡不做 / 限制（v1 边界）
 

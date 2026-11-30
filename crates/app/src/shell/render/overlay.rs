@@ -166,18 +166,13 @@ impl Chat {
                 ),
             );
         }
-        // extension notify toast (top-right)。上限与 status toast 对齐
-        // （max 600×200、超高滚动、自动换行；2026-10-10 定夺）；不加阴影
-        if let Some((message, ty)) = &self.aux.ext_notice {
-            let color = match ty {
-                1 => 0xfacc15,
-                2 => 0xf87171,
-                _ => 0x4ade80,
-            };
-            let text: SharedString = message.clone().into();
-            // 统一弹出定位（2026-10-11）：右上槽锚点 (w, 0) → 上半向下弹、
-            // 右半向左弹（right 贴边），输出与原 .top(12).right(12) 等价，
-            // 但方向由同一算法给出（槽位挪到下方时自动向上弹）
+        // extension notify toast 队列（右上向下堆叠，pi-web NoticeShelf
+        // parity：在屏上限 5、条间 6px、队首倒计时 5s 由 120ms 泵收，见
+        // ext_ui/actions.rs）。单条上限与 status toast 对齐（max 600×200、
+        // 超高滚动、自动换行；2026-10-10 定夺）；不加阴影
+        if !self.aux.ext_notices.is_empty() {
+            // 右上槽锚点 (w, 0) → top 12 / right 12（同算法）；条间 6px（
+            // pi-web notice-shelf-item marginBottom 6 parity），右对齐向下排
             let vp = window.viewport_size();
             let edge = crate::ui::popup::PopupEdges::around(
                 (f32::from(vp.width), 0.),
@@ -185,33 +180,44 @@ impl Chat {
                 12.,
                 12.,
             );
-            root = root.child(
-                edge.apply(div().absolute()).child(
-                    div().relative().child(
-                        div()
-                            .id("ext-notice")
-                            .max_w(px(600.))
-                            .max_h(px(200.))
-                            .overflow_y_scroll()
-                            .px(px(20.))
-                            .py(px(8.))
-                            .rounded(px(8.))
-                            .border_1()
-                            .border_color(rgb(color))
-                            .bg(rgb(t.bg_panel))
-                            .flex()
-                            .items_start()
-                            .gap_2()
-                            .child(div().size(px(7.)).rounded_full().mt(px(4.)).bg(rgb(color)))
-                            .child(
-                                div()
-                                    .text_size(crate::appearance::ui_size(12.))
-                                    .text_color(rgb(t.text))
-                                    .child(text),
-                            ),
-                    ),
-                ),
-            );
+            let mut shelf = edge
+                .apply(div().absolute())
+                .flex()
+                .flex_col()
+                .items_end()
+                .gap(px(6.));
+            for n in &self.aux.ext_notices {
+                let color = match n.ty {
+                    1 => 0xfacc15,
+                    2 => 0xf87171,
+                    _ => 0x4ade80,
+                };
+                let text: SharedString = n.message.clone().into();
+                shelf = shelf.child(
+                    div()
+                        .id(("ext-notice", n.id))
+                        .max_w(px(600.))
+                        .max_h(px(200.))
+                        .overflow_y_scroll()
+                        .px(px(20.))
+                        .py(px(8.))
+                        .rounded(px(8.))
+                        .border_1()
+                        .border_color(rgb(color))
+                        .bg(rgb(t.bg_panel))
+                        .flex()
+                        .items_start()
+                        .gap_2()
+                        .child(div().size(px(7.)).rounded_full().mt(px(4.)).bg(rgb(color)))
+                        .child(
+                            div()
+                                .text_size(crate::appearance::ui_size(12.))
+                                .text_color(rgb(t.text))
+                                .child(text),
+                        ),
+                );
+            }
+            root = root.child(shelf);
         }
         root
     }
