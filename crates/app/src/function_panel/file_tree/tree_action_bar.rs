@@ -60,9 +60,11 @@ pub(crate) fn action_bar(
                 .flex()
                 .items_center()
                 .text_size(crate::appearance::ui_size(12.))
-                // 020-1：当前项目名 = 主题色 + 粗体（与项目列表选中行一致）
+                // 020-1：当前项目名 = 主题色 + 粗体（与项目列表选中行一致）——
+                // 2026-11-30 用户令改 psp dock title 色 text_soft（三处统一，
+                // 同 fn_bar 栏首/psp 控制栏入口钮；弃 accent——太亮），粗体保留
                 .font_weight(gpui::FontWeight::BOLD)
-                .text_color(rgb(t.accent))
+                .text_color(rgb(t.text_soft))
                 .cursor_pointer()
                 .with_tip(tr("file_tree.switch_project"))
                 // 项目下拉（树根跨项目快切）：左键开/收，浮层贴标题下缘
@@ -80,7 +82,7 @@ pub(crate) fn action_bar(
                         .text_ellipsis()
                         .child(project),
                 )
-                // 开合指示：下拉开着时翻向上
+                // 开合指示：下拉开着时翻向上（与项目名同色 text_soft）
                 .child(div().flex_shrink_0().ml(px(4.)).child(crate::ui::icon(
                     if proj_open {
                         "chevron-up"
@@ -88,7 +90,7 @@ pub(crate) fn action_bar(
                         "chevron-down"
                     },
                     12.,
-                    t.accent,
+                    t.text_soft,
                 )))
                 // 标题 paint 期 bounds 捕获（dock_bounds 同款 canvas，无交互
                 // 不挡命中）：项目下拉的锚点

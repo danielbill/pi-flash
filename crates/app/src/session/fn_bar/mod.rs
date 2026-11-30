@@ -79,15 +79,16 @@ pub(crate) fn session_fn_bar(
                 .gap(px(5.))
                 .mr(px(4.))
                 // 2026-11-30 用户令：栏首项目名用 theme accent（与文件树
-                // 操作栏项目名、psp 控制栏入口钮三处统一）
+                // 操作栏项目名、psp 控制栏入口钮三处统一）——同日复审改判：
+                // accent 太亮，三处统一改 psp dock title 色 `text_soft`（低调）
                 .child(
                     div()
                         .text_size(crate::appearance::ui_size(font::FN_BAR))
                         .font_weight(gpui::FontWeight::BOLD)
-                        .text_color(rgb(t.accent))
+                        .text_color(rgb(t.text_soft))
                         .child(project),
                 )
-                .child(crate::ui::icon("chevron-right", 10., t.accent))
+                .child(crate::ui::icon("chevron-right", 10., t.text_soft))
         }))
         .child(fn_bar_btn(
             "sfbar-sessdir",
