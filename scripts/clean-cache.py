@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""clean-cache.py —— 磁盘垃圾回收（target 过期产物 + tmp 一次性试验目录）。
+"""clean-cache.py —— 磁盘垃圾回收（target 过期产物 + tmp 一次性试验目录
++ 外部项目 target + dist 旧发布包）。
 
 起因（2026-10-20）：D 盘 86% 满，`target/` 14.4G + `tmp/` 5.8G 全是可再生成物，
 每次都要 agent 手工 du 一遍再逐个判断。本脚本把那次判断固化成规则。
@@ -32,7 +33,26 @@
   试听稿）、`release-notes-*.md`、任意 `*.md`。
 
 **D. 其它 cargo target 目录** —— `target-check/`、`tmp/target-ui/` 这类
-  独立 CARGO_TARGET_DIR，早于 `--min-age-days` 就整棵删（下次自动重建）。
+  独立 CARGO_TARGET_DIR，整棵早于 `--min-age-days` 就删（下次自动重建）。
+
+**E. target/ 下的非标准 profile** —— `target/check/`、`target/doc/` 这类
+  带 CACHEDIR.TAG 的旁支 profile（debug/release 之外），早于 `--min-age-days`
+  就整棵删（2026-11-30 实测 target/check 积了 1.7G 一个月没人管）。
+
+**F. 外部项目 cargo target** —— `--ext-roots`（默认 `D:/github`、
+  `D:/ai_workspace`，对应全局 AGENTS 的 &gh / &aiws）下 1~2 层深度内的
+  `<project>/target`，带 CAGEDIR.TAG 且整棵早于 `--ext-age-days`
+  （默认 7 天，比主仓保守）就删。2026-11-30 清掉 eg_probe 1.3G +
+  pi-flash-plugins/inner 1.0G。只认 CACHEDIR.TAG，手工建的同名目录绝不碰；
+  本仓自己的 target 不在扫描范围。判龄用子树最新 mtime（防「深处还在
+  构建、根目录 mtime 停在老日期」误删活跃 target）。
+
+**G. dist/ 旧发布包** —— 发版产物（gitignored，可由 release.sh 重建），
+  按 mtime 留最近 `--dist-keep` 个（默认 3），更旧且早于 `--dist-age-days`
+  （默认 7 天）的删。`--trash` 时 dist 与 tmp 一样走回收站。
+
+判龄口径：D/E/F 用「目录 + 三层子孙的最新 mtime」（`fresh_mtime`），
+构建进行中必有深层新文件，不会命中；A 按文件自身 mtime。
 
 ## 安全阀
 
@@ -44,12 +64,15 @@
 ## 用法
 
 ```bash
-python scripts/clean-cache.py                  # 真清（安全档）
+python scripts/clean-cache.py                  # 真清（安全档，含外部 target + dist）
 python scripts/clean-cache.py --dry-run        # 体检：看看能省多少
 python scripts/clean-cache.py --tmp-only       # 只清 tmp（最安全）
-python scripts/clean-cache.py --target-only    # 只清 target
+python scripts/clean-cache.py --target-only    # 只清 target（不含 dist/外部）
 python scripts/clean-cache.py --aggressive     # 连过期 rlib/rmeta 一起清
 python scripts/clean-cache.py --min-age-days 7 --tmp-age-days 7
+python scripts/clean-cache.py --no-ext --no-dist   # 只管本仓 target + tmp
+python scripts/clean-cache.py --ext-roots "D:/github"   # 换外部扫描根
+python scripts/clean-cache.py --dist-keep 5        # dist 多留几个
 ```
 
 删完如果下次构建明显变慢，说明删到了活产物（cargo 会自己重编，不会坏），
@@ -59,6 +82,7 @@ python scripts/clean-cache.py --min-age-days 7 --tmp-age-days 7
 from __future__ import annotations
 
 import argparse
+import glob
 import os
 import re
 import shutil
@@ -70,6 +94,7 @@ from collections import defaultdict
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TARGET = os.path.join(ROOT, "target")
 TMP = os.path.join(ROOT, "tmp")
+DIST = os.path.join(ROOT, "dist")
 
 # profile 目录名（cargo 标准三档 + 自定义 target 目录用的 debug/release）
 PROFILES = ("debug", "release")
@@ -82,6 +107,15 @@ FAMILY_RE = re.compile(r"^(lib)?(.+)-([0-9a-f]{16})\.([A-Za-z0-9_]+)$")
 KEEP_SAFE = {"exe": 1, "pdb": 1}
 KEEP_LIB = {"rlib": 2, "rmeta": 2, "lib": 2, "dll": 2, "exp": 2}   # 值被 --keep-libs 覆盖
 SKIP_EXT = {"d"}                        # 依赖清单，体积可忽略
+
+# E/F：只认 cargo 生成的 CACHEDIR.TAG，手工建的同名目录绝不碰
+CACHEDIR_TAG = "CACHEDIR.TAG"
+
+# F：外部项目候选根（全局 AGENTS 约定 &gh / &aiws），--ext-roots 可覆盖
+EXT_ROOTS = ("D:/github", "D:/ai_workspace")
+
+# E：target/ 下这些名字永不参与（tmp 是手工目录，无 CACHEDIR.TAG 也跳过）
+PROFILE_DIR_SKIP = set(PROFILES) | {"tmp"}
 
 # tmp/ 白名单（名字精确匹配 或 前缀匹配 或 后缀匹配）
 TMP_KEEP_NAMES = {"屏幕截图", "sound", ".gitkeep", "desktop.ini"}
@@ -114,6 +148,29 @@ def mtime(p: str) -> float:
         return os.path.getmtime(p)
     except OSError:
         return time.time()
+
+
+def fresh_mtime(p: str, depth: int = 3) -> float:
+    """p 及其 depth 层子孙里的最新 mtime。
+
+    目录自身 mtime 只在直接子项增删时才变：构建正在往 deps 深处写新文件时，
+    target 根目录的 mtime 可能仍停在几周前——只看根 mtime 会误删活跃 target。
+    """
+    newest = mtime(p)
+    if depth <= 0:
+        return newest
+    try:
+        with os.scandir(p) as it:
+            for e in it:
+                try:
+                    newest = max(newest, e.stat().st_mtime)
+                    if e.is_dir(follow_symlinks=False):
+                        newest = max(newest, fresh_mtime(e.path, depth - 1))
+                except OSError:
+                    pass
+    except OSError:
+        pass
+    return newest
 
 
 def human(n: float) -> str:
@@ -221,8 +278,65 @@ def scan_target(cl: Cleaner, target_dir: str, min_age_days: float,
         if os.path.isdir(inc):
             for name in os.listdir(inc):
                 p = os.path.join(inc, name)
-                if os.path.isdir(p) and mtime(p) < cutoff:
+                if os.path.isdir(p) and fresh_mtime(p, 2) < cutoff:
                     cl.plan(p, f"{prof}/incremental 旧会话")
+
+
+def scan_profile_dirs(cl: Cleaner, target_dir: str, min_age_days: float) -> None:
+    """E：target/check、target/doc 这类旁支 profile（带 CAGEDIR.TAG 才认）。"""
+    if not os.path.isdir(target_dir):
+        return
+    cutoff = time.time() - min_age_days * DAY
+    for name in sorted(os.listdir(target_dir)):
+        if name in PROFILE_DIR_SKIP:
+            continue
+        p = os.path.join(target_dir, name)
+        if not os.path.isdir(p):
+            continue
+        if not os.path.isfile(os.path.join(p, CACHEDIR_TAG)):
+            continue
+        if fresh_mtime(p) < cutoff:
+            cl.plan(p, f"旁支 profile {name}（cargo 自动重建）")
+
+
+def scan_external_targets(cl: Cleaner, roots: list[str],
+                          ext_age_days: float) -> None:
+    """F：外部项目的 <project>/target（1~2 层深度，带 CACHEDIR.TAG 才认）。"""
+    cutoff = time.time() - ext_age_days * DAY
+    my_target = os.path.abspath(TARGET)
+    root_prefix = os.path.abspath(ROOT) + os.sep
+    seen: set[str] = set()
+    for root in roots:
+        root = root.strip()
+        if not root or not os.path.isdir(root):
+            continue
+        pats = (os.path.join(glob.escape(root), "*", "target"),
+                os.path.join(glob.escape(root), "*", "*", "target"))
+        for pat in pats:
+            for t in sorted(glob.glob(pat)):
+                t = os.path.abspath(t)
+                if t in seen or t == my_target:
+                    continue
+                seen.add(t)
+                if t.startswith(root_prefix):
+                    continue                     # 本仓自己的（含 tmp/target-ui），D 规则管辖
+                if not os.path.isfile(os.path.join(t, CACHEDIR_TAG)):
+                    continue
+                if fresh_mtime(t) < cutoff:
+                    rel = os.path.relpath(t, ROOT).replace("\\", "/")
+                    cl.plan(t, f"外部项目 target（{rel}，下次构建重建）")
+
+
+def scan_dist(cl: Cleaner, dist_dir: str, keep: int, age_days: float) -> None:
+    """G：dist/ 发版产物，留最近 keep 个，更旧且过 age 的删。"""
+    if not os.path.isdir(dist_dir):
+        return
+    cutoff = time.time() - age_days * DAY
+    entries = [os.path.join(dist_dir, n) for n in sorted(os.listdir(dist_dir))]
+    entries.sort(key=mtime, reverse=True)          # 新 → 旧
+    for p in entries[keep:]:
+        if mtime(p) < cutoff:
+            cl.plan(p, "dist 旧发布包（release.sh 可重建）")
 
 
 def scan_stray_targets(cl: Cleaner, min_age_days: float) -> None:
@@ -231,7 +345,7 @@ def scan_stray_targets(cl: Cleaner, min_age_days: float) -> None:
     cands = [os.path.join(ROOT, "target-check"), os.path.join(TMP, "target-ui"),
              os.path.join(ROOT, "target-auto")]
     for p in cands:
-        if os.path.isdir(p) and mtime(p) < cutoff:
+        if os.path.isdir(p) and fresh_mtime(p) < cutoff:
             cl.plan(p, "旁挂 cargo target 目录（下次自动重建）")
 
 
@@ -279,6 +393,17 @@ def main() -> int:
     ap.add_argument("--tmp-only", action="store_true", help="只清 tmp")
     ap.add_argument("--no-stray", action="store_true",
                     help="不动 target-check / tmp/target-ui 这类旁挂 target 目录")
+    ap.add_argument("--no-ext", action="store_true",
+                    help="跳过外部项目 target 扫描（--target-only 下本就不扫）")
+    ap.add_argument("--ext-roots", default=",".join(EXT_ROOTS),
+                    help="外部 target 候选根，逗号分隔（默认 github + ai_workspace）")
+    ap.add_argument("--ext-age-days", type=float, default=7.0,
+                    help="外部 target 整棵的最小年龄（天），默认 7")
+    ap.add_argument("--no-dist", action="store_true", help="跳过 dist 旧发布包")
+    ap.add_argument("--dist-keep", type=int, default=3,
+                    help="dist 保留最近几个发布包，默认 3")
+    ap.add_argument("--dist-age-days", type=float, default=7.0,
+                    help="dist 旧包的最小年龄（天），默认 7")
     ap.add_argument("--aggressive", action="store_true",
                     help="连过期的 rlib/rmeta/lib/dll/exp 也清（下次构建可能重编几个 crate）")
     ap.add_argument("--keep-libs", type=int, default=2,
@@ -293,6 +418,8 @@ def main() -> int:
         args.apply = False
     do_target = not args.tmp_only
     do_tmp = not args.target_only
+    # dist 不属于 target/tmp 任一「only」域：--target-only/--tmp-only 都不带 dist
+    do_dist = not (args.target_only or args.tmp_only or args.no_dist)
 
     os.makedirs(TARGET, exist_ok=True)
     log_path = os.path.join(TARGET, "clean-cache.log" if args.apply else "clean-cache.dry.log")
@@ -305,14 +432,21 @@ def main() -> int:
 
         target_cl = Cleaner(args.apply, log)
         tmp_cl = Cleaner(args.apply, log)
+        dist_cl = Cleaner(args.apply, log)
 
         if do_target:
             scan_target(target_cl, TARGET, args.min_age_days,
                         args.aggressive, args.keep_libs)
             if not args.no_stray:
                 scan_stray_targets(target_cl, args.min_age_days)
+            scan_profile_dirs(target_cl, TARGET, args.min_age_days)
+            if not args.no_ext and not args.target_only:
+                scan_external_targets(
+                    target_cl, args.ext_roots.split(","), args.ext_age_days)
         if do_tmp:
             scan_tmp(tmp_cl, TMP, args.tmp_age_days)
+        if do_dist:
+            scan_dist(dist_cl, DIST, args.dist_keep, args.dist_age_days)
 
     # ---- 报告
     def section(title: str, cl: Cleaner) -> int:
@@ -336,18 +470,20 @@ def main() -> int:
         total += section("target 过期产物", target_cl)
     if do_tmp:
         total += section("tmp 草稿", tmp_cl)
+    if do_dist:
+        total += section("dist 旧发布包", dist_cl)
     print("-" * 62)
 
     if not args.apply:
         print(f"预计可回收 {human(total)}  → 加 --dry-run 才是体检模式；去掉即真清（本次未删）")
     else:
-        if do_tmp and args.trash:
-            send_to_recycle_bin([p for p, _s, _w in tmp_cl.items])
-            if do_target:
-                for p, _s, _w in target_cl.items:
-                    remove(p)
+        if args.trash:
+            send_to_recycle_bin(
+                [p for p, _s, _w in (tmp_cl.items + dist_cl.items)])
+            for p, _s, _w in target_cl.items:
+                remove(p)
         else:
-            for p, _s, _w in target_cl.items + tmp_cl.items:
+            for p, _s, _w in target_cl.items + tmp_cl.items + dist_cl.items:
                 remove(p)
         free_after = free_space(ROOT)
         print(f"已回收 {human(total)}；可用空间 {human(free_before)} → {human(free_after)}")
