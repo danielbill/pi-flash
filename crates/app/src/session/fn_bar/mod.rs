@@ -158,7 +158,9 @@ pub(crate) fn session_fn_bar(
                 .relative()
                 .child(fn_bar_btn(
                     "sfbar-tasks",
-                    "rotate-clock",
+                    // 095-1-T3 后台任务（2026-11-30 用户令换 lucide
+                    // monitor-play，原 rotate-clock 仍服务 046 任务行）
+                    "monitor-play",
                     label,
                     on,
                     enabled,

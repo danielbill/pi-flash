@@ -183,6 +183,9 @@ assets! {
     // 任务管理-原型.html pc-btn/c-tab 的日历时钟逐字落资产——2026-11-17
     // 用户拍板「icon 用设计 html 的」）
     "icons/calendar-clock.svg",
+    // 095-1 fn_bar【后台任务】钮 icon（lucide monitor-play——2026-11-30
+    // 用户令，替换原 rotate-clock）
+    "icons/monitor-play.svg",
     // v64 topbar：会话标题 icon + ⋯ 菜单（系统提示词 / 工具）
     "icons/message-square-more.svg",
     // 016 topbar：置顶会话标签 icon（lucide bot-message-square）
