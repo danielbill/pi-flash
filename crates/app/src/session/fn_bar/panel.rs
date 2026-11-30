@@ -5,13 +5,14 @@
 //! 本模块提供面板壳与通用行，领域模块只负责把各自账本映射成 [`PanelRow`]。
 //!
 //! 2026-11-30 用户定规（两条菜单统一样式）：
-//! - 宽 400、最高 500（超出滚动），列表 = 统一组件 [`crate::ui::vlist`]
+//! - 宽 450、最高 500（超出滚动），列表 = 统一组件 [`crate::ui::vlist`]
 //!   （设置-模型-模型列表同款）；
 //! - 与 fn bar 下沿 2px、水平对按钮居中；
-//! - 行版式照抄模型列表（行高同公式、左 12/右 24/gap 8、行间分隔线、
-//!   名称 11 / 副行 10、行距 1.25）；
-//! - 行两行：标题 / 「状态点 状态 运行时长」；停止钮 = 行右槽（模型列表开关
-//!   同位）、仅运行中；色只画点，文字一律正常灰（2026-11-30）；
+//! - 行版式基座仍取模型列表（行高同 [`row_h`]、名称 11 / 副行 10、行距 1.25、
+//!   行间分隔线）；
+//! - 行三列（2026-11-30 用户定稿）：状态点列 [`DOT_COL`] 垂直居中 / 文本列
+//!   （标题 + 「状态 运行时长」正常灰）/ 停止钮列 [`STOP_COL`] 垂直居中
+//!   （仅运行中有钮）；色只画点，不上文字；
 //! - 无内容时按钮 disable（开合判定在各自 `*_toggle`），菜单打不开。
 //!
 //! 纪律：面板只渲染领域状态里的缓存行，不自己读盘；刷新点在各自 mod.rs
@@ -31,12 +32,18 @@ use pf_context::domain::tasks::TaskStatus;
 /// （[`status_dot`]），**不上文字**（2026-11-30 用户令：颜色是画点的）。
 pub(crate) use crate::tasks::registry::status_color;
 
-/// 面板宽（用户定稿 2026-11-30：400）
-pub(crate) const PANEL_W: f32 = 400.;
+/// 面板宽（用户定稿 2026-11-30：450，初版 400 同日修订）
+pub(crate) const PANEL_W: f32 = 450.;
 /// 列表最高 500（超出滚动）
 pub(crate) const MAX_H: f32 = 500.;
 /// 与 fn bar 下沿的间距（用户定稿 2px）
 pub(crate) const BAR_GAP: f32 = 2.;
+/// 行首状态点列宽（用户定稿 2026-11-30：15，点在其中水平居中，
+/// 垂直居中由行 items_center 给）
+pub(crate) const DOT_COL: f32 = 15.;
+/// 行尾停止钮列宽（用户定稿 2026-11-30：40，恒占位保持文本列宽稳定，
+/// 仅运行中有钮）
+pub(crate) const STOP_COL: f32 = 40.;
 
 /// 行高 = 设置-模型-模型列表同一公式（`settings::models::list::
 /// model_list_row_h`）。「统一列表组件」的行距只有一份，直接调同一函数，
@@ -198,9 +205,8 @@ fn empty_row(text: &str) -> AnyElement {
         .into_any_element()
 }
 
-/// 行：模型列表同款版式（逐项对齐 `settings::models::list::model_list_vlist`
-/// ——左 12 / 右 24 / gap 8、行间分隔线内缩、名称行 11 / 副行 10、行距 1.25）。
-/// 左列两行文本；右槽停止钮（开关同位，仅运行中）。
+/// 行 = 三列（2026-11-30 用户定稿）：状态点列 15 / 文本列 flex_1 /
+/// 停止钮列 40，行 items_center 全部垂直居中；行高仍 = 模型列表同一函数。
 fn row(
     r: &PanelRow,
     ix: usize,
@@ -251,21 +257,15 @@ fn row(
         })
         .child(SharedString::from(r.title.clone()));
 
-    // 副行：状态点 + 状态 + 运行时长。2026-11-30 用户令：四桶色只用来画
-    // 点（[`status_dot`]），状态/时长文字一律正常灰（模型列表 id 行同款），
-    // 不再上色。
-    let mut meta = div()
-        .flex()
-        .items_center()
-        .gap(px(space::SP2))
-        .child(status_dot(color))
-        .child(
-            div()
-                .text_size(meta_fs)
-                .line_height(gpui::relative(1.25))
-                .text_color(rgb(t.text_dim))
-                .child(SharedString::from(r.status_text.clone())),
-        );
+    // 副行：状态 + 运行时长，文字一律正常灰（色已前置到点列，模型列表
+    // id 行同字号同行距）
+    let mut meta = div().flex().items_center().gap(px(space::SP2)).child(
+        div()
+            .text_size(meta_fs)
+            .line_height(gpui::relative(1.25))
+            .text_color(rgb(t.text_dim))
+            .child(SharedString::from(r.status_text.clone())),
+    );
     if !r.duration.is_empty() {
         meta = meta.child(
             div()
@@ -281,17 +281,26 @@ fn row(
         // uniform_list 的行是 fit-content：不写 w_full 分隔线只有内容宽
         .w_full()
         .h(px(row_h()))
-        // 左 12 内容留白；右 24 = 12 内容 + 12 滚动条让位（不压右槽钮）
+        // 左 12 内容留白；右 12 = 滚动条让位
         .pl(px(space::SP6))
-        .pr(px(space::SP9))
+        .pr(px(space::SP6))
         .relative()
         .flex()
         .items_center()
         .gap(px(space::SP4))
-        // 行分隔线内缩对齐内容留白（与模型列表同一条用户令：不满铺顶两头）
+        // 行分隔线内缩对齐文本列（左 12；右 = pr 12 + 停止钮列 40）
         .when(ix > 0, |d| {
-            d.child(crate::ui::kit::list_row_divider(12., 24.))
+            d.child(crate::ui::kit::list_row_divider(12., 12. + STOP_COL))
         })
+        // 列一：状态点（15px 列内水平居中，行 items_center 垂直居中）
+        .child(
+            div()
+                .w(px(DOT_COL))
+                .flex()
+                .justify_center()
+                .child(status_dot(color)),
+        )
+        // 列二：标题 + 副行
         .child(
             div()
                 .flex_1()
@@ -301,10 +310,11 @@ fn row(
                 .child(title)
                 .child(meta),
         );
-    // 右槽：停止钮（模型列表开关同位）；None = 不画
+    // 列三：停止钮（40px 恒占位保持文本列宽稳定；仅运行中有钮）
+    let mut stop_col = div().w(px(STOP_COL)).flex().justify_center();
     if let Some(stop) = &r.stop {
         let stop = stop.clone();
-        row_el = row_el.child(icon_btn(
+        stop_col = stop_col.child(icon_btn(
             SharedString::from(format!("fn-bar-panel-stop-{ix}")),
             weak,
             "stop",
@@ -316,6 +326,7 @@ fn row(
             },
         ));
     }
+    row_el = row_el.child(stop_col);
     row_el.into_any_element()
 }
 
@@ -325,9 +336,11 @@ mod tests {
 
     #[test]
     fn menu_geometry_matches_the_spec() {
-        assert_eq!(PANEL_W, 400.);
+        assert_eq!(PANEL_W, 450.);
         assert_eq!(MAX_H, 500.);
         assert_eq!(BAR_GAP, 2.);
+        assert_eq!(DOT_COL, 15.);
+        assert_eq!(STOP_COL, 40.);
     }
 
     /// 「统一列表组件」锁定：行高必须与设置-模型-模型列表同一公式——

@@ -13,7 +13,7 @@ fn_bar 位于会话标签下方
 - 菜单统一对按钮居中对齐
 - 展开时与fb_bar下沿有2px间距
 - 菜单字体字号同fb_bar
-- 400 x 500（max） ， 使用统一的列表组件（设置-模型-模型列表）， 内容超长出滚动条
+- 450 x 500（max） ， 使用统一的列表组件（设置-模型-模型列表）， 内容超长出滚动条
 - 使用控制面板的背景色
 - 菜单内容
   - 每条记录两行内容
@@ -21,7 +21,7 @@ fn_bar 位于会话标签下方
     - 第二行：状态  运行时长 【停止】按钮 ；停止按钮右侧对齐，仅子代理/任务运行时出现
   - 运行中任务置顶，结束任务按完成时间在下方排列
   - 子代理标题点击打开子代理会话窗口
-  - 后台任务标题点击，打开独立弹窗，500x500，展示命令内容
+  - 后台任务标题点击，打开独立弹窗，500x500（max），展示命令内容，高度根据内容
 - 菜单元素尽可能保持简洁以提高性能
 
 ## 落点（2026-11-30 实现）
@@ -30,9 +30,9 @@ fn_bar 位于会话标签下方
 |---|---|
 | 栏体 | `session/fn_bar/mod.rs::session_fn_bar`：高 38、族 = 面板字体、字号 `font::FN_BAR`（= 面板字号 −1）、pl 23 / pr 8；整条 bounds 用 `PillBtns::tracker(&dlg.fn_bar_rect)` 捕获 |
 | 按钮 | `fn_bar_btn(id, icon, label, on, enabled, handler)`：`enabled=false` → text_faint、无 hover、点不动（无内容 disable 态） |
-| 面板壳/行 | `session/fn_bar/panel.rs`（两个菜单唯一共享实现）：宽 400、`VListHeight::Capped(500)`、行高 52、`ui::vlist`（设置-模型-模型列表同款，自带滚动条）；卡片 `.font_family(panel_font())` + `ui_size(font::FN_BAR)` |
+| 面板壳/行 | `session/fn_bar/panel.rs`（两个菜单唯一共享实现）：宽 450（2026-11-30 用户定稿，初版 400 同日修订）、`VListHeight::Capped(500)`、行高 = 模型列表同一函数、`ui::vlist`（设置-模型-模型列表同款，自带滚动条）；卡片 `.font_family(panel_font())` + `ui_size(font::FN_BAR)` |
 | 定位 | 顶缘 = fn bar 下沿 + 2px；水平 = 按钮锚点中点（无锚点右缘兜底 24）；越界 clamp 8 |
-| 行 | 模型列表同款行版式：行高 = `settings::models::list::model_list_row_h()` 同一函数、左 12 / 右 24 / gap 8、行间分隔线 `list_row_divider(12., 24.)`、名称行 ui(11) / 副行 ui(10)、行距 1.25；第一行标题（有动作才可点 + accent hover），第二行「状态点 状态 时长」——四桶色只落 `status_dot` 点，文字一律正常灰（2026-11-30 用户令）；停止钮 = 行右槽（模型列表开关同位，`ui::kit::icon_btn`，仅运行中出现） |
+| 行 | 行高 = `settings::models::list::model_list_row_h()` 同一函数、名称行 ui(11) / 副行 ui(10)、行距 1.25、行间分隔线（左 12 / 右 52）。**三列**（2026-11-30 用户定稿）：① 状态点列 15px，点水平居中、行内垂直居中（四桶色只落 `status_dot` 点，文字一律正常灰）；② 文本列 flex_1：标题（有动作才可点 + accent hover）/「状态 时长」；③ 停止钮列 40px 恒占位，`ui::kit::icon_btn` 垂直居中、仅运行中出现 |
 | 排序 | 运行中置顶；结束行按完成时刻倒序（子代理 `settled_at_ms`，任务 `ledger::shape` 已按 `key_ms` 排） |
 | 子代理点击 | `open_subagent_session_window(child)`（观察窗） |
 | 任务点击 | `Dialog::TaskCommand`（500×500，mono 正文、正文区滚动，`scroll` 句柄随弹窗存活） |

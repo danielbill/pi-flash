@@ -20,14 +20,14 @@
 | 子代理字段 | `open` / `owner` / `running` / `done` / `rows[{call_id,child_id,label,profile,status,turn}]` |
 | status 字面 | `running` / `completed` / `failed` / `cancelled` / `killed` / `stopped` / `lost` |
 
-两个面板共用 `session/fn_bar/panel.rs`（2026-11-30 定稿：宽 400、`ui::vlist` 封顶
-500、与 fn bar 下沿 2px；行版式 = 模型列表同款：行高同
-`settings::models::list::model_list_row_h()`、左 12/右 24/gap 8、行间分隔线、
-名称 11/副行 10、行距 1.25），领域文件只做行映射：第二行 = 状态 + 运行时长，
-停止钮 = 行右槽（模型列表开关同位，仅运行中）；任务标题点击 = 500×500 命令弹窗，
-子代理标题点击 = 子会话观察窗。无内容时按钮 disable，`agent_tasks.open` /
-`subagents.open` 对空集是 **no-op**（幂等，不抛错）——空态断言要预置台账/账本行，
-或断言 `open:false`。
+两个面板共用 `session/fn_bar/panel.rs`（2026-11-30 定稿：宽 450、`ui::vlist` 封顶
+500、与 fn bar 下沿 2px；行高同
+`settings::models::list::model_list_row_h()`、名称 11/副行 10、行距 1.25、
+行间分隔线；行三列 = 状态点列 15px 垂直居中 / 文本列 / 停止钮列 40px），领域
+文件只做行映射：第二行 = 状态 + 运行时长，停止钮仅运行中出现；任务标题点击 =
+500×500 命令弹窗，子代理标题点击 = 子会话观察窗。无内容时按钮 disable，
+`agent_tasks.open` / `subagents.open` 对空集是 **no-op**（幂等，不抛错）——空态
+断言要预置台账/账本行，或断言 `open:false`。
 
 停止钮唯一实现 = 扩展命令（`/pf-task-stop <taskId>`、`/pf-subagent-stop <childId>`）；
 PF 只在 `get_commands` 里看到该命令时才展示/下发，扩展未装时行内无停止钮。
