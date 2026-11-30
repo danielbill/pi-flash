@@ -24,11 +24,19 @@ Pi Flash ： Windows上的极速 Pi coding agent！
 - **异步执行耗时任务**：耗时命令转入后台执行，结束自动通知Agent，Agent不再sleep等待阻塞会话。
 
 **定时任务**
+![定时任务](docs/images/定时任务.png)
+
 定时执行脚本任务 / Agent 任务，五档周期 + 错过补跑，运行日志留痕；Agent任务会话可打开，用户随时介入指导。
 
 **模型与扩展生态**
-- **模型管理**：设置面板内完成 provider 登录与 API key 管理（OS 凭据库加密保存）、自定义 Provider 与模型、模型白名单与通路测试；价格自动拉取 models.dev 官方价、可手动覆盖。
-- **技能 / 扩展 / MCP**：技能管理、扩展装载与内置扩展市场、MCP 服务器配置，一应俱全。
+- **模型管理**：对接Pi内置数百个模型，轻松完成 provider 登录与 API key 管理（OS 凭据库加密保存）、自定义 Provider 与模型、模型白名单与通路测试；价格自动拉取 models.dev 官方价、可手动覆盖。
+![设置](docs/images/settings.png)
+- **技能 / 扩展 /子代理/MCP**：技能管理、Pi原生扩展装载与管理、子代理定制、MCP 服务器配置，一应俱全。
+
+![Pi Dev](docs/images/pi.dev.png)
+-**Pi 插件**：内置Pi Dev社区，直接安装
+
+![Pi Dev](docs/images/pf-插件.png)
 - **PF 插件**：Pi-Flash的内部插件市场——浏览、安装、更新、启停、卸载，插件可自带设置面板。
 
 **工程工具**
