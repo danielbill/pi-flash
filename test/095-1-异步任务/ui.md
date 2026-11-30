@@ -21,10 +21,13 @@
 | status 字面 | `running` / `completed` / `failed` / `cancelled` / `killed` / `stopped` / `lost` |
 
 两个面板共用 `session/fn_bar/panel.rs`（2026-11-30 定稿：宽 400、`ui::vlist` 封顶
-500、行 52px、与 fn bar 下沿 2px、字号 = `font::FN_BAR`），领域文件只做行映射：
-第二行 = 状态 + 运行时长 + 【停止】；任务标题点击 = 500×500 命令弹窗，子代理标题
-点击 = 子会话观察窗。无内容时按钮 disable，`agent_tasks.open` / `subagents.open`
-对空集是 **no-op**（幂等，不抛错）——空态断言要预置台账/账本行，或断言 `open:false`。
+500、与 fn bar 下沿 2px；行版式 = 模型列表同款：行高同
+`settings::models::list::model_list_row_h()`、左 12/右 24/gap 8、行间分隔线、
+名称 11/副行 10、行距 1.25），领域文件只做行映射：第二行 = 状态 + 运行时长，
+停止钮 = 行右槽（模型列表开关同位，仅运行中）；任务标题点击 = 500×500 命令弹窗，
+子代理标题点击 = 子会话观察窗。无内容时按钮 disable，`agent_tasks.open` /
+`subagents.open` 对空集是 **no-op**（幂等，不抛错）——空态断言要预置台账/账本行，
+或断言 `open:false`。
 
 停止钮唯一实现 = 扩展命令（`/pf-task-stop <taskId>`、`/pf-subagent-stop <childId>`）；
 PF 只在 `get_commands` 里看到该命令时才展示/下发，扩展未装时行内无停止钮。
@@ -114,7 +117,7 @@ $PUI shot D:/ai_workspace/pi-flash/tmp/ui-095-fnbar/fnbar3.png
 ✓ 真实点击【子代理】→ 面板打开
    input.mouse x=330 y=52 → dialogs.subagents.open=true
    标题「子代理面板 运行 0 · 完成 0」，空态「本会话还没有子代理…」
-   与任务面板同壳同版式（52px 行、10 行封顶）
+   与任务面板同壳同版式（模型列表同款行、500 封顶）
 
 ✓ 子代理非空行（冷启动回放 transcript 的 `agent` 块）
    snapshot dialogs.subagents =
