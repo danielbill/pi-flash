@@ -91,10 +91,10 @@ export function buildToolDefs(runner: TaskRunner): ToolDef[] {
 		name: "run_async",
 		label: "Run Async",
 		description:
-			"Run a shell command in the background and return immediately. Use this for anything slow (builds, test suites, dev servers, log tailing) and for waiting on a condition: `run_async('until grep -q ready build.log; do sleep 2; done')`. You are notified when the task exits. Output goes to a file (never into this conversation) — read that file with the read tool for progress and query_tasks for status; do not poll with short sleeps.",
+			`Run a shell command in the background and return immediately. Use this for anything that takes longer than ${FOREGROUND_SLEEP_MIN_SECONDS} seconds or whose duration is uncertain (builds, test suites, dev servers, log tailing) and for waiting on a condition: \`run_async('until grep -q ready build.log; do sleep 2; done')\`. You are notified when the task exits. Output goes to a file (never into this conversation) — read that file with the read tool for progress and query_tasks for status; do not poll with short sleeps.`,
 		promptSnippet: "Start a long command in the background; you are notified when it exits",
 		promptGuidelines: [
-			`Use run_async instead of a foreground \`bash\` command that sleeps ${FOREGROUND_SLEEP_MIN_SECONDS}s or more, and instead of any sleep-poll loop: launch the wait with run_async and let the completion notification wake you.`,
+			`Tasks that take more than ${FOREGROUND_SLEEP_MIN_SECONDS} seconds or whose duration is uncertain (builds, test suites, waiting on conditions) always run asynchronously via run_async and never block the main conversation — that includes foreground sleeps ≥${FOREGROUND_SLEEP_MIN_SECONDS}s and sleep-poll loops: start it and end your turn, the completion notification wakes you.`,
 			"Do not check progress in a tight loop; query_tasks and reading the output file are for on-demand inspection.",
 		],
 		parameters: {

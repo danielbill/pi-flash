@@ -5,6 +5,7 @@ import { test } from "node:test";
 
 import { TaskRunner } from "../src/runner.ts";
 import { buildToolDefs, toolNames } from "../src/tools.ts";
+import { FOREGROUND_SLEEP_MIN_SECONDS } from "../src/constants.ts";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { makeTmpDir, nodeDelayedEcho, nodeEcho, nodeFail, waitFor } from "./helpers.ts";
 
@@ -32,6 +33,20 @@ test("工具面就是三件，刻意没有 wait_* 与读输出工具（等待属
 	assert.equal(defs.length, 3);
 	assert.ok(!defs.some((d) => /wait|read/i.test(d.name)));
 	for (const def of defs) assert.equal(def.exposure, "direct");
+});
+
+test("引导与拦截同源：description/guideline 读同一个阈值常量，覆盖慢工作与耗时不确定", () => {
+	const { find } = defsFor(makeTmpDir().dir);
+	const run = find("run_async");
+	const limit = String(FOREGROUND_SLEEP_MIN_SECONDS);
+	assert.match(run.description, new RegExp(`takes longer than ${limit} seconds or whose duration is uncertain`));
+	const guidelines = run.promptGuidelines ?? [];
+	assert.equal(guidelines.length, 2);
+	assert.match(guidelines[0] ?? "", new RegExp(`more than ${limit} seconds or whose duration is uncertain`));
+	assert.match(guidelines[0] ?? "", /always run asynchronously via run_async/);
+	assert.match(guidelines[0] ?? "", /never block the main conversation/);
+	assert.match(guidelines[0] ?? "", /end your turn/);
+	assert.match(guidelines[0] ?? "", /completion notification wakes you/);
 });
 
 test("run_async → query_tasks 全链路；输出落文件由自带 read 工具读（真实子进程）", async () => {

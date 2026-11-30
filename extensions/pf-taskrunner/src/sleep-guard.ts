@@ -45,6 +45,35 @@ const ADVICE =
 	"To wait for a command you started, call run_async directly. " +
 	"Do not chain shorter sleeps to work around this block.";
 
+export interface ForegroundTimeoutVerdict {
+	/** 超限的显式 timeout 值（秒）。 */
+	seconds: number;
+	/** 回给模型的完整拒绝文字（含正确写法）。 */
+	reason: string;
+}
+
+/**
+ * 前台显式超时钳制（sleep-guard 的姊妹闸，095-1 §4.5 同一条病根）：`bash`
+ * 带显式 `timeout` 且超过前台阈值时直接拒绝——模型给 `cargo test` 配
+ * `timeout:1200` 同步干等，是 sleep 轮询之外另一半最贵的错落点。
+ *
+ * 自限：缺省 timeout 不拦——快命令都不传，无法预知时长，拦了误伤不可接受；
+ * 非数字/≤0 交 pi 原生报错（`Invalid timeout: ...`），不重复校验；只判数值
+ * 本身（与 shell 方言无关），命令内容归 sleep-guard 管，两闸互不越界。
+ * 阈值与 sleep-guard 同源（`FOREGROUND_SLEEP_MIN_SECONDS`）。
+ */
+export function evaluateForegroundTimeout(timeout: unknown): ForegroundTimeoutVerdict | null {
+	if (typeof timeout !== "number" || !Number.isFinite(timeout) || timeout <= 0) return null;
+	if (timeout <= FOREGROUND_SLEEP_MIN_SECONDS) return null;
+	return {
+		seconds: timeout,
+		reason:
+			`Blocked: explicit bash timeout of ${timeout}s exceeds the ${FOREGROUND_SLEEP_MIN_SECONDS}s foreground limit. ` +
+			"Long or unpredictable-duration tasks must run via run_async (in the background; you are notified when it exits); " +
+			"if the command is genuinely quick, run it without an explicit timeout.",
+	};
+}
+
 /**
  * 判定一条 `bash` 命令是否该被拦。返回 `null` = 放行。
  *

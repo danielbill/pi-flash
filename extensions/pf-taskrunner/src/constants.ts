@@ -25,5 +25,8 @@ export const SETTLED_ROTATE_CAP = 200;
 /** `query_tasks` 单次最多回多少行（防模型一次拉爆上下文）。 */
 export const MAX_QUERY_ROWS = 50;
 
-/** 前台 `sleep N`（N ≥ 25s）拦截阈值——T2 的 sleep 守卫与工具描述共用。 */
+/** 前台慢命令统一阈值（25s）——一值管两道闸：sleep-guard 的 `sleep N` 拦截、
+ *  bash 显式 timeout 钳制（`evaluateForegroundTimeout`），并与 run_async 的
+ *  description/guideline 同源。教训同 zcode（095-1 §4.5）：拦截阈值与模型
+ *  引导必须读同一个常量，否则模型看到的和实际被拦的会漂移。 */
 export const FOREGROUND_SLEEP_MIN_SECONDS = 25;

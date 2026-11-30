@@ -21,7 +21,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 
 import { TaskRunner } from "./runner.ts";
 import { isPosixShell, resolveShell } from "./shell.ts";
-import { evaluateForegroundSleep } from "./sleep-guard.ts";
+import { evaluateForegroundSleep, evaluateForegroundTimeout } from "./sleep-guard.ts";
 import { buildToolDefs } from "./tools.ts";
 import type { TaskSnapshot } from "./types.ts";
 
@@ -98,25 +98,29 @@ export default function pfTaskrunner(pi: ExtensionAPI): void {
 		},
 	});
 
-	// 095-1 §4.5：前台长 sleep 硬拦截。pi 的 `bash` 同步阻塞，「等状态」只能写
-	// sleep 轮询；这里在工具真正执行前挡住最贵的错落点，并在报错里给正确写法
-	// （run_async + until 循环）。四层里的第②③层；根治靠 095-0 Wake。
+	// 095-1 §4.5：前台慢命令硬拦截，两道闸——①长 sleep（sleep-guard：「写出来的
+	// 等」）②显式 timeout 超阈值（evaluateForegroundTimeout：「声明出来的慢」，
+	// 如 `cargo test` 配 timeout:1200 同步干等）。pi 的 `bash` 同步阻塞，这里在
+	// 工具真正执行前挡住最贵的错落点，并在报错里给正确写法（run_async）。
+	// 四层里的第②③层；根治靠 095-0 Wake。
 	//
-	// 放行条件照抄 zcode：非 Bash 方言（cmd/PowerShell，until 不可用）、
-	// 阈值以下、首元素不是裸 `sleep N`。子代理与主会话同进程同扩展，天然一起拦。
+	// sleep 闸放行条件照抄 zcode：非 Bash 方言（cmd/PowerShell，until 不可用）、
+	// 阈值以下、首元素不是裸 `sleep N`；timeout 闸是纯数值判据，与方言无关。
+	// 子代理与主会话同进程同扩展，天然一起拦。
 	pi.on("tool_call", (event) => {
 		if (event.toolName !== "bash") return;
-		const input = event.input as { command?: unknown } | undefined;
+		const input = event.input as { command?: unknown; timeout?: unknown } | undefined;
 		const command = input?.command;
 		if (typeof command !== "string") return;
-		const verdict = evaluateForegroundSleep(command, {
+		const sleepVerdict = evaluateForegroundSleep(command, {
 			posixShell: isPosixShell(resolveShell()),
 			// run_async 由本扩展自己注册（4.1），后台出口恒可用；
 			// 留参数是为了将来执行端口受限时有地方落放行条件。
 			backgroundAvailable: true,
 		});
-		if (!verdict) return;
-		return { block: true, reason: verdict.reason };
+		if (sleepVerdict) return { block: true, reason: sleepVerdict.reason };
+		const timeoutVerdict = evaluateForegroundTimeout(input?.timeout);
+		if (timeoutVerdict) return { block: true, reason: timeoutVerdict.reason };
 	});
 
 	pi.on("session_start", async (_event, ctx) => {
