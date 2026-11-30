@@ -133,16 +133,26 @@ pub(crate) fn render_task_command(
                         .items_center()
                         .gap_2()
                         .min_w_0()
-                        .child(icon_hover("rotate-clock", 12., t.accent))
+                        // 与 fn_bar 对齐：族钉面板字体、字号取 FN_BAR 令牌、icon 取 MD 档
+                        .font_family(crate::appearance::panel_font().family.clone())
+                        .child(icon_hover(
+                            "monitor-play",
+                            crate::ui::tokens::icon::MD,
+                            t.accent,
+                        ))
                         .child(
                             div()
-                                .text_size(crate::appearance::ui_size(11.))
+                                .text_size(crate::appearance::ui_size(
+                                    crate::ui::tokens::font::FN_BAR,
+                                ))
                                 .text_color(rgb(t.text_muted))
                                 .child(tr("agent_task.command_title")),
                         )
                         .child(
                             div()
-                                .text_size(crate::appearance::ui_size(11.))
+                                .text_size(crate::appearance::ui_size(
+                                    crate::ui::tokens::font::FN_BAR,
+                                ))
                                 .font_family(crate::editor::markdown::MONO_FAMILY)
                                 .text_color(rgb(t.text_dim))
                                 .child(SharedString::from(task_id.to_string())),
@@ -165,19 +175,30 @@ pub(crate) fn render_task_command(
                 ),
         )
         .child(
+            // 滚动区 + 常显滚动条（provider_picker 同款：relative 壳挂兄弟滚动条；
+            // 正文 pr 留白避开滚动条）
             div()
-                .id("task-command-body")
                 .flex_1()
                 .min_h_0()
-                .overflow_y_scroll()
-                .track_scroll(scroll)
-                .p_2()
-                .rounded(px(crate::ui::tokens::radius::CTRL))
-                .bg(rgb(t.bg))
-                .font_family(crate::editor::markdown::MONO_FAMILY)
-                .text_size(crate::appearance::ui_size(11.))
-                .text_color(rgb(t.text))
-                .child(body),
+                .relative()
+                .child(
+                    div()
+                        .id("task-command-body")
+                        .flex_1()
+                        .min_h_0()
+                        .h_full()
+                        .overflow_y_scroll()
+                        .track_scroll(scroll)
+                        .p_2()
+                        .pr(px(10.))
+                        .rounded(px(crate::ui::tokens::radius::CTRL))
+                        .bg(rgb(t.bg))
+                        .font_family(crate::editor::markdown::MONO_FAMILY)
+                        .text_size(crate::appearance::ui_size(11.))
+                        .text_color(rgb(t.text))
+                        .child(body),
+                )
+                .child(crate::ui::psp_scrollbar::menu_scrollbar(scroll)),
         );
     dialog_shell(chat, weak, panel)
 }
