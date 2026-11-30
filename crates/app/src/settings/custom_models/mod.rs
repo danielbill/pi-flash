@@ -284,11 +284,16 @@ impl Chat {
             let arg_refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
             let msg = match pi_link::vendor::run_cli(&cwd, &arg_refs) {
                 Ok(_) => done,
+                // 真因在 npm error 行（EBADPLATFORM 等），不在末行——用同一套
+                // 可读错误提取（082 v4，与逐包更新循环共用）
                 Err(e) => crate::i18n::tf(
                     tr("extensions.pi_failed"),
                     &[
                         ("cmd", args.join(" ")),
-                        ("err", e.lines().last().unwrap_or("").to_string()),
+                        (
+                            "err",
+                            crate::services::pi_extension_updates::compact_cli_err(&e),
+                        ),
                     ],
                 ),
             };

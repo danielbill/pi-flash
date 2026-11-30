@@ -264,3 +264,43 @@ fn pf_rows_require_min_pf_satisfied() {
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].name, "@pi-flash-plugins/ok-minpf");
 }
+
+// ---------------------------------------------------------------------------
+// compact_cli_err（082 v4：真因在 npm error 行，非末行）
+// ---------------------------------------------------------------------------
+
+/// EBADPLATFORM 实测样本（pi-agent-browser-native 0.9.49 弃 win32）：取
+/// code 行 + notsup 行拼合，丢掉「A complete log」尾巴与 pi 末行总结
+#[test]
+fn compact_err_picks_npm_error_lines() {
+    let e = "Updating user npm packages...\n\
+             npm warn EBADENGINE Unsupported engine {\n\
+             npm error code EBADPLATFORM\n\
+             npm error notsup Unsupported platform for pi-agent-browser-native@0.9.49: \
+             wanted {\"os\":\"darwin,linux,android\"} (current: {\"os\":\"win32\"})\n\
+             npm error notsup Valid os: darwin,linux,android\n\
+             npm error A complete log of this run can be found in: C:\\log\n\
+             Error: npm install pi-agent-browser-native@latest --prefix X failed with code 1";
+    let s = compact_cli_err(e);
+    assert!(s.contains("EBADPLATFORM"), "got: {s}");
+    assert!(s.contains("win32"), "got: {s}");
+    assert!(!s.contains("complete log"), "got: {s}");
+    assert!(!s.starts_with("Error: npm install"), "got: {s}");
+}
+
+/// 非 npm 输出（如 vendored pi not found）→ 最后一个非空行
+#[test]
+fn compact_err_falls_back_to_last_line() {
+    assert_eq!(
+        compact_cli_err("hint line\nvendored pi not found"),
+        "vendored pi not found"
+    );
+    assert_eq!(compact_cli_err("   \n  "), "");
+}
+
+/// 超 240 字符截断（防状态栏撑爆）
+#[test]
+fn compact_err_truncates() {
+    let long = "x".repeat(500);
+    assert_eq!(compact_cli_err(&long).chars().count(), 240);
+}

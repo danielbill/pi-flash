@@ -17,8 +17,10 @@
 //! 覆盖 / env / `.npmrc`，见 [`npm::resolve_registry_base`]）；
 //! 私有源鉴权不解析，包落 error（需 UI 显性展示）。
 //!
-//! 执行侧不在这：更新 = `cli.js update --extensions [--extension <src>]`，
-//! 走 settings/pi_extensions.rs 的 `mc_cli_op` 管道（与安装/卸载同路，op 泵收尾）。
+//! 执行侧不在这：单包更新 = `cli.js update --extension <src>`，走
+//! settings/pi_extensions.rs 的 `mc_cli_op` 管道（与安装/卸载同路，op 泵收尾）；
+//! 更新全部（v4）逐包循环同款命令，见 `mc_update_all_packages`（`--extensions`
+//! 合批会被单个平台不符包 EBADPLATFORM 全灭，已废）。
 //!
 //! v1 边界：只查全局 settings.json `packages`（与扩展页 global only 对齐）；
 //! npm 钉精确版本 / git 钉 ref / 本地路径 → unsupported；`PI_OFFLINE=1` 全
@@ -29,7 +31,7 @@
 //! [`npm::resolve_registry_base`]）。
 
 use std::collections::VecDeque;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -105,6 +107,45 @@ fn mk(source: &str, state: PkgUpdateState) -> PkgUpdateResult {
         display_name: pi_link::skills::display_source(source).to_string(),
         state,
         detail: None,
+    }
+}
+
+/// 从 CLI 合并输出（stdout+stderr）里挑一条可读错误进状态栏：npm 的真因
+/// （EBADPLATFORM / EBADENGINE…）都在 `npm error` 行，末行只有 pi 自己的
+/// `Error: npm install … failed with code 1`（无因）；取 code 行 + 第一条
+/// notsup 行拼合，非 npm 输出兜底最后一个非空行。截到 240 字符防撑爆状态栏。
+/// mc_cli_op（settings/custom_models）共用。
+pub(crate) fn compact_cli_err(e: &str) -> String {
+    let npm_errs: Vec<String> = e
+        .lines()
+        .filter(|l| l.trim_start().starts_with("npm error"))
+        .map(|l| {
+            l.trim()
+                .strip_prefix("npm error")
+                .unwrap_or(l)
+                .trim()
+                .to_string()
+        })
+        .filter(|l| !l.starts_with("A complete log"))
+        .collect();
+    let raw: String = if npm_errs.is_empty() {
+        e.lines()
+            .rev()
+            .find(|l| !l.trim().is_empty())
+            .unwrap_or("")
+            .trim()
+            .to_string()
+    } else {
+        let code = npm_errs[0].as_str();
+        match npm_errs.iter().find(|l| l.contains("notsup")) {
+            Some(d) if d.as_str() != code => format!("{code}: {d}"),
+            _ => code.to_string(),
+        }
+    };
+    if raw.chars().count() > 240 {
+        raw.chars().take(240).collect()
+    } else {
+        raw
     }
 }
 
@@ -443,18 +484,81 @@ impl Chat {
         );
     }
 
-    /// 更新全部扩展（新会话页通知 + 扩展页列表 title 按钮）。
+    /// 更新全部扩展（新会话页通知 + 扩展页列表 title 按钮）。082 v4：**逐包**跑
+    /// `update --extension`，不再一枪 `--extensions`——pi 会把全部过期包合成
+    /// 一条 `npm install a@latest b@latest …`，任何一个包平台不符（实测：
+    /// pi-agent-browser-native 0.9.49 起声明 os 不含 win32）npm 直接
+    /// EBADPLATFORM 整批失败，表现为「更新全部永远失败」。逐包容错：单个
+    /// 包失败不拖累其余；结束统一发一条消息（op 泵一次收尾），部分失败报
+    /// 包名，全灭时带首包可读错误。
     pub(crate) fn mc_update_all_packages(&mut self, cx: &mut gpui::Context<Self>) {
         if self.cfg.pkg_op.is_some() {
             return;
         }
         self.mc_clear_error(cx);
+        let rows: Vec<(String, String)> = self
+            .aux
+            .pi_extension_updates
+            .results
+            .iter()
+            .filter(|r| r.state == PkgUpdateState::UpdateAvailable)
+            .map(|r| (r.source.clone(), r.display_name.clone()))
+            .collect();
+        if rows.is_empty() {
+            return;
+        }
+        // tx 先取：置 pkg_op 后再退出会永远转圈（op 泵等一条永远不来的消息）
+        let Some(tx) = self.cfg.op_tx.clone() else {
+            return;
+        };
         self.cfg.pkg_op = Some(crate::settings::pi_extensions::PkgOp::Update(None));
-        self.mc_cli_op(
-            vec!["update".into(), "--extensions".into()],
-            tr("extensions.updated_all").to_string(),
-            cx,
-        );
+        // 无项目态：与 mc_cli_op 同款，CLI cwd 落用户主目录
+        let cwd = self.ws.cwd.clone().unwrap_or_else(|| {
+            std::env::var("USERPROFILE")
+                .or_else(|_| std::env::var("HOME"))
+                .map(PathBuf::from)
+                .unwrap_or_else(|_| PathBuf::from("."))
+        });
+        std::thread::spawn(move || {
+            let total = rows.len();
+            let mut ok = 0usize;
+            let mut failed: Vec<String> = Vec::new();
+            let mut first_err = String::new();
+            for (src, display) in &rows {
+                match pi_link::vendor::run_cli(&cwd, &["update", "--extension", src.as_str()]) {
+                    Ok(_) => ok += 1,
+                    Err(e) => {
+                        if first_err.is_empty() {
+                            first_err = compact_cli_err(&e);
+                        }
+                        failed.push(display.clone());
+                    }
+                }
+            }
+            let msg = if failed.is_empty() {
+                tr("extensions.updated_all").to_string()
+            } else if ok == 0 {
+                // 全灭：给首包的可读错误（含 EBADPLATFORM 真因）
+                crate::i18n::tf(
+                    tr("extensions.pi_failed"),
+                    &[
+                        ("cmd", format!("update --extension {}", rows[0].0)),
+                        ("err", first_err),
+                    ],
+                )
+            } else {
+                crate::i18n::tf(
+                    tr("extensions.updated_partial"),
+                    &[
+                        ("ok", ok.to_string()),
+                        ("total", total.to_string()),
+                        ("names", failed.join(", ")),
+                    ],
+                )
+            };
+            let _ = tx.unbounded_send(msg);
+        });
+        cx.notify();
     }
 
     /// 090-10 混排：PF 市场索引预取（splash-gate 延迟泵调，揭幕后才跑）。

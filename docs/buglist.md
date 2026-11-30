@@ -4,6 +4,25 @@
 > 与 `docs/agents/*.md`。`待复验` 条目 = 当前待跑的手工清单。2026-11-11 全文压缩：过程
 > 叙事与返工史删去，需要时查 git 历史。
 
+## 待复验（2026-11-30 修复）——更新扩展永远失败，toast 只见「pi {} 失败： {}」
+
+- 现象：设置·扩展页 / 新会话页【更新全部】每次都失败，提示恒为字面量
+  `pi {} 失败： {}`（占位符没被替换，真错误被吞）。
+- 根因两层：① `extensions.pi_failed` 模板用 `{}` 空占位，而 `i18n::tf`
+  只替换命名占位 `{cmd}`/`{err}`——错误文案永远原样吐出；② 真实失败：
+  `pi update --extensions` 把全部过期包合成一条 `npm install a@latest
+  b@latest …`，其中 pi-agent-browser-native 0.9.49 起声明 `os` 不含
+  win32（上游弃 Windows），npm EBADPLATFORM 整批失败——只要这个包在列，「更新全部」永远全灭。
+- 修法（082 v4）：① 模板改命名占位；② `mc_update_all_packages` 改逐包
+  循环 `update --extension <src>`，单包失败不拖累其余，收尾发一条消息：
+  部分失败报包名（新键 `extensions.updated_partial`），全灭带首包错误；
+  ③ 新增 `compact_cli_err`：真因在 `npm error` 行（EBADPLATFORM 等不在
+  末行），取 code 行 + 首条 notsup 行拼合、截 240 字符，`mc_cli_op` 共用。
+- 验证：cargo test -p app 全绿（含 compact_cli_err 3 条新测试）。
+  **真机待复验**：更新全部后其余扩展正常升级、状态栏点名
+  pi-agent-browser-native；建议在扩展页卸载该包（最新版本就不支持
+  Windows，留着永远「有更新」永远失败）。
+
 ## 待复验（2026-11-30 修复）——删除带子会话/脚本任务的会话整 app 消失（两连崩）：trash 在 UI 线程撞 COM apartment
 
 - 现象：删除「有级联目标」的会话（子代理子会话或脚本任务产物非空）点确认后
