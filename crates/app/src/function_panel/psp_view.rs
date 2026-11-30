@@ -243,8 +243,10 @@ pub(crate) fn psp_view(
     panel.into_any_element()
 }
 
-/// 020-1 会话子面板控制栏（38px、无下 border）：左二 icon+文字（大图标
-/// LG18）= 项目（打开项目）/ 会话（新建会话）；右三纯 icon（小图标 MD16）
+/// 020-1 会话子面板控制栏（38px、无下 border）：左三 icon+文字（大图标
+/// LG18）= 项目（打开项目）/ 会话（新建会话）/ 任务（046 入口，dev-flag）
+/// ——三颗常驻 accent（2026-11-30 用户令：与栏首项目名、文件树操作栏
+/// 项目名三处统一）；右三纯 icon（小图标 MD16）
 /// = 搜索 + 列表切换（项目分组 ↔ 最近会话，图标随模式换）+ 最大化（本面板
 /// 填满、文件树收起到操作栏）。搜索已降级为小 icon 并入右侧组（去掉文字，
 /// 与右侧钮同宽 26 同档 MD16）。左缘 = ICON_LINE 12（容器 pl4 + 钮 px8）、
@@ -265,9 +267,11 @@ fn psp_ctrl_bar(chat: &Chat, weak: &gpui::WeakEntity<Chat>, t: &'static Theme) -
     let w_max = weak.clone();
     // 钮盒：h30（tokens::panel_ctrl::BTN_H）px8 gap6，左二带文字（ui_size
     // 12.5 Semibold），右三定宽 26 纯 icon（与文件树操作栏钮盒同宽，列对
-    // 齐见下方注释）；hover = bg_hover + 前景变亮（icon 走同名 group 的
-    // group_hover 同步变色）
-    let btn = |id: &'static str| {
+    // 齐见下方注释）；前景色/hover 前景参数化：左三入口钮（项目/会话/任务）
+    // 传 accent/accent（2026-11-30 用户令：与栏首项目名、文件树操作栏项目名
+    // 三处统一 theme accent，hover 只变底色）；右三纯 icon 钮维持
+    // text_dim→text 亮化不受影响
+    let btn = |id: &'static str, fg: u32, fg_hover: u32| {
         div()
             .id(id)
             .h(px(crate::ui::tokens::panel_ctrl::BTN_H))
@@ -280,14 +284,14 @@ fn psp_ctrl_bar(chat: &Chat, weak: &gpui::WeakEntity<Chat>, t: &'static Theme) -
             .group("pc-btn")
             .text_size(crate::appearance::ui_size(12.5))
             .font_weight(gpui::FontWeight::SEMIBOLD)
-            .text_color(rgb(t.text_dim))
-            .hover(move |s| s.bg(rgb(t.bg_hover)).text_color(rgb(t.text)))
+            .text_color(rgb(fg))
+            .hover(move |s| s.bg(rgb(t.bg_hover)).text_color(rgb(fg_hover)))
     };
-    let icon = |name: &'static str, size: f32| {
+    let icon = |name: &'static str, size: f32, fg: u32, fg_hover: u32| {
         gpui::svg()
             .path(SharedString::from(format!("icons/{name}.svg")))
-            .text_color(rgb(t.text_dim))
-            .group_hover("pc-btn", |s| s.text_color(rgb(t.text)))
+            .text_color(rgb(fg))
+            .group_hover("pc-btn", move |s| s.text_color(rgb(fg_hover)))
             .size(px(size))
             .into_any_element()
     };
@@ -303,9 +307,14 @@ fn psp_ctrl_bar(chat: &Chat, weak: &gpui::WeakEntity<Chat>, t: &'static Theme) -
             b
         }
     };
-    let search_btn = autohide(btn("psp-search").w(px(26.)).px(px(0.)).justify_center());
+    let search_btn = autohide(
+        btn("psp-search", t.text_dim, t.text)
+            .w(px(26.))
+            .px(px(0.))
+            .justify_center(),
+    );
     let list_toggle = autohide(
-        btn("psp-list-toggle")
+        btn("psp-list-toggle", t.text_dim, t.text)
             .w(px(26.))
             .px(px(0.))
             .justify_center(),
@@ -325,16 +334,21 @@ fn psp_ctrl_bar(chat: &Chat, weak: &gpui::WeakEntity<Chat>, t: &'static Theme) -
         .pr(px(align::LIST_PX))
         // 左二：icon+文字
         .child(
-            btn("psp-open-project")
+            btn("psp-open-project", t.accent, t.accent)
                 .with_tip_action("psp.open_project", &crate::OpenProjectPicker)
                 .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                     let _ = w_open.update(cx, |c, cx| c.open_project_picker(false, cx));
                 })
-                .child(icon("icon-project", crate::ui::tokens::icon::LG))
+                .child(icon(
+                    "icon-project",
+                    crate::ui::tokens::icon::LG,
+                    t.accent,
+                    t.accent,
+                ))
                 .child(tr("scope.project")),
         )
         .child(
-            btn("psp-new-session")
+            btn("psp-new-session", t.accent, t.accent)
                 .with_tip_action("psp.new_session", &crate::NewSession)
                 .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                     let _ = w_new.update(cx, |c, cx| c.new_session(cx));
@@ -342,18 +356,23 @@ fn psp_ctrl_bar(chat: &Chat, weak: &gpui::WeakEntity<Chat>, t: &'static Theme) -
                 // 会话 icon 是 iconfont 实底形（viewBox 824×767，笔画内容
                 // 占 ~79%），比 lucide 描边形（~83%）光学上小一圈——19 =
                 // 旧操作行验证过的补偿值（其余两颗 18 时它 19），维持同视高
-                .child(icon("icon-new-chat", 19.))
+                .child(icon("icon-new-chat", 19., t.accent, t.accent))
                 .child(tr("psp.session_label")),
         )
         // 046 任务入口第三颗（dev-flag `auto_tasks` 关 = 不渲染，§1.0；
         // 窗口自然不可达——与按钮/弹窗/source 注册三处同源）
         .when(crate::services::workspace::auto_tasks_enabled(), |d| {
             d.child(
-                btn("psp-open-tasks")
+                btn("psp-open-tasks", t.accent, t.accent)
                     .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                         let _ = w_tasks.update(cx, |c, cx| c.open_tasks_page(cx));
                     })
-                    .child(icon("calendar-clock", crate::ui::tokens::icon::LG))
+                    .child(icon(
+                        "calendar-clock",
+                        crate::ui::tokens::icon::LG,
+                        t.accent,
+                        t.accent,
+                    ))
                     .child(tr("task.entry")),
             )
         })
@@ -367,7 +386,12 @@ fn psp_ctrl_bar(chat: &Chat, weak: &gpui::WeakEntity<Chat>, t: &'static Theme) -
                 .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                     let _ = w_search.update(cx, |c, cx| c.open_session_search_panel(cx));
                 })
-                .child(icon("search", crate::ui::tokens::icon::MD)),
+                .child(icon(
+                    "search",
+                    crate::ui::tokens::icon::MD,
+                    t.text_dim,
+                    t.text,
+                )),
         )
         .child(
             // 列表切换：图标随当前模式换（分组 = folder-list，扁平 =
@@ -395,24 +419,36 @@ fn psp_ctrl_bar(chat: &Chat, weak: &gpui::WeakEntity<Chat>, t: &'static Theme) -
                         "icon-flat"
                     },
                     crate::ui::tokens::icon::MD,
+                    t.text_dim,
+                    t.text,
                 )),
         )
         .child(
             // 最大化（单钮语义）：本面板填满，文件树收起到操作栏；拖分隔线
             // 即退出最大态。Alt+1 = 同一键（082 全局绑定，chip 反查 keymap）。
             // 与搜索/列表切换同入显影组（自动隐藏，见 autohide 头注）
-            autohide(btn("psp-panel-max").w(px(26.)).px(px(0.)).justify_center())
-                .with_tip_action("psp.maximize_session_list", &crate::MaximizeSessionList)
-                .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                    let _ = w_max.update(cx, |c, cx| {
-                        c.layout.files_min = true;
-                        c.layout.sess_min = false;
-                        // 最大化态立即落盘（不必等关窗，防异常退出丢失）
-                        c.persist_ui();
-                        cx.notify();
-                    });
-                })
-                .child(icon("maximize", crate::ui::tokens::icon::MD)),
+            autohide(
+                btn("psp-panel-max", t.text_dim, t.text)
+                    .w(px(26.))
+                    .px(px(0.))
+                    .justify_center(),
+            )
+            .with_tip_action("psp.maximize_session_list", &crate::MaximizeSessionList)
+            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                let _ = w_max.update(cx, |c, cx| {
+                    c.layout.files_min = true;
+                    c.layout.sess_min = false;
+                    // 最大化态立即落盘（不必等关窗，防异常退出丢失）
+                    c.persist_ui();
+                    cx.notify();
+                });
+            })
+            .child(icon(
+                "maximize",
+                crate::ui::tokens::icon::MD,
+                t.text_dim,
+                t.text,
+            )),
         )
         .into_any_element()
 }

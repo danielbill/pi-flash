@@ -36,7 +36,7 @@ crates/app/src/pf_plugin/panel/render_arms.rs 1
 crates/app/src/search/results.rs 0
 crates/app/src/search/results/landing.rs 0
 crates/app/src/session/actions_bar.rs 1
-crates/app/src/session/fn_bar/mod.rs 3
+crates/app/src/session/fn_bar/mod.rs 2
 crates/app/src/session/input/area/compose.rs 2
 crates/app/src/session/input/area/mod.rs 1
 crates/app/src/session/input/bar/mod.rs 1

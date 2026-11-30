@@ -78,14 +78,16 @@ pub(crate) fn session_fn_bar(
                 .items_center()
                 .gap(px(5.))
                 .mr(px(4.))
+                // 2026-11-30 用户令：栏首项目名用 theme accent（与文件树
+                // 操作栏项目名、psp 控制栏入口钮三处统一）
                 .child(
                     div()
                         .text_size(crate::appearance::ui_size(font::FN_BAR))
                         .font_weight(gpui::FontWeight::BOLD)
-                        .text_color(rgb(t.text))
+                        .text_color(rgb(t.accent))
                         .child(project),
                 )
-                .child(crate::ui::icon("chevron-right", 10., t.text_faint))
+                .child(crate::ui::icon("chevron-right", 10., t.accent))
         }))
         .child(fn_bar_btn(
             "sfbar-sessdir",
