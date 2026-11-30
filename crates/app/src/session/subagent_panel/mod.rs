@@ -383,15 +383,6 @@ pub(crate) fn project_turn_agent_calls(
     turn_agents
 }
 
-/// 面板 meta 用的短 id：短 id 原样，长 id 只留末尾 8 字符。
-pub(crate) fn short_id(s: &str) -> String {
-    let n = s.chars().count();
-    if n <= 12 {
-        return s.to_string();
-    }
-    s.chars().skip(n - 8).collect()
-}
-
 /// 导航轮卡第三行（044-0 验收⑥①）：`[bot] ●●●●`——点数 = 该轮子代理数，
 /// 点色 = 会话列表状态槽口径（[`DotTone`]，7px 同列表彩点）；bot icon =
 /// MD(16)（2026-11-08 用户定夺）。

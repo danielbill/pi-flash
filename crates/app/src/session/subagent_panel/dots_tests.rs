@@ -282,9 +282,3 @@ fn plain_tool_result_settles_card() {
     };
     assert!(*result_arrived);
 }
-
-#[test]
-fn short_ids_keep_short_ids_whole() {
-    assert_eq!(short_id("call_demo_1"), "call_demo_1");
-    assert_eq!(short_id("child-0123456789abcdef"), "89abcdef");
-}
