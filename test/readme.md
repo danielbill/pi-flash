@@ -11,3 +11,6 @@ test/ 只收三类东西：用例文档（case.md/testcase.md）、小驱动脚�
 版本累积类夹具（如 dev-market/feed 的 tgz）只留当前断言需要的那一两个版本，bump 时顺手删旧版本。
 
 前车之鉴：perf-80k.txt（5.2MB 测大文件打开样本，2026-11 移除）。git 删文件不缩 .git 历史，红线必须在 git add 之前卡。
+
+## 测试相关
+使用免费模型：NVIDIA Nemotron 3.5 Lightning
