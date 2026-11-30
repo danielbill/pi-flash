@@ -440,13 +440,16 @@ impl Chat {
     /// pi-web DELETE /api/sessions/{id}: unlink the session file; a live
     /// (active) session is aborted + shut down first and the shell resets
     /// to a fresh draft with the same cwd.
+    ///
+    /// 级联（2026-11-30）：主会话 transcript 里引用的子代理子会话随删
+    /// （回收站；引用只活在主文件里，**先扫后删**——收集器读原文件抽
+    /// `session_file` 字段，pi-link sessions::cascade）。Sub 不入自动清理
+    /// （同日收窄），这里是子会话的唯一常规退役通道。
     pub(crate) fn delete_session(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         self.dlg.confirm_delete = None;
         let key = path.to_string_lossy().to_string();
-        // 会话没了，它的自定义插件清单也清掉（034）
-        if let Some(store) = pi_link::session_ext::store_path() {
-            let _ = pi_link::session_ext::remove_for(&store, &key);
-        }
+        // 级联收集必须在主文件删除前：引用源就是主文件本身
+        let cascade = pi_link::sessions::collect_subagent_session_files(&path);
         let was_active = self
             .pool
             .runtimes
@@ -479,32 +482,19 @@ impl Chat {
         }) {
             self.close_panel_tab(ix, cx);
         }
-        self.psp.unread.remove(&path);
-        self.psp.turn_errors.remove(&path);
-        self.psp.turn_warnings.remove(&path);
-        // 会话没了，置顶记录同步清册（020 会话置顶）
-        self.psp.session_pins.retain(|p| !same_path(p, &path));
-        // recents (003-session管理): the file is gone, drop the entry
-        pi_link::recents::remove_recent(&path);
-        // PF 名台账同步摘行（session_names/pi-flash-pkhr）
-        pi_link::session_names::remove(&path);
+        self.purge_session_state(&path);
         if was_active {
             self.psp.active_file = None;
             self.new_session(cx);
         }
         match std::fs::remove_file(&path) {
             Ok(_) => {
-                self.pool.sessions.retain(|s| s.path != path);
-                self.pool.session_tail_cache.remove(&path);
-                // refresh_sessions 只重扫当前 cwd，其余项目组沿用各组缓存——
-                // 非当前项目的会话也要在这里摘掉，否则列表一直显示已删会话
-                for g in &mut self.psp.projects {
-                    g.sessions.retain(|s| s.path != path);
-                    g.session_keys = g
-                        .sessions
-                        .iter()
-                        .map(|s| crate::services::workspace::path_key(&s.path))
-                        .collect();
+                // 级联子会话：回收站搬运（级联无人确认，更要可恢复；trash
+                // 失败——句柄占用等——只跳过该文件，不回滚主删除）。台账
+                // 摘除与主会话同源（purge_session_state）
+                for child in cascade {
+                    let _ = trash::delete(&child);
+                    self.purge_session_state(&child);
                 }
                 self.set_status("session deleted".into(), cx);
             }

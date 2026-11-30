@@ -4,6 +4,27 @@
 > 与 `docs/agents/*.md`。`待复验` 条目 = 当前待跑的手工清单。2026-11-11 全文压缩：过程
 > 叙事与返工史删去，需要时查 git 历史。
 
+## 已修（2026-11-30，本条待哈希）——主会话删除不级联子代理子会话 / 自动清理误清在引用子会话
+
+- 现象（用户问询确认现状）：① 手动删除主会话只删主文件，transcript 里
+  引用的子代理子会话全部残留永无清理；② 自动清理按 mtime 全量扫 *.jsonl
+  不分类型——pin 老主会话时其子会话会被先清掉（观察窗/续跑断链），
+  Task 会话也被独立清。
+- 根因：子代理委派事实不落盘（pi-flash-9eck），子会话 marker 无爹指针；
+  删除链路从未建立「主→子」级联。
+- 修法：① pi-link 新增 sessions/cascade.rs
+  collect_subagent_session_files——主文件删除前原始 jsonl 行级扫
+  "session_file" 字段（substring 预筛），归一后限定 sessions root 下
+  .jsonl 且非主自身（防注入误删）；delete_session 接线：先扫后删，
+  子会话 trash::delete 进回收站 + purge_session_state 摘台账。
+  ② stale_session_files 收窄只选 SessionKind::User（Sub 随主生死，
+  Task 归 046 域）；052 与 pool::delete_session 的台账清单抽
+  purge_session_state 同源。
+- 验证：cascade 收集（三源去重/噪声+root 外+非 jsonl 全滤/主文件缺失
+  空返回）+ stale kind 过滤（User 入选/Sub/Task 跳过）新增 3 测；
+  pi-link 313/313、app 645/645 全绿，check 零新增警告。设计取舍记录于
+  docs/模块设计/052-会话管理.md「子代理子会话级联」节。
+
 ## 已修（2026-11-30，885d6ccd）——会话重开后子代理面板行标题变 call 号
 
 - 现象：app 重启后载入会话，子代理面板历史行标题全变 `call_a05ff…`（实时

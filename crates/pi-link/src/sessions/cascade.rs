@@ -1,0 +1,149 @@
+//! 主会话删除的级联目标收集（052 的手动删除侧配套）。
+//!
+//! 为什么要收集而不是落台账：子代理委派事实的持久化已随 pi-flash-9eck
+//! 移除（per-message descriptor append 曾把父会话撑到 209MB），父会话里
+//! 子会话文件的引用只剩**散落在 transcript 行内**的三种形状——
+//! 1. `agent` 工具调用块的 `details.session_file`（直调 toolResult）；
+//! 2. `subagent-settled` custom entry 的 `data.session_file`（后台结算）；
+//! 3. `subagent-completion` custom message 的 `details.session_file`
+//!    （重开补写的孤儿终态；顺带正文 resume 提示里也有，走字段抽取无妨）。
+//!
+//! 1/3 在 app 内存消息里可见，2 只活在原始 jsonl（custom entry 不进
+//! get_messages 快照）——所以统一按**原始文件行级扫**，谁也不漏。
+//!
+//! 安全口径：收集值必须归一后落在 sessions root 下且是 `.jsonl`，否则
+//! 丢弃——transcript 内容半数来自模型/工具输出，字段名被注入任意路径
+//! 时绝不跟删。
+
+use serde_json::Value;
+use std::collections::BTreeSet;
+use std::io::{BufRead, BufReader};
+use std::path::{Path, PathBuf};
+
+use super::info::{canonical_session_path_in, sessions_root};
+
+/// 生产入口：限定在默认 sessions root 下（见 [`collect_in_root`]）。
+pub fn collect_subagent_session_files(main: &Path) -> Vec<PathBuf> {
+    match sessions_root() {
+        Some(root) => collect_in_root(&root, main),
+        None => Vec::new(),
+    }
+}
+
+/// 从主会话 transcript 收集其子代理子会话文件（去重、归一、root 限定）。
+///
+/// 只做读与判定，不删除——回收站搬运与台账摘除归调用方（主线程不 IO
+/// 纪律的例外点：手动删除本来就是用户点过确认的单次操作，逐行 substring
+/// 预筛后仅引用行需要 parse，几 MB 会话也在 10ms 量级）。root 参数化是
+/// 为测试注入临时根（生产走 [`collect_subagent_session_files`]）。
+pub(super) fn collect_in_root(root: &Path, main: &Path) -> Vec<PathBuf> {
+    let main_canon = canonical_session_path_in(root, main);
+    let Ok(f) = std::fs::File::open(&main_canon) else {
+        return Vec::new();
+    };
+    let mut hits = BTreeSet::new();
+    for line in BufReader::new(f).lines() {
+        let Ok(line) = line else { continue };
+        // 预筛：绝大多数行不含该字段名，一次 substring 就否决
+        if !line.contains("\"session_file\"") {
+            continue;
+        }
+        let Ok(v) = serde_json::from_str::<Value>(&line) else {
+            continue;
+        };
+        let mut raw = Vec::new();
+        walk_session_files(&v, &mut raw);
+        for s in raw {
+            let p = PathBuf::from(s);
+            // 归一（组目录/大小写 on-disk 形态）后再做 root/jsonl 限定
+            let p = canonical_session_path_in(root, &p);
+            if p == main_canon {
+                continue;
+            }
+            if p.extension().is_none_or(|e| e != "jsonl") {
+                continue;
+            }
+            if !p.starts_with(root) {
+                continue;
+            }
+            hits.insert(p);
+        }
+    }
+    hits.into_iter().collect()
+}
+
+/// 递归收集 JSON 值里所有 `session_file` 字段（对象逐键 / 数组逐项）。
+fn walk_session_files(v: &Value, out: &mut Vec<String>) {
+    match v {
+        Value::Object(m) => {
+            for (k, val) in m {
+                if k == "session_file" {
+                    if let Some(s) = val.as_str() {
+                        if !s.is_empty() {
+                            out.push(s.to_string());
+                        }
+                    }
+                }
+                walk_session_files(val, out);
+            }
+        }
+        Value::Array(a) => {
+            for val in a {
+                walk_session_files(val, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sessions::testing::{temp_root, write_session};
+
+    /// 子会话引用三源齐发的主会话正文（直调 details + 后台 settled entry
+    /// + completion message），另掺噪声行（非 JSON / 无字段 / root 外 /
+    /// 非 jsonl / 自引用）。
+    fn parent_body(root: &Path, child_a: &Path, outside: &str) -> String {
+        let ca = child_a.to_string_lossy().replace('\\', "\\\\");
+        format!(
+            concat!(
+                "{{\"type\":\"message\",\"message\":{{\"role\":\"assistant\",\"content\":[{{\"type\":\"toolCall\",\"details\":{{\"child_id\":\"c1\",\"session_file\":\"{ca}\"}}}}]}}}}\n",
+                "{{\"type\":\"custom\",\"customType\":\"subagent-settled\",\"data\":{{\"childId\":\"c1\",\"session_file\":\"{ca}\"}}}}\n",
+                "{{\"type\":\"custom\",\"customType\":\"subagent-completion\",\"details\":{{\"childId\":\"c2\",\"session_file\":\"{ca}\"}}}}\n",
+                "not json at all\n",
+                "{{\"type\":\"message\",\"message\":{{\"role\":\"user\",\"content\":\"mention session_file word only\"}}}}\n",
+                "{{\"type\":\"message\",\"details\":{{\"session_file\":\"{outside}\"}}}}\n",
+                "{{\"type\":\"message\",\"details\":{{\"session_file\":\"{ca}\"}}}}\n"
+            ),
+            ca = ca,
+            outside = outside,
+        )
+    }
+
+    #[test]
+    fn collect_picks_referenced_child_sessions_only() {
+        let root = temp_root("cascade");
+        let child = write_session(&root, "D:\\proj-a", "child1", "{}\n");
+        let outside = std::env::temp_dir().join("cascade-outside.jsonl");
+        let body = parent_body(&root, &child, &outside.to_string_lossy());
+        let parent = write_session(&root, "D:\\proj-a", "parent1", &body);
+
+        let hits = collect_in_root(&root, &parent);
+        assert_eq!(hits.len(), 1, "三源同文件去重；噪声/root 外/非 jsonl 全滤");
+        assert_eq!(hits[0], child, "归一后指向子会话文件");
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_file(&outside);
+    }
+
+    #[test]
+    fn collect_survives_missing_file() {
+        // 主文件不存在 → 空而非 panic（删除竞态容忍）；生产入口 root 缺失
+        // 同样空（sessions_root None 分支）
+        let ghost = std::env::temp_dir().join("cascade-ghost-parent.jsonl");
+        let root = temp_root("cascade-ghost");
+        assert!(collect_in_root(&root, &ghost).is_empty());
+        assert!(collect_subagent_session_files(&ghost).is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

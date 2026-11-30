@@ -22,6 +22,7 @@
 //! `scan` 指纹索引扫描器、`read` 有界读与公开读 API、`search` 内容搜索、
 //! `testing` 测试夹具。
 
+mod cascade;
 mod info;
 mod read;
 mod scan;
@@ -30,6 +31,7 @@ mod search;
 #[cfg(test)]
 pub(crate) mod testing;
 
+pub use cascade::collect_subagent_session_files;
 pub use info::{
     SessionInfo, SessionKind, canonical_session_path, canonical_session_path_in,
     group_name_for_cwd, is_subagent_session, session_header_cwd, session_kind, sessions_root,

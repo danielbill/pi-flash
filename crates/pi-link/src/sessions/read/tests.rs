@@ -4,6 +4,7 @@
 use super::*;
 use crate::sessions::group_name_for_cwd;
 use crate::sessions::testing::{BODY, temp_root, write_session};
+use std::io::Write;
 
 #[test]
 fn stale_session_files_picks_old_jsonl_only() {
@@ -37,6 +38,51 @@ fn stale_session_files_picks_old_jsonl_only() {
             .all(|p| p.extension().is_some_and(|e| e == "jsonl")),
         "结果全是 jsonl"
     );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// 2026-11-30 收窄：Sub（子代理子会话）与 Task（046 任务会话）不入自动
+/// 清理候选——Sub 跟随主会话生死（手动删除级联），否则 pin 老主会话的
+/// 子会话会被先清掉（观察窗/续跑断链）；Task 归任务域。
+#[test]
+fn stale_session_files_skips_sub_and_task_kinds() {
+    let root = temp_root("stale-kind");
+    let past = std::time::SystemTime::now() - std::time::Duration::from_secs(10 * 86_400);
+    let mk = |id: &str, marker: &str| {
+        let p = write_session(&root, "D:\\proj-a", id, BODY);
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&p)
+            .unwrap()
+            .write_all(marker.as_bytes())
+            .unwrap();
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&p)
+            .unwrap()
+            .set_modified(past)
+            .unwrap();
+        p
+    };
+    // marker 行（子会话在 session_start 落 subagent/child；任务会话落
+    // pf/session-type），头部都在 64KB 判定窗内
+    let sub = mk(
+        "sub1",
+        "{\"type\":\"custom\",\"customType\":\"subagent/child\",\"data\":{\"provider\":\"x\",\"depth\":1}}\n",
+    );
+    let task = mk(
+        "task1",
+        "{\"type\":\"custom\",\"customType\":\"pf/session-type\",\"data\":{\"type\":\"task\"}}\n",
+    );
+    let user = mk("user1", "");
+    let cutoff = std::time::SystemTime::now() - std::time::Duration::from_secs(3 * 86_400);
+    let hits = stale_session_files(&root, cutoff);
+    assert!(hits.iter().any(|p| p == &user), "User 超期入选");
+    assert!(
+        !hits.iter().any(|p| p == &sub),
+        "Sub 不独立清理（随主生死）"
+    );
+    assert!(!hits.iter().any(|p| p == &task), "Task 归 046 域，不在此清");
     let _ = std::fs::remove_dir_all(&root);
 }
 

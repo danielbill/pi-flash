@@ -13,6 +13,10 @@
 //! - 置顶会话（设计明文：pin 的意义就是老会话常驻）
 //! - 本进程所有 runtime 持有的会话——活跃那个正被用户看着；后台 runtime
 //!   还握着 jsonl 追加句柄，Windows 上回收站搬运也必失败，干脆不挑起
+//! - 非用户会话（stale_session_files 只选 User）：Sub（子代理子会话）跟随
+//!   主会话生死（主删时由 collect_subagent_session_files 级联进回收站），
+//!   否则 pin 老主会话的子会话会被先清掉（观察窗/续跑断链）；Task 归
+//!   046 任务域
 
 use std::path::PathBuf;
 
@@ -20,6 +24,42 @@ use crate::Chat;
 use crate::services::workspace::same_path;
 
 impl Chat {
+    /// 会话文件没了后的纯台账摘除（无 runtime 语义）：052 自动清理与
+    /// pool::delete_session / 级联子会话共用一份清单，防两处漂移。
+    /// runtime 拆卸 / tab 摘牌 / pin 确定性摘除等删除方自留动作不在此。
+    pub(crate) fn purge_session_state(&mut self, path: &std::path::Path) {
+        // 会话没了，它的自定义插件清单也清掉（034）
+        if let Some(store) = pi_link::session_ext::store_path() {
+            let _ = pi_link::session_ext::remove_for(&store, &path.to_string_lossy());
+        }
+        // recents（003-session管理）/ PF 名台账（session_names/pi-flash-pkhr）
+        pi_link::recents::remove_recent(path);
+        pi_link::session_names::remove(path);
+        self.psp.unread.remove(path);
+        self.psp.turn_errors.remove(path);
+        self.psp.turn_warnings.remove(path);
+        // 置顶清册兜底（保护名单/确认弹窗已挡，理论上是 no-op）；pin_keys
+        // 与 session_pins 平行，随删随重算（键表只在 pin 写点维护）
+        self.psp.session_pins.retain(|p| !same_path(p, path));
+        self.psp.pin_keys = self
+            .psp
+            .session_pins
+            .iter()
+            .map(|p| crate::services::workspace::path_key(p))
+            .collect();
+        self.pool.sessions.retain(|s| &s.path != path);
+        self.pool.session_tail_cache.remove(path);
+        // 非当前项目的会话也要从各组缓存摘掉，否则列表一直显示
+        for g in &mut self.psp.projects {
+            g.sessions.retain(|s| &s.path != path);
+            g.session_keys = g
+                .sessions
+                .iter()
+                .map(|p| crate::services::workspace::path_key(&p.path))
+                .collect();
+        }
+    }
+
     /// 052 延迟加载入口：揭幕后调用（spawn_splash_gate 揭幕帧，与
     /// token_probe / 更新检查同批）。days = 0 直接返回。
     pub(crate) fn spawn_session_auto_clean(&mut self, cx: &mut gpui::Context<Self>) {
@@ -65,39 +105,10 @@ impl Chat {
             let n = removed.len();
             let _ = this.update(cx, |c, cx| {
                 for path in &removed {
-                    // 以下与 pool::delete_session 的状态清理同一清单，只是
-                    // 不涉及 runtime 拆卸（被保护名单挡住，绝不删活的）：
-                    // 会话没了，自定义插件清单也清掉（034）
-                    if let Some(store) = pi_link::session_ext::store_path() {
-                        let _ = pi_link::session_ext::remove_for(&store, &path.to_string_lossy());
-                    }
-                    // recents（003-session管理）：文件没了，条目摘除
-                    pi_link::recents::remove_recent(path);
-                    // PF 名台账同步摘行（session_names/pi-flash-pkhr）
-                    pi_link::session_names::remove(path);
-                    c.psp.unread.remove(path);
-                    c.psp.turn_errors.remove(path);
-                    c.psp.turn_warnings.remove(path);
-                    // 置顶清册兜底（保护名单已挡，理论上是 no-op）；pin_keys
-                    // 与 session_pins 平行，随删随重算（键表只在 pin 写点维护）
-                    c.psp.session_pins.retain(|p| !same_path(p, path));
-                    c.psp.pin_keys = c
-                        .psp
-                        .session_pins
-                        .iter()
-                        .map(|p| crate::services::workspace::path_key(p))
-                        .collect();
-                    c.pool.sessions.retain(|s| &s.path != path);
-                    c.pool.session_tail_cache.remove(path);
-                    // 非当前项目的会话也要从各组缓存摘掉，否则列表一直显示
-                    for g in &mut c.psp.projects {
-                        g.sessions.retain(|s| &s.path != path);
-                        g.session_keys = g
-                            .sessions
-                            .iter()
-                            .map(|s| crate::services::workspace::path_key(&s.path))
-                            .collect();
-                    }
+                    // 状态摘除清单统一走 purge_session_state（与
+                    // pool::delete_session / 级联子会话同源；被保护名单挡住，
+                    // 绝不删活的，runtime 拆卸不涉及）
+                    c.purge_session_state(path);
                 }
                 c.set_status(
                     crate::i18n::tf("session.autoclean_done", &[("n", n.to_string())]),

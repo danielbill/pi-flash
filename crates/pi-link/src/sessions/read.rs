@@ -465,9 +465,16 @@ pub fn list_sessions_for_cwd(cwd: &str, max: usize) -> Vec<SessionInfo> {
 }
 
 /// 052 会话自动清理候选：root 下所有 `<group>/*.jsonl` 里 mtime 早于
-/// `cutoff` 的文件路径（最后活动 = mtime，与 recents/load window 同一口径）。
-/// 只 read_dir + stat，不解析内容——清理是后排任务，不走 Scanner 那套
-/// 头尾解析/计数重活。root 不存在（无 sessions 目录）→ 空。
+/// `cutoff` 的**用户会话**（最后活动 = mtime，与 recents/load window 同一
+/// 口径）。只 read_dir + stat + 64KB 头扫，不解析正文——清理是后排任务，
+/// 不走 Scanner 那套头尾解析/计数重活。root 不存在（无 sessions 目录）→
+/// 空。
+///
+/// 2026-11-30 收窄为 [`SessionKind::User`]：Sub（子代理子会话）跟随主会
+/// 话生死——子会话不认 pin，若按 mtime 独立清理，pin 老主会话的子会话会
+/// 被先清掉（观察窗/续跑断链）；主会话被删时由
+/// [`collect_subagent_session_files`] 级联（cascade.rs）。Task（046 任务
+/// 会话）归任务域管理，同样不在此清。
 pub fn stale_session_files(root: &Path, cutoff: SystemTime) -> Vec<PathBuf> {
     let mut out = Vec::new();
     let Ok(groups) = std::fs::read_dir(root) else {
@@ -484,6 +491,10 @@ pub fn stale_session_files(root: &Path, cutoff: SystemTime) -> Vec<PathBuf> {
             }
             let Ok(md) = f.metadata() else { continue };
             if md.is_file() && md.modified().is_ok_and(|m| m < cutoff) {
+                // 非用户会话不独立清理（Sub 随主生死 / Task 归 046）
+                if super::info::session_kind(&p) != super::info::SessionKind::User {
+                    continue;
+                }
                 out.push(p);
             }
         }
