@@ -75,7 +75,7 @@ pub(crate) enum PanelAction {
     None,
     /// 打开子代理观察窗（子会话）
     OpenSubagent(String),
-    /// 后台任务：命令全文弹窗（宽 500、高随内容封顶 500，`Dialog::TaskCommand`）
+    /// 后台任务：命令全文弹窗（宽 600、高随内容封顶 500，`Dialog::TaskCommand`）
     TaskCommand {
         task_id: String,
         command: String,

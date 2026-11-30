@@ -84,13 +84,16 @@ pub(crate) fn render_dialogs(
 
 /// 095-1-T3【任务】弹层点标题：后台任务命令全文。
 ///
-/// 只展示台账里的命令原文（台账只有 command，不存 cwd/env）；宽 500，
-/// 高随内容、封顶 500（超出出滚动条，2026-11-30 用户定稿）。尺寸走常量
+/// 只展示台账里的命令原文（台账只有 command，不存 cwd/env）；宽 600，
+/// 高随内容、封顶 500（超出出滚动条，2026-11-30 用户定稿；宽改 600 同日）。尺寸走常量
 /// （UI组件规范 §10：交互链里禁裸几何字面量）。
 /// 挂载点 = session/mod.rs 会话域居中浮层槽（以 InputPanel 为居中基准，
 /// 与 ask_card/插件弹窗同一份居中机制；挂全窗根会被左右侧栏挤偏——
 /// 2026-11-30 用户截图定案）。
 const TASK_CMD_MAX: f32 = 500.;
+
+/// 宽 600（2026-11-30 用户令；与封顶高分开两个数，各调各的）
+const TASK_CMD_W: f32 = 600.;
 
 pub(crate) fn render_task_command(
     chat: &Chat,
@@ -107,8 +110,8 @@ pub(crate) fn render_task_command(
     };
     let weak_close = weak.clone();
     let panel = div()
-        // 宽 500 定宽；高随内容、max 封顶（内容少则弹窗收缩，多则正文滚动）
-        .w(px(TASK_CMD_MAX))
+        // 宽 600 定宽；高随内容、max 封顶（内容少则弹窗收缩，多则正文滚动）
+        .w(px(TASK_CMD_W))
         .max_h(px(TASK_CMD_MAX))
         .bg(rgb(t.bg_panel))
         .border_1()

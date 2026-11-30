@@ -35,7 +35,7 @@ fn row(r: &AgentTaskRow, now_ms: i64, can_stop: bool) -> PanelRow {
         status: r.status,
         status_text: crate::i18n::tr(super::ledger::label_key(r.status)).to_string(),
         duration: fmt_duration_ms(r.elapsed_ms(now_ms)),
-        // 标题点击 = 命令全文弹窗（宽 500、高随内容封顶 500）
+        // 标题点击 = 命令全文弹窗（宽 600、高随内容封顶 500）
         action: PanelAction::TaskCommand {
             task_id: r.task_id.clone(),
             command: r.command.clone(),

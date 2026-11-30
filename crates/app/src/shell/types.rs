@@ -53,7 +53,7 @@ pub(crate) enum Dialog {
     FileDirty {
         paths: Vec<PathBuf>,
     },
-    /// 095-1-T3【任务】弹层点标题：后台任务命令全文（宽 500、高随内容封顶 500）。
+    /// 095-1-T3【任务】弹层点标题：后台任务命令全文（宽 600、高随内容封顶 500）。
     /// `scroll` 是命令正文的滚动位（跨帧复用，见 `ui/vlist.rs` 的句柄纪律）。
     TaskCommand {
         task_id: String,
