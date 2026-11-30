@@ -288,9 +288,10 @@ fn row(
         .flex()
         .items_center()
         .gap(px(space::SP4))
-        // 行分隔线内缩对齐文本列（左 12；右 = pr 12 + 停止钮列 40）
+        // 行分隔线 = 左右各 12 内缩（与模型列表同：线从停止钮列上方过，钮
+        // 仍在行线里——2026-11-30 用户令：停止钮要和状态点一样在行线内）
         .when(ix > 0, |d| {
-            d.child(crate::ui::kit::list_row_divider(12., 12. + STOP_COL))
+            d.child(crate::ui::kit::list_row_divider(12., 12.))
         })
         // 列一：状态点（15px 列内水平居中，行 items_center 垂直居中）
         .child(
