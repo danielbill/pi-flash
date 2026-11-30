@@ -19,6 +19,7 @@ tmp/
 # editor
 .vscode/
 .idea/
+.workbuddy/
 
 # Beads / Dolt files (added by bd init)
 .dolt/
