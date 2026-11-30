@@ -4,6 +4,20 @@
 > 与 `docs/agents/*.md`。`待复验` 条目 = 当前待跑的手工清单。2026-11-11 全文压缩：过程
 > 叙事与返工史删去，需要时查 git 历史。
 
+## 已修（2026-11-30，885d6ccd）——会话重开后子代理面板行标题变 call 号
+
+- 现象：app 重启后载入会话，子代理面板历史行标题全变 `call_a05ff…`（实时
+  路径同会话内显示正常，如「长跑数文档行数」）。
+- 根因：快照重建 `reset_and_seed` 把 `label/profile` 硬写 `None`——面板行
+  标题 label→profile→call_id 三级退回兜到 call 号；而 transcript 的 `agent`
+  块里 **args 就在**（观察窗 `label_for_child` 重启后正是从 args 解析的）。
+- 修法：`project_turn_agent_calls` 投影升级为 `AgentCallSeed`（id/tone/
+  label/profile），块 args 同源提取（宽松解析，args_partial/非法 JSON →
+  None，与实时 `SubagentLedger::start` 同口径）；`reset_and_seed` 落账；
+  点阵投影只取 tone 零变化。
+- 验证：`seed_picks_up_labels_from_call_args` 三态断言 + 点阵不受影响；
+  app 全量 645/645 绿。真机：重启后历史行标题恢复 label/profile。
+
 ## 待复验（2026-11-30 修复）——人工打断子代理被报成「完成」：stopReason 不透传 aborted
 
 - 现象：子代理面板【停止】掊掉长跑子代理后，面板行显示「完成 5s」、通知链报
