@@ -174,6 +174,13 @@ NODE_BIN=$(command -v node || true)
 [[ -n "$NODE_BIN" ]] || { echo "✗ 找不到 node（PATH 或 PI_FLASH_NODE）"; exit 1; }
 cp "$NODE_BIN" dist/pi-flash/node.exe
 cp -r vendor/pi dist/pi-flash/vendor/
+# vendor/pi/tmp 是本地探查/更新测试的下载缓存（tgz + 解包目录，2026-11-30 实测 42MB），
+# 不属发版现场——cp -r 会照搬，zip 凭空胖 19MB（94MB → 112MB）。源侧缓存不动，
+# 只在包内剥掉；正常运行/更新不读这里（更新载荷落 PF 数据目录）。
+if [[ -d dist/pi-flash/vendor/pi/tmp ]]; then
+  rm -rf dist/pi-flash/vendor/pi/tmp
+  echo "    已从包内剥离 vendor/pi/tmp（本地下载缓存，勿随包）"
+fi
 
 # 045 / 001-4 / 090-6：随包扩展分发（清单事实源与双向清点在 step 0.5，构建前已过）。
 # 清点已在 step 0.5 构建前双向过掉，此处直接分发。
