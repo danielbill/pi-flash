@@ -86,6 +86,15 @@
 - Windows/WSL 修复利好本仓用户：bash 工具经 `git var GIT_SHELL_PATH`（Git 2.47+）定位 Git Bash，不再误走 WSL `System32\bash.exe`（#12408）；`pi update` 跨 WSL/Windows 误装拦截（#12172）；Wayland 复制 MIME（#12446）；Tabby 右键双粘贴（#12406）。
 - 行为变化（不破 wire，app 可见）：bash 工具全量输出写临时文件失败不再崩、结构化 `full_output_error` 说明原因（#10585）；超长行输出（>50KB 尾随空行）显示行尾不显示 `(no output)`（#12350）；`after_provider_response` 扩展事件也覆盖 HTTP 4xx/5xx 与重试尝试（#12376）；`ctx.ui.select/confirm/input` 新增 `blockedKind`（OSC 7501，PF ext-ui 不消费）；首次安装默认跟随系统主题。
 
+## 1.7.0 升级复核（2026-11-30，npm tarball dist diff）
+
+- **wire 层零变化**：`rpc-types.js`/`rpc-client.js`/`rpc-mode.js`/`jsonl.js` 与 1.6.1 **逐字节一致**；`agent-session.js` + `agent-session.d.ts` 逐字节一致（事件字符串集零增删，`AgentSessionEvent` 无新事件）；内置工具名仍 8 个；`get_commands` 未触碰（catalog.rs 不动）；`auth-storage.js`/`model-runtime.js`/`session-manager.js`/`image-resize.js`/`index.js` 全 SAME（ReadOnlyAuthStorage 只读闸、registry dump、坐标标注剥除、readStoredCredential 照旧）；pi-ai `utils/transcript.js`/`utils/retry.js` 全 SAME（transcript.rs 与 auto_retry 泛化消费照旧）；`"Model not found: "` 文案原样（rpc-mode.js:389，set_model 兜底安全）。protocol.rs 未动。pi-link 317 单测 + 3 集成测试全绿；`PI_VENDOR_VERSION`（lib.rs）已同步 1.7.0。
+- **唯一 dist 差异：`core/agent-session-services.js`** 新增 `models.json` 解析错误作为 `diagnostics` warning（`createAgentSessionServices()` 把 `modelRuntime.getError()` 回报给所有模式，#12523）。此前无效 `models.json`（如 `"contextWindow": "32000"`）在 print/JSON/RPC 模式只表现成 `Model not found` / `No API key`，现在起进程即有 warning 进 stderr——PF 从 042-1 起会写 models.json，诊断利好，无需改代码。
+- **唯一 breaking：移除安装遥测**——`/api/report-install`、`enableInstallTelemetry` 设置（`SettingsManager.getEnableInstallTelemetry()`/`setEnableInstallTelemetry()`）、`PI_TELEMETRY` 全删。PF 全仓无 API 引用（只 `extensions/pf-subagents/package-lock.json` 有一条 pi-telemetry 1.5.0 锁记录，非代码依赖），无感。1.6.1 依赖里其实也已无该包。
+- **codemode 图片生成不是 1.7.0 新增**：1.6.1 的 `dist/extensions/codemode/execute.js` 已有 `models.generateImages` 派发（走 `openrouter-images`）；1.7.0 增量只有两处——`models.generateImages(model, context, options)` 新增第三参 `{ aspectRatio?, size? }`（`checkImagesOptions` 校验非空字符串），以及 Radius 图片模型（`pi-image` API）进内置目录 + provider 发现。旧版传第三参会被忽略（1.6.1 实现只读两参），不传照旧。PF 默认加载 `builtin:codemode`（`-ne` 档按 settings 逐条 `-e` 加回，`full_activate.ts` 不动 model-only 工具的默认非激活态），所以 agent 经 codemode 脚本调 `models.*` 这条路径两版都在，跟 wire 无关。
+- pi-ai 新增 `Usage.imageOutput`/`cost.imageOutput`（图片输出 token 单独计价）、`compat.supportsReasoningReplay`、`ImagesOptions.aspectRatio/size`、`pi-image` API；PF 价格走自己 `model_price.rs`（只读 `cost.input/output`），不受影响。模型目录（只读透传）：Cloudflare Workers AI / AI Gateway 默认 `@cf/zai-org/glm-5.3`；ant-ling 默认 `Ling-3.1-flash`（`thinkingFormat:"ant-ling"` 保留为 `"deepseek"` 弃用别名）；`qwen4-max-preview` → `qwen4-max`；Radius 图片/分类器上架。
+- Windows 利好：控制台 Ctrl+Break 现在走正常 shutdown、不再把 shell 卡在备用屏幕（#12133）；叠加 1.6.1 的 SIGHUP 修复，PF 停进程路径更稳。Copilot Claude 5.x / GPT-6 prompt 缓存在切思考档/工具变化时保留；`!!` 输出不再计入上下文估算（early compaction 减少）；Bedrock Kimi K3.1 / GLM 5.3 的 thinking 档位修复。兄弟包 pi-ai/pi-agent-core/pi-codemode/pi-mcp/pi-tui 锁步 1.7.0。
+
 ## transcript 重放
 
 - 系统提示词与工具声明在 transcript 的 `role:"system"` 消息里（content 追加 + sections 补丁 + toolsAdded/Removed），重放对齐 pi-ai `utils/transcript.js`。
