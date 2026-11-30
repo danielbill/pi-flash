@@ -4,6 +4,28 @@
 > 与 `docs/agents/*.md`。`待复验` 条目 = 当前待跑的手工清单。2026-11-11 全文压缩：过程
 > 叙事与返工史删去，需要时查 git 历史。
 
+## 待复验（2026-12-18 修复）——问题卡/计划弹窗脱离会话窗口：切会话后浮层漂进新会话页
+
+- 现象：ask_user_question 问题卡 / 计划审批弹窗（扩展阻塞弹窗同病）在屏时
+  切换会话，浮层跟着渲染进新会话窗口；此时隔窗点批准/应答，命令路由到
+  **新活跃会话的进程**（`ext_send` / `mc_plan_approve` 走 `self.rt()`）——
+  错账。删除活跃会话时更糟：runtime 先摘出池再 `switch_to`，浮层直接漂进
+  新建会话页。
+- 根因：三浮层数据壳全挂 Chat 全局槽（`aux.ask` / `aux.ext_dialog`+waiting
+  +sel_ix+双输入框 / `dlg.plan.approval`），渲染点却在各会话 chat-wrap——
+  全局槽本应只镜像活跃会话，但没有换手机制。
+- 修法（寄存/放回，非渲染门控）：`session::runtime::SessionOverlay` 寄存
+  结构挂进 SessionRuntime；`switch_to` 收臂（`old != rt` 分支、composer
+  镜像换手后）在屏浮层收进出场 runtime，空手切走不落寄存；放臂
+  （active_key 换手后、尾部 ext_queue 兑现前）按原路放回——扩展件走
+  `ext_enqueue`（ext_show 重布防 placeholder/prefill/Enter 链），ask 卡回灌
+  other_text 到全局输入框，用户半截输入在 ext_show 清零语义之后回灌；
+  `delete_session` 被删活跃会话的在屏浮层就地弃（进程死 handler 死，无泄漏）。
+  验收表：`test/052-会话管理/052-浮层寄存-case.md`。
+- 验证：cargo check -p app 绿（测试构建被运行中实例占用未跑全量，用户验收）。
+  **真机待复验**：上表 11 条手工清单（跨会话漂移/半截输入回灌/隔窗应答路由/
+  删除弃浮层/退役无幽灵弹窗）。
+
 ## 待复验（2026-11-30 修复）——更新扩展永远失败，toast 只见「pi {} 失败： {}」
 
 - 现象：设置·扩展页 / 新会话页【更新全部】每次都失败，提示恒为字面量

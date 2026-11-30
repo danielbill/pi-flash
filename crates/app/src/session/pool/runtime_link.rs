@@ -184,6 +184,9 @@ impl Chat {
                     // 回时若裁决仍挂起，模型侧 present_plan 还挂着，但 PF 不
                     // 重放工具事件——用户切回可在输入框直接发话，裁决走
                     // /plan-approve 命令仍可完成。P4 待验收项）。
+                    // 在屏时切走另经 switch_to 浮层寄存换手（
+                    // session::runtime::SessionOverlay）收进出场 runtime，
+                    // 切回自动复位——与后台到达的丢弃路径互补。
                     if is_active && chat.dlg.plan.approval.is_none() {
                         chat.dlg.plan.approval = Some(plan.clone());
                         cx.notify();
@@ -325,6 +328,29 @@ impl Chat {
                     r.pending_images = images;
                     r.history = history;
                 });
+                // ── 会话浮层寄存·收（2026-12-18 用户报障）─────────────
+                // ask 问卷卡/扩展阻塞弹窗/计划审批弹窗的数据壳在 Chat 全局
+                // 槽（aux/dlg），渲染点在各会话 chat-wrap——不寄存就跟着
+                // 切会话漂到新会话窗口上；且弹窗动作（ext_send /
+                // mc_plan_approve）走 self.rt()=活跃会话，隔窗应答会发进
+                // 别人的进程。全局槽只镜像活跃会话：在屏浮层收进出场
+                // runtime（SessionOverlay；空手切走不落寄存）。
+                let overlay = crate::session::runtime::SessionOverlay {
+                    ask: self.aux.ask.take(),
+                    ext_dialog: self.aux.ext_dialog.take(),
+                    ext_dialog_waiting: std::mem::take(&mut self.aux.ext_dialog_waiting),
+                    ext_sel_ix: std::mem::take(&mut self.aux.ext_sel_ix),
+                    ext_input: self.aux.ext_input.read(cx).value().to_string(),
+                    ext_editor_input: self.aux.ext_editor_input.read(cx).value().to_string(),
+                    plan_approval: self.dlg.plan.approval.take(),
+                };
+                if overlay.ask.is_some()
+                    || overlay.ext_dialog.is_some()
+                    || !overlay.ext_dialog_waiting.is_empty()
+                    || overlay.plan_approval.is_some()
+                {
+                    old.update(cx, |r, _| r.overlay_stash = Some(overlay));
+                }
             }
         }
         let same_rt = self.pool.active_key == rt.read(cx).key;
@@ -349,6 +375,25 @@ impl Chat {
             self.composer.history_ix = None;
         }
         self.pool.active_key = key.clone();
+        // ── 会话浮层寄存·放（收的镜像臂，见上；必须在尾部 ext_queue 兑现
+        // 之前——恢复后的卡/弹窗要参与 ask_route 的同卷归并）─────────
+        if let Some(mut o) = rt.update(cx, |r, _| r.overlay_stash.take()) {
+            self.dlg.plan.approval = o.plan_approval.take();
+            if let Some(card) = o.ask.take() {
+                // 输入框对齐恢复卡 active 题的自定义文本（ask_switch_tab
+                // 载入臂同款；打字镜像 on_change 常驻全局输入框实体）
+                let load = card
+                    .questions
+                    .get(card.active)
+                    .map(|q| q.other_text.clone())
+                    .unwrap_or_default();
+                self.aux
+                    .ask_input
+                    .update(cx, |ti, cx| ti.set_value(load, cx));
+                self.aux.ask = Some(card);
+            }
+            self.ext_overlay_restore(&mut o, cx);
+        }
         // tab 姿态（044-0 验收②；046-T 三态）：普通会话 = 主会话指针跟进 +
         // 标题快照刷新 + 自由区全灭（chat 前台高亮归固定段）；observer 观察
         // 窗/任务页签 = 激活自由区对应 tab（入口保证已在 panel_tabs），主

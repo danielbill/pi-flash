@@ -486,6 +486,15 @@ impl Chat {
         self.purge_session_state(&path);
         if was_active {
             self.psp.active_file = None;
+            // 被删会话的在屏浮层就地弃（2026-12-18 浮层寄存配套）：runtime
+            // 已从池里摘除，switch_to 无出场实体可寄存——不弃就漂进新会话
+            // 页；挂起阻塞件随进程死亡，无需 cancelled 应答。寄存机制见
+            // session::runtime::SessionOverlay。
+            self.aux.ask = None;
+            self.aux.ext_dialog = None;
+            self.aux.ext_dialog_waiting.clear();
+            self.aux.ext_sel_ix = 0;
+            self.dlg.plan.approval = None;
             self.new_session(cx);
         }
         match std::fs::remove_file(&path) {

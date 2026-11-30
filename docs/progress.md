@@ -32,6 +32,11 @@
   `docs/调研/pi-扩展生态对接调研.md`。
 
 ## 里程碑索引
+- 2026-12-18 会话浮层寄存（用户报障）：ask 问卷卡/扩展阻塞弹窗/计划审批弹窗
+  在屏时切会话漂进新会话页 + 隔窗应答错账（路由走 self.rt()）——全局槽只镜
+  像活跃会话不变式落地：SessionOverlay 寄存结构 + switch_to 收/放双臂 +
+  ext_overlay_restore 原路恢复（ext_show 清零语义后回灌半截输入）+
+  delete_session 就地弃。验收表 test/052-会话管理/052-浮层寄存-case.md。
 - 2026-11-08 descriptor 机制整体删除（pi-flash-9eck，用户定夺「没用直接删」）：扩展删
   descriptor 落盘全链（内存留 `children` 工具实时统计）；宿主删 `pi-link::subagent_catalog`
   读取整链（stash/1s 读盘轮询/`[perf]` 量尺一并退场），导航第三行/子会话 tab 标题/

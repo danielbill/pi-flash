@@ -288,6 +288,37 @@ impl Chat {
             .set_offset(gpui::point(px(0.), px(0.)));
     }
 
+    /// 会话浮层寄存恢复（switch_to 换手 · 放臂的扩展阻塞件分臂；寄存结构
+    /// 见 session::runtime::SessionOverlay）：队头走 ext_enqueue 原路上屏
+    /// （ext_show 重布防 Input placeholder / Editor prefill / Enter 提交
+    /// 链），其余按原序回等待队。ext_show 有「sel_ix 归零 + 输入清零/
+    /// prefill 覆盖」语义，所以键盘高亮与用户半截输入最后回灌。取走后
+    /// 各槽置空态（调用方就地复用剩余字段）。
+    pub(crate) fn ext_overlay_restore(
+        &mut self,
+        o: &mut crate::session::runtime::SessionOverlay,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(head) = o.ext_dialog.take() {
+            self.ext_enqueue(head, cx);
+        }
+        for w in std::mem::take(&mut o.ext_dialog_waiting) {
+            self.ext_enqueue(w, cx);
+        }
+        let ext_input = std::mem::take(&mut o.ext_input);
+        if !ext_input.is_empty() {
+            let v = ext_input;
+            self.aux.ext_input.update(cx, |ti, cx| ti.set_value(v, cx));
+        }
+        let editor = std::mem::take(&mut o.ext_editor_input);
+        if !editor.is_empty() {
+            self.aux
+                .ext_editor_input
+                .update(cx, |ti, cx| ti.set_value(editor, cx));
+        }
+        self.aux.ext_sel_ix = o.ext_sel_ix;
+    }
+
     /// 停止/中止时取消全部在途扩展 UI（pi-web `rpc-manager abort` 的
     /// `extensionUiAbortController.abort()` parity）：阻塞请求逐个回
     /// `cancelled`，pi 侧 select/confirm/input 的 promise 立即落地，扩展

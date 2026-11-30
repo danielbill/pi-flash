@@ -39,6 +39,8 @@ pub(crate) struct AuxUi {
     /// 已应用到 OS 窗口标题的值（apply-diff 守卫，防每帧 set_title 抖动）
     pub(crate) ext_title_applied: String,
     /// ask_user_question 整卷问卷卡（ask_card.rs）；None = 无进行中的问卷
+    /// （全局槽只镜像活跃会话——切走由 switch_to 寄存进 SessionOverlay，
+    /// 切回复位）
     pub(crate) ask: Option<ask_card::AskCard>,
     /// 问卷卡「自定义答案」输入框（active 题内嵌，切题时同步存量）
     pub(crate) ask_input: gpui::Entity<TextInput>,

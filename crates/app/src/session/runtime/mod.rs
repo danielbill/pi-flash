@@ -41,6 +41,27 @@ pub(crate) struct ExtPending {
     pub at: std::time::Instant,
     pub req: pi_link::protocol::ExtensionUiRequest,
 }
+
+/// 会话浮层寄存（switch_to 换手，2026-12-18 用户报障）：ask 问卷卡 /
+/// 扩展阻塞弹窗 / 计划审批弹窗的数据壳都挂 Chat 全局槽（aux/dlg），渲染
+/// 点却在各会话 chat-wrap——不寄存就跟着切会话漂到新会话窗口上；且弹窗
+/// 动作（`ext_send` / `mc_plan_approve` 都走 `self.rt()` = **活跃**会话）
+/// 会把应答发进别人的进程（隔窗点批准 = 裁决注入错误会话）。全局槽只
+/// 镜像活跃会话：切走收进出场 runtime（本结构），切回放回（恢复走
+/// `ext_enqueue` 原路重布防 + 半截输入回灌，见
+/// `Chat::ext_overlay_restore`）。退役/删除随实体丢弃——pi 进程已死，
+/// 挂起的扩展 handler 无从等待。
+pub(crate) struct SessionOverlay {
+    pub ask: Option<crate::ask_card::AskCard>,
+    pub ext_dialog: Option<pi_link::protocol::ExtensionUiRequest>,
+    pub ext_dialog_waiting: Vec<pi_link::protocol::ExtensionUiRequest>,
+    pub ext_sel_ix: usize,
+    /// ext_input / ext_editor_input 的半截输入（恢复时 ext_show 有清零/
+    /// prefill 覆盖语义，回灌必须在其后）
+    pub ext_input: String,
+    pub ext_editor_input: String,
+    pub plan_approval: Option<String>,
+}
 use crate::i18n::tr;
 use crate::services::format::status_line;
 
@@ -270,6 +291,8 @@ pub(crate) struct SessionRuntime {
     /// queued ext requests while not active (G+ surfaces a badge)；条目带
     /// 入队时刻（ExtPending）——退役闸按阻塞件时效放行（047-内存削减 P0-4）
     pub ext_queue: Vec<ExtPending>,
+    /// 切走时收纳的在屏浮层（[`SessionOverlay`]）；None = 无寄存
+    pub overlay_stash: Option<SessionOverlay>,
     /// 已提醒过「在等你回答」的阻塞请求 id（pi-web
     /// claimExtensionAttentionNotification parity：每请求只提醒一次）
     pub notified_ext_ids: std::collections::HashSet<String>,
@@ -435,6 +458,7 @@ impl SessionRuntime {
             pending_bash: None,
             last_activity: std::time::Instant::now(),
             ext_queue: Vec::new(),
+            overlay_stash: None,
             notified_ext_ids: std::collections::HashSet::new(),
             ext_status: Vec::new(),
             status_expiry_scheduled: None,

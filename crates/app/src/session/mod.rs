@@ -299,7 +299,9 @@ pub(crate) fn main_column(
                 // 031-1 计划审批弹窗：挂最后（模态压非模态）——宽度=
                 // 会话区 100%、高度 90% 上下居中（chat-wrap absolute
                 // inset_0 随中栏定界；dock/topbar/statusbar 不在内）。
-                // 版式与两动作见 crate::mode::dialog/state。
+                // 版式与两动作见 crate::mode::dialog/state。切会话经
+                // switch_to 浮层寄存换手（session::runtime::SessionOverlay）
+                // ——全局槽只镜像活跃会话，不跟人漂。
                 if chat.dlg.plan.approval.is_some() {
                     wrap = wrap.child(crate::mode::dialog::render_plan_approval(chat, weak, t));
                 }
