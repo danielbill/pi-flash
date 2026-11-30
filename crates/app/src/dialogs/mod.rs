@@ -88,12 +88,12 @@ pub(crate) fn render_dialogs(
     root
 }
 
-/// 095-1-T3【任务】弹层点标题：后台任务命令全文（500×500）。
+/// 095-1-T3【任务】弹层点标题：后台任务命令全文。
 ///
-/// 只展示台账里的命令原文（台账只有 command，不存 cwd/env）；大命令靠正文
-/// 区滚动，弹窗本身定高不撑大。尺寸走常量（UI组件规范 §10：交互链里禁裸
-/// 几何字面量）。
-const TASK_CMD_SIDE: f32 = 500.;
+/// 只展示台账里的命令原文（台账只有 command，不存 cwd/env）；宽 500，
+/// 高随内容、封顶 500（超出出滚动条，2026-11-30 用户定稿）。尺寸走常量
+/// （UI组件规范 §10：交互链里禁裸几何字面量）。
+const TASK_CMD_MAX: f32 = 500.;
 
 fn render_task_command(
     chat: &Chat,
@@ -110,8 +110,9 @@ fn render_task_command(
     };
     let weak_close = weak.clone();
     let panel = div()
-        .w(px(TASK_CMD_SIDE))
-        .h(px(TASK_CMD_SIDE))
+        // 宽 500 定宽；高随内容、max 封顶（内容少则弹窗收缩，多则正文滚动）
+        .w(px(TASK_CMD_MAX))
+        .max_h(px(TASK_CMD_MAX))
         .bg(rgb(t.bg_panel))
         .border_1()
         .border_color(rgb(t.border))

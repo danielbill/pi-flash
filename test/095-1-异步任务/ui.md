@@ -25,9 +25,9 @@
 `settings::models::list::model_list_row_h()`、名称 11/副行 10、行距 1.25、
 行间分隔线；行三列 = 状态点列 15px 垂直居中 / 文本列 / 停止钮列 40px），领域
 文件只做行映射：第二行 = 状态 + 运行时长，停止钮仅运行中出现；任务标题点击 =
-500×500 命令弹窗，子代理标题点击 = 子会话观察窗。无内容时按钮 disable，
-`agent_tasks.open` / `subagents.open` 对空集是 **no-op**（幂等，不抛错）——空态
-断言要预置台账/账本行，或断言 `open:false`。
+命令弹窗（宽 500、高随内容封顶 500），子代理标题点击 = 子会话观察窗。无内容时
+按钮 disable，`agent_tasks.open` / `subagents.open` 对空集是 **no-op**（幂等，
+不抛错）——空态断言要预置台账/账本行，或断言 `open:false`。
 
 停止钮唯一实现 = 扩展命令（`/pf-task-stop <taskId>`、`/pf-subagent-stop <childId>`）；
 PF 只在 `get_commands` 里看到该命令时才展示/下发，扩展未装时行内无停止钮。

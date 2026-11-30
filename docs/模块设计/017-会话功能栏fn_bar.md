@@ -21,7 +21,7 @@ fn_bar 位于会话标签下方
     - 第二行：状态  运行时长 【停止】按钮 ；停止按钮右侧对齐，仅子代理/任务运行时出现
   - 运行中任务置顶，结束任务按完成时间在下方排列
   - 子代理标题点击打开子代理会话窗口
-  - 后台任务标题点击，打开独立弹窗，500x500（max），展示命令内容，高度根据内容
+  - 后台任务标题点击，打开独立弹窗，500x500（max），展示命令内容，高度根据内容多少调整，最高500px，超过出滚动条
 - 菜单元素尽可能保持简洁以提高性能
 
 ## 落点（2026-11-30 实现）
@@ -35,6 +35,6 @@ fn_bar 位于会话标签下方
 | 行 | 行高 = `settings::models::list::model_list_row_h()` 同一函数、名称行 ui(11) / 副行 ui(10)、行距 1.25、行间分隔线（左 12 / 右 52）。**三列**（2026-11-30 用户定稿）：① 状态点列 15px，点水平居中、行内垂直居中（四桶色只落 `status_dot` 点，文字一律正常灰）；② 文本列 flex_1：标题（有动作才可点 + accent hover）/「状态 时长」；③ 停止钮列 40px 恒占位，`ui::kit::icon_btn` 垂直居中、仅运行中出现 |
 | 排序 | 运行中置顶；结束行按完成时刻倒序（子代理 `settled_at_ms`，任务 `ledger::shape` 已按 `key_ms` 排） |
 | 子代理点击 | `open_subagent_session_window(child)`（观察窗） |
-| 任务点击 | `Dialog::TaskCommand`（500×500，mono 正文、正文区滚动，`scroll` 句柄随弹窗存活） |
+| 任务点击 | `Dialog::TaskCommand`（宽 500、高随内容、封顶 500 超出正文滚动；mono 正文，`scroll` 句柄随弹窗存活） |
 | 停止 | 扩展命令：`/pf-task-stop <taskId>`（pf-taskrunner `runner.stop`）、`/pf-subagent-stop <childId>`（pf-subagents `manager.interruptChild`）——与模型调 `stop_task` / `subagent_interrupt` 同一份实现；`get_commands` 里没有该命令则不发 |
 | 空态 | 按钮 disable（`*_toggle` 兜底：空行集不开面板）；面板内仍留一行空文案兜「开到一半清空」 |
