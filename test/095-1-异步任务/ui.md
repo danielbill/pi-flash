@@ -21,8 +21,8 @@
 | status 字面 | `running` / `completed` / `failed` / `cancelled` / `killed` / `stopped` / `lost` |
 
 两个面板共用 `session/fn_bar/panel.rs`（2026-11-30 定稿：宽 450、`ui::vlist` 封顶
-500、与 fn bar 下沿 2px；行高同
-`settings::models::list::model_list_row_h()`、名称 11/副行 10、行距 1.25、
+500、与 fn bar 下沿 2px；行高自持公式 = 标题行（面板设置字号原值）×1.25 +
+副行 10×1.25 + `ROW_LINE_GAP`(6) + `ROW_PAD_Y`×2(10)、行距 1.25、
 行间分隔线；行三列 = 状态点列 15px 垂直居中 / 文本列 / 停止钮列 40px），领域
 文件只做行映射：第二行 = 状态 + 运行时长，停止钮仅运行中出现；任务标题点击 =
 命令弹窗（宽 600、高随内容封顶 500），子代理标题点击 = 子会话观察窗。无内容时

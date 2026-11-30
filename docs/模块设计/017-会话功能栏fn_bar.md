@@ -32,7 +32,7 @@ fn_bar 位于会话标签下方
 | 按钮 | `fn_bar_btn(id, icon, label, on, enabled, handler)`：`enabled=false` → text_faint、无 hover、点不动（无内容 disable 态） |
 | 面板壳/行 | `session/fn_bar/panel.rs`（两个菜单唯一共享实现）：宽 450（2026-11-30 用户定稿，初版 400 同日修订）、`VListHeight::Capped(500)`、行高 = 模型列表同一函数、`ui::vlist`（设置-模型-模型列表同款，自带滚动条）；卡片 `.font_family(panel_font())` + `ui_size(font::FN_BAR)` |
 | 定位 | 顶缘 = fn bar 下沿 + 2px；水平 = 按钮锚点中点（无锚点右缘兜底 24）；越界 clamp 8 |
-| 行 | 行高 = `settings::models::list::model_list_row_h()` 同一函数 + `ROW_LINE_GAP`（两行上下间距可调参数，默认 6，行高随之；2026-11-30 用户新增）、名称行 ui(11) / 副行 ui(10)、行距 1.25、行间分隔线左右各 12 内缩（线从停止钮列上方过，钮仍在行线内）。**三列**（2026-11-30 用户定稿）：① 状态点列 15px，点水平居中、行内垂直居中（四桶色只落 `status_dot` 点，文字一律正常灰）；② 文本列 flex_1：标题（有动作才可点 + accent hover）/「状态 时长」；③ 停止钮列 40px 恒占位，`ui::kit::icon_btn` 垂直居中、仅运行中出现 |
+| 行 | 行高自持公式（2026-11-30 用户令「上下 padding 该处自定义」后不再折算模型列表）：标题行 = 面板设置字号原值（`ui_size(UI_BASE)`，不再取 fn bar 栏 -1 档）×1.25 + 副行 `ui_size(10)` ×1.25 + `ROW_LINE_GAP`（两行间距可调，默认 6）+ `ROW_PAD_Y` ×2（上下留白可调，默认 10）——调参数行高自动长。行间分隔线左右各 12 内缩（线从停止钮列上方过，钮仍在行线内）。**三列**（2026-11-30 用户定稿）：① 状态点列 15px，点水平居中、行内垂直居中（四桶色只落 `status_dot` 点，文字一律正常灰）；② 文本列 flex_1：标题（有动作才可点 + accent hover）/「状态 时长」；③ 停止钮列 40px 恒占位，`ui::kit::icon_btn` 垂直居中、仅运行中出现 |
 | 排序 | 运行中置顶；结束行按完成时刻倒序（子代理 `settled_at_ms`，任务 `ledger::shape` 已按 `key_ms` 排） |
 | 子代理点击 | `open_subagent_session_window(child)`（观察窗） |
 | 任务点击 | `Dialog::TaskCommand`（宽 600、高随内容、封顶 500 超出正文滚动；mono 正文，`scroll` 句柄随弹窗存活）。挂 session/mod.rs **会话域居中浮层槽**（chat-wrap，以 InputPanel 为居中基准，与 ask_card/插件弹窗同一份居中机制；挂全窗根会被左右侧栏挤偏——2026-11-30 用户截图定案） |

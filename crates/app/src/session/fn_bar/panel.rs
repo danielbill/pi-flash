@@ -8,8 +8,11 @@
 //! - 宽 450、最高 500（超出滚动），列表 = 统一组件 [`crate::ui::vlist`]
 //!   （设置-模型-模型列表同款）；
 //! - 与 fn bar 下沿 2px、水平对按钮居中；
-//! - 行版式基座仍取模型列表（行高同 [`row_h`]、名称 11 / 副行 10、行距 1.25、
-//!   行间分隔线）；两行上下间距 = [`ROW_LINE_GAP`]（可调，默认 6，行高随之）；
+//! - 行版式沿用模型列表观感（副行 10、行距 1.25、行间分隔线），但行高
+//!   2026-11-30 起自持：标题 = 面板设置字号原值（[`crate::appearance::
+//!   UI_BASE`] 轨零点，不再取 fn bar 栏的 -1 档）、两行间距 =
+//!   [`ROW_LINE_GAP`]（可调，默认 6）、上下留白 = [`ROW_PAD_Y`]（可调，
+//!   默认 10）——调参数行高自动长，不再折算模型列表公式；
 //! - 行三列（2026-11-30 用户定稿）：状态点列 [`DOT_COL`] 垂直居中 / 文本列
 //!   （标题 + 「状态 运行时长」正常灰）/ 停止钮列 [`STOP_COL`] 垂直居中
 //!   （仅运行中有钮）；色只画点，不上文字；
@@ -45,16 +48,25 @@ pub(crate) const DOT_COL: f32 = 15.;
 /// 仅运行中有钮）
 pub(crate) const STOP_COL: f32 = 40.;
 
-/// 行高 = 设置-模型-模型列表同一公式（`settings::models::list::
-/// model_list_row_h`）+ 行内两行间距。基础行距只有一份（调同一函数），
-/// 两行之间的上下间距是本面板的可调参数。
+/// 行高 = 标题行（面板设置字号原值 ×1.25）+ 副行（10 ×1.25）+ 两行间距
+/// ([`ROW_LINE_GAP`]) + 上下留白 ×2（[`ROW_PAD_Y`]）。2026-11-30 用户令
+/// 「上下 padding 该处自定义」后行高改自持公式，不再折算模型列表
+/// （模型列表行高仍由 settings 自持，互不影响）。
 pub(crate) fn row_h() -> f32 {
-    crate::settings::models::list::model_list_row_h() + ROW_LINE_GAP
+    (f32::from(crate::appearance::ui_size(crate::appearance::UI_BASE))
+        + f32::from(crate::appearance::ui_size(10.)))
+        * 1.25
+        + ROW_LINE_GAP
+        + ROW_PAD_Y * 2.
 }
 
 /// 行内标题行与状态行的上下间距（2026-11-30 用户新增可调参数，默认 6；
 /// 改前为 0——只有 1.25 行距的自然空隙）。调大此值行高随之增长。
 pub(crate) const ROW_LINE_GAP: f32 = 6.;
+
+/// 行上下留白（2026-11-30 用户新增可调参数，默认 10；此前无自持留白，
+/// 行高折算模型列表公式的内建 12 总留白）。调大此值行高随之增长。
+pub(crate) const ROW_PAD_Y: f32 = 10.;
 
 /// 两个面板共用的行数据；领域适配器只填字段，不碰版式。
 pub(crate) struct PanelRow {
@@ -210,14 +222,17 @@ fn empty_row(text: &str) -> AnyElement {
 }
 
 /// 行 = 三列（2026-11-30 用户定稿）：状态点列 15 / 文本列 flex_1 /
-/// 停止钮列 40，行 items_center 全部垂直居中；行高仍 = 模型列表同一函数。
+/// 停止钮列 40，行 items_center 全部垂直居中；行高 = 自持公式（[`row_h`]：
+/// 标题行 + 副行 + 两行间距 + 上下留白）。
 fn row(
     r: &PanelRow,
     ix: usize,
     weak: &gpui::WeakEntity<crate::Chat>,
     t: &'static Theme,
 ) -> AnyElement {
-    let fs = crate::appearance::ui_size(font::FN_BAR);
+    // 标题字号 = 面板设置字号原值（UI_BASE 轨零点；2026-11-30 用户令：
+    // title 行 = 面板字体字号，不再取 fn bar 栏的 -1 档）
+    let fs = crate::appearance::ui_size(crate::appearance::UI_BASE);
     // 副行字号与模型列表 id 行同款（10）
     let meta_fs = crate::appearance::ui_size(10.);
     let color = status_color(r.status, t);
@@ -347,16 +362,20 @@ mod tests {
         assert_eq!(BAR_GAP, 2.);
         assert_eq!(DOT_COL, 15.);
         assert_eq!(STOP_COL, 40.);
+        assert_eq!(ROW_LINE_GAP, 6.);
+        assert_eq!(ROW_PAD_Y, 10.);
     }
 
-    /// 「统一列表组件」锁定：行高 = 模型列表同一公式 + 本面板的两行间距
-    /// 参数（基础行距不许另立公式）。
+    /// 行高自持公式锁定：标题行（面板设置字号原值）+ 副行 10 + 两行间距
+    /// + 上下留白，调 [`ROW_LINE_GAP`] / [`ROW_PAD_Y`] 行高自动长。
     #[test]
-    fn row_height_comes_from_the_model_list() {
-        assert_eq!(
-            row_h(),
-            crate::settings::models::list::model_list_row_h() + ROW_LINE_GAP
-        );
+    fn row_height_follows_the_knobs() {
+        let expected = (f32::from(crate::appearance::ui_size(crate::appearance::UI_BASE))
+            + f32::from(crate::appearance::ui_size(10.)))
+            * 1.25
+            + ROW_LINE_GAP
+            + ROW_PAD_Y * 2.;
+        assert_eq!(row_h(), expected);
     }
 
     /// re-export 必须真的指向四桶唯一实现（叫停与取消分家）。
