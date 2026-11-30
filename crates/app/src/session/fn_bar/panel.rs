@@ -48,9 +48,9 @@ pub(crate) const DOT_COL: f32 = 15.;
 /// 仅运行中有钮）
 pub(crate) const STOP_COL: f32 = 40.;
 
-/// 副行状态文本定宽（2026-11-30 用户定稿：100，状态写完就换行位，
+/// 副行状态文本定宽（2026-11-30 用户定稿：60，状态写完就换行位，
 /// 运行时长列随之左对齐成列）
-pub(crate) const STATUS_COL: f32 = 100.;
+pub(crate) const STATUS_COL: f32 = 60.;
 
 /// 行高 = 标题行（面板设置字号原值 ×1.25）+ 副行（10 ×1.25）+ 两行间距
 /// ([`ROW_LINE_GAP`]) + 上下留白 ×2（[`ROW_PAD_Y`]）。2026-11-30 用户令
@@ -317,13 +317,16 @@ fn row(
         .when(ix > 0, |d| {
             d.child(crate::ui::kit::list_row_divider(12., 12.))
         })
-        // 列一：状态点（15px 列内水平居中，行 items_center 垂直居中）
+        // 列一：状态点（15px 列内水平居中，行 items_center 垂直居中）；
+        // 运行中不加点（2026-11-30 用户令），列仍占位保对齐
         .child(
             div()
                 .w(px(DOT_COL))
                 .flex()
                 .justify_center()
-                .child(status_dot(color)),
+                .when(r.status != TaskStatus::Running, |d| {
+                    d.child(status_dot(color))
+                }),
         )
         // 列二：标题 + 副行（两行间距 = ROW_LINE_GAP，可调）
         .child(
@@ -367,7 +370,7 @@ mod tests {
         assert_eq!(BAR_GAP, 2.);
         assert_eq!(DOT_COL, 15.);
         assert_eq!(STOP_COL, 40.);
-        assert_eq!(STATUS_COL, 100.);
+        assert_eq!(STATUS_COL, 60.);
         assert_eq!(ROW_LINE_GAP, 6.);
         assert_eq!(ROW_PAD_Y, 10.);
     }
