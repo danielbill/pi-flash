@@ -53,3 +53,7 @@ test/provider/real-provider-info.txt
 node_modules/
 vendor/pi/tmp-repro*.mjs
 tmp/diag-*.mjs
+
+# Python 字节码缓存（scripts/ 守卫脚本的 import 产物，不入库）
+__pycache__/
+*.pyc
