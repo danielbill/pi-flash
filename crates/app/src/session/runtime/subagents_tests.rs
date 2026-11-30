@@ -171,6 +171,41 @@ fn seed_from_transcript_dedupes_with_live_events() {
     assert_eq!(led.turn_tones()[0].len(), 2);
 }
 
+/// 快照重建同源提取块 args 的 label/profile（与实时 start 同口径）：重开
+/// 后历史行标题不得退化为 call 号（2026-11-30 报障：面板行全变 call_a05ff…）。
+#[test]
+fn seed_picks_up_labels_from_call_args() {
+    let mut with_label = call("t1", AGENT_TOOL);
+    if let Block::ToolCall { args, .. } = &mut with_label {
+        *args = r#"{"label":"长跑数行数","profile":"explorer","prompt":"数数"}"#.into();
+    }
+    let mut partial = call("t2", AGENT_TOOL);
+    if let Block::ToolCall { args, .. } = &mut partial {
+        *args = r#"{"prompt":"只有 prompt，无 label"}"#.into();
+    }
+    let bad = call("t3", AGENT_TOOL); // args="{}" → label/profile 都 None
+    let msgs = vec![
+        msg(Role::User, Vec::new()),
+        msg(Role::Assistant, vec![with_label, partial, bad]),
+    ];
+    let mut led = SubagentLedger::default();
+    led.reset_and_seed(&msgs, 0);
+    let label_of = |id: &str| {
+        led.records()
+            .find(|(k, _)| *k == id)
+            .map(|(_, r)| (r.label.clone(), r.profile.clone()))
+            .unwrap()
+    };
+    assert_eq!(
+        label_of("t1"),
+        (Some("长跑数行数".into()), Some("explorer".into()))
+    );
+    assert_eq!(label_of("t2"), (None, None), "无 label/profile → None");
+    assert_eq!(label_of("t3"), (None, None), "非法/空 args → None");
+    // 点阵不受 label 提取影响
+    assert_eq!(led.turn_tones()[0].len(), 3);
+}
+
 /// `tool_execution_update` 的 running 回填只补 child_id，不改终态。
 #[test]
 fn running_update_only_fills_child_id() {

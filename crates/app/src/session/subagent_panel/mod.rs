@@ -348,17 +348,45 @@ impl Chat {
 pub(crate) fn project_turn_agents(msgs: &[crate::session::messages::Msg]) -> Vec<Vec<DotTone>> {
     project_turn_agent_calls(msgs)
         .into_iter()
-        .map(|turn| turn.into_iter().map(|(_, tone)| tone).collect())
+        .map(|turn| turn.into_iter().map(|seed| seed.tone).collect())
         .collect()
 }
 
-/// 同口径的**带 id** 投影：`(toolCallId, 色调)`——内存账本
+/// 历史回放的单个 agent 调用种子：点阵（只用 [`AgentCallSeed::tone`]）与
+/// 账本快照重建（id/tone/label/profile 全要）共用一份投影。
+#[derive(Debug, Clone)]
+pub(crate) struct AgentCallSeed {
+    pub id: String,
+    pub tone: DotTone,
+    /// 派发 args 的 `label` / `profile`——面板行标题源；args 缺失/解析失败
+    /// 时 None（与实时路径 [`crate::session::runtime::SubagentLedger::start`]
+    /// 同口径，展示层再自行退回 call_id）。
+    pub label: Option<String>,
+    pub profile: Option<String>,
+}
+
+/// 从 agent 调用 args 取 label/profile（宽松：args_partial/非法 JSON → None）。
+fn seed_labels(args: &str) -> (Option<String>, Option<String>) {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(args) else {
+        return (None, None);
+    };
+    let pick = |key: &str| {
+        v.get(key)
+            .and_then(|x| x.as_str())
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    };
+    (pick("label"), pick("profile"))
+}
+
+/// 同口径的**带 id** 投影——内存账本
 /// （[`crate::session::runtime::SubagentLedger`]）靠 `toolCallId` 和实时事件
-/// 去重，所以种子回放要带上调用 id。
+/// 去重，所以种子回放要带上调用 id；label/profile 同源提取，否则重开后
+/// 历史行标题退化为 call 号（2026-11-30 报障）。
 pub(crate) fn project_turn_agent_calls(
     msgs: &[crate::session::messages::Msg],
-) -> Vec<Vec<(String, DotTone)>> {
-    let mut turn_agents: Vec<Vec<(String, DotTone)>> = Vec::new();
+) -> Vec<Vec<AgentCallSeed>> {
+    let mut turn_agents: Vec<Vec<AgentCallSeed>> = Vec::new();
     for m in msgs {
         match m.role {
             // 见到 User 先立本轮槽位，后续 agent 调用往它里面填
@@ -370,9 +398,15 @@ pub(crate) fn project_turn_agent_calls(
                     continue;
                 };
                 for b in &m.blocks {
-                    if let Block::ToolCall { name, id, .. } = b {
+                    if let Block::ToolCall { name, id, args, .. } = b {
                         if name == crate::session::runtime::AGENT_TOOL {
-                            slot.push((id.clone(), dot_tone_of(b)));
+                            let (label, profile) = seed_labels(args);
+                            slot.push(AgentCallSeed {
+                                id: id.clone(),
+                                tone: dot_tone_of(b),
+                                label,
+                                profile,
+                            });
                         }
                     }
                 }
