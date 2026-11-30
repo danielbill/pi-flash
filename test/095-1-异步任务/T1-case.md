@@ -27,7 +27,8 @@ RUST_MIN_STACK=16777216 cargo test -p pi-link --lib
 ```
 
 新增 5 例：`taskrunner::decide_requires_host_switch` / `decide_requires_dev_flag` /
-`default_flag_is_off` / `roots_follow_the_four_step_chain` / `env_override_wins_when_file_exists`，
+`default_flag_is_on`（0.8.0 起正式开放，此前为 `default_flag_is_off`） /
+`roots_follow_the_four_step_chain` / `env_override_wins_when_file_exists`，
 以及 `paths::agent_task_paths_match_extension_rules`（与 `paths.ts` 同规则，含中文目录与大小写）。
 
 ## 3. 随包分发（漏登记 = 静默缺席）

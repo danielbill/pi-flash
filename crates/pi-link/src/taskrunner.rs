@@ -14,18 +14,18 @@ use std::path::{Path, PathBuf};
 
 const REL: &str = "extensions/pf-taskrunner/src/index.ts";
 
-/// 开发旗标键（`PI_FLASH_TASKRUNNER` 强开/强关 > dev-flags.json > 默认关）。
+/// 开发旗标键（`PI_FLASH_TASKRUNNER` 强开/强关 > dev-flags.json > 默认开）。
 ///
-/// 默认关是发版排除语义：T1 只交付骨架，PF 侧视图（T3）与唤醒接线（T2）
-/// 没到位之前，生产包不该让模型看见 `run_async`（任务跑起来却没人接管）。
+/// 默认开（0.8.0 正式开放）：T2–T4 的唤醒接线、任务面板与六态都已落地，
+/// 生产包需要让模型看见 `run_async`；env / dev-flags.json 仍可显式关停。
 pub fn dev_enabled() -> bool {
     crate::dev_flags::enabled("taskrunner")
 }
 
 /// 挂载决策：宿主意愿 **且** 开发旗标，才回落到 [`ext_path`] 定位。
 ///
-/// `host_allows` 预留给 PF 的「任务模块」开关（095-1 T3 接设置页）；在那之前
-/// 调用方传 `true`，可见性由默认关的开发旗标把守。
+/// `host_allows` 预留给 PF 的「任务模块」设置页开关；在那之前调用方传
+/// `true`，可见性由默认开、仍可显式关停的开发旗标把守。
 pub fn mount_target(host_allows: bool) -> Option<PathBuf> {
     decide(host_allows, dev_enabled(), ext_path())
 }
@@ -94,7 +94,7 @@ mod tests {
         assert_eq!(decide(true, true, p()), p());
     }
 
-    /// 开发旗标是发版排除兜底：默认关（T1 阶段生产包不挂）。
+    /// 开发旗标仍可显式关停（默认值见下一条测试）。
     #[test]
     fn decide_requires_dev_flag() {
         assert_eq!(decide(true, false, p()), None);
@@ -102,8 +102,8 @@ mod tests {
     }
 
     #[test]
-    fn default_flag_is_off() {
-        assert!(!crate::dev_flags::default_for("taskrunner"));
+    fn default_flag_is_on() {
+        assert!(crate::dev_flags::default_for("taskrunner"));
         assert!(crate::dev_flags::KNOWN.contains(&"taskrunner"));
     }
 

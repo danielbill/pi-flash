@@ -51,8 +51,8 @@ Rust 侧对应 `pi_link::paths::agent_task_ledger_path` / `agent_task_output_dir
 
 ## 开关与分发
 
-- 开发旗标键 `taskrunner`（`PI_FLASH_TASKRUNNER=1` 强开），**默认关**：T1 骨架
-  阶段生产包不该让模型看见 `run_async`。
+- 开发旗标键 `taskrunner`（`PI_FLASH_TASKRUNNER=0` 可强关），**默认开**（0.8.0
+  正式开放）：T1 骨架阶段曾默认关，导致真机首装看不到 `run_async` 等工具。
 - 分发 = 随包 `extensions/pf-taskrunner`，必须在 `scripts/release.sh` 的
   `SHIP_EXTS` 登记（漏登记 = 静默缺席，0.5.0 实录）。
 - shell 解析照 pi 自己口径（`docs/shell-aliases.md`）：Windows 依次找 Git Bash

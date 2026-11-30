@@ -346,8 +346,9 @@ impl SessionRuntime {
             // 001-4：自我调试开关（设置-更多，默认 on）——关着不挂
             // pfctx_manager 工具（切换的另一半：misc 页 closure 全池重绑）
             crate::services::workspace::agent_self_debug(),
-            // 095-1：任务模块开关（T3 才接设置页）——此前恒 true，实际可见性
-            // 由默认关的开发旗标 `taskrunner` 把守（`PI_FLASH_TASKRUNNER=1` 强开）。
+            // 095-1：任务模块开关（设置页未接，恒 true）——实际可见性由
+            // 默认开、可显式关停的开发旗标 `taskrunner` 把守
+            // （`PI_FLASH_TASKRUNNER=0` 强关）。
             true,
         )
     }

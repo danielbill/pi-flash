@@ -100,8 +100,8 @@ fn node_heap_mb_from_env() -> Option<u64> {
 /// 与门（[`crate::subagents::mount_target`]）。
 ///
 /// `mount_taskrunner` = 宿主是否允许挂载 095-1 异步任务扩展。同款两层：
-/// 宿主意愿 ∧ [`crate::taskrunner::dev_enabled`]（默认关，T1 骨架阶段生产
-/// 包不挂）。
+/// 宿主意愿 ∧ [`crate::taskrunner::dev_enabled`]（0.8.0 起默认开，env /
+/// dev-flags.json 可显式关停）。
 pub fn spawn(
     cwd: &Path,
     extra_args: &[&str],

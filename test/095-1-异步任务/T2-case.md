@@ -37,12 +37,13 @@ RUST_MIN_STACK=16777216 cargo test -p pi-link --lib           # 309 绿（台账
 | `session/messages/model/actual_ctx_tests.rs` | `task_completion_custom_msg_is_not_in_transcript`（磁盘重放） | 重开会话也不渲染，transcript 零接触 |
 | `session/pool/wake.rs` | `view_events_never_touch_the_session` | View 批在池/不在池都不注入 |
 
-## 2. 真机链路（手动，配 `PI_FLASH_TASKRUNNER=1`）
+## 2. 真机链路（手动）
 
-taskrunner 默认关（`dev_flags::default_for("taskrunner") == false`），T3 才接设置页。验证前：
+taskrunner 自 0.8.0 起默认开（`dev_flags::default_for("taskrunner") == true`），
+生产包直接可见；需要临时关停时用 `PI_FLASH_TASKRUNNER=0`。验证前：
 
 ```bash
-PI_FLASH_TASKRUNNER=1 PI_FLASH_PERF=1 cargo run -p app
+PI_FLASH_PERF=1 cargo run -p app
 ```
 
 1. **run_async → pi 原生唤醒**
