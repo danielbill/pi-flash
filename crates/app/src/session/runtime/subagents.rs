@@ -99,6 +99,11 @@ pub(crate) struct ChildRecord {
     /// 派发时所在分支代号（095-0-C/D4）：fork 后旧代记录不再渲染、不再收
     /// 终态（settle 会记 miss 台账）。
     pub branch_gen: u64,
+    /// 派发时刻（Unix ms；0 = 未知——transcript 快照重建的行没有时间戳）。
+    /// 面板「运行时长」用它算 `now - started_at_ms`。
+    pub started_at_ms: i64,
+    /// 收尾时刻（Unix ms；0 = 还在跑 / 未知）。面板结束行按它倒序。
+    pub settled_at_ms: i64,
 }
 
 #[derive(Debug, Default)]
@@ -156,6 +161,8 @@ impl SubagentLedger {
                 child_id: None,
                 status: ChildStatus::Running,
                 branch_gen,
+                started_at_ms: crate::services::format::now_ms(),
+                settled_at_ms: 0,
             },
         );
         self.bump();
@@ -206,8 +213,12 @@ impl SubagentLedger {
                     rec.child_id = child_id;
                 }
                 rec.status = status;
+                if !matches!(status, ChildStatus::Running) {
+                    rec.settled_at_ms = crate::services::format::now_ms();
+                }
             }
             None => {
+                let terminal = !matches!(status, ChildStatus::Running);
                 self.order.push(tool_call_id.to_string());
                 self.by_call.insert(
                     tool_call_id.to_string(),
@@ -219,6 +230,13 @@ impl SubagentLedger {
                         child_id,
                         status,
                         branch_gen,
+                        // 没有派发记录（快照重建）：起点未知，终点按收到终态算
+                        started_at_ms: 0,
+                        settled_at_ms: if terminal {
+                            crate::services::format::now_ms()
+                        } else {
+                            0
+                        },
                     },
                 );
             }
@@ -258,6 +276,7 @@ impl SubagentLedger {
                     return false;
                 }
                 rec.status = status;
+                rec.settled_at_ms = crate::services::format::now_ms();
                 self.bump();
                 return true;
             }
@@ -303,6 +322,9 @@ impl SubagentLedger {
                         child_id: None,
                         status: ChildStatus::from_tone(tone),
                         branch_gen,
+                        // 快照重建的行：时间戳未知（面板不显时长）
+                        started_at_ms: 0,
+                        settled_at_ms: 0,
                     },
                 );
             }

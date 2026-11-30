@@ -46,7 +46,7 @@ impl Chat {
         }
         // 044 子代理面板（fn bar【子代理】锚定弹层；与任务面板同壳同行）
         if let Some(el) =
-            crate::session::subagent_panel::panel::overlay(self, &weak_for_dialog, window)
+            crate::session::subagent_panel::panel::overlay(self, &weak_for_dialog, window, cx)
         {
             root = root.child(el);
         }

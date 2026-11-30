@@ -461,7 +461,7 @@ impl Chat {
         // 095-1-T3：切会话重载新会话的台账视图（面板关着也刷按钮数字）
         self.agent_tasks_on_session_change(cx);
         // 044：子代理列表同样随会话切换重建
-        self.subagent_list_tick(cx);
+        self.subagent_list_tick(crate::services::format::now_ms(), cx);
         cx.notify();
     }
 }

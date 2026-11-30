@@ -81,6 +81,23 @@ export default function pfTaskrunner(pi: ExtensionAPI): void {
 		});
 	}
 
+	// 095-1-T3【停止】的用户入口：PF 功能栏行内停止钮发 `/pf-task-stop <id>`。
+	// RPC 没有「调用工具」通道，扩展命令是唯一能让**用户**点到与模型
+	// `stop_task` 同一份实现的方式（pi 在进入 agent 轮之前同步执行，
+	// disposition=handled，不进 transcript）。
+	pi.registerCommand("pf-task-stop", {
+		description: "停止一个运行中的后台任务（PF 功能栏停止按钮）",
+		handler: async (args) => {
+			const taskId = args.trim();
+			if (!taskId) return;
+			try {
+				runner.stop(taskId);
+			} catch {
+				// 未知/已结算：面板按台账收敛，这里不制造噪音
+			}
+		},
+	});
+
 	// 095-1 §4.5：前台长 sleep 硬拦截。pi 的 `bash` 同步阻塞，「等状态」只能写
 	// sleep 轮询；这里在工具真正执行前挡住最贵的错落点，并在报错里给正确写法
 	// （run_async + until 循环）。四层里的第②③层；根治靠 095-0 Wake。

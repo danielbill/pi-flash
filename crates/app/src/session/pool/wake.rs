@@ -261,7 +261,7 @@ impl Chat {
         // 修订号变了就重建（两个按钮的运行数都不依赖用户点开）
         let now = crate::services::format::now_ms();
         self.agent_tasks_tick(now, cx);
-        self.subagent_list_tick(cx);
+        self.subagent_list_tick(now, cx);
     }
 
     fn wake_batch(&mut self, batch: WakeBatch, cx: &mut gpui::Context<Chat>) {

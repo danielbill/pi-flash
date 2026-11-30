@@ -160,6 +160,7 @@ impl Chat {
                 mcp_picker: None,
                 model_picker: None,
                 pill_anchor: None,
+                fn_bar_rect: std::rc::Rc::new(std::cell::RefCell::new(None)),
                 pill_btn: PillBtns::default(),
                 ctx_tip_ring_hover: false,
                 ctx_tip_panel_hover: false,

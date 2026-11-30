@@ -725,6 +725,22 @@ export default function piSubagents(pi: ExtensionAPI): void {
 		},
 	});
 
+	// 044【停止】的用户入口（与 pf-taskrunner `pf-task-stop` 同机制）：
+	// PF 功能栏子代理行的停止钮发 `/pf-subagent-stop <childId>` → 与模型
+	// 调 `subagent_interrupt` 完全同一条路径（manager.interruptChild）。
+	pi.registerCommand("pf-subagent-stop", {
+		description: "中断一个子代理（PF 功能栏停止按钮）",
+		handler: async (args) => {
+			const childId = args.trim();
+			if (!childId) return;
+			try {
+				await manager.interruptChild(childId);
+			} catch {
+				// 已结算/未知：面板按账本收敛
+			}
+		},
+	});
+
 	pi.registerTool({
 		name: "subagent_interrupt",
 		label: "Subagent Interrupt",

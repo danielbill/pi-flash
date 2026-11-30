@@ -22,7 +22,7 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use gpui::{ScrollHandle, div, prelude::*, px, rgb};
+use gpui::{div, prelude::*, px, rgb};
 
 use crate::Chat;
 use crate::appearance::theme::theme as T;
@@ -49,6 +49,21 @@ pub(crate) struct SubagentListRow {
     pub status: ChildStatus,
     /// 派发轮序（0 基；显示时 +1）
     pub turn: usize,
+    /// 派发时刻（Unix ms；0 = 快照重建的行，时间未知）
+    pub started_at_ms: i64,
+    /// 收尾时刻（Unix ms；0 = 未收尾 / 未知）
+    pub settled_at_ms: i64,
+}
+
+impl SubagentListRow {
+    /// 面板排序键：运行中置顶；结束行按完成时刻倒序（时刻未知退回派发序）。
+    fn sort_key(&self) -> (bool, i64, usize) {
+        (
+            matches!(self.status, ChildStatus::Running),
+            self.settled_at_ms.max(self.started_at_ms),
+            self.turn,
+        )
+    }
 }
 
 /// 子代理列表面板状态（`Chat` 直属字段 `subagent_list`）。
@@ -60,7 +75,8 @@ pub(crate) struct SubagentListState {
     pub(crate) anchor: Rc<RefCell<Option<gpui::Bounds<gpui::Pixels>>>>,
     pub(crate) rows: Vec<SubagentListRow>,
     pub(crate) owner: Option<PathBuf>,
-    pub(crate) scroll: ScrollHandle,
+    /// elapsed 的 1s tick 上次时刻（面板开着才用）
+    last_tick_ms: i64,
     rev: u64,
 }
 
@@ -71,7 +87,7 @@ impl Default for SubagentListState {
             anchor: Rc::new(RefCell::new(None)),
             rows: Vec::new(),
             owner: None,
-            scroll: ScrollHandle::new(),
+            last_tick_ms: 0,
             rev: 0,
         }
     }
@@ -92,9 +108,11 @@ impl SubagentListState {
 
 impl Chat {
     /// 从当前活跃 runtime 的账本重建列表行（只读内存，零读盘）。
+    ///
+    /// 排序：运行中置顶，结束行按完成时刻在下方倒序（用户定稿 2026-11-30）。
     pub(crate) fn subagent_list_sync(&mut self, cx: &mut gpui::Context<Self>) {
         let session = self.agent_tasks_session(cx);
-        let (rows, rev) = match self.pool.runtimes.get(&self.pool.active_key) {
+        let (mut rows, rev) = match self.pool.runtimes.get(&self.pool.active_key) {
             Some(rt) => {
                 let r = rt.read(cx);
                 let rev = r.subagents.revision();
@@ -108,19 +126,27 @@ impl Chat {
                         profile: rec.profile.clone(),
                         status: rec.status,
                         turn: rec.turn,
+                        started_at_ms: rec.started_at_ms,
+                        settled_at_ms: rec.settled_at_ms,
                     })
                     .collect();
                 (rows, rev)
             }
             None => (Vec::new(), 0),
         };
+        rows.sort_by(|a, b| b.sort_key().cmp(&a.sort_key()));
         self.subagent_list.rows = rows;
         self.subagent_list.owner = session;
         self.subagent_list.rev = rev;
     }
 
     /// fn bar【子代理】按钮：开/关面板（打开时同步账本）。
+    ///
+    /// 无内容时按钮是 disable 态，这里也兼底：空账本不开面板。
     pub(crate) fn subagent_list_toggle(&mut self, cx: &mut gpui::Context<Self>) {
+        if !self.subagent_list.open && self.subagent_list.rows.is_empty() {
+            return;
+        }
         self.subagent_list.open = !self.subagent_list.open;
         if self.subagent_list.open {
             // fn bar 两个面板互斥：同一时刻只锚一个
@@ -130,20 +156,62 @@ impl Chat {
         cx.notify();
     }
 
+    /// 子代理行【停止】：扩展命令 `/pf-subagent-stop <child_id>`（pf-subagents
+    /// 的 `subagent_interrupt` 同一实现；RPC 没有工具调用通道，扩展命令是
+    /// 用户能调同一能力的唯一入口）。扩展没装/没注册 → 不发（不吃 prompt
+    /// 变成一轮对话）。
+    pub(crate) fn subagent_stop(&mut self, child_id: &str, cx: &mut gpui::Context<Self>) {
+        let cmd = panel::STOP_COMMAND;
+        let Some(rt) = self.pool.runtimes.get(&self.pool.active_key).cloned() else {
+            pf_context::log(
+                "subagents",
+                &format!("stop skipped: no runtime ({child_id})"),
+            );
+            return;
+        };
+        let sent = {
+            let r = rt.read(cx);
+            if r.commands.iter().any(|c| c.name == cmd) {
+                r.rpc(&pi_link::protocol::Command::Prompt {
+                    message: format!("/{cmd} {child_id}"),
+                    images: Vec::new(),
+                    streaming_behavior: None,
+                })
+            } else {
+                false
+            }
+        };
+        if !sent {
+            pf_context::log(
+                "subagents",
+                &format!("stop skipped: /{cmd} unavailable ({child_id})"),
+            );
+        }
+        cx.notify();
+    }
+
     /// 120ms 泵调用：账本修订号或会话属主变了才重建（面板关闭也更新，
-    /// 否则按钮上的运行数要等用户点开才出现）。返回是否 notify。
-    pub(crate) fn subagent_list_tick(&mut self, cx: &mut gpui::Context<Self>) -> bool {
+    /// 否则按钮上的运行数要等用户点开才出现）；面板开着且有运行中 → 1s 重绘
+    /// 一次刷「运行时长」。返回是否 notify。
+    pub(crate) fn subagent_list_tick(&mut self, now_ms: i64, cx: &mut gpui::Context<Self>) -> bool {
+        let mut dirty = false;
+        if self.subagent_list.open && now_ms - self.subagent_list.last_tick_ms >= 1000 {
+            self.subagent_list.last_tick_ms = now_ms;
+            dirty = self.subagent_list.running_count() > 0;
+        }
         let rev = match self.pool.runtimes.get(&self.pool.active_key) {
             Some(rt) => rt.read(cx).subagents.revision(),
             None => 0,
         };
         let session = self.agent_tasks_session(cx);
-        if session == self.subagent_list.owner && rev == self.subagent_list.rev {
-            return false;
+        if session != self.subagent_list.owner || rev != self.subagent_list.rev {
+            self.subagent_list_sync(cx);
+            dirty = true;
         }
-        self.subagent_list_sync(cx);
-        cx.notify();
-        true
+        if dirty {
+            cx.notify();
+        }
+        dirty
     }
 }
 

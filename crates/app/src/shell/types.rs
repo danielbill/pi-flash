@@ -53,6 +53,13 @@ pub(crate) enum Dialog {
     FileDirty {
         paths: Vec<PathBuf>,
     },
+    /// 095-1-T3【任务】弹层点标题：后台任务命令全文（500×500 弹窗）。
+    /// `scroll` 是命令正文的滚动位（跨帧复用，见 `ui/vlist.rs` 的句柄纪律）。
+    TaskCommand {
+        task_id: String,
+        command: String,
+        scroll: gpui::ScrollHandle,
+    },
 }
 
 /// ⋯ 菜单的两个面：系统提示词原文 / 已加载工具的声明。各自画在设置弹窗

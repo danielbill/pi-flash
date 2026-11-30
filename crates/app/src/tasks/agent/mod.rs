@@ -40,8 +40,6 @@ pub(crate) struct AgentTasksState {
     last_probe_ms: i64,
     /// 当前台账的 (len, mtime_ms) 签名：未变不重读
     ledger_sig: Option<(u64, i64)>,
-    /// 面板列表滚动
-    pub(crate) scroll: gpui::ScrollHandle,
 }
 
 impl Default for AgentTasksState {
@@ -54,7 +52,6 @@ impl Default for AgentTasksState {
             last_tick_ms: 0,
             last_probe_ms: 0,
             ledger_sig: None,
-            scroll: gpui::ScrollHandle::new(),
         }
     }
 }
@@ -105,12 +102,50 @@ impl Chat {
     }
 
     /// fn bar【任务】按钮：开/关面板（打开时同步台账）。
+    ///
+    /// 无内容时按钮是 disable 态，这里也兼底：空台账不开面板。
     pub(crate) fn agent_tasks_toggle(&mut self, cx: &mut gpui::Context<Self>) {
+        if !self.agent_tasks.open && self.agent_tasks.rows.is_empty() {
+            return;
+        }
         self.agent_tasks.open = !self.agent_tasks.open;
         if self.agent_tasks.open {
             // fn bar 两个面板互斥：同一时刻只锚一个
             self.subagent_list.open = false;
             self.agent_tasks_sync(cx);
+        }
+        cx.notify();
+    }
+
+    /// 任务行【停止】：扩展命令 `/pf-task-stop <taskId>`（pf-taskrunner 的
+    /// `stop_task` 同一实现——先标 stopped 再杀进程树，自然退出抢不过）。
+    /// 扩展没装/没注册 → 不发（否则会变成一轮用户消息）。
+    pub(crate) fn agent_task_stop(&mut self, task_id: &str, cx: &mut gpui::Context<Self>) {
+        let cmd = panel::STOP_COMMAND;
+        let Some(rt) = self.pool.runtimes.get(&self.pool.active_key).cloned() else {
+            pf_context::log(
+                "agent_tasks",
+                &format!("stop skipped: no runtime ({task_id})"),
+            );
+            return;
+        };
+        let sent = {
+            let r = rt.read(cx);
+            if r.commands.iter().any(|c| c.name == cmd) {
+                r.rpc(&pi_link::protocol::Command::Prompt {
+                    message: format!("/{cmd} {task_id}"),
+                    images: Vec::new(),
+                    streaming_behavior: None,
+                })
+            } else {
+                false
+            }
+        };
+        if !sent {
+            pf_context::log(
+                "agent_tasks",
+                &format!("stop skipped: /{cmd} unavailable ({task_id})"),
+            );
         }
         cx.notify();
     }

@@ -56,6 +56,7 @@ pub(crate) fn session_fn_bar(
     };
     div()
         .id("session-fn-bar")
+        .relative()
         .h(px(38.))
         .flex_shrink_0()
         .flex()
@@ -91,6 +92,7 @@ pub(crate) fn session_fn_bar(
             "folder-input",
             tr("session.open_dir"),
             false,
+            true,
             sess_dir_btn,
         ))
         .child(fn_bar_sep(t))
@@ -99,6 +101,7 @@ pub(crate) fn session_fn_bar(
             "icon-terminal-solid",
             tr("session.open_terminal"),
             chat.layout.content_view == crate::ContentView::Term,
+            true,
             cx.listener({
                 // 终端起点跟界面当前项目
                 let term_cwd = chat.ui_project().map(|p| p.to_path_buf());
@@ -110,10 +113,12 @@ pub(crate) fn session_fn_bar(
         ))
         .child(fn_bar_sep(t))
         // 044【子代理】：与【任务】并列的两个按钮（2026-11-29 用户定夺），
-        // 同一套面板设计；运行中数目上标，打开时点亮。
+        // 同一套面板设计；运行中数目上标，打开时点亮；无内容 = disable、不
+        // 可打开（2026-11-30 用户定规）。
         .child({
             let slot = chat.subagent_list.anchor.clone();
             let on = chat.subagent_list.open;
+            let enabled = !chat.subagent_list.rows.is_empty();
             let running = chat.subagent_list.running_count();
             let label: gpui::SharedString = if running > 0 {
                 format!("{} {running}", tr("subagent.tab")).into()
@@ -127,6 +132,7 @@ pub(crate) fn session_fn_bar(
                     "bot",
                     label,
                     on,
+                    enabled,
                     cx.listener(|this, _: &gpui::MouseDownEvent, _w, cx| {
                         this.subagent_list_toggle(cx);
                     }),
@@ -134,10 +140,12 @@ pub(crate) fn session_fn_bar(
                 .child(crate::PillBtns::tracker(&slot))
         })
         .child(fn_bar_sep(t))
-        // 095-1-T3【任务】：会话后台任务面板（运行中数目上标；打开时点亮）
+        // 095-1-T3【任务】：会话后台任务面板（运行中数目上标；打开时点亮；
+        // 无内容 = disable、不可打开）
         .child({
             let slot = chat.agent_tasks.anchor.clone();
             let on = chat.agent_tasks.open;
+            let enabled = !chat.agent_tasks.rows.is_empty();
             let running = chat.agent_tasks.running_count();
             let label: gpui::SharedString = if running > 0 {
                 format!("{} {running}", tr("agent_task.title")).into()
@@ -151,6 +159,7 @@ pub(crate) fn session_fn_bar(
                     "rotate-clock",
                     label,
                     on,
+                    enabled,
                     cx.listener(|this, _: &gpui::MouseDownEvent, _w, cx| {
                         this.agent_tasks_toggle(cx);
                     }),
@@ -173,22 +182,35 @@ pub(crate) fn session_fn_bar(
         // 把插件 icon 推到右端；注册序从右到左），点击回环 command（env 带会话键）
         .child(div().flex_1())
         .children(crate::pf_plugin::fn_bar_plugin_elements(chat, cx))
+        // 整条 bounds（canvas 每帧写）：【子代理】/【任务】弹层顶缘 = 栏下沿
+        // + 2px（2026-11-30 用户定规；按钮锚点只管水平居中）
+        .child(crate::PillBtns::tracker(&chat.dlg.fn_bar_rect))
         .into_any_element()
 }
 
 /// 功能栏按钮：icon 在前 + 文案，段内对称 padding（内容居中）；`on` =
-/// 对应面板/视图开着（accent 点亮）。字号 = 面板字号-1、族 = 面板字体（017）。
+/// 对应面板/视图开着（accent 点亮）；`enabled = false` = 无内容 disable 态
+/// （text_faint、无 hover、点不动；2026-11-30 用户定规）。字号 = 面板字号-1、
+/// 族 = 面板字体（017）。
 pub(crate) fn fn_bar_btn(
     id: &'static str,
     icon_name: &'static str,
     label: impl Into<gpui::SharedString>,
     on: bool,
+    enabled: bool,
     handler: impl Fn(&gpui::MouseDownEvent, &mut gpui::Window, &mut gpui::App) + 'static,
 ) -> gpui::AnyElement {
     let t = T();
     let label: gpui::SharedString = label.into();
     let hover_fg = if on { t.accent } else { t.text };
-    div()
+    let (fg, icon_fg) = if !enabled {
+        (t.text_faint, t.text_faint)
+    } else if on {
+        (t.accent, t.accent)
+    } else {
+        (t.text_muted, t.text_muted)
+    };
+    let mut el = div()
         .id(id)
         .flex()
         .items_center()
@@ -198,17 +220,20 @@ pub(crate) fn fn_bar_btn(
         .rounded(px(radius::CTRL))
         .font_family(crate::appearance::panel_font().family.clone())
         .text_size(crate::appearance::ui_size(font::FN_BAR))
-        .text_color(rgb(if on { t.accent } else { t.text_muted }))
-        .cursor_pointer()
-        .hover(move |s| s.bg(rgb(t.bg_hover)).text_color(rgb(hover_fg)))
-        .on_mouse_down(MouseButton::Left, handler)
-        .child(crate::ui::icon(
-            icon_name,
-            crate::ui::tokens::icon::MD,
-            if on { t.accent } else { t.text_muted },
-        ))
-        .child(SharedString::from(label))
-        .into_any_element()
+        .text_color(rgb(fg));
+    if enabled {
+        el = el
+            .cursor_pointer()
+            .hover(move |s| s.bg(rgb(t.bg_hover)).text_color(rgb(hover_fg)))
+            .on_mouse_down(MouseButton::Left, handler);
+    }
+    el.child(crate::ui::icon(
+        icon_name,
+        crate::ui::tokens::icon::MD,
+        icon_fg,
+    ))
+    .child(SharedString::from(label))
+    .into_any_element()
 }
 
 /// 功能栏钮间淡化分隔（文字竖线，text_faint 档）。

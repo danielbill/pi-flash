@@ -251,6 +251,9 @@ pub(crate) struct DlgUi {
     /// 打开弹窗的那个按钮的锚点（水平中点 + 顶缘）——inputpanel 全部弹窗
     /// 统一定位：与按钮居中、距 5px、不遮按钮（用户定稿）
     pub(crate) pill_anchor: Option<PillAnchor>,
+    /// fn bar 整条的 bounds（canvas 每帧写）：【子代理】/【任务】弹层顶缘 =
+    /// 栏下沿 + 2px（2026-11-30 用户定规），按钮锚点只管水平居中
+    pub(crate) fn_bar_rect: std::rc::Rc<std::cell::RefCell<Option<gpui::Bounds<gpui::Pixels>>>>,
     /// 三个胶囊按钮的 paint 期 bounds（canvas 捕获，跨帧槽位）
     pub(crate) pill_btn: PillBtns,
     /// ctx-ring 悬浮详情（v58 响应式）：环/面板两面悬停标志 + 淡出起始

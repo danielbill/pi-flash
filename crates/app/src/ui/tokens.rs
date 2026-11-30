@@ -216,16 +216,11 @@ pub mod fixed {
 pub mod font {
     use crate::appearance::UI_BASE;
 
-    /// 会话功能栏文字（017/034：栏首【项目】名/钮文案/分隔 `|`/观察窗提示条）
-    /// = 面板字号 −1（项目名另加粗，粗细不在字号档内）。字体**族** = 面板字体族，
-    /// 由栏根显式 `.font_family(panel_font())` 钉住（会话页根写的是会话字体）。
+    /// 会话功能栏文字（017/034：栏首【项目】名/钮文案/分隔 `|`/观察窗提示条/
+    /// 【子代理】·【后台任务】弹层全部文字）= 面板字号 −1（项目名另加粗，
+    /// 粗细不在字号档内）。字体**族** = 面板字体族，栏内与弹层都由栏根/
+    /// 弹层显式 `.font_family(panel_font())` 钉住。
     pub const FN_BAR: f32 = UI_BASE - 1.;
-    /// 功能栏弹出面板（子代理/后台任务）标题 = 面板字号。
-    pub const FN_BAR_PANEL_TITLE: f32 = UI_BASE;
-    /// 功能栏弹出面板行标题 = 面板字号-0.5。
-    pub const FN_BAR_PANEL_ROW: f32 = UI_BASE - 0.5;
-    /// 功能栏弹出面板 meta（运行/完成计数、行 meta、行右侧）= 面板字号-1.5。
-    pub const FN_BAR_PANEL_META: f32 = UI_BASE - 1.5;
 }
 
 #[cfg(test)]
@@ -371,14 +366,6 @@ mod tests {
             [11., 10., 12., 12.]
         );
         // 面板轨 chrome 字号档（字体大小设置.md §1；fn bar 域）
-        assert_eq!(
-            [
-                font::FN_BAR,
-                font::FN_BAR_PANEL_TITLE,
-                font::FN_BAR_PANEL_ROW,
-                font::FN_BAR_PANEL_META,
-            ],
-            [11., 12., 11.5, 10.5]
-        );
+        assert_eq!([font::FN_BAR], [11.]);
     }
 }

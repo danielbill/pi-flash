@@ -77,7 +77,108 @@ pub(crate) fn render_dialogs(
     if let Some(Dialog::FileDirty { paths }) = chat.dlg.dialog.as_ref() {
         root = root.child(render_file_dirty(chat, weak, paths, t));
     }
+    if let Some(Dialog::TaskCommand {
+        task_id,
+        command,
+        scroll,
+    }) = chat.dlg.dialog.as_ref()
+    {
+        root = root.child(render_task_command(chat, weak, task_id, command, scroll, t));
+    }
     root
+}
+
+/// 095-1-T3【任务】弹层点标题：后台任务命令全文（500×500）。
+///
+/// 只展示台账里的命令原文（台账只有 command，不存 cwd/env）；大命令靠正文
+/// 区滚动，弹窗本身定高不撑大。尺寸走常量（UI组件规范 §10：交互链里禁裸
+/// 几何字面量）。
+const TASK_CMD_SIDE: f32 = 500.;
+
+fn render_task_command(
+    chat: &Chat,
+    weak: &gpui::WeakEntity<Chat>,
+    task_id: &str,
+    command: &str,
+    scroll: &gpui::ScrollHandle,
+    t: &theme::Theme,
+) -> Div {
+    let body: SharedString = if command.is_empty() {
+        tr("agent_task.command_empty").to_string().into()
+    } else {
+        command.to_string().into()
+    };
+    let weak_close = weak.clone();
+    let panel = div()
+        .w(px(TASK_CMD_SIDE))
+        .h(px(TASK_CMD_SIDE))
+        .bg(rgb(t.bg_panel))
+        .border_1()
+        .border_color(rgb(t.border))
+        .rounded(px(crate::ui::tokens::radius::MODAL))
+        .p_4()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .shadow_lg()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .min_w_0()
+                        .child(icon_hover("rotate-clock", 12., t.accent))
+                        .child(
+                            div()
+                                .text_size(crate::appearance::ui_size(11.))
+                                .text_color(rgb(t.text_muted))
+                                .child(tr("agent_task.command_title")),
+                        )
+                        .child(
+                            div()
+                                .text_size(crate::appearance::ui_size(11.))
+                                .font_family(crate::editor::markdown::MONO_FAMILY)
+                                .text_color(rgb(t.text_dim))
+                                .child(SharedString::from(task_id.to_string())),
+                        ),
+                )
+                .child(
+                    div()
+                        .id("task-command-close")
+                        .px_2()
+                        .cursor_pointer()
+                        .text_color(rgb(t.text_muted))
+                        .hover(|s| s.text_color(rgb(t.text)))
+                        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                            let _ = weak_close.update(cx, |c, cx| {
+                                c.dlg.dialog = None;
+                                cx.notify();
+                            });
+                        })
+                        .child(icon_hover("x", 13., t.text_muted)),
+                ),
+        )
+        .child(
+            div()
+                .id("task-command-body")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .track_scroll(scroll)
+                .p_2()
+                .rounded(px(crate::ui::tokens::radius::CTRL))
+                .bg(rgb(t.bg))
+                .font_family(crate::editor::markdown::MONO_FAMILY)
+                .text_size(crate::appearance::ui_size(11.))
+                .text_color(rgb(t.text))
+                .child(body),
+        );
+    dialog_shell(chat, weak, panel)
 }
 
 /// 023 fileView：关闭带未保存修改的文件 tab 前确认（保存并关闭 / 不保存
