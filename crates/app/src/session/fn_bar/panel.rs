@@ -9,7 +9,7 @@
 //!   （设置-模型-模型列表同款）；
 //! - 与 fn bar 下沿 2px、水平对按钮居中；
 //! - 行版式基座仍取模型列表（行高同 [`row_h`]、名称 11 / 副行 10、行距 1.25、
-//!   行间分隔线）；
+//!   行间分隔线）；两行上下间距 = [`ROW_LINE_GAP`]（可调，默认 6，行高随之）；
 //! - 行三列（2026-11-30 用户定稿）：状态点列 [`DOT_COL`] 垂直居中 / 文本列
 //!   （标题 + 「状态 运行时长」正常灰）/ 停止钮列 [`STOP_COL`] 垂直居中
 //!   （仅运行中有钮）；色只画点，不上文字；
@@ -46,11 +46,15 @@ pub(crate) const DOT_COL: f32 = 15.;
 pub(crate) const STOP_COL: f32 = 40.;
 
 /// 行高 = 设置-模型-模型列表同一公式（`settings::models::list::
-/// model_list_row_h`）。「统一列表组件」的行距只有一份，直接调同一函数，
-/// 不许两套。
+/// model_list_row_h`）+ 行内两行间距。基础行距只有一份（调同一函数），
+/// 两行之间的上下间距是本面板的可调参数。
 pub(crate) fn row_h() -> f32 {
-    crate::settings::models::list::model_list_row_h()
+    crate::settings::models::list::model_list_row_h() + ROW_LINE_GAP
 }
+
+/// 行内标题行与状态行的上下间距（2026-11-30 用户新增可调参数，默认 6；
+/// 改前为 0——只有 1.25 行距的自然空隙）。调大此值行高随之增长。
+pub(crate) const ROW_LINE_GAP: f32 = 6.;
 
 /// 两个面板共用的行数据；领域适配器只填字段，不碰版式。
 pub(crate) struct PanelRow {
@@ -301,13 +305,14 @@ fn row(
                 .justify_center()
                 .child(status_dot(color)),
         )
-        // 列二：标题 + 副行
+        // 列二：标题 + 副行（两行间距 = ROW_LINE_GAP，可调）
         .child(
             div()
                 .flex_1()
                 .min_w_0()
                 .flex()
                 .flex_col()
+                .gap(px(ROW_LINE_GAP))
                 .child(title)
                 .child(meta),
         );
@@ -344,11 +349,14 @@ mod tests {
         assert_eq!(STOP_COL, 40.);
     }
 
-    /// 「统一列表组件」锁定：行高必须与设置-模型-模型列表同一公式——
-    /// 两套行距就是又各自手搓。
+    /// 「统一列表组件」锁定：行高 = 模型列表同一公式 + 本面板的两行间距
+    /// 参数（基础行距不许另立公式）。
     #[test]
     fn row_height_comes_from_the_model_list() {
-        assert_eq!(row_h(), crate::settings::models::list::model_list_row_h());
+        assert_eq!(
+            row_h(),
+            crate::settings::models::list::model_list_row_h() + ROW_LINE_GAP
+        );
     }
 
     /// re-export 必须真的指向四桶唯一实现（叫停与取消分家）。
