@@ -373,6 +373,10 @@ pub(crate) struct AgentCallSeed {
     /// 账本快照重建行的「运行时长」源，墙钟时间戳不可用时兑底
     /// （2026-11-30 报障：app 重开子代理菜单时间列全空）。
     pub duration_s: Option<i64>,
+    /// 派发/终态 toolResult details 的 `child_id`（扩展写入，transcript
+    /// 持久化）——快照重建行必须带上，否则重开后面板行 action 退化为
+    /// None，点标题打不开子会话观察窗（2026-12-04 报障）。
+    pub child_id: Option<String>,
 }
 
 /// 从 agent 调用 args 取 label/profile（宽松：args_partial/非法 JSON → None）。
@@ -413,6 +417,7 @@ pub(crate) fn project_turn_agent_calls(
                         id,
                         args,
                         duration_s,
+                        details,
                         ..
                     } = b
                     {
@@ -424,6 +429,12 @@ pub(crate) fn project_turn_agent_calls(
                                 label,
                                 profile,
                                 duration_s: *duration_s,
+                                child_id: details
+                                    .as_ref()
+                                    .and_then(|d| d.get("child_id"))
+                                    .and_then(|v| v.as_str())
+                                    .filter(|s| !s.is_empty())
+                                    .map(str::to_string),
                             });
                         }
                     }

@@ -309,7 +309,9 @@ impl SubagentLedger {
     /// 快照重建：清空后从 transcript 的 `agent` 块回放（历史轮次）。嵌套
     /// 派发在 transcript 里没有块，历史点无法回放（本会话实时路径不受影响）。
     /// label/profile 从块 args 同源提取（与实时 [`Self::start`] 同口径），
-    /// 否则重开后历史行标题退化为 call 号（2026-11-30 报障）。
+    /// 否则重开后历史行标题退化为 call 号（2026-11-30 报障）；child_id 从
+    /// 块 details 同源提取（扩展落盘的 toolResult details）——否则重开后
+    /// 面板行 action 全退化 None，点标题打不开子会话观察窗（2026-12-04 报障）。
     pub(crate) fn reset_and_seed(&mut self, msgs: &[Msg], branch_gen: u64) {
         self.order.clear();
         self.by_call.clear();
@@ -329,7 +331,7 @@ impl SubagentLedger {
                         turn,
                         label: seed.label,
                         profile: seed.profile,
-                        child_id: None,
+                        child_id: seed.child_id,
                         status: ChildStatus::from_tone(seed.tone),
                         branch_gen,
                         // 快照重建的行：墙钟时间戳未知；时长用 pi 工具时长

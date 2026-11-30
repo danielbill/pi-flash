@@ -206,6 +206,66 @@ fn seed_picks_up_labels_from_call_args() {
     assert_eq!(led.turn_tones()[0].len(), 3);
 }
 
+/// 快照重建同源提取块 details 的 child_id（扩展 toolResult details，transcript
+/// 持久化）：重开后面板行必须有 action（点标题 → 打开子会话观察窗）。
+/// 2026-12-04 报障「app 重开子代理菜单点标题无反应」根因即种子投影丢
+/// child_id → 行 action 退化 None（卡片/导航点都正常，唯独面板行不可点）。
+#[test]
+fn seed_picks_up_child_id_from_result_details() {
+    let with_cid = {
+        let mut b = call("t1", AGENT_TOOL);
+        if let Block::ToolCall { details, .. } = &mut b {
+            // 真实 transcript 形状：后台派发的 toolResult details 停在 started，
+            // 但 child_id / session_file 当帧就在（pf-subagents tool.ts B4）
+            *details = Some(serde_json::json!({
+                "child_id": "sub-1",
+                "delivery": "parent",
+                "status": "started",
+                "label": "扫PF异步任务现状",
+                "session_file": "C:/x/sub-1.jsonl"
+            }));
+        }
+        b
+    };
+    // 准入被拒（capacity/参数）：details 没有 child_id → 行保持不可点
+    let rejected = {
+        let mut b = call("t2", AGENT_TOOL);
+        if let Block::ToolCall {
+            details, is_error, ..
+        } = &mut b
+        {
+            *details = Some(serde_json::json!({"error_code": "capacity"}));
+            *is_error = true;
+        }
+        b
+    };
+    let msgs = vec![
+        msg(Role::User, Vec::new()),
+        msg(Role::Assistant, vec![with_cid, rejected]),
+    ];
+    let mut led = SubagentLedger::default();
+    led.reset_and_seed(&msgs, 0);
+    let cid_of = |led: &SubagentLedger, id: &str| {
+        led.records()
+            .find(|(k, _)| *k == id)
+            .map(|(_, r)| r.child_id.clone())
+            .unwrap()
+    };
+    assert_eq!(cid_of(&led, "t1"), Some("sub-1".into()));
+    assert_eq!(cid_of(&led, "t2"), None, "被拒的调用没有 child_id");
+
+    // 与实时终态撞车（finish 带同一 child_id）：不覆盖丢值
+    assert!(led.finish(
+        "t1",
+        AGENT_TOOL,
+        false,
+        Some(&serde_json::json!({"child_id": "sub-1", "stop_reason": "completed"})),
+        0,
+        0
+    ));
+    assert_eq!(cid_of(&led, "t1"), Some("sub-1".into()));
+}
+
 /// `tool_execution_update` 的 running 回填只补 child_id，不改终态。
 #[test]
 fn running_update_only_fills_child_id() {
