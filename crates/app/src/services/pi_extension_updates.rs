@@ -20,7 +20,9 @@
 //! 执行侧不在这：单包更新 = `cli.js update --extension <src>`，走
 //! settings/pi_extensions.rs 的 `mc_cli_op` 管道（与安装/卸载同路，op 泵收尾）；
 //! 更新全部（v4）逐包循环同款命令，见 `mc_update_all_packages`（`--extensions`
-//! 合批会被单个平台不符包 EBADPLATFORM 全灭，已废）。
+//! 合批会被单个平台不符包 EBADPLATFORM 全灭，已废）。检测侧 v4.1：registry
+//! 裁剪文档含每版本 `os`，latest 平台不符（如 pi-agent-browser-native 0.9.49
+//! 弃 win32）→ 不提示（`npm::os_compatible`）。
 //!
 //! v1 边界：只查全局 settings.json `packages`（与扩展页 global only 对齐）；
 //! npm 钉精确版本 / git 钉 ref / 本地路径 → unsupported；`PI_OFFLINE=1` 全
@@ -285,6 +287,23 @@ fn check_npm(agent_dir: &Path, registry: &str, source: &str, npm: NpmSource) -> 
     };
     match latest_from_registry(&doc, npm.version.as_deref()) {
         Ok(latest) => {
+            // 082 v4.1：latest 平台不符（manifest.os 不含当前平台，如 0.9.49
+            // 起的 pi-agent-browser-native 弃 win32）→ 装不上的更新不提示
+            // （提示了执行侧 npm 也 EBADPLATFORM；钉住当前版继续用，安静
+            // 同 082 error 态），开发构建留 trace 可诊断。
+            let manifest_os = doc
+                .get("versions")
+                .and_then(|v| v.get(&latest.to_string()))
+                .and_then(|m| m.get("os"));
+            if !npm::os_compatible(manifest_os, npm::npm_platform()) {
+                if cfg!(debug_assertions) {
+                    eprintln!(
+                        "[ext-updates] platform-blocked {source}: latest {latest} 不支持 {}，按无可更处理",
+                        npm::npm_platform()
+                    );
+                }
+                return mk(source, PkgUpdateState::UpToDate);
+            }
             let state = if latest > current {
                 PkgUpdateState::UpdateAvailable
             } else {

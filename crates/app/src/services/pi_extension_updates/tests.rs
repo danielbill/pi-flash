@@ -304,3 +304,55 @@ fn compact_err_truncates() {
     let long = "x".repeat(500);
     assert_eq!(compact_cli_err(&long).chars().count(), 240);
 }
+
+// ---------------------------------------------------------------------------
+// os_compatible（082 v4.1：latest 平台不符 → 装不上的更新不提示）
+// ---------------------------------------------------------------------------
+
+/// 无字段 / 空数组 → 兼容（0.9.47 无 os 限制照常提示）
+#[test]
+fn os_compatible_when_unrestricted() {
+    let platform = npm::npm_platform();
+    assert!(npm::os_compatible(None, platform));
+    let empty = serde_json::from_str::<serde_json::Value>("[]").unwrap();
+    assert!(npm::os_compatible(Some(&empty), platform));
+}
+
+/// 实测样本：[darwin,linux,android] 在 win32 不兼容（EBADPLATFORM），在
+/// darwin/linux/android 兼容
+#[test]
+fn os_compatible_matches_npm_ebadplatform() {
+    let os = serde_json::json!(["darwin", "linux", "android"]);
+    assert!(!npm::os_compatible(Some(&os), "win32"));
+    assert!(npm::os_compatible(Some(&os), "darwin"));
+    assert!(npm::os_compatible(Some(&os), "linux"));
+    assert!(npm::os_compatible(Some(&os), "android"));
+}
+
+/// any / 否定条目（npm-install-checks 语义）：任一条目赞成即兼容
+#[test]
+fn os_compatible_any_and_negation() {
+    let any = serde_json::json!(["any"]);
+    assert!(npm::os_compatible(Some(&any), "win32"));
+    let neg = serde_json::json!(["!win32"]);
+    assert!(!npm::os_compatible(Some(&neg), "win32"));
+    assert!(npm::os_compatible(Some(&neg), "darwin"));
+    // 混合：正名赞成即兼容，全不赞成才不兼容
+    let mixed = serde_json::json!(["darwin", "!win32"]);
+    assert!(!npm::os_compatible(Some(&mixed), "win32"));
+    assert!(npm::os_compatible(Some(&mixed), "darwin"));
+    // 非字符串条目不投赞成票
+    let junk = serde_json::json!([1, null]);
+    assert!(!npm::os_compatible(Some(&junk), "win32"));
+}
+
+/// npm 平台名映射：与编译目标 OS 对应（win32/darwin 直映，其余同名）
+#[test]
+fn npm_platform_names_map() {
+    let p = npm::npm_platform();
+    match std::env::consts::OS {
+        "windows" => assert_eq!(p, "win32"),
+        "macos" => assert_eq!(p, "darwin"),
+        other => assert_eq!(p, other),
+    }
+}

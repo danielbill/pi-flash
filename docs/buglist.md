@@ -17,11 +17,14 @@
   循环 `update --extension <src>`，单包失败不拖累其余，收尾发一条消息：
   部分失败报包名（新键 `extensions.updated_partial`），全灭带首包错误；
   ③ 新增 `compact_cli_err`：真因在 `npm error` 行（EBADPLATFORM 等不在
-  末行），取 code 行 + 首条 notsup 行拼合、截 240 字符，`mc_cli_op` 共用。
-- 验证：cargo test -p app 全绿（含 compact_cli_err 3 条新测试）。
-  **真机待复验**：更新全部后其余扩展正常升级、状态栏点名
-  pi-agent-browser-native；建议在扩展页卸载该包（最新版本就不支持
-  Windows，留着永远「有更新」永远失败）。
+  末行），取 code 行 + 首条 notsup 行拼合、截 240 字符，`mc_cli_op` 共用；
+  ④ 检测侧 v4.1：registry 裁剪文档每版本含 `os`，latest 平台不符 → 按
+  `up_to_date` 安静处理不提示（`npm::os_compatible` 对齐 npm-install-checks，
+  任一条目赞成即兼容），该包钉住旧版继续用、不再出现「永远有更新」。
+- 验证：cargo test -p app 全绿（含 compact_cli_err 3 条 + os_compatible
+  4 条新测试）。
+  **真机待复验**：更新全部后其余扩展正常升级；pi-agent-browser-native
+  不再出现在更新列表（v4.1 平台过滤），无需卸载。
 
 ## 待复验（2026-11-30 修复）——删除带子会话/脚本任务的会话整 app 消失（两连崩）：trash 在 UI 线程撞 COM apartment
 

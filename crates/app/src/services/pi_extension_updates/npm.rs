@@ -190,3 +190,38 @@ pub(crate) fn latest_from_registry(
         Err(_) => tag(want).ok_or_else(|| format!("registry has no dist-tag {want:?}")),
     }
 }
+
+// ---------------------------------------------------------------------------
+// 平台过滤（082 v4.1）：latest 平台不符 → 装不上的更新不提示
+// ---------------------------------------------------------------------------
+
+/// npm 平台名（process.platform 口径，registry manifest `os` 字段同集）。
+pub(crate) fn npm_platform() -> &'static str {
+    match std::env::consts::OS {
+        "windows" => "win32",
+        "macos" => "darwin",
+        other => other, // linux / android / freebsd … npm 同名
+    }
+}
+
+/// manifest `os` 数组是否兼容当前平台（npm-install-checks check-platform
+/// 手写版，语义逐条对齐实测 EBADPLATFORM 样本）：无字段/空数组 → 兼容；
+/// 条目 `any` → 兼容；正名条目命中当前平台 → 兼容；`!x` 条目在当前平台
+/// ≠ x 时兼容；**任一条目赞成即兼容**（如 `[darwin,linux,android]` 在
+/// win32 无赞成 → 不兼容，npm 执行侧会 EBADPLATFORM）。
+pub(crate) fn os_compatible(os: Option<&serde_json::Value>, platform: &str) -> bool {
+    let Some(list) = os.and_then(|v| v.as_array()) else {
+        return true;
+    };
+    if list.is_empty() {
+        return true;
+    }
+    list.iter().any(|e| match e.as_str() {
+        Some("any") => true,
+        Some(s) => match s.strip_prefix('!') {
+            Some(neg) => neg != platform,
+            None => s == platform,
+        },
+        None => false,
+    })
+}
