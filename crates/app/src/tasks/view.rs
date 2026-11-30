@@ -12,10 +12,10 @@ use std::path::PathBuf;
 
 use gpui::{AnyElement, MouseButton, SharedString, div, prelude::*, px, rgb};
 
-use pf_context::domain::tasks::{Outcome, TaskKind, TaskRun};
+use pf_context::domain::tasks::{Outcome, TaskKind, TaskRun, TaskStatus};
 
 use crate::Chat;
-use crate::appearance::theme::{self, Theme, theme};
+use crate::appearance::theme::{Theme, theme};
 use crate::appearance::ui_size;
 use crate::editor::markdown::MONO_FAMILY;
 use crate::i18n::{tf, tr};
@@ -102,16 +102,17 @@ pub(crate) fn page(
 // 共用行视觉（任务列表行 / 日志行同语言，截图拍板版）
 // ---------------------------------------------------------------------------
 
-/// 行结果槽：running = spinner / ok = 绿点 / failed = 红点 / timeout = 黄点 /
-/// skipped = 灰点（纯兜底：2026-11-23 用户令「没执行不属于执行 log」后
-/// 不再落 skipped 账、list_runs 已过滤历史行——正常路径到不了这里）。
+/// 行结果槽：running = spinner / 其余 = 结果点。
+///
+/// 颜色不自己定：先 `Outcome → TaskStatus`，再走全仓唯一映射
+/// [`crate::tasks::registry::status_color`]（成功青 / 错误红 / 叫停与意外
+/// 中止黄 / 取消灰）——子代理、会话后台任务与本页同一套语义。
 pub(crate) fn run_slot(r: &TaskRun, t: &'static Theme) -> Option<AnyElement> {
-    match r.outcome {
-        Outcome::Running => Some(spark_spinner(12., t.accent)),
-        Outcome::Ok => Some(status_dot(theme::UNREAD)),
-        Outcome::Failed => Some(status_dot(t.danger)),
-        Outcome::Timeout => Some(status_dot(theme::WARN)),
-        Outcome::Skipped => Some(status_dot(t.text_faint)),
+    let status = TaskStatus::from(r.outcome);
+    let color = crate::tasks::registry::status_color(status, t);
+    match status {
+        TaskStatus::Running => Some(spark_spinner(12., color)),
+        _ => Some(status_dot(color)),
     }
 }
 

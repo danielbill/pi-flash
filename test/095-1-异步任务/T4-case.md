@@ -10,10 +10,13 @@
 - 枚举：`pf_context::domain::tasks::TaskStatus`（running + completed/failed/
   cancelled/killed/stopped/lost）
 - 子代理映射：`crates/app/src/tasks/registry.rs::subagent_status(ChildStatus)`
-- 视图只定色：
-  - 任务面板 `tasks/agent/panel.rs::status_color`（`AgentStatus` 即 `TaskStatus` 别名）
+- 视图只定色（**全仓唯一实现** `crates/app/src/tasks/registry.rs::status_color`，
+  四桶：成功青 NOTICE / 错误红 danger / 叫停与意外中止黄 WARN
+  （stopped·killed·lost）/ 取消灰 text_dim）：
+  - 双菜单行文本 `session/fn_bar/panel.rs`（re-export 同一函数）
   - 子代理点色 `session/runtime/subagents.rs::ChildStatus::tone()` → 先过
     `subagent_status`，再映射 `DotTone`（运行中中性灰是视图特例，防后台轮看起来仍活动）
+  - 046 结果点 `tasks/view.rs::run_slot`（Outcome → TaskStatus → 同色）
 
 | ChildStatus | TaskStatus | DotTone |
 |---|---|---|

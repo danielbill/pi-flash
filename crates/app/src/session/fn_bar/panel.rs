@@ -24,6 +24,10 @@ use crate::ui::tokens::{font, radius, space};
 use crate::ui::vlist::{VListHeight, vlist};
 use pf_context::domain::tasks::TaskStatus;
 
+/// 统一状态色由 [`crate::tasks::registry::status_color`] 提供（四桶语义：
+/// 成功青 / 错误红 / 叫停与意外中止黄 / 取消灰，所有任务一视同仁）。
+pub(crate) use crate::tasks::registry::status_color;
+
 /// 面板宽（用户定稿 2026-11-30：400）
 pub(crate) const PANEL_W: f32 = 400.;
 /// 列表最高 500（超出滚动）
@@ -90,17 +94,6 @@ impl PanelKind {
             PanelKind::Tasks => "fn-bar-task-list",
             PanelKind::Subagents => "fn-bar-subagent-list",
         }
-    }
-}
-
-/// 统一状态色（任务/子代理同一个六态映射）。
-pub(crate) fn status_color(s: TaskStatus, t: &Theme) -> u32 {
-    match s {
-        TaskStatus::Running => t.accent,
-        TaskStatus::Completed => crate::appearance::theme::NOTICE,
-        TaskStatus::Failed => t.danger,
-        TaskStatus::Killed | TaskStatus::Lost => crate::appearance::theme::WARN,
-        TaskStatus::Cancelled | TaskStatus::Stopped => t.text_dim,
     }
 }
 
@@ -298,8 +291,9 @@ mod tests {
         assert_eq!((MAX_H / ROW_H).floor(), 9.);
     }
 
+    /// re-export 必须真的指向四桶唯一实现（叫停与取消分家）。
     #[test]
-    fn status_colors_follow_the_notice_palette() {
+    fn status_colors_come_from_the_registry() {
         let t = crate::appearance::theme::theme();
         assert_eq!(status_color(TaskStatus::Running, t), t.accent);
         assert_eq!(status_color(TaskStatus::Failed, t), t.danger);
@@ -307,5 +301,10 @@ mod tests {
             status_color(TaskStatus::Killed, t),
             crate::appearance::theme::WARN
         );
+        assert_eq!(
+            status_color(TaskStatus::Stopped, t),
+            crate::appearance::theme::WARN
+        );
+        assert_eq!(status_color(TaskStatus::Cancelled, t), t.text_dim);
     }
 }

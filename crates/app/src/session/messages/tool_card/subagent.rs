@@ -2,6 +2,8 @@
 
 use super::*;
 
+use pf_context::domain::tasks::TaskStatus;
+
 // args 投影缓存（profile + 任务名）：卡片每帧只需要两个短字段，而 args
 // 里含整段 prompt——每帧整串 `serde_json::from_str` 是巨轮会话的重绘
 // 大头。key = (源文哈希, 长度)，命中后还要全等校验防碰撞（同
@@ -163,20 +165,26 @@ pub(super) fn render_subagent_card(
     let failed = !done && (errored || result_arrived);
 
     // 状态标记（验收⑤注 4：同会话列表 psp_row_slot 统一样式，15px 转圈）
-    let mark_el: gpui::AnyElement = if done {
-        div()
-            .size(px(7.))
-            .rounded_full()
-            .bg(rgb(crate::appearance::theme::NOTICE))
-            .into_any_element()
+    //
+    // 颜色遵守四桶定规（2026-11-30）：完成青 / 错误红 / 叫停与意外中止黄 /
+    // 取消灰——派发失败（CAPACITY_REACHED 等）根本没跑起来 = 取消桶，
+    // aborted / max_turns = 叫停桶。统一走 `registry::status_color`，
+    // 不与双菜单、046 结果点各写一套。
+    let status = if done {
+        TaskStatus::Completed
+    } else if dispatch_failed {
+        TaskStatus::Cancelled
+    } else if matches!(stop_reason, "aborted" | "max_turns") {
+        TaskStatus::Stopped
     } else if failed {
-        div()
-            .size(px(7.))
-            .rounded_full()
-            .bg(rgb(t.danger))
-            .into_any_element()
+        TaskStatus::Failed
     } else {
+        TaskStatus::Running
+    };
+    let mark_el: gpui::AnyElement = if status.is_running() {
         crate::ui::spark_spinner(15., t.accent)
+    } else {
+        crate::ui::kit::status_dot(crate::tasks::registry::status_color(status, t))
     };
 
     // tooltip 详情：result 全文（多行错误详情，350×100-300 滚动浮层）→

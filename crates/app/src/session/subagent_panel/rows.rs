@@ -6,8 +6,9 @@ use super::*;
 /// 第三行状态点色调（与列表状态槽同构，唯一例外：运行中用中性灰）。
 ///
 /// background 交付下轮可能先于子代理收尾——运行中的点若用 accent，会让已结束
-/// 的轮看起来仍在活动；灰点表示"后台还在跑、尚无结果"，终态再落色（完成
-/// NOTICE 青蓝 / 中断·轮次用尽 WARN 橙 / 异常 danger 红）。
+/// 的轮看起来仍在活动；灰点表示"后台还在跑、尚无结果"，终态再落色（四桶：
+/// 完成 NOTICE 青 / 叫停·意外中止 WARN 黄 / 异常 danger 红 / 取消 text_dim 灰，
+/// 与 [`crate::tasks::registry::status_color`] 同语义）。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum DotTone {
     Muted,

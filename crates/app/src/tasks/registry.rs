@@ -268,6 +268,31 @@ pub(crate) fn subagent_status(s: ChildStatus) -> TaskStatus {
     }
 }
 
+/// 状态 → 语义色：**全仓唯一实现**（2026-11-30 用户定规「颜色太多记不住」）。
+///
+/// 四桶，对所有任务一视同仁（子代理 / 会话后台脚本 / 046 自动任务 / 会话轮）：
+/// - 成功 → [`theme::NOTICE`](crate::appearance::theme::NOTICE) 青
+/// - 错误 → [`Theme::danger`](crate::appearance::theme::Theme::danger) 红
+/// - 叫停、意外中止（stopped / killed / lost）→
+///   [`theme::WARN`](crate::appearance::theme::WARN) 黄
+/// - 取消（cancelled，含并发被拒）→
+///   [`Theme::text_dim`](crate::appearance::theme::Theme::text_dim) 灰
+///
+/// 运行中不属终态语义，用 [`Theme::accent`](crate::appearance::theme::Theme::accent)
+/// 表示「在动」；只有会话内子代理点例外走中性灰（[`ChildStatus::tone`]，避免
+/// 已收尾的轮看起来仍在活动）。
+pub(crate) fn status_color(status: TaskStatus, t: &crate::appearance::theme::Theme) -> u32 {
+    match status {
+        TaskStatus::Running => t.accent,
+        TaskStatus::Completed => crate::appearance::theme::NOTICE,
+        TaskStatus::Failed => t.danger,
+        TaskStatus::Stopped | TaskStatus::Killed | TaskStatus::Lost => {
+            crate::appearance::theme::WARN
+        }
+        TaskStatus::Cancelled => t.text_dim,
+    }
+}
+
 /// 扫会话根下所有 `*.tasks.jsonl`（跨会话历史/孤儿任务）。
 ///
 /// 每次只读文件尾 [`SCAN_TAIL_BYTES`]：目的是发现**还在跑 / 刚结束**的任务，
@@ -483,6 +508,24 @@ mod tests {
         assert_eq!(
             subagent_status(ChildStatus::Rejected),
             TaskStatus::Cancelled
+        );
+    }
+
+    /// 四桶定规（2026-11-30）：成功青 / 错误红 / 叫停与意外中止黄 / 取消灰。
+    #[test]
+    fn status_color_is_four_buckets() {
+        use crate::appearance::theme::{NOTICE, WARN, theme};
+        let t = theme();
+        assert_eq!(status_color(TaskStatus::Completed, t), NOTICE);
+        assert_eq!(status_color(TaskStatus::Failed, t), t.danger);
+        for s in [TaskStatus::Stopped, TaskStatus::Killed, TaskStatus::Lost] {
+            assert_eq!(status_color(s, t), WARN, "{s:?}");
+        }
+        assert_eq!(status_color(TaskStatus::Cancelled, t), t.text_dim);
+        // 叫停与取消必须分家（旧映射把 stopped 归了灰）
+        assert_ne!(
+            status_color(TaskStatus::Stopped, t),
+            status_color(TaskStatus::Cancelled, t)
         );
     }
 

@@ -42,9 +42,11 @@ pub(crate) enum ChildStatus {
 }
 
 impl ChildStatus {
-    /// 点色：**统一六态**（095-0-B `registry::subagent_status` 是唯一映射，
-    /// 本函数只做「六态 → 视图色」，不另立语义）。运行中保持中性灰——后台
-    /// 交付下轮可能先收尾，accent 会让已结束的轮看起来还在活动。
+    /// 点色：**四桶语义**（2026-11-30 用户定规：成功青 / 错误红 / 叫停与
+    /// 意外中止黄 / 取消灰），所有任务一视同仁；唯一例外是 Running 也走中性
+    /// 灰——background 交付下轮可能先收尾，accent 会让已结束的轮看起来还在
+    /// 活动。终态映射经 [`crate::tasks::registry::subagent_status`]，
+    /// 本函数只做「四桶 → 视图色」。
     pub(crate) fn tone(self) -> DotTone {
         use pf_context::domain::tasks::TaskStatus;
         match crate::tasks::registry::subagent_status(self) {
@@ -52,7 +54,7 @@ impl ChildStatus {
             TaskStatus::Completed => DotTone::Notice,
             TaskStatus::Failed => DotTone::Danger,
             TaskStatus::Killed | TaskStatus::Lost => DotTone::Warn,
-            // aborted / max_turns / rejected：没跑出结果，灰/橙按视图定
+            // aborted / max_turns / rejected：没跑出结果，橙/灰按视图定
             TaskStatus::Stopped => DotTone::Warn,
             TaskStatus::Cancelled => DotTone::Muted,
         }

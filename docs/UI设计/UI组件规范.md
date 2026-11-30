@@ -321,6 +321,7 @@ thread_local——paint 期每帧重注册闭包，局部变量活不过一次�
 | 破坏性 | danger 系（见 §5.1，唯一表达） |
 | 占位/最弱文字 | text_faint |
 | 通知点三色 | NOTICE(0x3AA6D0 青蓝=完成) / WARN(0xFACC15 黄=内部中断) / danger(红=外部错误)——语义见 §8 会话状态槽 |
+| 任务状态四桶 | 成功青 NOTICE / 错误红 danger / 叫停与意外中止黄 WARN / 取消灰 text_dim；子代理、会话后台任务、046 自动任务同一套，代码唯一实现 `tasks::registry::status_color`（2026-11-30 用户定规） |
 | 工具卡/代码底 | tool_bg（bg ±3%） |
 | 细微洗色 | bg_subtle |
 
