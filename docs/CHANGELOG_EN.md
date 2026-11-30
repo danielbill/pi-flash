@@ -2,6 +2,47 @@
 
 All notable changes to released versions live here; see `docs/CHANGELOG规范.md` for the format.
 
+## [0.8.0] - 2026-11-30
+
+Highlights of this release:
+
+0.8.0 introduces an event bus that removes blocking while agents run long commands — long-running commands and subagent calls no longer need to sleep-wait.
+
+0. Upgraded the Pi kernel to 1.7.0.
+1. New event bus and async task modules: long commands run in the background and wake the agent on completion.
+2. New Subagents and Background Tasks panels in the function bar — both are async tasks and share the same list and inline Stop button.
+3. Fixed the "updated but still prompted again" extension-update loop, session-deletion leftovers, and extension notifications overwriting one another.
+4. Performance: fixed unbounded plugin badge / function-bar negative caches, a cause of chats slowing down over time.
+
+### Install & Update
+
+```bash
+npm install -g pi-flash@latest   # same command for first install and updates
+pi-flash
+```
+
+Requires Node.js ≥ 22.19. Alternatively, download the portable zip, unzip and double-click `pi-flash.exe`. Windows x64 only.
+
+### New
+- Background script tasks (095-1): agents can dispatch long commands with run_async / query_tasks / stop_task — they return immediately and wake the session on completion. Output is written beside the session and opens from the task panel. The bundled pf-taskrunner extension is added to the package; output is read with the model's own read tool. (0031f314, 4a862413, a37fd959)
+- Two function-bar panels: Subagents and Background Tasks share one list shell — running rows first, 52 px rows, inline Stop via extension commands. Completion cards no longer enter the transcript: people get a toast, agents get a hidden custom message. (8055401f, ee45a8fa, 2b1c5abb)
+- Cross-source task registry and six-state status: background scripts, 046 scheduled tasks and subagents now use one status vocabulary across panels and badges; branch-generation fencing keeps stale branch events out. (41767fa6, a05abf90, 5f734a2c)
+- Event bus and completion wake-up (095-0): external task settlements are batched, de-duplicated and injected into sessions, including reopening dormant sessions; no new always-on polling threads. (09cbcc02, d5b61895)
+
+### Bug fixes
+- Fresh installs had no run_async / query_tasks / stop_task: pf-taskrunner shipped in the package, but its dev flag was still off from the T1 skeleton stage. Async tasks are now officially enabled by default in 0.8.0. (d4cf12bc)
+- Manually interrupting a subagent no longer reports "completed": the stop reason now comes from agent_settled{aborted}, so the panel dot, notification and closing message agree. (656eab25)
+- Subagent panel row titles no longer degrade into call IDs after a session restart, and row durations keep showing. (885d6ccd, de0f08c2)
+- Deleting a parent session now also trashes its referenced subagent sessions, script-task ledgers and output directories; automatic cleanup no longer discards task history of still-active sessions. (73ec5e91, dc469a7c, ee3e3b5c)
+- Extension update loop ("updated" but prompted again): detection now resolves the registry the same way npm does (env / .npmrc / default), matching the update path — a lagging mirror no longer causes endless prompts. (057888b8)
+- Multiple extension notifications no longer overwrite each other: they stack down from the top right (max 5 on screen, oldest dropped on overflow). (871bbc7a)
+- Rename-card Enter no longer inserts a newline; task-command popup no longer leaks clicks to the terminal and scrolls when content is too tall. (7ddb0ffb, d0ac0e37, 3a3af4ea, ae2bc3c6)
+
+### Improvements
+- A major cause of long-session slowdown: plugin badge / function-bar negative caches now use same-key replacement plus expiry sweeps instead of growing without bound. (39db93af)
+- Three independent polling loops folded into the 120 ms main pump (external append fallback / recents reconciliation / service outbox), with fewer standing timers and faster message presentation. (d5b61895)
+- Function bar / sidebar styling unified: font sizes derive from the UI base, panel font family pinned, colors use text_soft; the psp panel is 300→350 px wide with one set of constants for drag clamping, double-click reset and load clamping. (27442244, 19262012, 60be0db7, 79526656, 4032efb8, 90ef048d)
+- Background Tasks button uses a monitor-play icon (distinct from 046 task rows); task-command popup is 600 px wide, with configurable row gap and status column width. (6a3f5409, 82fadc17, 5028c216, fa134652)
 ## [0.7.1] - 2026-11-29
 
 Highlights of this release:
