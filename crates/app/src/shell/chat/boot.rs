@@ -186,7 +186,6 @@ impl Chat {
                 status_toast: None,
                 settings: None,
                 pending_send: None,
-                subagent_panel: None,
                 market_menu: None,
                 plugin_submenu: false,
                 tree_menu_h: std::rc::Rc::new(std::cell::Cell::new(0.)),

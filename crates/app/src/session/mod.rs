@@ -70,8 +70,6 @@ fn stream_est_throttled(compute: impl FnOnce() -> u64) -> u64 {
 use crate::appearance::theme::theme as T;
 use crate::services::format::*;
 
-pub(crate) use subagent_panel::SubagentPanel;
-
 /// 当前活跃会话所属「线」的皮肤 = 会话页模版注入面的**唯一取值处**。
 /// 新增一条功能线 = 在它自己的模块里给一份 `SessionPageSkin`，这里加一个
 /// 分支；页面骨架保持零判定。

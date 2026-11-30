@@ -86,8 +86,6 @@ pub(crate) fn nav_card(
     ti: usize,
     s: &crate::session::runtime::TurnSummary,
     on: bool,
-    // 该轮子代理（044-0 验收⑥）：Some 非空 = 有第三行点阵
-    sub_rows: Option<Vec<crate::session::subagent_panel::DotTone>>,
     weak: &gpui::WeakEntity<Chat>,
     rt_entity: &gpui::Entity<crate::session::runtime::SessionRuntime>,
     t: &'static crate::appearance::theme::Theme,
@@ -207,11 +205,6 @@ pub(crate) fn nav_card(
                         .child(SharedString::from(preview)),
                 ),
         );
-    }
-    // 第三行（044-0 验收⑥①）：[bot] ●●●● ——点数 = 该轮子代理数，样式取
-    // 会话运行结果青红点
-    if let Some(rows) = &sub_rows {
-        turn_el = turn_el.child(crate::session::subagent_panel::turn_agents_row(rows));
     }
     turn_el.into_any_element()
 }

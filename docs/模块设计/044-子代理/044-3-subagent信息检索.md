@@ -11,7 +11,7 @@
 
 | 消费方 | 事实源 |
 |---|---|
-| 导航轮卡第三行点阵 | `SubagentLedger`（内存账本）：重开时从 `agent` ToolCall 块投影种子（无 result → 运行中灰点；result details `stop_reason` 定终态色 completed=NOTICE、aborted/max_turns=WARN、其余=danger），运行中由 `tool_execution_start/update/end` 与结算事件增量喂——codemode 嵌套派发在转录里不留独立块，只能走事件；被拒委派不占点 |
+| ~~导航轮卡第三行点阵~~ | **已删**（2026-11-30 用户定夺）：不再引用/计算；fn bar【子代理】菜单为唯一状态展示面。`SubagentLedger`（内存账本）保留：重开时从 `agent` ToolCall 块投影种子（label/profile/duration/child_id 同源回放），运行中由派发/结算事件增量喂——codemode 嵌套派发在转录里不留独立块，只能走事件 |
 | caller 交付卡片（状态/错误/开子会话） | 工具 result details（扩展 `tool.ts success()`：child_id / stop_reason / session_file / error_code / duration_ms 全齐） |
 | background 交付卡片终态 | 双通道按 childId 折进 ToolCall details：`subagent-settled` custom entry（`entry_appended` 当帧，live）+ `subagent-completion` custom 消息（`messages::apply_completion_messages`，装载 / 磁盘链路 / live 事件三处收口） |
 | 子会话 tab 标题 | 主会话反查 agent 调用 args：`label → profile → prompt 首行`，查不到占位「子代理」（任务会话先走 046 run 台账反查） |
@@ -26,15 +26,14 @@
   三处收口——(1) `project_rpc_messages`（装载）、(2) `msgs_from_tail`
   （秒开 tail / 观察窗 / 外部追加对账 / leaf 修复，全部磁盘链路）、
   (3) live custom 消息摄入臂。幂等：值相同零变更零 notify。
-- 第三行点阵 = 导航缓存字段 `NavData::turn_agents`（与 `turns` 同一次
-  构建、同一个 `notify_list` 版本），由内存账本
-  `runtime/subagents.rs::SubagentLedger` 投影（`turn_tones()`）：
-  会话重开时 `reset_and_seed` 用纯函数
+- ~~第三行点阵~~ 已删（2026-11-30 用户定夺）：`NavData` 不再有
+  `turn_agents`；账本仍由内存 `runtime/subagents.rs::SubagentLedger` 维护
+  （fn bar【子代理】菜单数据源）：会话重开时 `reset_and_seed` 用纯函数
   `subagent_panel::project_turn_agent_calls(&msgs)` 一次性种子，
   运行中由 `tool_execution_*` / settled / completion 事件增量更新。
   账本是唯一的会话状态层，渲染层不另存一份、无定时器。
-- `SubagentPanel` 退化为标记类型（`dlg.subagent_panel` 的存在语义 +
-  自动化快照字段）。
+- 旧宿主标记 `SubagentPanel`（`dlg.subagent_panel` + 自动化快照
+  `subagent_panel` 键）已随点阵一并移除。
 
 ## 3 尾段垃圾行会话文件的兜底
 

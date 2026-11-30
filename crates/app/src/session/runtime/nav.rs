@@ -314,7 +314,6 @@ impl SessionRuntime {
         self.nav_cache.clone().unwrap_or_else(|| {
             std::rc::Rc::new(NavData {
                 turns: Vec::new(),
-                turn_agents: Vec::new(),
                 users: 0,
                 assistants: 0,
                 tool_calls: 0,
@@ -390,9 +389,9 @@ impl SessionRuntime {
             })
             .collect();
         NavData {
-            // 点阵读内存账本（事件流增量维护），不再扫消息反推——扫消息
-            // 看不见 codemode 嵌套派发（2026-11-08 实测一轮 3 个、点 0 个）。
-            turn_agents: self.subagents.turn_tones(),
+            // 2026-11-30 用户定夺：导航第三行点阵已删，NavData 不再投影
+            // turn_agents；子代理账本仍由 reset_and_seed 从 transcript 回放
+            //（fn bar 菜单数据源），与导航缓存无关。
             turns,
             users,
             assistants,

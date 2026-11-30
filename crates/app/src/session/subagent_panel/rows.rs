@@ -1,5 +1,5 @@
-//! 行渲染残件：状态点色调（panel 行/二级菜单 2026-11-07 用户定夺删除；
-//! 点色供导航轮卡第三行）。
+//! 行渲染残件：状态点色调（导航轮卡第三行点阵已删，2026-11-30 用户定夺；
+//! `dot_tone_of` 现仅服务于账本快照重建的种子状态推导）。
 
 use super::*;
 
@@ -39,17 +39,6 @@ pub(crate) fn dot_tone_of(block: &Block) -> DotTone {
         Some(_) => DotTone::Danger,
         None if *is_error => DotTone::Danger,
         None => DotTone::Muted,
-    }
-}
-
-/// 色调 → 主题色。
-pub(crate) fn dot_color(tone: DotTone) -> u32 {
-    let t = T();
-    match tone {
-        DotTone::Muted => t.text_dim,
-        DotTone::Notice => crate::appearance::theme::NOTICE,
-        DotTone::Warn => crate::appearance::theme::WARN,
-        DotTone::Danger => t.danger,
     }
 }
 

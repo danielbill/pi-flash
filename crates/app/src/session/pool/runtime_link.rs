@@ -452,12 +452,6 @@ impl Chat {
             }
             cx.notify();
         }
-        // 子代理面板缓存随会话激活常备（open=false）：徽标从切换起就准，
-        // 不依赖先开过一次面板（2026-10-19 拍板：关面板只是隐藏，轮询常驻）。
-        // 模块运行时开关关着不建缓存不起轮询（零 IO）。
-        if crate::services::workspace::subagent_module_active() {
-            self.ensure_subagent_panel(cx);
-        }
         // 095-1-T3：切会话重载新会话的台账视图（面板关着也刷按钮数字）
         self.agent_tasks_on_session_change(cx);
         // 044：子代理列表同样随会话切换重建

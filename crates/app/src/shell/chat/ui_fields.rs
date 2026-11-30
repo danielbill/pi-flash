@@ -311,10 +311,6 @@ pub(crate) struct DlgUi {
     /// 010 重设计 send 门：无项目态下用户敲下的文字在弹「打开项目」前
     /// 暂存于此，switch_project 选定目录后回填并自动发送（话不丢）
     pub(crate) pending_send: Option<String>,
-    /// 子代理导航数据面（044-0 验收⑥）：会话激活即建（switch_to →
-    /// ensure_subagent_panel），1s 常驻任务——纯内存推导（主会话消息 →
-    /// 落点映射 + 第三行点阵），零 IO（pi-flash-9eck descriptor 已删）。
-    pub(crate) subagent_panel: Option<crate::session::SubagentPanel>,
     /// 040-1 topbar 三横「菜单」浮层：Some = 开着，值为按钮锚点（x, y）。
     /// 渲染挂 render.rs 根（与 psp_overlays 同层），菜单项目前只有
     /// 「Pi扩展市场」。

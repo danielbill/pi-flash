@@ -47,6 +47,8 @@ impl ChildStatus {
     /// 灰——background 交付下轮可能先收尾，accent 会让已结束的轮看起来还在
     /// 活动。终态映射经 [`crate::tasks::registry::subagent_status`]，
     /// 本函数只做「四桶 → 视图色」。
+    /// 导航第三行点阵已删（2026-11-30 用户定夺），现仅测试观察口使用。
+    #[cfg(test)]
     pub(crate) fn tone(self) -> DotTone {
         use pf_context::domain::tasks::TaskStatus;
         match crate::tasks::registry::subagent_status(self) {
@@ -60,7 +62,8 @@ impl ChildStatus {
         }
     }
 
-    /// 是否占一个点（被拒不占）。
+    /// 是否占一个点（被拒不占）。仅测试观察口使用（导航点阵已删）。
+    #[cfg(test)]
     fn drawn(self) -> bool {
         !matches!(self, ChildStatus::Rejected)
     }
@@ -347,6 +350,9 @@ impl SubagentLedger {
     }
 
     /// 按轮投影：第 n 项 = 第 n 轮的点（被拒的调用不占点；末轮无点不补空槽）。
+    /// 导航第三行点阵已删（2026-11-30 用户定夺），生产路径不再调用；保留作
+    /// 测试观察口（subagents_tests 断言账本状态用）。
+    #[cfg(test)]
     pub(crate) fn turn_tones(&self) -> Vec<Vec<DotTone>> {
         let mut out: Vec<Vec<DotTone>> = Vec::new();
         for id in &self.order {

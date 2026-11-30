@@ -22,21 +22,9 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use gpui::{div, prelude::*, px, rgb};
-
 use crate::Chat;
-use crate::appearance::theme::theme as T;
 use crate::session::Block;
 use crate::session::runtime::ChildStatus;
-
-/// 导航数据面宿主标记。
-///
-/// 数据面曾挂在这里（`turn_agents` + 落点映射 + 1s 常驻轮询），2026-11-08
-/// 全数收回：点阵进 [`crate::session::runtime::NavData`]（与 turns 同缓存
-/// 同版本），终态回灌进装载/摄入路径。保留类型只为 `dlg.subagent_panel`
-/// 的存在语义（自动化快照 `subagent_panel` 字段与「会话激活过」判定）。
-#[derive(Clone, Default)]
-pub(crate) struct SubagentPanel;
 
 /// fn bar【子代理】列表面板的一行（数据面 = 当前活跃 runtime 的
 /// [`crate::session::runtime::SubagentLedger`]；不另存事实源）。
@@ -251,13 +239,6 @@ impl Chat {
         cx.notify();
     }
 
-    /// 会话激活：数据面常备（纯内存推导，无需按会话归档）。switch_pool_rt 调。
-    pub(crate) fn ensure_subagent_panel(&mut self, _cx: &mut gpui::Context<Self>) {
-        if self.dlg.subagent_panel.is_none() {
-            self.dlg.subagent_panel = Some(SubagentPanel);
-        }
-    }
-
     /// 内存里反查某个子代理的子会话文件：卡片点击时 details 还没带
     /// session_file 的窗口期（background 派发尚未落 completion）用。
     pub(crate) fn session_file_for_child(
@@ -344,22 +325,8 @@ impl Chat {
     }
 }
 
-/// 按轮投影第三行状态点：第 n 条 User 消息 = 第 n 轮，`agent` 调用归它
-/// **所属**的那一轮（与 [`crate::session::runtime::NavData::turns`] 同口径）。
-///
-/// 历史上的差一错（2026-11-08 报障：第 2 轮派的 3 个子代理画在第 3 轮卡
-/// 上）：旧实现把攒下的点留到**下一条** User 消息出现时才 push，于是每轮
-/// 的点都落到下一轮的槽位；末轮无后继 User 消息，只能靠尾部的补 push 兜
-/// 到 `len` 下标——那个下标没有卡片，单轮会话的第三行因此整行不显。
-pub(crate) fn project_turn_agents(msgs: &[crate::session::messages::Msg]) -> Vec<Vec<DotTone>> {
-    project_turn_agent_calls(msgs)
-        .into_iter()
-        .map(|turn| turn.into_iter().map(|seed| seed.tone).collect())
-        .collect()
-}
-
-/// 历史回放的单个 agent 调用种子：点阵（只用 [`AgentCallSeed::tone`]）与
-/// 账本快照重建（id/tone/label/profile 全要）共用一份投影。
+/// 历史回放的单个 agent 调用种子：账本快照重建（id/tone/label/profile
+/// 全要）专用投影（导航第三行点阵已删，2026-11-30 用户定夺）。
 #[derive(Debug, Clone)]
 pub(crate) struct AgentCallSeed {
     pub id: String,
@@ -446,47 +413,7 @@ pub(crate) fn project_turn_agent_calls(
     turn_agents
 }
 
-/// 导航轮卡第三行（044-0 验收⑥①）：`[bot] ●●●●`——点数 = 该轮子代理数，
-/// 点色 = 会话列表状态槽口径（[`DotTone`]，7px 同列表彩点）；bot icon =
-/// MD(16)（2026-11-08 用户定夺）。
-/// 事后统计呈现（2026-11-07 用户定夺）；超长截断（容器裁切）。
-/// 整行缩进 34px（2026-11-08 用户定夺）：子代理信息是 agent 发言的一部分，
-/// 与 A 行正文同列对齐（25px 标号列 + 9px gap），不再占标号位。
-pub(crate) fn turn_agents_row(tones: &[DotTone]) -> gpui::AnyElement {
-    let t = T();
-    let mut dots = div().flex().flex_shrink_0().items_center().gap(px(4.));
-    for tone in tones {
-        dots = dots.child(div().size(px(7.)).rounded_full().bg(rgb(dot_color(*tone))));
-    }
-    div()
-        .min_w_0()
-        .overflow_hidden()
-        .flex()
-        .items_center()
-        .mt(px(5.))
-        // 缩进 = A 行正文起点（25px 标号列 + 9px gap）；icon 与点阵同组
-        .pl(px(34.))
-        .child(
-            div()
-                .flex()
-                .flex_shrink_0()
-                .items_center()
-                .gap(px(6.))
-                .child(crate::ui::icon(
-                    "bot",
-                    crate::ui::tokens::icon::MD,
-                    t.text_dim,
-                ))
-                .child(dots),
-        )
-        .into_any_element()
-}
-
-/// 第三行状态点色（会话列表状态槽口径）。
 pub(crate) mod panel;
 pub(crate) mod rows;
 pub(crate) use rows::DotTone;
-use rows::{dot_color, dot_tone_of};
-
-#[cfg(test)]
-mod dots_tests;
+use rows::dot_tone_of;
