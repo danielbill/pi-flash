@@ -53,6 +53,8 @@ pub(crate) struct SubagentListRow {
     pub started_at_ms: i64,
     /// 收尾时刻（Unix ms；0 = 未收尾 / 未知）
     pub settled_at_ms: i64,
+    /// 快照重建行的 pi 工具时长（秒；起点 0 时面板兑底显它）
+    pub duration_s: Option<i64>,
 }
 
 impl SubagentListRow {
@@ -128,6 +130,7 @@ impl Chat {
                         turn: rec.turn,
                         started_at_ms: rec.started_at_ms,
                         settled_at_ms: rec.settled_at_ms,
+                        duration_s: rec.replay_duration_s,
                     })
                     .collect();
                 (rows, rev)
@@ -363,6 +366,10 @@ pub(crate) struct AgentCallSeed {
     /// 同口径，展示层再自行退回 call_id）。
     pub label: Option<String>,
     pub profile: Option<String>,
+    /// pi 工具时长（result 到达 − 消息开始，秒；回放解码时已算好）——
+    /// 账本快照重建行的「运行时长」源，墙钟时间戳不可用时兑底
+    /// （2026-11-30 报障：app 重开子代理菜单时间列全空）。
+    pub duration_s: Option<i64>,
 }
 
 /// 从 agent 调用 args 取 label/profile（宽松：args_partial/非法 JSON → None）。
@@ -398,7 +405,14 @@ pub(crate) fn project_turn_agent_calls(
                     continue;
                 };
                 for b in &m.blocks {
-                    if let Block::ToolCall { name, id, args, .. } = b {
+                    if let Block::ToolCall {
+                        name,
+                        id,
+                        args,
+                        duration_s,
+                        ..
+                    } = b
+                    {
                         if name == crate::session::runtime::AGENT_TOOL {
                             let (label, profile) = seed_labels(args);
                             slot.push(AgentCallSeed {
@@ -406,6 +420,7 @@ pub(crate) fn project_turn_agent_calls(
                                 tone: dot_tone_of(b),
                                 label,
                                 profile,
+                                duration_s: *duration_s,
                             });
                         }
                     }

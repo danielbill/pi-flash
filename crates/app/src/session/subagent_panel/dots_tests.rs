@@ -282,3 +282,16 @@ fn plain_tool_result_settles_card() {
     };
     assert!(*result_arrived);
 }
+
+/// 快照重建行的时长源：投影必须把块里的 pi 工具时长带出来，否则 app
+/// 重开子代理菜单时间列全空（2026-11-30 报障）。
+#[test]
+fn replay_seed_carries_tool_duration() {
+    let mut b = call("t1", "agent");
+    if let Block::ToolCall { duration_s, .. } = &mut b {
+        *duration_s = Some(42);
+    }
+    let msgs = vec![user(1), assistant(2, vec![b])];
+    let turns = project_turn_agent_calls(&msgs);
+    assert_eq!(turns[0][0].duration_s, Some(42));
+}

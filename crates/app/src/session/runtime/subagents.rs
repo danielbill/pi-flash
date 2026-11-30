@@ -106,6 +106,10 @@ pub(crate) struct ChildRecord {
     pub started_at_ms: i64,
     /// 收尾时刻（Unix ms；0 = 还在跑 / 未知）。面板结束行按它倒序。
     pub settled_at_ms: i64,
+    /// 快照重建行携带的 pi 工具时长（result 到达 − 消息开始，秒）。
+    /// 实时行 None（走 started/settled 时间戳口径）；时间戳未知（0）的
+    /// 重建行用它兜底显「运行时长」——2026-11-30 报障：重开后台账全不显。
+    pub replay_duration_s: Option<i64>,
 }
 
 #[derive(Debug, Default)]
@@ -165,6 +169,7 @@ impl SubagentLedger {
                 branch_gen,
                 started_at_ms: crate::services::format::now_ms(),
                 settled_at_ms: 0,
+                replay_duration_s: None,
             },
         );
         self.bump();
@@ -239,6 +244,7 @@ impl SubagentLedger {
                         } else {
                             0
                         },
+                        replay_duration_s: None,
                     },
                 );
             }
@@ -326,9 +332,11 @@ impl SubagentLedger {
                         child_id: None,
                         status: ChildStatus::from_tone(seed.tone),
                         branch_gen,
-                        // 快照重建的行：时间戳未知（面板不显时长）
+                        // 快照重建的行：墙钟时间戳未知；时长用 pi 工具时长
+                        // 兑底（回放解码时已算好，见 [`AgentCallSeed::duration_s`]）
                         started_at_ms: 0,
                         settled_at_ms: 0,
+                        replay_duration_s: seed.duration_s,
                     },
                 );
             }

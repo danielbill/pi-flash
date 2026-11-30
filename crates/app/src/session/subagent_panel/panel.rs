@@ -26,7 +26,8 @@ fn row(r: &SubagentListRow, now_ms: i64, can_stop: bool) -> PanelRow {
         .filter(|s| !s.is_empty())
         .or_else(|| r.profile.clone().filter(|s| !s.is_empty()))
         .unwrap_or_else(|| r.call_id.clone());
-    // 运行中 = now − 派发时刻；结束 = 收尾 − 派发；快照重建的行没有起点 → 不显
+    // 运行中 = now − 派发时刻；结束 = 收尾 − 派发；快照重建的行没有起点
+    // → 用 pi 工具时长兑底（回放解码已算好，秒）
     let duration = if r.started_at_ms > 0 {
         let end = if matches!(r.status, ChildStatus::Running) {
             now_ms
@@ -39,7 +40,9 @@ fn row(r: &SubagentListRow, now_ms: i64, can_stop: bool) -> PanelRow {
             String::new()
         }
     } else {
-        String::new()
+        r.duration_s
+            .map(|s| fmt_duration_ms(s * 1000))
+            .unwrap_or_default()
     };
     let running = matches!(r.status, ChildStatus::Running);
     PanelRow {
