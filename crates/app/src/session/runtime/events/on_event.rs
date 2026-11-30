@@ -21,6 +21,8 @@ fn truncate_line(s: &str, cap: usize) -> String {
 
 impl SessionRuntime {
     pub(in crate::session::runtime) fn on_event(&mut self, event: Event, cx: &mut Context<Self>) {
+        // 流看门狗静默计量锚：任何 wire 活动都重置（031 卡死修复）
+        self.last_wire_activity = Some(std::time::Instant::now());
         // 用户消息到达携带发送帧的钉顶决定（None = 未到；Some(pin) = 到了，
         // 见函数尾 page_turn）
         let mut user_arrived: Option<bool> = None;
@@ -90,6 +92,9 @@ impl SessionRuntime {
                 // assistant 消息（MessageEnd）覆盖、由用户消息（MessageStart）
                 // 归零（见那两处注释）。
                 self.agent_running = true;
+                // 新一轮：工具执行记录归零（自动重发资格闸按轮重算）
+                self.turn_tool_ran = false;
+                self.model_stream_active = false;
                 // 真轮开跑：命令相位让位（扩展 handler 里 sendMessage 引出的
                 // 轮次从这一刻起就是正经的模型等待语义）
                 self.phase_command = false;
@@ -107,6 +112,7 @@ impl SessionRuntime {
                 self.phase_waiting = false;
                 self.phase_command = false;
                 self.streaming_content = false;
+                self.model_stream_active = false;
                 // 轮次彻底结束：残包窗口（abort..settle）关闭的兜底清除——
                 // 之后到达的流事件都属新轮，不得再并入旧 assistant
                 self.stream_cut = false;
@@ -133,6 +139,14 @@ impl SessionRuntime {
                 // 没焦点」规则给点——走 Changed 的话 running 已复位，永远
                 // 轮不到记点
                 cx.emit(SessionEvent::TurnSettled);
+                // 流看门狗重发：fire 时 abort + 装填的文本，轮终到这里兑现——
+                // 此时 pi 已 idle，直接发新轮（Abort+ClearQueue 已把在途/队列
+                // 撤净；queue 非空时让位给本地队列，本拍不重发）
+                if let Some(text) = self.stall_resend.take() {
+                    if self.queued_inputs.is_empty() && self.interrupt_pending.is_none() {
+                        self.resend_stalled_prompt(text, cx);
+                    }
+                }
             }
             Event::AgentEnd { will_retry } => {
                 // willRetry 只说明 pi「打算」重试（乐观预判）——结局旗标不在这里
@@ -260,6 +274,9 @@ impl SessionRuntime {
                 parent_tool_call_id,
                 args,
             } => {
+                // 流看门狗自动重发资格闸：本轮到过工具阶段 = 可能有副作用，
+                // 之后流再卡死也不自动重发（重发会重复执行工具）
+                self.turn_tool_ran = true;
                 // 031-1 P3：present_plan 到达 → Chat 开审批弹窗（正文在工具
                 // args；扩展 handler 挂起等待裁决，agent 停在原地）。
                 if tool_name == crate::mode::PRESENT_PLAN_TOOL {

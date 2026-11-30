@@ -28,6 +28,10 @@ impl SessionRuntime {
         cx: &mut Context<Self>,
     ) -> Option<bool> {
         let mut user_arrived: Option<bool> = None;
+        // 流看门狗活跃窗：assistant 消息壳到达 = 模型流开（首个 SSE 已回），
+        // 之后任意 delta 都重置静默锚；message_end 关窗。工具执行期（窗内为
+        // false）静默是常态，不计量（031 卡死修复 2026-11-30）。
+        self.model_stream_active = role == "assistant";
         // is_error 只出现在 toolResult 上（协议口径：非 toolResult 恒
         // false），而工具报错是 agent 工作过程的一部分——它经常一边
         // 试错一边把事情做完（grep 未命中、命令非零退出…），**不是**
@@ -383,7 +387,10 @@ impl SessionRuntime {
         model: Option<String>,
         cx: &mut Context<Self>,
     ) -> bool {
+        // 流看门狗活跃窗关闭：assistant 消息权威落定（之后要么轮终、要么进
+        // 工具执行期——两段静默都不归模型流管）
         if role == "assistant" {
+            self.model_stream_active = false;
             // pi 冷启动横幅（🔌 MCP: N server(s) enabled）作为独立
             // assistant 消息到达（也会落盘，下次 tail 解码同样滤），
             // 渲染成气泡毫无意义（2026-10-25 定夺：桌面侧消化）

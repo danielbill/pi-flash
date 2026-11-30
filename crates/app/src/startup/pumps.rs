@@ -186,6 +186,18 @@ fn spawn_pump_120ms(cx: &mut gpui::Context<Chat>, poll_external: bool) {
                     }
                 });
             }
+            // 流看门狗巡检（031 卡死修复，2026-11-30）：与 watcher 退路无关，
+            // 无条件 3s 一拍——模型流活跃窗内 wire 静默超阈 → abort(+重发)
+            if tick % TICKS_PER_3S == 0 {
+                let _ = this.update(cx, |chat, cx| {
+                    let keys: Vec<_> = chat.pool.runtimes.keys().cloned().collect();
+                    for key in keys {
+                        if let Some(rt) = chat.pool.runtimes.get(&key) {
+                            rt.update(cx, |r, cx| r.check_stream_stall(cx));
+                        }
+                    }
+                });
+            }
             // 30s recents 对账（003）：外部写入者的活跃时间回灌清单
             if tick % TICKS_PER_30S == 0 {
                 let exclude = match this.update(cx, |chat, cx| {

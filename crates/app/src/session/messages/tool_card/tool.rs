@@ -27,8 +27,15 @@ pub(crate) fn render_tool_card(
     let _ = images; // c11 渲染
     // 031-1：present_plan 审批弹窗专用工具——调用与结果都对用户隐藏
     // （结果文案是给模型的反馈「用户否决/批准」，用户视角的裁决 UI 是
-    // 弹窗本身；真机反馈：不应看到工具返回行）。空 Div：不占版面。
+    // 弹窗本身；真机反馈：不应看到工具返回行）。
+    // 卡死修复（2026-11-30 真机报障）：生成中（args_partial）不再全黑盒——
+    // 计划全文是巨型工具参数，GLM 档 8.6 t/s 生成数分钟，此前的空 Div 让
+    // 「慢」与「流卡死」观感同为无限「工作中」（ZCode 提交计划从不卡死的
+    // 关键差异即工具输入流式可见）。给一行可见进度；完成后仍全隐藏。
     if name == "present_plan" {
+        if args_partial && result.is_empty() && !result_arrived {
+            return plan_progress_row(args, t);
+        }
         return gpui::div();
     }
     // 044：subagent 专属卡（扩展 pf-subagents 的 agent 工具）——数据源为
@@ -277,4 +284,46 @@ pub(crate) fn alert_box(
         .line_height(relative(1.5))
         .child(SharedString::from(text))
         .into_any_element()
+}
+
+/// present_plan 生成中的可见进度行（卡死修复 2026-11-30）：计划正文
+/// 是巨型工具参数，流式积攒期间界面上唯一的活性信号。
+/// `args` 是流式积攒的**部分 JSON**（{"plan":"…中途截断），不解析——
+/// 字符数即进度代理。
+pub(crate) fn plan_progress_row(args: &str, t: &theme::Theme) -> gpui::Div {
+    let chars = plan_progress_chars(args);
+    div()
+        .flex()
+        .items_center()
+        .px(px(10.))
+        .py(px(6.))
+        .text_size(crate::appearance::sess_size(-2.))
+        .text_color(rgb(t.text_muted))
+        .child(crate::i18n::tf(
+            "messages.plan_generating",
+            &[("chars", chars.to_string())],
+        ))
+}
+
+/// 字符数（进度代理）：纯函数抽出便于单测。
+fn plan_progress_chars(args: &str) -> usize {
+    args.chars().count()
+}
+
+#[cfg(test)]
+mod plan_progress_tests {
+    use super::*;
+
+    #[test]
+    fn partial_args_count_chars_not_bytes() {
+        // 中文正文：字符计数（含部分 JSON 包装），非字节数
+        let args = "{\"plan\":\"第一步 改代码\"";
+        assert_eq!(args.chars().count(), plan_progress_chars(args));
+        assert_ne!(args.len(), plan_progress_chars(args));
+    }
+
+    #[test]
+    fn empty_partial_is_zero() {
+        assert_eq!(plan_progress_chars(""), 0);
+    }
 }

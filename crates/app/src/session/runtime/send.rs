@@ -81,6 +81,15 @@ impl SessionRuntime {
     /// 不要刷屏，跟在流后面」）。`pin` 记进 pending_echo 随条目走：回显到
     /// 达（message_start user）按同一决定行事，不再无条件补一次 page_turn。
     pub(crate) fn optimistic_send(&mut self, text: String, pin: bool, cx: &mut Context<Self>) {
+        // 流看门狗自动重发的原料：只记真正的用户 prompt（斜杠命令不记——
+        // 命令无模型流，卡死重发语义不适用）。所有发送路径（空闲/队列
+        // flush/打断槽）都汇入本漏斗，盖一处即全覆盖。
+        if !text.starts_with('/') {
+            self.last_sent_prompt = Some(text.clone());
+            // 新的用户动作链：自动重发机会重置（防 stall→resend→stall 死循环
+            // 的闸只限同一链一次）
+            self.stall_resend_used = false;
+        }
         // 斜杠命令相位（pi-web isSlashCommandPrompt parity）：命令 handler
         // 在跑时等待行文案与模型无关（#7）；AgentStart / handled 回执时复位
         let is_command = text.starts_with('/');
@@ -227,6 +236,10 @@ impl SessionRuntime {
             });
         }
         self.stream_started = None;
+        // 看门狗装填作废：用户手动停止 = 收回控制权，AgentSettled 不得再
+        // 自动重发（ESC 语义优先）
+        self.stall_resend = None;
+        self.model_stream_active = false;
         // 与 interrupt_deliver 同款在途竞态：Esc 停止后旧流残包仍在管道里，
         // 紧接着的发送（乐观气泡）后面不得长出旧内容（stream_cut 字段注释）
         self.stream_cut = true;

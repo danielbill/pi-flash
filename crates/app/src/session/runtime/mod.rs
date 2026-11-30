@@ -173,6 +173,23 @@ pub(crate) struct SessionRuntime {
     pub stream_cut: bool,
     pub stream_started: Option<std::time::Instant>,
     pub agent_running: bool,
+    /// 模型流活跃窗（assistant message_start..message_end）：流看门狗只盯
+    /// 这段——工具执行期的静默是常态（bash 跑几分钟无事件），不能误杀
+    /// （031 卡死修复 2026-11-30，ZCode model_stream_stalled 对齐）。
+    pub model_stream_active: bool,
+    /// 最近一次 wire 事件到达时刻（on_event 入口盖章）：看门狗静默计量锚
+    pub last_wire_activity: Option<std::time::Instant>,
+    /// 本轮已有工具开始执行：自动重发资格闸——工具跑过=可能有副作用，
+    /// 重发会重复执行，只允许纯生成轮（从未到过工具阶段）自动重发
+    pub turn_tool_ran: bool,
+    /// 流看门狗装填的待重发文本：fire 时装填，AgentSettled 时重发一次
+    pub stall_resend: Option<String>,
+    /// 本用户动作链是否已用过自动重发（stall→resend→stall 防循环：
+    /// 同一条 prompt 只自动重发一次，下次手动发送时复位）
+    pub stall_resend_used: bool,
+    /// 最近一次实际发出的用户 prompt 文本（optimistic_send 漏斗盖章，
+    /// 斜杠命令不记）：看门狗自动重发的原料
+    pub last_sent_prompt: Option<String>,
     /// 本轮结局（三色通知的红档）：**最后一条 assistant 消息**
     /// stopReason=="error"（模型/接口层错误），或 prompt 发送失败。
     /// 定义 = 「用户消息起、最后一条助手消息止」——每条 assistant 消息
@@ -420,6 +437,12 @@ impl SessionRuntime {
             stream_cut: false,
             stream_started: None,
             agent_running: false,
+            model_stream_active: false,
+            last_wire_activity: None,
+            turn_tool_ran: false,
+            stall_resend: None,
+            stall_resend_used: false,
+            last_sent_prompt: None,
             turn_error: false,
             turn_interrupted: false,
             exit_code: None,
@@ -487,6 +510,8 @@ impl SessionRuntime {
         self.phase_waiting = false;
         self.phase_command = false;
         self.stream_started = None;
+        self.model_stream_active = false;
+        self.stall_resend = None;
         if let Some(s) = self.state.as_mut() {
             s.is_streaming = false;
         }
@@ -624,6 +649,7 @@ mod queue;
 mod response;
 mod send;
 mod spawn;
+mod stall;
 mod stream;
 mod subagents;
 mod types;
