@@ -144,7 +144,7 @@ pub struct WindowState {
 /// psp dock 宽度边界（px，2026-11-30 用户令上限 500→550）：拖拽钳制
 /// （body_shell resizer）、双击复位、读盘钳制（ui_state）三处同源——
 /// 禁再裸写数字，改边界只动这里。
-pub const SLP_W_MIN: f32 = 300.;
+pub const SLP_W_MIN: f32 = 350.;
 pub const SLP_W_MAX: f32 = 550.;
 
 /// v54 shell layout state (psp width/modes/panes + collapsed project groups),
@@ -194,7 +194,8 @@ impl Default for UiState {
     fn default() -> Self {
         Self {
             panel: "sessions".into(),
-            slp_w: 340.,
+            // 默认即最小宽（常量同源；2026-11-30 最小 350 后原 340 已出界）
+            slp_w: SLP_W_MIN,
             panes_hidden: false,
             list_mode: "grouped".into(),
             sort_mode: "time".into(),
