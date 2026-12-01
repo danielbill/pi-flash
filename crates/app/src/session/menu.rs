@@ -699,12 +699,14 @@ pub(crate) fn slash_menu_view(
                     .text_color(rgb(t.text))
                     .whitespace_nowrap()
                     .child(SharedString::from(name_text));
-                // 会话标题固定 400px 宽、超长省略号截断（2026-11-11 用户定稿）；
+                // 会话标题改 flex_1 吃掉中段（2026-11-26 用户令：不再钉
+                // 400px，可延长至项目名控件左侧 20px，截断点随行宽伸缩）；
                 // 文件条目名恒显（flex_shrink_0，收缩由目录段承担）；技能/
                 // 命令名可收缩。超宽一律 overflow_hidden 硬剪，不加省略号、
-                // 不缩字号（2026-11-12 长路径溢出条目框修复 + 用户令）
+                // 不缩字号（2026-11-12 长路径溢出条目框修复 + 用户令）；
+                // 会话名例外——加省略号（2026-11-11 用户定稿）
                 if kind == MenuKind::Session {
-                    name = name.w(px(400.)).min_w_0().overflow_hidden().text_ellipsis();
+                    name = name.flex_1().min_w_0().overflow_hidden().text_ellipsis();
                 } else if kind == MenuKind::File {
                     name = name.flex_shrink_0().min_w_0().overflow_hidden();
                 } else {
@@ -722,17 +724,23 @@ pub(crate) fn slash_menu_view(
                 )
             })
             .when(!c.desc.is_empty(), |d| {
-                d.child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_size(crate::appearance::ui_size(10.))
-                        .text_color(rgb(t.text_dim))
-                        .whitespace_nowrap()
-                        .overflow_hidden()
-                        .text_ellipsis()
-                        .child(SharedString::from(c.desc.replace('\n', " "))),
-                )
+                // 会话条目 desc = 项目名：贴行尾右对齐（不 grow，仅溢出时
+                // 收缩），pl 12 与行 gap 8 合成会话名↔项目名最小间距 20px
+                //（2026-11-26 用户令）；技能/命令 desc 仍是名字后的左对齐
+                // 说明文字（flex_1）
+                let mut desc = div()
+                    .min_w_0()
+                    .text_size(crate::appearance::ui_size(10.))
+                    .text_color(rgb(t.text_dim))
+                    .whitespace_nowrap()
+                    .overflow_hidden()
+                    .text_ellipsis();
+                if kind == MenuKind::Session {
+                    desc = desc.flex_shrink().pl(px(12.));
+                } else {
+                    desc = desc.flex_1();
+                }
+                d.child(desc.child(SharedString::from(c.desc.replace('\n', " "))))
             });
         row.into_any_element()
     };
