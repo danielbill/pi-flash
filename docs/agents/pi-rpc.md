@@ -121,8 +121,10 @@
     `disabled:true`），argv 加 `--mcp-config <该文件>`：一会话一份、不落
     用户项目；`/reload` 会重读同一路径 ⇒ 「改文件 + reload」即 turn 级切换。
     PF 的会话区 MCP 菜单与胶囊 `[n]` 也读这张表（`read_session_switches`），
-    所以菜单显示的是**本会话生效态**，不是全局 `enabled`。快照随草稿晋级
-    迁移（draft-N → 会话路径，session_ops 与 session_ext 同批）；菜单底部
+    所以菜单显示的是**本会话生效态**，不是全局 `enabled`。快照路径**终身稳定**：
+    晋级严禁 rename——argv 持有原路径，rename 会让 adapter 迟读悬空、回落全局
+    默认（真机 2026-12-02 scheduled run 三连测：07:25/07:26 双 disabled，
+    07:28 读得早才碰上）；孤儿 draft-N.json 由清扫回收。菜单底部
     「↺ 跟随全局默认」（仅普通会话）置 `None` + 删快照 + 标重绑，撤销
     会话显式集；`~/.pi/agent/mcp.json` 从此只有设置页能写。清扫入口见
     052 会话管理（7 天 mtime 过期）。

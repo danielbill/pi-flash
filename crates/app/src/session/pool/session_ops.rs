@@ -119,16 +119,12 @@ impl Chat {
         if let Some(base) = pi_link::paths::dir() {
             let _ = pi_link::service_ext::move_key(&base, &old_key, &path_key);
         }
-        // 会话级 MCP 快照同样随身份搬家（2026-12-01 快照文件名 = 运行时 key）：
-        // 草稿期（draft-N）点过 MCP 的会话晋级后不迁移的话，勾选丢 + 留孤儿。
-        // session_mcp_servers 无需改（运行时内存态不变），只搬文件。
-        if let Some(old) = pi_link::paths::session_mcp_config_file(&old_key) {
-            if old.exists()
-                && let Some(new) = pi_link::paths::session_mcp_config_file(&path_key)
-            {
-                let _ = std::fs::rename(&old, &new);
-            }
-        }
+        // 会话级 MCP 快照**严禁随身份搬家**（2026-12-02 真机教训，scheduled run
+        // 三连测）：spawn 已把 draft key 的快照路径写进 argv（--mcp-config），
+        // pi/adapter 对它读得晚——晋级 rename 会让路径悬空，adapter 读不到
+        // 就回落全局默认（07:25/07:26 两轮网关报 0/0 双 disabled；07:28 读得
+        // 早才碰上，纯竞态）。原件留在 draft-N.json 变孤儿，交给 7 天清扫 +
+        // purge_session_state；下一轮重绑时 spawn 本就会按当前 key 重写新快照。
         // #问题卡不弹：bind 迁移碰撞 = 已证明发生的运行时替换源——若目标键
         // 已被占，旧实体会从这里被顶出 map（其 pi 仍活着），后续事件/请求
         // 全部落到被顶实体或双实体并存，必须留痕
