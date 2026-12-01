@@ -261,7 +261,13 @@ fn bar_left_group(
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, _: &gpui::MouseDownEvent, window, cx| {
-                            if this.rt().read(cx).compacting {
+                            // 任务嵌入态跳过：任务页工具栏是 spec 草稿编辑器，
+                            // 与会话进程运行态无关（compacting 守卫只属
+                            // InputPanel；agent 经 schedule_task 建长指令
+                            // 任务后跑会话时点任务页 + 钮不应被静默锁死）
+                            if this.layout.content_view != crate::ContentView::Tasks
+                                && this.rt().read(cx).compacting
+                            {
                                 return;
                             }
                             // 031-2 五轮定夺：+ 钮 = 钉住统一菜单技能页
@@ -299,16 +305,26 @@ fn bar_left_group(
                     d.on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, event: &gpui::MouseDownEvent, _w, cx| {
-                            if this.rt().read(cx).compacting {
-                                return;
-                            }
-                            if this.rt().read(cx).agent_running {
-                                // 置灰之外再给一句说明：工具预设换不了是因为要重绑进程
-                                this.set_status(
-                                    crate::i18n::tr("compaction.preset_locked").to_string(),
-                                    cx,
-                                );
-                                return;
+                            // 任务嵌入态跳过运行态守卫（口径同 pill.rs 选中端
+                            // content_view==Tasks 直写 tasks.page）：工具档是
+                            // 任务 spec 的 spawn 参数草稿，碰不到在跑的进程；
+                            // agent_running/compacting 守卫只属 InputPanel
+                            //（换预设 = kill+respawn 重绑会话）。外门
+                            // tools_locked 已按任务页放行（streaming 实参
+                            // 分流），内门不同口径就是「pill 亮着点了却被拒」
+                            // 的自相矛盾（2026-12-01 用户报）
+                            if this.layout.content_view != crate::ContentView::Tasks {
+                                if this.rt().read(cx).compacting {
+                                    return;
+                                }
+                                if this.rt().read(cx).agent_running {
+                                    // 置灰之外再给一句说明：工具预设换不了是因为要重绑进程
+                                    this.set_status(
+                                        crate::i18n::tr("compaction.preset_locked").to_string(),
+                                        cx,
+                                    );
+                                    return;
+                                }
                             }
                             this.dlg.pill_anchor = Some(crate::PillBtns::anchor(
                                 &this.dlg.pill_btn.tools,

@@ -4,6 +4,27 @@
 > 与 `docs/agents/*.md`。`待复验` 条目 = 当前待跑的手工清单。2026-11-11 全文压缩：过程
 > 叙事与返工史删去，需要时查 git 历史。
 
+## 待复验（2026-12-01 修复）——任务页工具预设 pill 被会话运行态误拦（「运行中不能更换工具预设」）
+
+- 现象：agent 运行中打开任务页，点指令区工具预设 pill（full∨）弹
+  「运行中不能更换工具预设」，选不了——但那个 pill 管的是**任务 spec**，
+  与正在跑的会话无关。
+- 根因：任务页指令区 = 真 InputPanel 嵌入态（`input_area(task_form=true)`
+  整链复用，靠参数分流）。分流清单漏了**门禁层**：显示端（pill 标签读
+  `tasks.page`）、选中端（pill.rs 直写 `tasks.page.tools` 不走重绑链）、
+  外门（`composer_bar` 实参任务页强传 `streaming=false` → pill 不置灰）
+  都分流了，唯独点击 listener 内门直接读 `rt().agent_running` 拦+提示
+  （bar/mod.rs）——外门任务页口径放行、内门会话口径拦截，自相矛盾。
+  守卫前提（换预设 = kill+respawn 重绑会话进程）只对 InputPanel 成立，
+  任务页碰不到在跑的进程。同款漏网：+ 钮的 `compacting` 静默守卫。
+- 修法：bar/mod.rs 两处守卫加 `content_view != Tasks` 前提（口径同
+  pill.rs 选中端）；`mc_set_tools_preset` 兜底守卫不动（会话链专用，
+  任务页选中端直写不经过它）。模型/思考 pill 本无运行态守卫（实时
+  RPC 语义），不受影响。
+- 验证：cargo check -p app 绿；**真机待复验**：agent 运行中任务页
+  切工具预设/模型/思考、点 + 钉菜单，均正常且不再弹锁定提示；会话侧
+  InputPanel 运行中锁仍生效。
+
 ## 待复验（2026-12-01 修复）——046 任务页长指令把底部工具栏顶出视口
 
 - 现象：agent 经 schedule_task 工具创建的任务（指令文本长），任务页表单
