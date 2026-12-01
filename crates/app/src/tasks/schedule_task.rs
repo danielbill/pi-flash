@@ -76,5 +76,10 @@ mod tests {
         // script 入口（两种 kind 都能建）
         assert!(SCHEDULE_TASK_TS.contains("script_path"));
         assert!(SCHEDULE_TASK_TS.contains("kind=script"));
+        // 四动作 + update/delete 教学（id/enabled/改 kind 不支持）
+        assert!(SCHEDULE_TASK_TS.contains("\"update\""));
+        assert!(SCHEDULE_TASK_TS.contains("\"delete\""));
+        assert!(SCHEDULE_TASK_TS.contains("未传保持原值"));
+        assert!(SCHEDULE_TASK_TS.contains("删除重建"));
     }
 }

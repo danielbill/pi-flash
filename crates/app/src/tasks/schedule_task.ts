@@ -30,27 +30,44 @@ add（创建，仅周期任务，不支持一次性）：
 - unit=minute（每 interval 分钟）/ hourly（每小时第 minute 分）/ daily / weekly（配 weekdays，1-7 周一=1）/ monthly（配 month_day）；daily/weekly/monthly 默认 09:00，可用 hour/minute 调整。
 - kind=agent（默认）：需要 prompt——到点启动的新会话的完整指令：新会话看不到当前对话，必须自带全部上下文（做什么、在哪做、产出写到哪）。适合需要思考/调用工具的任务。
 - kind=script：需要 script_path（脚本绝对路径；运行目录=脚本所在目录；支持 exe/com/bat/cmd/ps1/js/py/sh）。适合纯命令任务（备份/清理/蜂鸣/请求接口）；脚本输出记入运行历史，不启动会话、不消耗模型。
-list（查看）：返回全部任务（id/类型/开关/计划/下次触发时刻/最近一次结果）。
+list（查看）：返回全部任务（id/类型/开关/计划/下次触发时刻/最近一次结果）。先 list 拿 id 再 update/delete。
+update（修改）：部分补丁——传了才覆盖，未传保持原值；改周期自动重排下次触发。可改：title/enabled(启停)/prompt/project/tools/thinking/script_path/unit/interval/hour/minute/weekdays/month_day。不支持改 kind（改类型请删除重建）。
+delete（删除）：按 id 删除任务（连带运行历史，不可恢复）。
 
-修改、暂停、删除请让用户在 PF 任务面板操作（工具面不提供）；任务上限 20 条。`,
-    promptSnippet: "计划任务（定时自动运行 agent 会话或本地脚本：创建/查看）",
+任务上限 20 条。`,
+    promptSnippet: "计划任务（定时自动运行 agent 会话或本地脚本：创建/查看/修改/删除）",
     parameters: Type.Object({
-      action: Type.Union([Type.Literal("add"), Type.Literal("list")], {
-        description: "add=创建任务，list=列出任务",
-      }),
+      action: Type.Union(
+        [
+          Type.Literal("add"),
+          Type.Literal("list"),
+          Type.Literal("update"),
+          Type.Literal("delete"),
+        ],
+        {
+          description:
+            "add=创建，list=列出，update=按 id 部分修改（先 list 拿 id），delete=按 id 删除",
+        },
+      ),
+      id: Type.Optional(
+        Type.String({ description: "update/delete：任务 id（从 list 获得）" }),
+      ),
+      enabled: Type.Optional(
+        Type.Boolean({ description: "update：启停（true=启用，false=停用）" }),
+      ),
       title: Type.Optional(
-        Type.String({ description: "add：任务名（面板列表展示用）" }),
+        Type.String({ description: "add：任务名（面板列表展示用）；update：改名" }),
       ),
       kind: Type.Optional(
         Type.Union([Type.Literal("agent"), Type.Literal("script")], {
           description:
-            "add：任务类型。agent(默认)=到点启动新会话执行 prompt；script=到点直接运行本地脚本",
+            "add：任务类型。agent(默认)=到点启动新会话执行 prompt；script=到点直接运行本地脚本（update 不支持改类型）",
         }),
       ),
       script_path: Type.Optional(
         Type.String({
           description:
-            "add+kind=script：脚本绝对路径（运行目录=脚本所在目录，支持 exe/com/bat/cmd/ps1/js/py/sh）",
+            "add+kind=script：脚本绝对路径（运行目录=脚本所在目录，支持 exe/com/bat/cmd/ps1/js/py/sh）；update：script 任务换脚本",
         }),
       ),
       prompt: Type.Optional(
@@ -118,6 +135,37 @@ list（查看）：返回全部任务（id/类型/开关/计划/下次触发时�
         }
         if (body.kind === undefined) body.kind = "agent";
         if (body.kind === "agent" && body.project === undefined) body.project = process.cwd();
+      } else if (params.action === "update" || params.action === "delete") {
+        if (params.id === undefined) {
+          return {
+            content: [
+              { type: "text", text: `${params.action} 需要 id（先 list 获取任务 id）。` },
+            ],
+            details: { ok: false },
+          };
+        }
+        body.id = params.id;
+        if (params.action === "update") {
+          for (const key of [
+            "title",
+            "enabled",
+            "script_path",
+            "prompt",
+            "unit",
+            "interval",
+            "hour",
+            "minute",
+            "month_day",
+            "project",
+            "tools",
+          ] as const) {
+            const v = params[key];
+            if (v !== undefined) body[key] = v;
+          }
+          if (Array.isArray(params.weekdays) && params.weekdays.length > 0) {
+            body.weekdays = params.weekdays;
+          }
+        }
       }
 
       let res: Response;
@@ -153,7 +201,11 @@ list（查看）：返回全部任务（id/类型/开关/计划/下次触发时�
               text:
                 params.action === "add"
                   ? `计划任务创建失败：${err}`
-                  : `计划任务查询失败：${err}`,
+                  : params.action === "update"
+                    ? `计划任务修改失败：${err}`
+                    : params.action === "delete"
+                      ? `计划任务删除失败：${err}`
+                      : `计划任务查询失败：${err}`,
             },
           ],
           details: { ok: false },
@@ -168,7 +220,34 @@ list（查看）：返回全部任务（id/类型/开关/计划/下次触发时�
           content: [
             {
               type: "text",
-              text: `已创建计划任务「${params.title ?? ""}」（id=${data.id ?? "?"}，类型=${kind}${next ? `，下次触发 ${next}` : "，当前停用"}）。到点 PF 会${kind === "script" ? "直接运行脚本" : "自动启动新会话执行指令"}；如需修改或删除，请用户在任务面板操作。`,
+              text: `已创建计划任务「${params.title ?? ""}」（id=${data.id ?? "?"}，类型=${kind}${next ? `，下次触发 ${next}` : "，当前停用"}）。到点 PF 会${kind === "script" ? "直接运行脚本" : "自动启动新会话执行指令"}）。`,
+            },
+          ],
+          details: data,
+        };
+      }
+
+      if (params.action === "update") {
+        const kind = data.kind === "script" ? "script" : "agent";
+        const next = fmtLocal(data.next_run_at as number | null);
+        const state = data.enabled === true ? "启用" : "停用";
+        return {
+          content: [
+            {
+              type: "text",
+              text: `已修改计划任务（id=${data.id ?? "?"}，类型=${kind}，当前${state}${next ? `，下次触发 ${next}` : ""}）。`,
+            },
+          ],
+          details: data,
+        };
+      }
+      if (params.action === "delete") {
+        const runs = typeof data.deleted_runs === "number" ? data.deleted_runs : 0;
+        return {
+          content: [
+            {
+              type: "text",
+              text: `已删除计划任务（id=${data.id ?? "?"}${runs > 0 ? `，连带运行记录 ${runs} 条` : ""}）。`,
             },
           ],
           details: data,

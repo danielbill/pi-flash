@@ -94,8 +94,7 @@ pub(crate) fn create_via(
 
 /// 保存编辑：schedule 内容变化 → 重锚 now + next_run 重算；未变（只改名称/
 /// 描述等）→ 保留原锚与原 next_run（ZCode automationService.ts:279-285）。
-/// 046-S4 编辑表单接线。
-#[allow(dead_code)]
+/// 046-S4 编辑表单接线；schedule_task update 走 save_edit_via。
 pub(crate) fn save_edit(
     def_id: &str,
     title: &str,
@@ -103,7 +102,18 @@ pub(crate) fn save_edit(
     enabled: bool,
     now: i64,
 ) -> Result<(), String> {
-    let store = open_store()?;
+    save_edit_via(&open_store()?, def_id, title, spec, enabled, now)
+}
+
+/// store 注入版（测试直跑临时库 / 端点复用同一连接；生产包装开全局库）。
+pub(crate) fn save_edit_via(
+    store: &TaskStore<'_>,
+    def_id: &str,
+    title: &str,
+    spec: &TaskSpec,
+    enabled: bool,
+    now: i64,
+) -> Result<(), String> {
     let old = store
         .get_def(def_id)?
         .ok_or_else(|| format!("任务不存在: {def_id}"))?;
@@ -157,9 +167,13 @@ pub(crate) fn set_enabled_task(def_id: &str, enabled: bool, now: i64) -> Result<
 /// 删除任务（同事务连带删 runs；删除量进 log）。运行中删除先中止再删的
 /// abort 归 046-S3 执行链；本层直删后结算路径对已删任务记 error（不复活）。
 /// 046-S4 删除接线。
-#[allow(dead_code)]
 pub(crate) fn delete_task(def_id: &str) -> Result<usize, String> {
-    let n = open_store()?.delete(def_id)?;
+    delete_task_via(&open_store()?, def_id)
+}
+
+/// store 注入版（同 save_edit_via）。
+pub(crate) fn delete_task_via(store: &TaskStore<'_>, def_id: &str) -> Result<usize, String> {
+    let n = store.delete(def_id)?;
     tasks_log(&format!("删除任务: id={def_id} 连带 run {n} 条"));
     Ok(n)
 }

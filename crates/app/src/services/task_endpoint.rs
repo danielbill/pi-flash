@@ -280,6 +280,197 @@ pub(crate) fn add_via(store: &TaskStore<'_>, v: &Value, now: i64) -> Result<Valu
     }))
 }
 
+/// update：部分补丁合并（传了才覆盖，未传保持原值）。kind 不允许改
+/// （agent⇄script 字段组互斥，切换请删除重建——工具描述明示）；schedule
+/// 改动经 save_edit 自动重锚重排。校验当轮闭环（同 add）。
+pub(crate) fn update_via(store: &TaskStore<'_>, v: &Value, now: i64) -> Result<Value, String> {
+    const ALLOWED: &[&str] = &[
+        "action",
+        "id",
+        "title",
+        "enabled",
+        "prompt",
+        "project",
+        "tools",
+        "thinking",
+        "script_path",
+        "unit",
+        "interval",
+        "hour",
+        "minute",
+        "weekdays",
+        "month_day",
+    ];
+    if let Some(obj) = v.as_object() {
+        let unknown: Vec<&String> = obj
+            .keys()
+            .filter(|k| !ALLOWED.contains(&k.as_str()))
+            .collect();
+        if !unknown.is_empty() {
+            return Err(format!(
+                "未知/已废弃字段: {}（合法字段: {}）",
+                unknown
+                    .iter()
+                    .map(|s| s.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                ALLOWED.join("/")
+            ));
+        }
+    }
+    let id = str_field(v, "id")?;
+    let def = store
+        .get_def(&id)?
+        .ok_or_else(|| format!("任务不存在: {id}"))?;
+    let mut spec = TaskSpec::from_json(&def.spec_json)
+        .map_err(|e| format!("任务 spec 解析失败（id={id}）: {e}"))?;
+
+    // ---- 补丁合并（未传字段保持原值）
+    let title = match opt_str(v, "title") {
+        Some(t) if !t.trim().is_empty() => t,
+        Some(t) => return Err("title 不能为空".into()),
+        None => def.title.clone(),
+    };
+    let enabled = match v.get("enabled") {
+        Some(b) => b.as_bool().ok_or("enabled 应为布尔 true/false")?,
+        None => def.enabled,
+    };
+    if let Some(u) = opt_str(v, "unit") {
+        spec.schedule.unit = match u.as_str() {
+            "minute" => ScheduleUnit::Minute,
+            "hourly" => ScheduleUnit::Hourly,
+            "daily" => ScheduleUnit::Daily,
+            "weekly" => ScheduleUnit::Weekly,
+            "monthly" => ScheduleUnit::Monthly,
+            other => {
+                return Err(format!(
+                    "unit 非法: {other}（minute/hourly/daily/weekly/monthly）"
+                ));
+            }
+        };
+    }
+    if let Some(n) = opt_i64(v, "interval") {
+        if n < 1 {
+            return Err("interval 必须 ≥ 1".into());
+        }
+        spec.schedule.interval = n as u32;
+    }
+    if let Some(n) = opt_i64(v, "hour") {
+        if !(0..=23).contains(&n) {
+            return Err("hour 必须在 0..=23".into());
+        }
+        spec.schedule.hour = n as u8;
+    }
+    if let Some(n) = opt_i64(v, "minute") {
+        if !(0..=59).contains(&n) {
+            return Err("minute 必须在 0..=59".into());
+        }
+        spec.schedule.minute = n as u8;
+    }
+    if let Some(w) = v.get("weekdays") {
+        let arr = w.as_array().ok_or("weekdays 应为数组（1-7，周一=1）")?;
+        let days: Vec<u8> = arr
+            .iter()
+            .filter_map(|x| x.as_i64())
+            .map(|x| x as u8)
+            .collect();
+        let days: Vec<u8> = days.into_iter().filter(|d| (1..=7).contains(d)).collect();
+        if days.is_empty() {
+            return Err("weekdays 必须包含 1-7 的有效值（周一=1）".into());
+        }
+        spec.schedule.weekdays = days;
+    }
+    if let Some(n) = opt_i64(v, "month_day") {
+        if !(1..=31).contains(&n) {
+            return Err("month_day 必须在 1..=31".into());
+        }
+        spec.schedule.month_day = n as u8;
+    }
+    match &mut spec.kind {
+        TaskKind::Agent => {
+            if let Some(p) = opt_str(v, "prompt") {
+                if p.trim().is_empty() {
+                    return Err("prompt 不能为空".into());
+                }
+                let a = spec.agent.as_mut().ok_or("任务 spec 缺 agent 字段")?;
+                a.prompt = p;
+            }
+            if let Some(p) = opt_str(v, "project") {
+                if p.trim().is_empty() {
+                    return Err("project 不能为空".into());
+                }
+                spec.agent
+                    .as_mut()
+                    .ok_or("任务 spec 缺 agent 字段")?
+                    .project = p;
+            }
+            if let Some(t) = opt_str(v, "tools") {
+                if !TOOLS_PRESETS.contains(&t.as_str()) {
+                    return Err(format!(
+                        "tools 档位非法: {t}（合法: {}）",
+                        TOOLS_PRESETS.join("/")
+                    ));
+                }
+                spec.agent.as_mut().ok_or("任务 spec 缺 agent 字段")?.tools = t;
+            }
+            if let Some(t) = opt_str(v, "thinking") {
+                spec.agent
+                    .as_mut()
+                    .ok_or("任务 spec 缺 agent 字段")?
+                    .thinking = t;
+            }
+        }
+        TaskKind::Script => {
+            if let Some(p) = opt_str(v, "script_path") {
+                if script_exec::exec_kind(std::path::Path::new(&p)).is_none() {
+                    return Err(format!(
+                        "script_path 扩展名不受支持: {p}（支持 exe/com/bat/cmd/ps1/js/py/sh）"
+                    ));
+                }
+                spec.script.as_mut().ok_or("任务 spec 缺 script 字段")?.path = p;
+            }
+        }
+    }
+    spec.validate()?;
+    store::save_edit_via(store, &id, &title, &spec, enabled, now)?;
+    let next = store
+        .list_defs()?
+        .iter()
+        .find(|d| d.id == id)
+        .and_then(|d| d.next_run_at);
+    let kind_str = if matches!(spec.kind, TaskKind::Agent) {
+        "agent"
+    } else {
+        "script"
+    };
+    Ok(json!({
+        "ok": true, "id": id, "kind": kind_str, "enabled": enabled, "next_run_at": next
+    }))
+}
+
+/// delete：按 id 删除（连带运行历史；domain 层不存在即报错）。
+pub(crate) fn delete_via(store: &TaskStore<'_>, v: &Value) -> Result<Value, String> {
+    if let Some(obj) = v.as_object() {
+        let unknown: Vec<&String> = obj
+            .keys()
+            .filter(|k| k.as_str() != "action" && k.as_str() != "id")
+            .collect();
+        if !unknown.is_empty() {
+            return Err(format!(
+                "未知/已废弃字段: {}（delete 只接受 action/id）",
+                unknown
+                    .iter()
+                    .map(|s| s.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+        }
+    }
+    let id = str_field(v, "id")?;
+    let runs = store::delete_task_via(store, &id)?;
+    Ok(json!({ "ok": true, "id": id, "deleted_runs": runs }))
+}
+
 /// list：定义全量 + 每任务最近一次运行摘要（面板同一读点 store::list_cached）。
 pub(crate) fn list_via(store: &TaskStore<'_>) -> Value {
     let defs = match store.list_defs() {
@@ -434,7 +625,12 @@ fn dispatch(v: &Value) -> Result<Value, String> {
             add_via(&s, v, now)
         }
         "list" => Ok(list_via(&s)),
-        other => Err(format!("action 非法: {other}（add/list）")),
+        "update" => {
+            let now = now_ms();
+            update_via(&s, v, now)
+        }
+        "delete" => delete_via(&s, v),
+        other => Err(format!("action 非法: {other}（add/list/update/delete）")),
     }
 }
 
@@ -601,6 +797,122 @@ mod tests {
         // kind 非法
         let e = add_via(&s, &base(json!({ "unit": "daily", "kind": "cron" })), now).unwrap_err();
         assert!(e.contains("kind 非法"));
+    }
+
+    #[test]
+    fn update_patches_merge_and_reschedule() {
+        let (_dir, db) = db();
+        let s = TaskStore::new(&db);
+        let now = 1_799_999_000_000i64;
+        let out = add_via(&s, &base(json!({ "unit": "daily", "hour": 9 })), now).unwrap();
+        let id = out["id"].as_str().unwrap().to_string();
+
+        // 补丁：只改 hour（其余保持），改 schedule → next_run 重排
+        let up = update_via(
+            &s,
+            &json!({ "action": "update", "id": id, "hour": 10 }),
+            now,
+        )
+        .unwrap();
+        assert_eq!(up["ok"], json!(true));
+        assert_eq!(up["kind"], json!("agent"));
+        assert_eq!(up["enabled"], json!(true));
+        let def = s.list_defs().unwrap().into_iter().next().unwrap();
+        let spec = TaskSpec::from_json(&def.spec_json).unwrap();
+        assert_eq!(spec.schedule.hour, 10);
+        assert_eq!(spec.schedule.minute, 0); // 未传保持原值
+        assert_ne!(def.next_run_at, None);
+        // agent prompt 补丁 + tools 非法拒
+        update_via(
+            &s,
+            &json!({ "action": "update", "id": id, "prompt": "新指令" }),
+            now,
+        )
+        .unwrap();
+        let spec = TaskSpec::from_json(&s.list_defs().unwrap()[0].spec_json).unwrap();
+        assert_eq!(spec.agent.unwrap().prompt, "新指令");
+        let e = update_via(
+            &s,
+            &json!({ "action": "update", "id": id, "tools": "yolo" }),
+            now,
+        )
+        .unwrap_err();
+        assert!(e.contains("tools 档位非法"));
+        // 改 kind 字段在 update 键清单外 → 未知字段拒
+        let e = update_via(
+            &s,
+            &json!({ "action": "update", "id": id, "kind": "script" }),
+            now,
+        )
+        .unwrap_err();
+        assert!(e.contains("未知/已废弃"));
+        // enabled 停用补丁
+        let up = update_via(
+            &s,
+            &json!({ "action": "update", "id": id, "enabled": false }),
+            now,
+        )
+        .unwrap();
+        assert_eq!(up["enabled"], json!(false));
+        let def = s.list_defs().unwrap().into_iter().next().unwrap();
+        assert!(!def.enabled);
+        // 不存在 id / 缺 id
+        let e = update_via(&s, &json!({ "action": "update", "id": "nope" }), now).unwrap_err();
+        assert!(e.contains("任务不存在"));
+        let e = update_via(&s, &json!({ "action": "update" }), now).unwrap_err();
+        assert!(e.contains("id"));
+    }
+
+    #[test]
+    fn update_script_path_patch() {
+        let (_dir, db) = db();
+        let s = TaskStore::new(&db);
+        let now = 1_799_999_000_000i64;
+        let out = add_via(
+            &s,
+            &json!({
+                "action": "add", "title": "清理", "kind": "script",
+                "script_path": "C:\\tools\\a.ps1", "unit": "daily"
+            }),
+            now,
+        )
+        .unwrap();
+        let id = out["id"].as_str().unwrap().to_string();
+        update_via(
+            &s,
+            &json!({ "action": "update", "id": id, "script_path": "C:\\tools\\b.py" }),
+            now,
+        )
+        .unwrap();
+        let spec = TaskSpec::from_json(&s.list_defs().unwrap()[0].spec_json).unwrap();
+        assert_eq!(spec.script.unwrap().path, "C:\\tools\\b.py");
+        // 白名单外路径拒
+        let e = update_via(
+            &s,
+            &json!({ "action": "update", "id": id, "script_path": "C:\\x.txt" }),
+            now,
+        )
+        .unwrap_err();
+        assert!(e.contains("扩展名不受支持"));
+    }
+
+    #[test]
+    fn delete_roundtrip() {
+        let (_dir, db) = db();
+        let s = TaskStore::new(&db);
+        let now = 1_799_999_000_000i64;
+        let out = add_via(&s, &base(json!({ "unit": "daily" })), now).unwrap();
+        let id = out["id"].as_str().unwrap().to_string();
+        let del = delete_via(&s, &json!({ "action": "delete", "id": id })).unwrap();
+        assert_eq!(del["ok"], json!(true));
+        assert!(s.list_defs().unwrap().is_empty());
+        // 二次删不存在 → 报错
+        let e = delete_via(&s, &json!({ "action": "delete", "id": id })).unwrap_err();
+        assert!(e.contains("任务不存在"));
+        // 多余字段拒
+        let e =
+            delete_via(&s, &json!({ "action": "delete", "id": "x", "prompt": "y" })).unwrap_err();
+        assert!(e.contains("delete 只接受"));
     }
 
     #[test]
