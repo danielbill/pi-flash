@@ -25,10 +25,11 @@ use chrono::TimeZone as _;
 use serde_json::{Value, json};
 
 use pf_context::domain::tasks::{
-    AgentSpec, ScheduleUnit, TOOLS_PRESETS, TaskKind, TaskSchedule, TaskSpec, TaskStore,
+    AgentSpec, ScheduleUnit, ScriptSpec, TOOLS_PRESETS, TaskKind, TaskSchedule, TaskSpec, TaskStore,
 };
 
 use crate::services::format::now_ms;
+use crate::services::script_exec;
 use crate::tasks::store;
 
 /// body 上限（列表/创建请求都很小；防误连灌大包）。
@@ -100,30 +101,43 @@ pub(crate) fn spawn_env() -> Option<(String, String)> {
 // 请求处理（纯函数面，测试直跑临时库）
 // ---------------------------------------------------------------------------
 
-/// add：参数 → TaskSpec → create_task。字段缺省：tools=full（UI 表单同默认）、
-/// thinking=auto、model=继承新会话默认；once 相对时长 delay_minutes 在此
-/// 用宿主时钟换算成 at（工具描述明令模型禁止自算）。
+/// add：参数 → TaskSpec → create_task。kind=agent（缺省）：字段缺省
+/// tools=full（UI 表单同默认）、thinking=auto、model=继承新会话默认；
+/// kind=script：script_path 必需（绝对路径，运行目录=脚本所在目录，
+/// 扩展名白名单前置校验）。once 相对时长 delay_minutes 在此用宿主时钟
+/// 换算成 at（工具描述明令模型禁止自算）。
 pub(crate) fn add_via(store: &TaskStore<'_>, v: &Value, now: i64) -> Result<Value, String> {
     let title = str_field(v, "title")?;
     if title.trim().is_empty() {
         return Err("title 不能为空".into());
     }
-    let prompt = str_field(v, "prompt")?;
-    if prompt.trim().is_empty() {
-        return Err("prompt 不能为空".into());
-    }
-    let project = str_field(v, "project")?;
-    if project.trim().is_empty() {
-        return Err("project 不能为空".into());
-    }
-    let tools = opt_str(v, "tools").unwrap_or_else(|| "full".into());
-    if !TOOLS_PRESETS.contains(&tools.as_str()) {
-        return Err(format!(
-            "tools 档位非法: {tools}（合法: {}）",
-            TOOLS_PRESETS.join("/")
-        ));
-    }
-    let thinking = opt_str(v, "thinking").unwrap_or_else(|| "auto".into());
+    let kind = match opt_str(v, "kind").as_deref() {
+        None | Some("agent") => TaskKind::Agent,
+        Some("script") => TaskKind::Script,
+        Some(other) => return Err(format!("kind 非法: {other}（agent/script）")),
+    };
+    // agent 专属字段（script 分支不适用——脚本没有会话，无 prompt/project/tools）
+    let (prompt, project, tools, thinking) = if kind == TaskKind::Agent {
+        let prompt = str_field(v, "prompt")?;
+        if prompt.trim().is_empty() {
+            return Err("prompt 不能为空".into());
+        }
+        let project = str_field(v, "project")?;
+        if project.trim().is_empty() {
+            return Err("project 不能为空".into());
+        }
+        let tools = opt_str(v, "tools").unwrap_or_else(|| "full".into());
+        if !TOOLS_PRESETS.contains(&tools.as_str()) {
+            return Err(format!(
+                "tools 档位非法: {tools}（合法: {}）",
+                TOOLS_PRESETS.join("/")
+            ));
+        }
+        let thinking = opt_str(v, "thinking").unwrap_or_else(|| "auto".into());
+        (prompt, project, tools, thinking)
+    } else {
+        (String::new(), String::new(), String::new(), String::new())
+    };
 
     let unit = match opt_str(v, "unit").as_deref() {
         None | Some("once") => ScheduleUnit::Once,
@@ -185,18 +199,34 @@ pub(crate) fn add_via(store: &TaskStore<'_>, v: &Value, now: i64) -> Result<Valu
         month_day: opt_i64(v, "month_day").unwrap_or(1).clamp(1, 31) as u8,
         at,
     };
-    let spec = TaskSpec {
-        kind: TaskKind::Agent,
-        schedule,
-        agent: Some(AgentSpec {
-            prompt,
-            project,
-            tools,
-            model: None,
-            thinking,
-            extensions: None,
-        }),
-        script: None,
+    let spec = match kind {
+        TaskKind::Agent => TaskSpec {
+            kind,
+            schedule,
+            agent: Some(AgentSpec {
+                prompt,
+                project,
+                tools,
+                model: None,
+                thinking,
+                extensions: None,
+            }),
+            script: None,
+        },
+        TaskKind::Script => {
+            let path = str_field(v, "script_path")?;
+            if script_exec::exec_kind(std::path::Path::new(&path)).is_none() {
+                return Err(format!(
+                    "script_path 扩展名不受支持: {path}（支持 exe/com/bat/cmd/ps1/js/py/sh）"
+                ));
+            }
+            TaskSpec {
+                kind,
+                schedule,
+                agent: None,
+                script: Some(ScriptSpec { path }),
+            }
+        }
     };
     // 上限 20 / 领域校验都在存储层（非法值拒写），这里透传错误原文
     let id = store::create_via(store, &title, &spec, now)?;
@@ -219,14 +249,38 @@ pub(crate) fn list_via(store: &TaskStore<'_>) -> Value {
         .iter()
         .map(|d| {
             let last = runs.iter().find(|r| r.def_id == d.id);
-            // schedule 解析成对象下发（原 spec_json 字符串 TS 端还得二次 parse）
-            let sched = TaskSpec::from_json(&d.spec_json)
-                .ok()
+            // spec 解析成对象下发（原 spec_json 字符串 TS 端还得二次 parse）
+            let parsed = TaskSpec::from_json(&d.spec_json).ok();
+            let sched = parsed
+                .as_ref()
                 .and_then(|s| serde_json::to_value(&s.schedule).ok())
                 .unwrap_or(Value::Null);
+            // kind + 业务摘要（agent=prompt / script=path），模型能区分两类任务
+            let (kind, detail) = parsed
+                .as_ref()
+                .map(|s| match s.kind {
+                    TaskKind::Agent => (
+                        "agent",
+                        s.agent
+                            .as_ref()
+                            .map(|a| a.prompt.as_str())
+                            .unwrap_or_default(),
+                    ),
+                    TaskKind::Script => (
+                        "script",
+                        s.script
+                            .as_ref()
+                            .map(|c| c.path.as_str())
+                            .unwrap_or_default(),
+                    ),
+                })
+                .map(|(k, d)| (k.to_string(), d.to_string()))
+                .unwrap_or_default();
             json!({
                 "id": d.id,
                 "title": d.title,
+                "kind": kind,
+                "detail": detail,
                 "enabled": d.enabled,
                 "schedule": sched,
                 "next_run_at": d.next_run_at,
@@ -423,6 +477,72 @@ mod tests {
         let list = list_via(&s);
         assert_eq!(list["ok"], json!(true));
         assert_eq!(list["tasks"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn add_script_kind_roundtrip_and_rejects() {
+        let (_dir, db) = db();
+        let s = TaskStore::new(&db);
+        let now = 1_799_999_000_000i64;
+        // happy path：script + delay 宿主锚定同 agent
+        let out = add_via(
+            &s,
+            &json!({
+                "action": "add",
+                "title": "清理",
+                "kind": "script",
+                "script_path": "C:\\tools\\cleanup.ps1",
+                "delay_minutes": 30
+            }),
+            now,
+        )
+        .unwrap();
+        let id = out["id"].as_str().unwrap().to_string();
+        let def = s
+            .list_defs()
+            .unwrap()
+            .into_iter()
+            .find(|d| d.id == id)
+            .unwrap();
+        let spec = TaskSpec::from_json(&def.spec_json).unwrap();
+        assert_eq!(spec.kind, TaskKind::Script);
+        assert_eq!(spec.script.as_ref().unwrap().path, "C:\\tools\\cleanup.ps1");
+        assert!(spec.agent.is_none());
+        assert_eq!(def.next_run_at, Some(now + 30 * 60_000));
+        // list 带 kind/detail
+        let list = list_via(&s);
+        assert_eq!(list["tasks"][0]["kind"], json!("script"));
+        assert_eq!(list["tasks"][0]["detail"], json!("C:\\tools\\cleanup.ps1"));
+        // 扩展名白名单前置拒绝
+        let e = add_via(
+            &s,
+            &json!({
+                "action": "add",
+                "title": "x",
+                "kind": "script",
+                "script_path": "C:\\x.txt",
+                "delay_minutes": 5
+            }),
+            now,
+        )
+        .unwrap_err();
+        assert!(e.contains("扩展名不受支持"));
+        // 缺 script_path
+        let e = add_via(
+            &s,
+            &json!({ "action": "add", "title": "x", "kind": "script", "delay_minutes": 5 }),
+            now,
+        )
+        .unwrap_err();
+        assert!(e.contains("script_path"));
+        // kind 非法
+        let e = add_via(
+            &s,
+            &base(json!({ "delay_minutes": 5, "kind": "cron" })),
+            now,
+        )
+        .unwrap_err();
+        assert!(e.contains("kind 非法"));
     }
 
     #[test]

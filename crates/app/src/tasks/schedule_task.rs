@@ -75,5 +75,8 @@ mod tests {
         assert!(SCHEDULE_TASK_TS.contains("PF_TASK_TOKEN"));
         assert!(SCHEDULE_TASK_TS.contains("delay_minutes"));
         assert!(SCHEDULE_TASK_TS.contains("YYYY-MM-DD HH:MM"));
+        // script 入口（两种 kind 都能建）
+        assert!(SCHEDULE_TASK_TS.contains("script_path"));
+        assert!(SCHEDULE_TASK_TS.contains("kind=script"));
     }
 }
