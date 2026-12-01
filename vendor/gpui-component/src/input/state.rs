@@ -592,6 +592,25 @@ impl InputState {
         self
     }
 
+    /// pi-flash patch（046 任务页指令定高）：运行时改 AutoGrow 行数边界。
+    /// min == max 即「定高地板」——request_layout 的 min_size 恒为
+    /// rows×line_height，不再随内容增长；配合外层 definite 高度
+    /// （height: 100% 生效）即得固定高 textarea，内容超出走组件内滚动
+    /// （可视区/滚动数学走元素 bounds，见 element prepaint visible_rows，
+    /// 与 rows 无关）。同一实体在会话区 / 任务页间切换时由宿主回设边界。
+    pub fn set_auto_grow(&mut self, min_rows: usize, max_rows: usize) {
+        if let InputMode::AutoGrow {
+            rows,
+            min_rows: min,
+            max_rows: max,
+        } = &mut self.mode
+        {
+            *min = min_rows;
+            *max = max_rows;
+            *rows = (*rows).clamp(min_rows, max_rows);
+        }
+    }
+
     /// Set Input to use [`InputMode::CodeEditor`] mode.
     ///
     /// Default options:
@@ -2306,7 +2325,10 @@ impl InputState {
         }
         // pi-flash patch（dqjd S2）：行数 = wrap 链显示行数
         let display_rows = self.wrap_map.snapshot().max_point().row() as usize + 1;
-        if self.mode.is_auto_grow() {
+        // pi-flash patch（046 定高）：min==max 定高模式下 rows 是地板不是可视
+        // 行数（高度由外层容器钉死），rows 比较会提前/永远误判——落回下方
+        // bounds 实测口径（与非 auto-grow 分支同式）
+        if self.mode.is_auto_grow() && self.mode.min_rows() != self.mode.max_rows() {
             return display_rows > self.mode.rows();
         }
         let (Some(bounds), Some(layout)) =

@@ -4,6 +4,29 @@
 > 与 `docs/agents/*.md`。`待复验` 条目 = 当前待跑的手工清单。2026-11-11 全文压缩：过程
 > 叙事与返工史删去，需要时查 git 历史。
 
+## 待复验（2026-12-01 修复）——046 任务页长指令把底部工具栏顶出视口
+
+- 现象：agent 经 schedule_task 工具创建的任务（指令文本长），任务页表单
+  打开后【指令】编辑器底部工具栏（+/full+/[5]/[0]/模型/思考 pills）不可
+  见；短指令任务正常。截图复现两例（长指令 vs 正常任务）。
+- 根因：任务页【指令】是真 InputPanel 嵌入态（工具栏有渲染），但编辑器
+  容器只有 `min_h(160)`，vendored multi-line 的 AutoGrow 地板随内容增长
+  （min 3 行 → max 10 行，高至 10×行高），胶囊被撑高——工具栏被挤到详情
+  列滚动视口之外（列虽可滚，工具栏滚丢了，UX 不可接受）。
+- 修法（定高，2026-12-01 用户令「textarea 默认高度就是设计高度，回车换
+  行不得向下延伸」）：① vendored `InputState::set_auto_grow(min,max)` 运
+  行时改行数边界（min==max 即定高地板）；② vendored `has_vertical_overflow`
+  定高模式落回 bounds 实测比较（滚动条时机才对）；③ `ComposerInput`
+  加 `fixed_height` + `set_fixed_height`（同步改行数字段，已建实体热更）
+  + 编辑器 wrapper `h_full`（父链 definite 才能让 vendored 的
+  height:100% 生效）；④ `input_area` 任务分支容器 `min_h(160)` 改
+  `h(160)` + 每帧镜像 `set_fixed_height(task_form)`（实体共用一份，同值
+  跳过分流）。高度链：容器 h(160) → 根拉伸 156 → wrapper h_full →
+  GpInput height:100%=156 definite；地板 3×行高≤135（字号档 10–30）恒
+  压得住；长文本组件内滚动，会话区行为不变。
+- 验证：cargo check -p app 绿；**真机待复验**：长指令任务表单工具栏可见
+  且编辑器内滚动、短任务外观不变、会话区编辑器仍自增高。
+
 ## 待复验（2026-12-18 修复）——问题卡/计划弹窗脱离会话窗口：切会话后浮层漂进新会话页
 
 - 现象：ask_user_question 问题卡 / 计划审批弹窗（扩展阻塞弹窗同病）在屏时

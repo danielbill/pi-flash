@@ -198,6 +198,9 @@ pub(crate) fn input_area(
             // 压缩锁：编辑器组件整块不挂载（无焦点/IME/粘贴），显示
             // placeholder 样式的压缩提示；草稿保留，解锁即恢复
             f.set_read_only(compacting, fcx);
+            // 任务嵌入态定高（min=max 地板），会话区回 AutoGrow 3..10；
+            // 同值跳过，实体共用一份的视图分流
+            f.set_fixed_height(task_form, fcx);
             f.set_value(input, fcx);
             if let Some(names) = names {
                 f.set_command_names(names, fcx);
@@ -249,13 +252,19 @@ pub(crate) fn input_area(
     // 编辑区：真输入组件（多行 AutoGrow，超出 max 出纵向滚动条）；右键
     // 弹输入菜单（031，事件从组件冒泡上来——vendored 组件右键只做
     // 「无选区时移动光标」，不吞事件）。压缩锁期间整块是提示占位、无
-    // 可编辑对象，不弹。任务嵌入态最小高 160（2026-11-22 用户令：−40）
+    // 可编辑对象，不弹。
+    // 任务嵌入态：**定高**（h 非 min_h——父链 definite 才能让 vendored
+    // multi-line 的 height:100% 生效，textarea 恒等于设计高 160，内容超出
+    // 走组件内滚动；原 min_h 随 AutoGrow 地板向下长，agent 写的长指令把
+    // 操作栏顶出详情列视口。2026-12-01 用户令「textarea 默认高度就是设计
+    // 高度，回车换行不得向下延伸」）；会话区保持 min_h 60 自增高不变。
     let weak_menu = weak.clone();
     capsule = capsule.child(
         div()
             .id("composer-editor")
             .w_full()
-            .min_h(px(if task_form { 160. } else { 60. }))
+            .when(task_form, |d| d.h(px(160.)))
+            .when(!task_form, |d| d.min_h(px(60.)))
             .pt(px(2.))
             .pb(px(2.))
             .px(px(6.))
