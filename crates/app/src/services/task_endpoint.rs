@@ -3,8 +3,8 @@
 //! pi 扩展（`tasks/schedule_tool.ts`）注册的 `task_schedule` 工具经 HTTP
 //! 回调到这里落 TaskStore——工具面（模型可见）与数据面（TaskStore）之间
 //! 的唯一桥梁，替代「文件方案」的 watcher/旁车/共写三件套：校验当轮闭环
-//! （错误随 HTTP 响应回给模型自纠）、相对时长宿主锚定（delay_minutes 在
-//! 这里换算，禁止模型自算当前钟）、无 env 无端点（递归硬门）。
+//! （错误随 HTTP 响应回给模型自纠）、无 env 无端点（递归硬门）。仅周期
+//! 档——once 档已随 2026-11-30 用户决策整体移除（工具面/UI/域层同删）。
 //!
 //! 线程模型：独立 accept 线程串行处理（低频，连接级 5s 超时防挂死）；
 //! 无 gpui 耦合（store 纯函数面），任务面板刷新走泵 tick 的
@@ -21,7 +21,6 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU16, Ordering};
 
-use chrono::TimeZone as _;
 use serde_json::{Value, json};
 
 use pf_context::domain::tasks::{
@@ -34,8 +33,6 @@ use crate::tasks::store;
 
 /// body 上限（列表/创建请求都很小；防误连灌大包）。
 const MAX_BODY: usize = 64 * 1024;
-/// 相对时长上界：30 天（防手滑 delay_minutes=100000 静默排到明年）。
-const MAX_DELAY_MINUTES: i64 = 60 * 24 * 30;
 
 static TOKEN: OnceLock<String> = OnceLock::new();
 static PORT: AtomicU16 = AtomicU16::new(0);
@@ -104,8 +101,8 @@ pub(crate) fn spawn_env() -> Option<(String, String)> {
 /// add：参数 → TaskSpec → create_task。kind=agent（缺省）：字段缺省
 /// tools=full（UI 表单同默认）、thinking=auto、model=继承新会话默认；
 /// kind=script：script_path 必需（绝对路径，运行目录=脚本所在目录，
-/// 扩展名白名单前置校验）。once 相对时长 delay_minutes 在此用宿主时钟
-/// 换算成 at（工具描述明令模型禁止自算）。
+/// 扩展名白名单前置校验）。仅周期档（once 档已删：对话内一次性用
+/// 「跑完即弃」的周期不可靠，低价值高危，UI 侧同删）。
 pub(crate) fn add_via(store: &TaskStore<'_>, v: &Value, now: i64) -> Result<Value, String> {
     let title = str_field(v, "title")?;
     if title.trim().is_empty() {
@@ -140,7 +137,7 @@ pub(crate) fn add_via(store: &TaskStore<'_>, v: &Value, now: i64) -> Result<Valu
     };
 
     let unit = match opt_str(v, "unit").as_deref() {
-        None | Some("once") => ScheduleUnit::Once,
+        None => return Err("缺少字段 unit（minute/hourly/daily/weekly/monthly）".into()),
         Some("minute") => ScheduleUnit::Minute,
         Some("hourly") => ScheduleUnit::Hourly,
         Some("daily") => ScheduleUnit::Daily,
@@ -148,35 +145,10 @@ pub(crate) fn add_via(store: &TaskStore<'_>, v: &Value, now: i64) -> Result<Valu
         Some("monthly") => ScheduleUnit::Monthly,
         Some(other) => {
             return Err(format!(
-                "unit 非法: {other}（once/minute/hourly/daily/weekly/monthly）"
+                "unit 非法: {other}（minute/hourly/daily/weekly/monthly）"
             ));
         }
     };
-    let at = if unit == ScheduleUnit::Once {
-        // 相对优先（模型最常用）；两者都给以 delay 为准
-        if let Some(d) = opt_i64(v, "delay_minutes") {
-            if d <= 0 || d > MAX_DELAY_MINUTES {
-                return Err(format!("delay_minutes 必须在 1..={MAX_DELAY_MINUTES} 分钟"));
-            }
-            now + d * 60_000
-        } else if let Some(s) = opt_str(v, "at") {
-            let naive = chrono::NaiveDateTime::parse_from_str(s.trim(), "%Y-%m-%d %H:%M")
-                .map_err(|_| format!("at 格式应为 YYYY-MM-DD HH:MM（本地时间），得到: {s}"))?;
-            let t = chrono::Local
-                .from_local_datetime(&naive)
-                .single()
-                .ok_or("at 落在时钟空档（夏令时切换），请换一个时刻")?;
-            t.timestamp_millis()
-        } else {
-            return Err("once 任务需要 delay_minutes（相对分钟）或 at（YYYY-MM-DD HH:MM）".into());
-        }
-    } else {
-        0
-    };
-    if unit == ScheduleUnit::Once && at <= now {
-        return Err("触发时刻已过去，请调整 delay_minutes 或 at".into());
-    }
-
     let schedule = TaskSchedule {
         unit,
         interval: match unit {
@@ -197,7 +169,6 @@ pub(crate) fn add_via(store: &TaskStore<'_>, v: &Value, now: i64) -> Result<Valu
             })
             .unwrap_or_default(),
         month_day: opt_i64(v, "month_day").unwrap_or(1).clamp(1, 31) as u8,
-        at,
     };
     let spec = match kind {
         TaskKind::Agent => TaskSpec {
@@ -416,40 +387,16 @@ mod tests {
     }
 
     #[test]
-    fn add_once_by_delay_anchors_to_host_clock() {
+    fn add_rejects_bad_fields() {
         let (_dir, db) = db();
         let s = TaskStore::new(&db);
         let now = 1_799_999_000_000i64;
-        let out = add_via(&s, &base(json!({ "delay_minutes": 10 })), now).unwrap();
-        assert_eq!(out["ok"], json!(true));
-        let id = out["id"].as_str().unwrap().to_string();
-        let def = s
-            .list_defs()
-            .unwrap()
-            .into_iter()
-            .find(|d| d.id == id)
-            .unwrap();
-        let spec = TaskSpec::from_json(&def.spec_json).unwrap();
-        assert_eq!(spec.schedule.unit, ScheduleUnit::Once);
-        assert_eq!(spec.schedule.at, now + 10 * 60_000);
-        assert_eq!(def.next_run_at, Some(now + 10 * 60_000));
-    }
-
-    #[test]
-    fn add_rejects_past_once_and_bad_fields() {
-        let (_dir, db) = db();
-        let s = TaskStore::new(&db);
-        let now = 1_799_999_000_000i64;
-        let e = add_via(&s, &base(json!({ "delay_minutes": 0 })), now).unwrap_err();
-        assert!(e.contains("delay_minutes"));
-        let e = add_via(&s, &base(json!({ "at": "2020-01-01 09:00" })), now).unwrap_err();
-        assert!(e.contains("已过去"));
-        let e = add_via(
-            &s,
-            &base(json!({ "delay_minutes": 10, "tools": "yolo" })),
-            now,
-        )
-        .unwrap_err();
+        // once 档已删：unit 缺席/once 值都拒
+        let e = add_via(&s, &base(json!({})), now).unwrap_err();
+        assert!(e.contains("unit"));
+        let e = add_via(&s, &base(json!({ "unit": "once" })), now).unwrap_err();
+        assert!(e.contains("unit 非法"));
+        let e = add_via(&s, &base(json!({ "unit": "daily", "tools": "yolo" })), now).unwrap_err();
         assert!(e.contains("tools"));
         let e = add_via(&s, &json!({ "action": "add" }), now).unwrap_err();
         assert!(e.contains("title"));
@@ -472,8 +419,6 @@ mod tests {
         assert_eq!(spec.schedule.unit, ScheduleUnit::Weekly);
         assert_eq!(spec.schedule.weekdays, vec![1, 3]);
         assert_eq!(spec.schedule.hour, 9);
-        // 非 once 档 at 恒 0
-        assert_eq!(spec.schedule.at, 0);
         let list = list_via(&s);
         assert_eq!(list["ok"], json!(true));
         assert_eq!(list["tasks"].as_array().unwrap().len(), 1);
@@ -484,7 +429,7 @@ mod tests {
         let (_dir, db) = db();
         let s = TaskStore::new(&db);
         let now = 1_799_999_000_000i64;
-        // happy path：script + delay 宿主锚定同 agent
+        // happy path：script + daily 周期
         let out = add_via(
             &s,
             &json!({
@@ -492,7 +437,9 @@ mod tests {
                 "title": "清理",
                 "kind": "script",
                 "script_path": "C:\\tools\\cleanup.ps1",
-                "delay_minutes": 30
+                "unit": "daily",
+                "hour": 9,
+                "minute": 30
             }),
             now,
         )
@@ -508,7 +455,8 @@ mod tests {
         assert_eq!(spec.kind, TaskKind::Script);
         assert_eq!(spec.script.as_ref().unwrap().path, "C:\\tools\\cleanup.ps1");
         assert!(spec.agent.is_none());
-        assert_eq!(def.next_run_at, Some(now + 30 * 60_000));
+        assert_eq!(spec.schedule.unit, ScheduleUnit::Daily);
+        assert_eq!(spec.schedule.hour, 9);
         // list 带 kind/detail
         let list = list_via(&s);
         assert_eq!(list["tasks"][0]["kind"], json!("script"));
@@ -521,7 +469,7 @@ mod tests {
                 "title": "x",
                 "kind": "script",
                 "script_path": "C:\\x.txt",
-                "delay_minutes": 5
+                "unit": "daily"
             }),
             now,
         )
@@ -530,18 +478,13 @@ mod tests {
         // 缺 script_path
         let e = add_via(
             &s,
-            &json!({ "action": "add", "title": "x", "kind": "script", "delay_minutes": 5 }),
+            &json!({ "action": "add", "title": "x", "kind": "script", "unit": "daily" }),
             now,
         )
         .unwrap_err();
         assert!(e.contains("script_path"));
         // kind 非法
-        let e = add_via(
-            &s,
-            &base(json!({ "delay_minutes": 5, "kind": "cron" })),
-            now,
-        )
-        .unwrap_err();
+        let e = add_via(&s, &base(json!({ "unit": "daily", "kind": "cron" })), now).unwrap_err();
         assert!(e.contains("kind 非法"));
     }
 
@@ -551,10 +494,10 @@ mod tests {
         let s = TaskStore::new(&db);
         let now = 1_799_999_000_000i64;
         for i in 0..20 {
-            let v = base(json!({ "delay_minutes": 10, "title": format!("t{i}") }));
+            let v = base(json!({ "unit": "daily", "hour": 9, "title": format!("t{i}") }));
             assert!(add_via(&s, &v, now).is_ok(), "第 {} 条应可建", i + 1);
         }
-        let e = add_via(&s, &base(json!({ "delay_minutes": 10 })), now).unwrap_err();
+        let e = add_via(&s, &base(json!({ "unit": "daily" })), now).unwrap_err();
         assert!(e.contains("上限"), "第 21 条应拒: {e}");
     }
 }

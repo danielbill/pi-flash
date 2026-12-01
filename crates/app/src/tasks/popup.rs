@@ -121,7 +121,7 @@ fn freq_menu_row(ix: usize, chat: &Chat, weak: &gpui::WeakEntity<Chat>) -> AnyEl
             2 => "task.unit_day",
             3 => "task.unit_week",
             4 => "task.unit_month",
-            _ => "task.unit_once",
+            _ => "task.unit_month",
         })
         .to_string()
     };
@@ -172,10 +172,9 @@ pub(crate) fn menus_overlay(
     // ---- 各槽位卡片内容
     let content: AnyElement = match slot {
         popup_slot::FREQ => {
-            // 六档全列（HTML freqMenu 同源；2026-11-15 补「每 N 分钟」——
-            // 原四档清单让 cmin 档不可达；2026-11-30 补「仅一次」——对话内
-            // 建任务的 once 档在 UI 侧同源可建）
-            let rows: Vec<AnyElement> = (0..6).map(|ix| freq_menu_row(ix, chat, &weak_c)).collect();
+            // 五档全列（HTML freqMenu 同源；2026-11-15 补「每 N 分钟」——
+            // 原四档清单让 cmin 档不可达；2026-11-30 删「仅一次」档）
+            let rows: Vec<AnyElement> = (0..5).map(|ix| freq_menu_row(ix, chat, &weak_c)).collect();
             list_card(rows, 240.)
         }
         popup_slot::INTERVAL => {

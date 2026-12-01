@@ -26,7 +26,6 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicI64, Ordering};
 
-use chrono::TimeZone as _;
 use gpui::{AppContext as _, Context, Entity};
 
 use pf_context::domain::tasks::{
@@ -92,8 +91,6 @@ pub(crate) struct TaskPage {
     // InputPanel（2026-11-17 拍板嵌入，共用 composer 实体），但缓冲本页
     // 自带（desc）——composer.input 只装会话侧输入，两 view 不得互通
     pub name: Option<Entity<TextInput>>,
-    /// 仅一次档触发时刻输入（YYYY-MM-DD HH:MM 本地时间；once 档行渲染读）。
-    pub once_text: Option<Entity<TextInput>>,
     /// false = 脚本、true = Agent（HTML 原稿新建默认 Agent）。
     pub kind_agent: bool,
     pub unit_ix: usize,
@@ -318,13 +315,6 @@ impl Chat {
             .as_ref()
             .map(|i| i.read(cx).focus_handle_in(cx).is_focused(window))
             .unwrap_or(false)
-            || self
-                .tasks
-                .page
-                .once_text
-                .as_ref()
-                .map(|i| i.read(cx).focus_handle_in(cx).is_focused(window))
-                .unwrap_or(false)
             || (self.layout.content_view == crate::ContentView::Tasks
                 && self
                     .composer
@@ -341,9 +331,6 @@ impl Chat {
             // subagent 表单头同款默认输入（2026-11-16 拍板；label 已带
             // 「名称」，不出占位符）
             self.tasks.page.name = Some(cx.new(|cx| TextInput::new(cx)));
-        }
-        if self.tasks.page.once_text.is_none() {
-            self.tasks.page.once_text = Some(cx.new(|cx| TextInput::new(cx)));
         }
     }
 
@@ -365,7 +352,6 @@ impl Chat {
             ScheduleUnit::Daily,
             ScheduleUnit::Weekly,
             ScheduleUnit::Monthly,
-            ScheduleUnit::Once,
         ];
         let sch = &row.spec.schedule;
         let (agent, script) = match &row.spec.kind {
@@ -384,17 +370,6 @@ impl Chat {
             page.popup = None;
             page.kind_agent = matches!(row.spec.kind, TaskKind::Agent);
             page.unit_ix = units.iter().position(|u| *u == sch.unit).unwrap_or(2);
-            if sch.unit == ScheduleUnit::Once {
-                // once 回填本地时刻文本（解析失败保底空串，不毒化表单）
-                let text = chrono::Local
-                    .timestamp_millis_opt(sch.at)
-                    .single()
-                    .map(|t| t.format("%Y-%m-%d %H:%M").to_string())
-                    .unwrap_or_default();
-                if let Some(i) = &page.once_text {
-                    i.update(cx, |inp, icx| inp.set_value(text, icx));
-                }
-            }
             page.interval_ix = INTERVALS
                 .iter()
                 .position(|n| *n == sch.interval.max(1))
@@ -453,9 +428,6 @@ impl Chat {
         page.minute = 0;
         page.weekdays = [false; 7];
         page.month_day = 1;
-        if let Some(i) = &page.once_text {
-            i.update(cx, |inp, icx| inp.set_value(String::new(), icx));
-        }
         page.project = proj;
         page.tools = "full";
         page.extensions = None;
@@ -483,11 +455,6 @@ impl Chat {
             .unwrap_or_default();
         let page = &self.tasks.page;
         FormSnap {
-            once_text: page
-                .once_text
-                .as_ref()
-                .map(|i| i.read(cx).value().to_string())
-                .unwrap_or_default(),
             name,
             // 指令 = 本页缓冲（2026-11-22 用户令两 view 缓冲分流，不读
             // composer.input——那是会话侧的输入）
@@ -527,17 +494,6 @@ impl Chat {
         let Some(spec) = build_spec(&snap) else {
             return;
         };
-        let now = now_ms();
-        // once 档：过去时刻拒绝保存（build_spec 只拦格式，时间合理性在这里
-        // 给可读错误——避免保存钮静默禁用让用户找不到原因）
-        if spec.schedule.unit == ScheduleUnit::Once && spec.schedule.at <= now {
-            self.dlg.status_toast = Some((
-                crate::i18n::tr("task.once_past").to_string(),
-                std::time::Instant::now(),
-            ));
-            cx.notify();
-            return;
-        }
         // 编辑保存不携带启停控件（表单无该位）：**保留原定义的启停态**——
         // 曾硬编码 true，停用任务改一次表单就被静默复活（2026-11-22 用户
         // 实测踩中：任务灰名、运行断档，台账 enabled 却是 1，查因即此）
@@ -546,6 +502,7 @@ impl Chat {
             .and_then(|id| self.tasks.defs.iter().find(|d| d.def.id == *id))
             .map(|d| d.def.enabled)
             .unwrap_or(true);
+        let now = now_ms();
         let result = match &sel {
             Some(id) => store::save_edit(id, &snap.name, &spec, enabled, now).map(|_| id.clone()),
             None => store::create_task(&snap.name, &spec, now),
@@ -712,8 +669,6 @@ impl Chat {
 /// 表单快照（保存装配 + 保存钮 dirty 基线共用，防两处装配漂移）。
 #[derive(Clone, PartialEq)]
 pub(crate) struct FormSnap {
-    /// 仅一次档触发时刻文本（once 档表单读）。
-    once_text: String,
     name: String,
     desc: String,
     kind_agent: bool,
@@ -763,21 +718,7 @@ fn build_spec(s: &FormSnap) -> Option<TaskSpec> {
         ScheduleUnit::Daily,
         ScheduleUnit::Weekly,
         ScheduleUnit::Monthly,
-        ScheduleUnit::Once,
     ];
-    // once：本地时刻文本 → 宿主锚定绝对 ms（解析失败 = 非法组合 → None，
-    // 保存钮随 task_form_savable 自动禁用）；过去时刻不在此拦——保存时
-    // task_save_form 统一给出可读错误。
-    let once_at = if s.unit_ix == 5 {
-        let text = s.once_text.trim();
-        let naive = chrono::NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M").ok()?;
-        chrono::Local
-            .from_local_datetime(&naive)
-            .single()
-            .map(|t| t.timestamp_millis())?
-    } else {
-        0
-    };
     let schedule = TaskSchedule {
         unit: *units.get(s.unit_ix)?,
         // 间隔选择器只在分钟档存在（§1.3 词汇：每天/每小时/每周/每月皆无 N），
@@ -799,7 +740,6 @@ fn build_spec(s: &FormSnap) -> Option<TaskSpec> {
             .map(|(i, _)| i as u8 + 1)
             .collect(),
         month_day: s.month_day.clamp(1, 31) as u8,
-        at: once_at,
     };
     Some(if s.kind_agent {
         TaskSpec {
@@ -860,7 +800,6 @@ mod form_spec_tests {
             minute: 0,
             weekdays: [false; 7],
             month_day: 1,
-            once_text: String::new(),
             project: Some(PathBuf::from(r"D:\work\demo")),
             tools: "custom",
             extensions,

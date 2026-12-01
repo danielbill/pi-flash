@@ -563,7 +563,7 @@ fn tasks_detail(
                 .mt(px(crate::ui::tokens::space::SP7))
                 .flex_1()
                 .child(field("task.type", type_seg(chat, weak, t, window), false))
-                .child(field("task.sched", sched_row(chat, weak, t, cx), false))
+                .child(field("task.sched", sched_row(chat, weak, t), false))
                 .children(kind_block(chat, weak, t, window, cx)),
         );
     detail.into_any_element()

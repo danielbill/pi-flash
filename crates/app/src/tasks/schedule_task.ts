@@ -6,10 +6,10 @@
 //
 // 数据流：模型 → 本工具 fetch → PF task-endpoint（127.0.0.1 + token，
 // services/task_endpoint.rs）→ TaskStore → 调度泵。校验在 PF 侧当轮
-// 闭环：错误随 HTTP 响应回传，模型可当轮自纠（相对时长 delay_minutes
-// 由 PF 宿主时钟换算——工具描述明令模型禁止自算当前时间，ZCode 曾因此
-// 静默滚一年：'29 7 29 7 *'）。修改/暂停/删除不进工具面，用户走任务
-// 面板（单工具方案的刻意收窄：写面只剩 add，读面 list）。
+// 闭环：错误随 HTTP 响应回传，模型可当轮自纠。仅周期档（once 已整体
+// 删除——一次性对话任务低价值高危，2026-11-30 用户决策）。修改/暂停/
+// 删除不进工具面，用户走任务面板（单工具方案的刻意收窄：写面只剩
+// add，读面 list）。
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 
@@ -18,7 +18,7 @@ export default function (pi: ExtensionAPI) {
   const token = process.env.PF_TASK_TOKEN;
   if (!endpoint || !token) return;
 
-  const UNITS = ["once", "minute", "hourly", "daily", "weekly", "monthly"] as const;
+  const UNITS = ["minute", "hourly", "daily", "weekly", "monthly"] as const;
   const TOOL_TIERS = ["chat-only", "read-only", "default", "full", "custom"] as const;
 
   pi.registerTool({
@@ -26,9 +26,8 @@ export default function (pi: ExtensionAPI) {
     label: "计划任务",
     description: `创建或查看 PF 计划任务（两种类型：kind=agent 到点启动新 agent 会话执行指令；kind=script 到点直接运行一个本地脚本，不开会话）。
 
-add（创建）：
-- 一次性任务：delay_minutes（N 分钟后触发，推荐——PF 宿主时钟锚定）或 at（"YYYY-MM-DD HH:MM" 本地时间）。严禁自行推算当前时间或生成时间戳。
-- 周期任务：unit=minute（每 interval 分钟）/ hourly（每小时第 minute 分）/ daily / weekly（配 weekdays，1-7 周一=1）/ monthly（配 month_day）；daily/weekly/monthly 默认 09:00，可用 hour/minute 调整。
+add（创建，仅周期任务，不支持一次性）：
+- unit=minute（每 interval 分钟）/ hourly（每小时第 minute 分）/ daily / weekly（配 weekdays，1-7 周一=1）/ monthly（配 month_day）；daily/weekly/monthly 默认 09:00，可用 hour/minute 调整。
 - kind=agent（默认）：需要 prompt——到点启动的新会话的完整指令：新会话看不到当前对话，必须自带全部上下文（做什么、在哪做、产出写到哪）。适合需要思考/调用工具的任务。
 - kind=script：需要 script_path（脚本绝对路径；运行目录=脚本所在目录；支持 exe/com/bat/cmd/ps1/js/py/sh）。适合纯命令任务（备份/清理/蜂鸣/请求接口）；脚本输出记入运行历史，不启动会话、不消耗模型。
 list（查看）：返回全部任务（id/类型/开关/计划/下次触发时刻/最近一次结果）。
@@ -63,18 +62,8 @@ list（查看）：返回全部任务（id/类型/开关/计划/下次触发时�
       unit: Type.Optional(
         Type.Union(
           UNITS.map((u) => Type.Literal(u)),
-          { description: "add：once(默认) | minute | hourly | daily | weekly | monthly" },
+          { description: "add 必填：minute | hourly | daily | weekly | monthly（无一次性档）" },
         ),
-      ),
-      delay_minutes: Type.Optional(
-        Type.Number({
-          description: "add+once：N 分钟后触发（推荐，宿主时钟锚定，1..=43200）",
-        }),
-      ),
-      at: Type.Optional(
-        Type.String({
-          description: 'add+once：本地绝对时刻 "YYYY-MM-DD HH:MM"',
-        }),
       ),
       interval: Type.Optional(
         Type.Number({ description: "add+unit=minute：每 N 分钟（默认 1）" }),
@@ -114,8 +103,6 @@ list（查看）：返回全部任务（id/类型/开关/计划/下次触发时�
           "script_path",
           "prompt",
           "unit",
-          "delay_minutes",
-          "at",
           "interval",
           "hour",
           "minute",
@@ -231,8 +218,6 @@ function fmtLocal(ms: unknown): string | null {
 function describeSchedule(s: Record<string, unknown>): string {
   const hm = `${pad(Number(s.hour) || 0)}:${pad(Number(s.minute) || 0)}`;
   switch (s.unit) {
-    case "once":
-      return `仅一次 ${fmtLocal(s.at) ?? "?"}`;
     case "minute":
       return `每 ${s.interval ?? 1} 分钟`;
     case "hourly":

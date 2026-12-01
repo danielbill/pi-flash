@@ -193,10 +193,6 @@ pub enum ScheduleUnit {
     Weekly,
     /// 每月 month_day 日的 hour:minute（溢出日如 2 月 31 日自然跳过）。
     Monthly,
-    /// 一次性（at 绝对时刻，触发即终态——认领后 next_run 无未来候选
-    /// → reschedule(None) 入休眠；ZCode delayMinutes 一次性同语义）。
-    /// 相对时长由调用方换算成 at（宿主锚定），禁止模型自算当前钟。
-    Once,
 }
 
 /// 周期规则（spec_json.schedule；字段适用性随 unit，见 [`ScheduleUnit`]）。
@@ -218,11 +214,6 @@ pub struct TaskSchedule {
     /// 每月几号（1–31；monthly 必填）。
     #[serde(default)]
     pub month_day: u8,
-    /// 一次性触发时刻（Unix ms；once 档必填正值，其余档忽略（0））。
-    /// 宿主锚定的绝对时刻：相对时长（“10分钟后”）由工具层拿真实时钟
-    /// 换算后再写入，spec 层不存相对值。
-    #[serde(default)]
-    pub at: i64,
 }
 
 fn default_interval() -> u32 {
@@ -298,9 +289,6 @@ impl TaskSpec {
         }
         if s.unit == ScheduleUnit::Monthly && !(1..=31).contains(&s.month_day) {
             return Err("monthly 规则必须是 1-31 的运行日".into());
-        }
-        if s.unit == ScheduleUnit::Once && s.at <= 0 {
-            return Err("once 规则必须包含有效的 at（Unix ms，> 0）".into());
         }
         match self.kind {
             TaskKind::Agent => {
@@ -786,7 +774,6 @@ mod tests {
             minute: 30,
             weekdays: vec![],
             month_day: 0,
-            at: 0,
         }
     }
 
@@ -971,26 +958,6 @@ mod tests {
         let bad = r#"{"kind":"script","schedule":{"unit":"yearly","interval":1},
                       "script":{"path":"a.ps1"}}"#;
         assert!(TaskSpec::from_json(bad).is_err());
-        // once 档：at 必填正值；缺失/非正拒写；合法值往返不丢
-        let mut s = agent_spec("x");
-        s.schedule = TaskSchedule {
-            unit: ScheduleUnit::Once,
-            at: 0,
-            ..agent_schedule()
-        };
-        assert!(s.validate().err().unwrap().contains("once"));
-        s.schedule.at = -5;
-        assert!(s.validate().err().unwrap().contains("once"));
-        s.schedule.at = 1_799_999_999_999;
-        assert!(s.validate().is_ok());
-        let rt = TaskSpec::from_json(&serde_json::to_string(&s).unwrap()).unwrap();
-        assert_eq!(rt.schedule.unit, ScheduleUnit::Once);
-        assert_eq!(rt.schedule.at, 1_799_999_999_999);
-        // 旧存量 spec（无 at 字段）反序列化不受影响
-        let legacy = r#"{"kind":"agent","schedule":{"unit":"daily","hour":9,"minute":0},
-                      "agent":{"prompt":"p","project":"p","tools":"default","thinking":"auto"}}"#;
-        let old = TaskSpec::from_json(legacy).unwrap();
-        assert_eq!(old.schedule.at, 0);
     }
 
     #[test]

@@ -141,13 +141,6 @@ pub(crate) fn next_run_at(spec: &TaskSpec, anchor_at: i64, from: i64) -> Option<
             }
             None
         }
-        // 一次性：锚定绝对时刻（宿主换算后的 at），严格未来才有效；认领
-        // 即消费后指针前推得 None → reschedule(None) 入休眠（触发即终态），
-        // claim/settle/接力全链零特判。
-        ScheduleUnit::Once => {
-            let at = s.at;
-            if at > from { Some(at) } else { None }
-        }
     }
 }
 
@@ -347,7 +340,6 @@ mod tests {
                 minute,
                 weekdays,
                 month_day,
-                at: 0,
             },
             agent: Some(AgentSpec {
                 prompt: "写日报".into(),
@@ -490,32 +482,6 @@ mod tests {
         assert_eq!(
             next_run_at(&spec, anchor, local_ms(2026, 2, 1, 0, 0)).unwrap(),
             local_ms(2026, 2, 10, 8, 30)
-        );
-    }
-
-    #[test]
-    fn once_is_terminal_after_firing() {
-        let mut spec = mk_spec(ScheduleUnit::Once, 1, 0, 0, vec![], 0);
-        spec.schedule.at = local_ms(2026, 2, 10, 12, 30);
-        let anchor = local_ms(2026, 2, 10, 12, 0);
-        // 触发前：严格返回排定时刻
-        assert_eq!(
-            next_run_at(&spec, anchor, local_ms(2026, 2, 10, 12, 0)).unwrap(),
-            local_ms(2026, 2, 10, 12, 30)
-        );
-        // 认领后（from ≥ at）：无未来候选 → None → reschedule(None) 入休眠
-        assert_eq!(
-            next_run_at(&spec, anchor, local_ms(2026, 2, 10, 12, 30)),
-            None
-        );
-        assert_eq!(
-            next_run_at(&spec, anchor, local_ms(2026, 2, 11, 0, 0)),
-            None
-        );
-        // 过期任务创建即休眠（at ≤ now → None）
-        assert_eq!(
-            next_run_at(&spec, anchor, local_ms(2026, 2, 10, 12, 31)),
-            None
         );
     }
 
