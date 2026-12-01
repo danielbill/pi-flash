@@ -708,6 +708,7 @@ fn dummy_agent() -> pf_context::domain::tasks::AgentSpec {
         model: None,
         thinking: "auto".into(),
         extensions: None,
+        mcp: None,
     }
 }
 
@@ -757,6 +758,7 @@ fn build_spec(s: &FormSnap) -> Option<TaskSpec> {
                 extensions: s.extensions.clone(),
                 model: s.model.clone(),
                 thinking: s.thinking.to_string(),
+                mcp: None,
             }),
             script: None,
         }

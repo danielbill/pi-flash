@@ -4,6 +4,33 @@
 > 与 `docs/agents/*.md`。`待复验` 条目 = 当前待跑的手工清单。2026-11-11 全文压缩：过程
 > 叙事与返工史删去，需要时查 git 历史。
 
+## 待复验（2026-12-01 修复）——schedule_task 建的任务工具能力与承诺脱节（二段式改造）
+
+- 现象：agent 经 schedule_task 建任务，prompt 承诺「可使用 web_search」
+  等扩展工具；到点 spawn 后用不了——任务默认档 full 的 `--tools` 是注册
+  级 allowlist（只点名内置 7 件），扩展文件虽挂上但扩展工具连注册都进
+  不去；且 agent 不知道有哪些 ext/MCP 可选（工具面无清单、上下文不可
+  前置），承诺与配置脱钩。
+- 修法（用户拍板二段式）：工具面 `tools` 参数收敛为只有 `full+`
+  一项（add 缺省即 full+，映射 spec 内部键 custom；其它档报错，面板
+  UI 五档不动）。add 结果 `select` 字段回显候选（extensions = 全局启用
+  集源串，mcp = 全局∪项目 enabled server 名）+ 引导文案；清单只在
+  需要时进上下文（不前置、不占工具描述）。`update` 新增 `extensions`
+  / `mcp` 字段二次选择（数组覆盖，[] = 空配方；mcp 名单校验全集 =
+  `pi_link::mcp::load(project)`）。落盘：AgentSpec 新增 `mcp:`
+  `Option<Vec<String>>`（serde default 存量兼容）；spawn 侧 task_mcp_servers
+  非空名单外的 enabled server 用 `--exclude-tools mcp__<名>__*` 通配
+  反向排除——**与 acp_delegate 段合并单参数**（pi cli args.js 的
+  --exclude-tools 是 last-wins 赋值语义，重复 push 会覆盖前段）。
+  schedule_task.ts 契约自检补 full+/select/extensions/mcp 断言。
+- 验证：cargo check（pf-context/app）绿；pf-context lib 62 测试全过
+  （含 domain tasks 14）；app 内嵌测试因开发中 exe 锁不可跑（本仓惯例，
+  协议/领域测试在 pi-link/pf-context）；ts 契约断言 grep 验过。**真机
+  待复验**：① schedule_task add agent 任务 → tool result 含 select
+  清单（带 ext 包描述/mcp 描述）与引导；② update 传 extensions/mcp
+  后到点 spawn，任务会话里扩展工具与名单内 MCP 工具可用、名单外 MCP
+  工具不可见；③ 面板建的老任务（full 档）行为不变。
+
 ## 待复验（2026-12-01 修复）——任务页工具预设 pill 被会话运行态误拦（「运行中不能更换工具预设」）
 
 - 现象：agent 运行中打开任务页，点指令区工具预设 pill（full∨）弹

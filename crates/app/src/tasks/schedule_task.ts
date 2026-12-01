@@ -19,7 +19,6 @@ export default function (pi: ExtensionAPI) {
   if (!endpoint || !token) return;
 
   const UNITS = ["minute", "hourly", "daily", "weekly", "monthly"] as const;
-  const TOOL_TIERS = ["chat-only", "read-only", "default", "full", "custom"] as const;
 
   pi.registerTool({
     name: "schedule_task",
@@ -28,10 +27,10 @@ export default function (pi: ExtensionAPI) {
 
 add（创建，仅周期任务，不支持一次性）：
 - unit=minute（每 interval 分钟）/ hourly（每小时第 minute 分）/ daily / weekly（配 weekdays，1-7 周一=1）/ monthly（配 month_day）；daily/weekly/monthly 默认 09:00，可用 hour/minute 调整。
-- kind=agent（默认）：需要 prompt——到点启动的新会话的完整指令：新会话看不到当前对话，必须自带全部上下文（做什么、在哪做、产出写到哪）。适合需要思考/调用工具的任务。
+- kind=agent（默认）：需要 prompt——到点启动的新会话的完整指令：新会话看不到当前对话，必须自带全部上下文（做什么、在哪做、产出写到哪）。适合需要思考/调用工具的任务。工具档固定 full+（无 allowlist，扩展与 MCP 可用）；可选 ext/MCP 清单在 add 结果的 select 字段回显——若承诺的工具能力超出内置件（如 web_search），立即用 update 传 extensions/mcp 二次选择（二段式，add 不收这两字段）。
 - kind=script：需要 script_path（脚本绝对路径；运行目录=脚本所在目录；支持 exe/com/bat/cmd/ps1/js/py/sh）。适合纯命令任务（备份/清理/蜂鸣/请求接口）；脚本输出记入运行历史，不启动会话、不消耗模型。
 list（查看）：返回全部任务（id/类型/开关/计划/下次触发时刻/最近一次结果）。先 list 拿 id 再 update/delete。
-update（修改）：部分补丁——传了才覆盖，未传保持原值；改周期自动重排下次触发。可改：title/enabled(启停)/prompt/project/tools/thinking/script_path/unit/interval/hour/minute/weekdays/month_day。不支持改 kind（改类型请删除重建）。
+update（修改）：部分补丁——传了才覆盖，未传保持原值；改周期自动重排下次触发。可改：title/enabled(启停)/prompt/project/tools/thinking/extensions(任务专属扩展清单，候选见 add 结果 select；[] = 一个不挂)/mcp(server 名清单，[] = 全部禁用)/script_path/unit/interval/hour/minute/weekdays/month_day。不支持改 kind（改类型请删除重建）。
 delete（删除）：按 id 删除任务（连带运行历史，不可恢复）。
 
 任务上限 20 条。`,
@@ -105,10 +104,22 @@ delete（删除）：按 id 删除任务（连带运行历史，不可恢复）�
         Type.String({ description: "add：新会话工作目录（默认当前工作区）" }),
       ),
       tools: Type.Optional(
-        Type.Union(
-          TOOL_TIERS.map((t) => Type.Literal(t)),
-          { description: "add：新会话工具档位（默认 full，与任务面板同默认）" },
-        ),
+        Type.Union([Type.Literal("full+")], {
+          description:
+            "add/update：工具档位，只发 full+（无工具白名单，扩展与 MCP 工具可用）。ext/MCP 候选清单见 add 结果 select 字段，用 update 传 extensions/mcp 二次选择",
+        }),
+      ),
+      extensions: Type.Optional(
+        Type.Array(Type.String(), {
+          description:
+            "update：任务专属扩展清单（full+ 档 -e 源串，候选见 add 结果 select.extensions）；[] = 一个不挂；不传 = 保持原值",
+        }),
+      ),
+      mcp: Type.Optional(
+        Type.Array(Type.String(), {
+          description:
+            "update：任务级 MCP server 名清单（候选见 add 结果 select.mcp）；[] = 全部禁用；不传 = 保持原值（继承全局装载）",
+        }),
       ),
     }),
     async execute(_toolCallId, params, _signal, _onUpdate, _ctx) {
@@ -158,6 +169,8 @@ delete（删除）：按 id 删除任务（连带运行历史，不可恢复）�
             "month_day",
             "project",
             "tools",
+            "extensions",
+            "mcp",
           ] as const) {
             const v = params[key];
             if (v !== undefined) body[key] = v;
@@ -216,13 +229,30 @@ delete（删除）：按 id 删除任务（连带运行历史，不可恢复）�
         const next = fmtLocal(data.next_run_at as number | null);
         // kind 以服务端返回为准（显式字段，不藏文案里——模型可字段级自校验）
         const kind = data.kind === "script" ? "script" : "agent";
+        let text = `已创建计划任务「${params.title ?? ""}」（id=${data.id ?? "?"}，类型=${kind}${next ? `，下次触发 ${next}` : "，当前停用"}）。到点 PF 会${kind === "script" ? "直接运行脚本" : "自动启动新会话执行指令"}）。`;
+        // 二段式（2026-12-01）：agent 任务带 select 候选清单回显——清单只在
+        // 需要显式配方时进上下文（不前置、不占工具描述）；[] 语义要讲明。
+        // 项形状：ext = {source, desc?}（desc = 包 package.json description）；
+        // mcp = {name, desc?}；字符串形状兼容旧服务端。
+        const sel = data.select as
+          | { extensions?: unknown[]; mcp?: unknown[] }
+          | undefined;
+        if (kind === "agent" && sel) {
+          const fmt = (label: string, x: unknown) => {
+            if (typeof x === "string") return x;
+            const o = x as Record<string, unknown>;
+            const key = label === "ext" ? "source" : "name";
+            const base = typeof o[key] === "string" ? (o[key] as string) : "?";
+            return typeof o.desc === "string" && o.desc
+              ? `${base}（${o.desc}）`
+              : base;
+          };
+          const exts = (sel.extensions ?? []).map((x) => fmt("ext", x));
+          const mcps = (sel.mcp ?? []).map((x) => fmt("mcp", x));
+          text += ` 工具档=full+。未配 extensions 时运行沿用全局启用集（当前 ${exts.length} 个）；未配 mcp 时全局 MCP 全量装载（当前 ${mcps.length} 个）。若任务需收窄或显式配方，立即 update（id=${data.id ?? "?"}）传 extensions（候选: ${exts.join(", ") || "无"}；[] = 一个不挂）与 mcp（候选: ${mcps.join(", ") || "无"}；[] = 全部禁用）。`;
+        }
         return {
-          content: [
-            {
-              type: "text",
-              text: `已创建计划任务「${params.title ?? ""}」（id=${data.id ?? "?"}，类型=${kind}${next ? `，下次触发 ${next}` : "，当前停用"}）。到点 PF 会${kind === "script" ? "直接运行脚本" : "自动启动新会话执行指令"}）。`,
-            },
-          ],
+          content: [{ type: "text", text }],
           details: data,
         };
       }

@@ -240,6 +240,14 @@ pub struct AgentSpec {
     /// 扩展菜单的任务）；`Some` = 每任务配方，空表合法（一个扩展都不挂）。
     #[serde(default)]
     pub extensions: Option<Vec<String>>,
+    /// 任务级 MCP server 选择（server 名清单）。`None` = 继承现状（mcp.json
+    /// enabled 全量装载）；`Some(list)` = 只启用名单内 server——spawn 用
+    /// `--exclude-tools mcp__<名>__*` 把名单外的 server 工具反向排除（pi 的
+    /// denylist 对 MCP 工具同样生效，通配 `*` 匹配）；空表 = 全部禁用。
+    /// 2026-12-01 二段式：schedule_task add 只定 full+ 档，ext/MCP 清单由
+    /// 模型看 add 结果 select 字段后 update 二次选择。
+    #[serde(default)]
+    pub mcp: Option<Vec<String>>,
 }
 
 /// 脚本任务业务字段（spec_json.script）。
@@ -324,6 +332,12 @@ impl TaskSpec {
                     .is_some_and(|l| l.iter().any(|s| s.trim().is_empty()))
                 {
                     return Err("extensions 条目不能为空串".into());
+                }
+                if a.mcp
+                    .as_ref()
+                    .is_some_and(|l| l.iter().any(|s| s.trim().is_empty()))
+                {
+                    return Err("mcp server 名不能为空串".into());
                 }
             }
             TaskKind::Script => {
@@ -788,6 +802,7 @@ mod tests {
                 model: None,
                 thinking: "auto".into(),
                 extensions: None,
+                mcp: None,
             }),
             script: None,
         }
@@ -937,6 +952,7 @@ mod tests {
             model: None,
             thinking: "auto".into(),
             extensions: None,
+            mcp: None,
         });
         assert!(s.validate().is_err(), "script + agent 同时携带应拒");
         // 业务字段内容

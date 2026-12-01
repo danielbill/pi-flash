@@ -266,6 +266,11 @@ pub(crate) struct SessionRuntime {
     /// tools preset id (configured/chat-only/read-only/default/full) —
     /// applied at spawn via CLI flags (RPC has no live tool switching)
     pub tools_preset: String,
+    /// 任务级 MCP 选择（2026-12-01 二段式，AgentSpec.mcp 镜像）：
+    /// `None` = 不干预（继承 mcp.json enabled 全量）；`Some(list)` = spawn
+    /// 时把名单外 enabled server 用 `--exclude-tools mcp__<名>__*` 反向排除。
+    /// 只有任务 spawn 链路赋值（run.rs），普通会话恒 None。
+    pub task_mcp_servers: Option<Vec<String>>,
     /// 「full+」档的会话扩展集（`entry_source()` 字符串 = `-e` 参数）。
     /// 只在本档 spawn 时使用；切别的档不清空，切回来还是上次的选择。
     pub ext_sources: Vec<String>,
@@ -471,6 +476,7 @@ impl SessionRuntime {
             // 默认档 = full+（full 内置 + 会话扩展清单）；旧 pi-web 的
             // "configured"（什么都不发、让 pi 自己算）已按 034 决定移除
             tools_preset: "custom".into(),
+            task_mcp_servers: None,
             ext_sources,
             pending_ext_sources: None,
             spawned_mounts: Vec::new(),

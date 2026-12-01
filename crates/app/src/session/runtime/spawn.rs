@@ -201,8 +201,28 @@ impl SessionRuntime {
         // 关它靠 `pi.subagents.enabled=false`（044-5 §4.7），但那份配置会被
         // bili 自己的 web UI 整份重写成它的 schema（已实测丢键），所以这里在
         // spawn 参数上再钉一次：denylist 对扩展工具同样生效。
+        // 任务级 MCP 选择（2026-12-01 二段式）并入同一 denylist：--exclude-tools
+        // 是 last-wins（pi cli args.js 赋值语义），重复 push 会覆盖 acp 段——
+        // 必须单参数合并。名单外 enabled server 用 `mcp__<名>__*` 通配排除
+        // （denylist 对 MCP 工具生效，pi Pattern `*` 匹配）；None = 不干预。
+        let mut denied: Vec<String> = vec![
+            "acp_delegate".into(),
+            "acp_delegate_wait".into(),
+            "acp_delegate_cancel".into(),
+        ];
+        if let Some(want) = &self.task_mcp_servers {
+            let (entries, _) = pi_link::mcp::load(Some(&self.cwd));
+            let mut mcp_denied: Vec<String> = entries
+                .iter()
+                .filter(|e| e.enabled && !want.contains(&e.name))
+                .map(|e| format!("mcp__{}__*", e.name))
+                .collect();
+            mcp_denied.sort();
+            mcp_denied.dedup();
+            denied.extend(mcp_denied);
+        }
         extra.push("--exclude-tools".into());
-        extra.push("acp_delegate,acp_delegate_wait,acp_delegate_cancel".into());
+        extra.push(denied.join(","));
         // 会话级扩展清单（031 session-ext.json；契约 v2.4/v3 pi_extensions
         // 的挂载通道）：**所有档位统一消费**——此前只有 custom 档读它，
         // 插件 ext 在 full/default 档下永远挂不上（-e 缺席，出码/收发无人

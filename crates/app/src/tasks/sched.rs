@@ -350,6 +350,7 @@ mod tests {
                 model: None,
                 thinking: "auto".into(),
                 extensions: None,
+                mcp: None,
             }),
             script: None,
         }

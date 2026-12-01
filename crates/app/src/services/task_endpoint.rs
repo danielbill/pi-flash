@@ -19,13 +19,14 @@
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::path::Path;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU16, Ordering};
 
 use serde_json::{Value, json};
 
 use pf_context::domain::tasks::{
-    AgentSpec, ScheduleUnit, ScriptSpec, TOOLS_PRESETS, TaskKind, TaskSchedule, TaskSpec, TaskStore,
+    AgentSpec, ScheduleUnit, ScriptSpec, TaskKind, TaskSchedule, TaskSpec, TaskStore,
 };
 
 use crate::services::format::now_ms;
@@ -190,13 +191,20 @@ pub(crate) fn add_via(store: &TaskStore<'_>, v: &Value, now: i64) -> Result<Valu
         if project.trim().is_empty() {
             return Err("project 不能为空".into());
         }
-        let tools = opt_str(v, "tools").unwrap_or_else(|| "full".into());
-        if !TOOLS_PRESETS.contains(&tools.as_str()) {
-            return Err(format!(
-                "tools 档位非法: {tools}（合法: {}）",
-                TOOLS_PRESETS.join("/")
-            ));
-        }
+        // 2026-12-01 二段式收窄：工具面只发 full+ 档（外部键 full+ → spec
+        // 内部键 custom）。full 档的 --tools 注册级 allowlist 只点名内置件、
+        // 扩展工具（如 web_search）连注册都进不去，agent 建任务承诺的工具
+        // 能力必落空（真机复盘）；面板 UI 五档不动（人自己选）。ext/MCP
+        // 清单不在 add 收——add 结果 select 回显候选，update 二次选择。
+        let tools = match opt_str(v, "tools") {
+            None => "custom".into(),
+            Some(t) if t == "full+" || t == "custom" => "custom".into(),
+            Some(t) => {
+                return Err(format!(
+                    "tools 档位非法: {t}（任务工具面只发 full+；ext/MCP 用 update 二次选择）"
+                ));
+            }
+        };
         let thinking = opt_str(v, "thinking").unwrap_or_else(|| "auto".into());
         (prompt, project, tools, thinking)
     } else {
@@ -248,6 +256,7 @@ pub(crate) fn add_via(store: &TaskStore<'_>, v: &Value, now: i64) -> Result<Valu
                 model: None,
                 thinking,
                 extensions: None,
+                mcp: None,
             }),
             script: None,
         },
@@ -273,11 +282,41 @@ pub(crate) fn add_via(store: &TaskStore<'_>, v: &Value, now: i64) -> Result<Valu
         .iter()
         .find(|d| d.id == id)
         .and_then(|d| d.next_run_at);
+    // 二段式回显（2026-12-01）：add 只定 full+ 档，ext/MCP 候选随结果返回，
+    // 模型按需 update 二次选择（extensions = 全局启用集源串+包描述；mcp =
+    // 全局∪项目 enabled server 名+mcp.json description）。script 任务无会话
+    // 无工具面，不带 select。
+    let select = if kind == TaskKind::Agent {
+        let cwd = std::path::Path::new(&spec.agent.as_ref().unwrap().project);
+        let (entries, _) = pi_link::mcp::load(Some(cwd));
+        let mcp_names: Vec<Value> = entries
+            .iter()
+            .filter(|e| e.enabled)
+            .map(|e| match e.description.as_deref() {
+                Some(d) if !d.trim().is_empty() => json!({ "name": e.name, "desc": d }),
+                _ => json!({ "name": e.name }),
+            })
+            .collect();
+        let exts: Vec<Value> = pi_link::skills::enabled_package_sources()
+            .iter()
+            .map(|s| match npm_desc(s, cwd) {
+                Some(d) => json!({ "source": s, "desc": d }),
+                None => json!({ "source": s }),
+            })
+            .collect();
+        Some(json!({
+            "extensions": exts,
+            "mcp": mcp_names,
+        }))
+    } else {
+        None
+    };
     Ok(json!({
         "ok": true,
         "id": id,
         "kind": if kind == TaskKind::Agent { "agent" } else { "script" },
-        "next_run_at": next
+        "next_run_at": next,
+        "select": select,
     }))
 }
 
@@ -294,6 +333,8 @@ pub(crate) fn update_via(store: &TaskStore<'_>, v: &Value, now: i64) -> Result<V
         "project",
         "tools",
         "thinking",
+        "extensions",
+        "mcp",
         "script_path",
         "unit",
         "interval",
@@ -406,19 +447,74 @@ pub(crate) fn update_via(store: &TaskStore<'_>, v: &Value, now: i64) -> Result<V
                     .project = p;
             }
             if let Some(t) = opt_str(v, "tools") {
-                if !TOOLS_PRESETS.contains(&t.as_str()) {
-                    return Err(format!(
-                        "tools 档位非法: {t}（合法: {}）",
-                        TOOLS_PRESETS.join("/")
-                    ));
+                // 二段式收窄（2026-12-01）：同 add 口径——只收 full+/custom，
+                // 都映射内部键 custom；其余档报错引到面板 UI。
+                match t.as_str() {
+                    "full+" | "custom" => {
+                        spec.agent.as_mut().ok_or("任务 spec 缺 agent 字段")?.tools =
+                            "custom".into();
+                    }
+                    other => {
+                        return Err(format!(
+                            "tools 档位非法: {other}（任务工具面只发 full+；ext/MCP 用 update 二次选择）"
+                        ));
+                    }
                 }
-                spec.agent.as_mut().ok_or("任务 spec 缺 agent 字段")?.tools = t;
             }
             if let Some(t) = opt_str(v, "thinking") {
                 spec.agent
                     .as_mut()
                     .ok_or("任务 spec 缺 agent 字段")?
                     .thinking = t;
+            }
+            // 二次选择字段（2026-12-01）：ext/MCP 显式配方。传数组即覆盖
+            // （[] = 空配方），不传 = 保持原值。mcp 名单校验用合并后的
+            // project（本轮可能已改）。
+            if let Some(e) = v.get("extensions") {
+                let arr = e.as_array().ok_or("extensions 应为源串数组")?;
+                let mut list: Vec<String> = Vec::new();
+                for x in arr {
+                    let s = x
+                        .as_str()
+                        .ok_or("extensions 应为字符串数组")?
+                        .trim()
+                        .to_string();
+                    if s.is_empty() {
+                        return Err("extensions 含空项".into());
+                    }
+                    if !list.contains(&s) {
+                        list.push(s);
+                    }
+                }
+                spec.agent
+                    .as_mut()
+                    .ok_or("任务 spec 缺 agent 字段")?
+                    .extensions = Some(list);
+            }
+            if let Some(m) = v.get("mcp") {
+                let arr = m.as_array().ok_or("mcp 应为 server 名数组")?;
+                let mut list: Vec<String> = Vec::new();
+                for x in arr {
+                    let s = x.as_str().ok_or("mcp 应为字符串数组")?.trim().to_string();
+                    if s.is_empty() {
+                        return Err("mcp 含空名".into());
+                    }
+                    if !list.contains(&s) {
+                        list.push(s);
+                    }
+                }
+                let a = spec.agent.as_mut().ok_or("任务 spec 缺 agent 字段")?;
+                let (entries, _) = pi_link::mcp::load(Some(std::path::Path::new(&a.project)));
+                let known: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
+                for n in &list {
+                    if !known.contains(&n.as_str()) {
+                        return Err(format!(
+                            "mcp server 不存在: {n}（可选: {}）",
+                            known.join(", ")
+                        ));
+                    }
+                }
+                a.mcp = Some(list);
             }
         }
         TaskKind::Script => {
@@ -537,6 +633,26 @@ fn opt_str(v: &Value, key: &str) -> Option<String> {
         .and_then(|x| x.as_str())
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
+}
+
+/// 二段式候选描述（2026-12-01）：npm 源串 → 包 package.json 的
+/// description（截 96 字符）；非 npm 源 / 未装 / 无描述 → None。让模型看
+/// add 结果 select 时能对「源串 ↔ 能力」对上号（如 pi-web-access =
+/// web_search），而不是只拿到一串不可读的包名。
+fn npm_desc(source: &str, cwd: &Path) -> Option<String> {
+    let agent_dir = pi_link::config::agent_dir();
+    let pkg = pi_link::extensions::managed_npm_source_path(source, &agent_dir, cwd)?;
+    let raw = std::fs::read_to_string(pkg.join("package.json")).ok()?;
+    let v: Value = serde_json::from_str(&raw).ok()?;
+    let d = v.get("description")?.as_str()?.trim();
+    if d.is_empty() {
+        return None;
+    }
+    let mut s: String = d.chars().take(96).collect();
+    if d.chars().count() > 96 {
+        s.push('…');
+    }
+    Some(s)
 }
 
 fn opt_i64(v: &Value, key: &str) -> Option<i64> {

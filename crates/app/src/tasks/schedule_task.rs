@@ -81,5 +81,15 @@ mod tests {
         assert!(SCHEDULE_TASK_TS.contains("\"delete\""));
         assert!(SCHEDULE_TASK_TS.contains("未传保持原值"));
         assert!(SCHEDULE_TASK_TS.contains("删除重建"));
+        // 二段式（2026-12-01）：tools 只发 full+；add 结果 select 回显 ext/mcp
+        // 候选，update 二次选择（extensions/mcp 字段）
+        assert!(SCHEDULE_TASK_TS.contains("full+"));
+        assert!(SCHEDULE_TASK_TS.contains("select"));
+        assert!(SCHEDULE_TASK_TS.contains("\"extensions\""));
+        assert!(SCHEDULE_TASK_TS.contains("\"mcp\""));
+        assert!(
+            !SCHEDULE_TASK_TS.contains("TOOL_TIERS"),
+            "档位枚举已收敛，勿回潜"
+        );
     }
 }
