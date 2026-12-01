@@ -47,6 +47,8 @@ test("引导与拦截同源：description/guideline 读同一个阈值常量，�
 	assert.match(guidelines[0] ?? "", /never block the main conversation/);
 	assert.match(guidelines[0] ?? "", /end your turn/);
 	assert.match(guidelines[0] ?? "", /completion notification wakes you/);
+	assert.match(guidelines[1] ?? "", /immediately after starting a task/);
+	assert.match(guidelines[1] ?? "", /the exit notification is guaranteed/);
 });
 
 test("run_async → query_tasks 全链路；输出落文件由自带 read 工具读（真实子进程）", async () => {
@@ -59,7 +61,10 @@ test("run_async → query_tasks 全链路；输出落文件由自带 read 工具
 		const taskId = /Started (task_\S+)/.exec(started)?.[1];
 		assert.ok(taskId, started);
 		assert.match(started, /You will be notified when it exits/);
-		assert.match(started, /Do not sleep-poll/);
+		assert.match(started, /the wake cannot be missed/);
+		assert.match(started, /not for reassurance/);
+		// 焦虑回归钉：返回文案不再邀请模型立刻查状态（曾写 "query_tasks for status"）
+		assert.doesNotMatch(started, /query_tasks for status/);
 		const outputPath = /output: (.+)/.exec(started)?.[1]?.trim();
 		assert.ok(outputPath, "run_async 结果必须带输出文件路径");
 

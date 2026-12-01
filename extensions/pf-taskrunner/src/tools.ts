@@ -95,7 +95,7 @@ export function buildToolDefs(runner: TaskRunner): ToolDef[] {
 		promptSnippet: "Start a long command in the background; you are notified when it exits",
 		promptGuidelines: [
 			`Tasks that take more than ${FOREGROUND_SLEEP_MIN_SECONDS} seconds or duration is uncertain (builds, test suites, waiting on conditions) always run asynchronously via run_async and never block the main conversation — that includes foreground sleeps ≥${FOREGROUND_SLEEP_MIN_SECONDS}s and sleep-poll loops: start it and end your turn, the completion notification wakes you.`,
-			"Do not check progress in a tight loop; query_tasks and reading the output file are for on-demand inspection.",
+			"Do not check progress in a tight loop or immediately after starting a task; the exit notification is guaranteed, so query_tasks and reading the output file are for on-demand inspection only.",
 		],
 		parameters: {
 			type: "object",
@@ -124,7 +124,7 @@ export function buildToolDefs(runner: TaskRunner): ToolDef[] {
 					`Started ${snap.taskId} (pid ${snap.pid ?? "?"}, ${snap.shell}) — running in background.`,
 					`command: ${shortCommand(snap.command, 200)}`,
 					`output: ${snap.outputPath}`,
-					"You will be notified when it exits (status + duration). Do not sleep-poll: read the output file above for progress, query_tasks for status.",
+					"You will be notified when it exits (status + duration) — failure and kill included, the wake cannot be missed. Do not check status now and do not sleep-poll: query_tasks and the output file are for on-demand inspection, not for reassurance.",
 				);
 			} catch (error) {
 				return fail(`run_async failed: ${error instanceof Error ? error.message : String(error)}`);
