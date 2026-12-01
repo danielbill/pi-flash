@@ -249,7 +249,13 @@ fn row(
         .id(SharedString::from(format!("fn-bar-panel-title-{ix}")))
         .text_size(fs)
         .line_height(gpui::relative(1.25))
-        .text_color(rgb(t.text))
+        // 标题色随状态：仅运行中亮色，其余状态与副行状态/时长同灰
+        // text_dim（2026-12-04 用户令）
+        .text_color(rgb(if r.status == TaskStatus::Running {
+            t.text
+        } else {
+            t.text_dim
+        }))
         .w_full()
         .single_line()
         .when(clickable, move |d| {
