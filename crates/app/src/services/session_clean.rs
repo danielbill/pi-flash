@@ -32,6 +32,11 @@ impl Chat {
         if let Some(store) = pi_link::session_ext::store_path() {
             let _ = pi_link::session_ext::remove_for(&store, &path.to_string_lossy());
         }
+        // 会话级 MCP 开关快照（tmp/mcp/<key>.json，下文 052 附属清扫的同一处）：
+        // 会话没了就别留；draft-N 期的另一份由 `spawn_tmp_sweep` 按 mtime 兼底
+        if let Some(snap) = pi_link::paths::session_mcp_config_file(&path.to_string_lossy()) {
+            let _ = std::fs::remove_file(snap);
+        }
         // recents（003-session管理）/ PF 名台账（session_names/pi-flash-pkhr）
         pi_link::recents::remove_recent(path);
         pi_link::session_names::remove(path);
@@ -58,6 +63,17 @@ impl Chat {
                 .map(|p| crate::services::workspace::path_key(&p.path))
                 .collect();
         }
+    }
+
+    /// 052 附属：临时件清扫（揭幕后一次性后台线程，**不挂 dev-flag**）。
+    /// 只删 PF 自己生成的会话 MCP 快照（`<数据目录>/tmp/mcp/*.json`，丢了
+    /// 随时重建），不碰任何用户数据，所以 dev/release 都跑——dev 实例才是
+    /// 这类孤儿的主要产地。保留 7 天：覆盖「draft-N 首写 → 首轮落盘后按会话
+    /// 路径重写」的正常双写窗口，比这更旧的必是孤儿。
+    pub(crate) fn spawn_tmp_sweep(&mut self) {
+        std::thread::spawn(|| {
+            pi_link::mcp::sweep_session_mcp_configs(std::time::Duration::from_secs(7 * 86_400));
+        });
     }
 
     /// 052 延迟加载入口：揭幕后调用（spawn_splash_gate 揭幕帧，与

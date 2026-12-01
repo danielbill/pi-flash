@@ -43,7 +43,7 @@ const PRUNE_EVERY_MS: i64 = 3_600_000;
 /// `[tasks]` 诊断日志：落 pfctx.log（宿主模块留痕入口），debug 构建另回显终端。
 /// release 不 eprintln 直打——发版烟测零输出门禁，与 scheduler.rs 的
 /// sched_log 同款（2026-11-23 0.6.1 发版：scheduler 一族直打卡门禁后一并收口）。
-fn tasks_log(msg: &str) {
+pub(crate) fn tasks_log(msg: &str) {
     #[cfg(debug_assertions)]
     eprintln!("[tasks] {msg}");
     pf_context::log("tasks", msg);
@@ -108,6 +108,10 @@ pub(crate) struct TaskPage {
     /// 2026-11-23 修：此前任务页勾选写的是背后会话的 ext_sources，任务
     /// 自己不存，重开详情回落全局集（beads pi-flash-jt44）。
     pub extensions: Option<Vec<String>>,
+    /// 任务级 MCP 清单（任务页 MCP 菜单读写）：None = 沿用全局启用集；
+    /// Some = 白名单配方（[] = 一律不挂），随【保存】进 spec.agent.mcp。
+    /// 2026-12-01：此前菜单直写全局 mcp.json，任务 spec 里的 mcp 无处回显。
+    pub mcp: Option<Vec<String>>,
     pub model: Option<(String, String)>,
     pub thinking: &'static str,
     pub script_path: Option<PathBuf>,
@@ -395,6 +399,7 @@ impl Chat {
                     .copied()
                     .unwrap_or("default");
                 page.extensions = a.extensions.clone();
+                page.mcp = a.mcp.clone();
                 page.model = a.model.clone();
                 page.thinking = pf_context::domain::tasks::THINKING_LEVELS
                     .iter()
@@ -432,6 +437,7 @@ impl Chat {
         page.project = proj;
         page.tools = "full";
         page.extensions = None;
+        page.mcp = None;
         page.model = None;
         page.thinking = "auto";
         page.script_path = None;
@@ -470,6 +476,7 @@ impl Chat {
             project: page.project.clone(),
             tools: page.tools,
             extensions: page.extensions.clone(),
+            mcp: page.mcp.clone(),
             model: page.model.clone(),
             thinking: page.thinking,
             script_path: page.script_path.clone(),
@@ -682,6 +689,7 @@ pub(crate) struct FormSnap {
     project: Option<PathBuf>,
     tools: &'static str,
     extensions: Option<Vec<String>>,
+    mcp: Option<Vec<String>>,
     model: Option<(String, String)>,
     thinking: &'static str,
     script_path: Option<PathBuf>,
@@ -758,7 +766,7 @@ fn build_spec(s: &FormSnap) -> Option<TaskSpec> {
                 extensions: s.extensions.clone(),
                 model: s.model.clone(),
                 thinking: s.thinking.to_string(),
-                mcp: None,
+                mcp: s.mcp.clone(),
             }),
             script: None,
         }
@@ -806,6 +814,7 @@ mod form_spec_tests {
             project: Some(PathBuf::from(r"D:\work\demo")),
             tools: "custom",
             extensions,
+            mcp: None,
             model: None,
             thinking: "auto",
             script_path: None,
@@ -825,6 +834,25 @@ mod form_spec_tests {
             let spec = build_spec(&snap(input)).unwrap();
             assert!(spec.validate().is_ok(), "三态均为合法 spec");
             assert_eq!(spec.agent.unwrap().extensions, want);
+        }
+    }
+
+    /// 表单快照 → spec 的 MCP 白名单同款零漂移（None=跟随全局默认 / 显式清单 /
+    /// 空表=一律不挂）——任务页 MCP 菜单写的就是这个字段，保存链路丢字段 =
+    /// 勾了也白勾（2026-12-01 任务页 MCP 接配方回归）
+    #[test]
+    fn build_spec_carries_mcp_verbatim() {
+        let one = || Some(vec!["ghzw".to_string()]);
+        for (input, want) in [
+            (None, None),
+            (one(), one()),
+            (Some(Vec::new()), Some(Vec::new())),
+        ] {
+            let mut s = snap(None);
+            s.mcp = input;
+            let spec = build_spec(&s).unwrap();
+            assert!(spec.validate().is_ok(), "三态均为合法 spec");
+            assert_eq!(spec.agent.unwrap().mcp, want);
         }
     }
 

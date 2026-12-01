@@ -27,6 +27,8 @@ pub(crate) fn form_head(
         .clone()
         .expect("page open ensures inputs");
     // subagent 表单头同构（2026-11-16 拍板）：label w96 + 输入 flex_1 + 保存。
+    // 2026-12-01 用户令：任务页标签列缩窄 25px（96→71）——详情面板窄，
+    // 内容列多一寸是一寸。
     // 立即运行/停用/移除已挪列表行 hover 显影（2026-11-22 用户令，子代理行
     // 同款）——表头只剩保存，名称输入与脚本输入基本等宽
     // 保存钮 ml 12 + 行 gap 8 = 输入↔保存 20（SP8 口径，与脚本行一致）
@@ -52,11 +54,12 @@ pub(crate) fn form_head(
         .into_any_element()
 }
 
-/// 行标签（subagent 表单同款：w96 固定左列 + 12px）。
+/// 行标签（subagent 表单同款：固定左列 + 12px；2026-12-01 任务页缩窄
+/// 25px → w71，用户令）。
 fn field_label(label: &'static str) -> AnyElement {
     let t = theme();
     div()
-        .w(px(96.))
+        .w(px(71.))
         .flex_shrink_0()
         .text_size(ui_size(12.))
         .text_color(rgb(t.text))
@@ -65,7 +68,8 @@ fn field_label(label: &'static str) -> AnyElement {
 }
 
 /// field 行（subagent `agent_row` 同款，2026-11-16 拍板从上下改左右）：
-/// label w96 左 + 控件 flex_1 右；`top_align` = 多行控件 label 上沿对齐。
+/// label 左 + 控件 flex_1 右（2026-12-01 任务页 label 缩窄 w96→w71，用户令）；
+/// `top_align` = 多行控件 label 上沿对齐。
 pub(crate) fn field(label: &'static str, control: AnyElement, top_align: bool) -> AnyElement {
     let t = theme();
     div()
@@ -75,7 +79,7 @@ pub(crate) fn field(label: &'static str, control: AnyElement, top_align: bool) -
         .flex_shrink_0()
         .child(
             div()
-                .w(px(96.))
+                .w(px(71.))
                 .flex_shrink_0()
                 .text_size(ui_size(12.))
                 .text_color(rgb(t.text))

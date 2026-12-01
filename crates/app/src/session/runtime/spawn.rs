@@ -201,17 +201,69 @@ impl SessionRuntime {
         // 关它靠 `pi.subagents.enabled=false`（044-5 §4.7），但那份配置会被
         // bili 自己的 web UI 整份重写成它的 schema（已实测丢键），所以这里在
         // spawn 参数上再钉一次：denylist 对扩展工具同样生效。
-        // 任务级 MCP 选择（2026-12-01 二段式）并入同一 denylist：--exclude-tools
+        // 会话级 MCP 显式集（2026-12-01 二段式 + 快照）并入同一 denylist：--exclude-tools
         // 是 last-wins（pi cli args.js 赋值语义），重复 push 会覆盖 acp 段——
         // 必须单参数合并。名单外 enabled server 用 `mcp__<名>__*` 通配排除
         // （denylist 对 MCP 工具生效，pi Pattern `*` 匹配）；None = 不干预。
+        // 普通会话与任务会话同口径（session_mcp_servers：任务配方或会话内勾选）。
         let mut denied: Vec<String> = vec![
             "acp_delegate".into(),
             "acp_delegate_wait".into(),
             "acp_delegate_cancel".into(),
         ];
-        if let Some(want) = &self.task_mcp_servers {
+        if let Some(want) = &self.session_mcp_servers {
             let (entries, _) = pi_link::mcp::load(Some(&self.cwd));
+            // 会话级 MCP 开关快照（2026-12-01）：pi 装载期只认文件里的
+            // `enabled`、CLI 无开关，但 pi-mcp-adapter 认 `--mcp-config <文件>`
+            // 作为本进程的 config 源（pi 本体把未知长选项存进 unknownFlags，
+            // 不报错）。快照只写开关位 `disabled`，按字段合并在全局定义之上
+            // ——配方的“全局关但点选”的 server 能连上，且**不往用户项目里
+            // 落 `.pi/mcp.json`**（实测：写 enabled:true 无效，adapter 只认
+            // 自己的 disabled）。
+            let mut enable: Vec<String> = Vec::new();
+            let mut disable: Vec<String> = Vec::new();
+            // 写**完整**开关表（选中 disabled:false / 未选中 disabled:true）：
+            // 快照自描述，不依赖全局态；会话区 MCP 菜单也读这张表。
+            for e in &entries {
+                if want.contains(&e.name) {
+                    enable.push(e.name.clone());
+                } else {
+                    disable.push(e.name.clone());
+                }
+            }
+            let unknown: Vec<String> = want
+                .iter()
+                .filter(|w| !entries.iter().any(|e| &e.name == *w))
+                .cloned()
+                .collect();
+            match pi_link::paths::session_mcp_config_file(&self.key) {
+                Some(path) => {
+                    match pi_link::mcp::write_session_mcp_config(&path, &enable, &disable) {
+                        Ok(()) => {
+                            crate::tasks::tasks_log(&format!(
+                                "会话 MCP 快照：开 [{}] 关 [{}] → {}",
+                                enable.join(", "),
+                                disable.join(", "),
+                                path.display()
+                            ));
+                            extra.push("--mcp-config".into());
+                            extra.push(path.to_string_lossy().into_owned());
+                        }
+                        Err(e) => crate::tasks::tasks_log(&format!(
+                            "会话 MCP 快照写入失败（{e}），退回 denylist 口径"
+                        )),
+                    }
+                }
+                None => crate::tasks::tasks_log("会话 MCP 快照：数据目录不可用，跳过"),
+            }
+            if !unknown.is_empty() {
+                crate::tasks::tasks_log(&format!(
+                    "任务 MCP 配方含未配置的 server（已忽略）: {}",
+                    unknown.join(", ")
+                ));
+            }
+            // denylist 依旧兼存：adapter 之外的源（~/.agents、mcp-adapter.json
+            // 等）里的 server 不认识，按名字排除它们的工具。
             let mut mcp_denied: Vec<String> = entries
                 .iter()
                 .filter(|e| e.enabled && !want.contains(&e.name))

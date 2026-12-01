@@ -86,6 +86,52 @@
 - Windows/WSL 修复利好本仓用户：bash 工具经 `git var GIT_SHELL_PATH`（Git 2.47+）定位 Git Bash，不再误走 WSL `System32\bash.exe`（#12408）；`pi update` 跨 WSL/Windows 误装拦截（#12172）；Wayland 复制 MIME（#12446）；Tabby 右键双粘贴（#12406）。
 - 行为变化（不破 wire，app 可见）：bash 工具全量输出写临时文件失败不再崩、结构化 `full_output_error` 说明原因（#10585）；超长行输出（>50KB 尾随空行）显示行尾不显示 `(no output)`（#12350）；`after_provider_response` 扩展事件也覆盖 HTTP 4xx/5xx 与重试尝试（#12376）；`ctx.ui.select/confirm/input` 新增 `blockedKind`（OSC 7501，PF ext-ui 不消费）；首次安装默认跟随系统主题。
 
+## MCP 装载与 enable 的作用域（2026-12-01 实测）
+
+- pi 装载期（`loadMcpConfig`，bundle `chunk-4RDFYA35.js`）只读两处：
+  `<agentDir>/mcp.json`（global）+ **`<cwd>/.pi/mcp.json`（project）**；
+  `projectTrusted` 默认 `true`，非交互/RPC 方式起进程**没有 trust 门**，
+  不需要任何授权动作。`enabled:false` 的条目在连接前就跳过。
+- **pi 本体没有任何 `--mcp*` 开关**：`--exclude-tools mcp__<名>__*` 只能
+  屏蔽已连上服务器的工具，**不能强开一个 disabled server**（adapter 自己的
+  `--mcp-config` 例外，见下一节）。
+- project 条目不带 `command`/`url`/`type` 时是**覆盖**：只改同名 global
+  条目的 `enabled`/`exposure`/`toolExposure`，其它字段（env/headers/auth）
+  全部继承。实测：项目 `.pi/mcp.json` 写
+  `{"mcpServers":{"ghzw":{"enabled":true}}}` → `pi mcp list` 输出
+  `ghzw: connected, 3 tools (codemode, global)` + `project override: …`。
+- 扩展 `pi.registerMcpServer()` 救不了同名场景：**文件配置优先**，disabled
+  的文件条目照样压掉运行时注册。
+- **会话级开关的落点：`--mcp-config <文件>`**（pi-mcp-adapter 文档化开关，
+  `docs/configuration.md`）。它只把「Pi 全局 mcp.json」这一读取源换成给定
+  文件（`getPiGlobalConfigPath(overridePath)`）；真正的 `~/.pi/agent/mcp.json`
+  仍作定义导入、项目 `.pi/mcp.json` 仍叠加，合并是**按字段后写者胜**。
+  pi 本体对它无感：`parseArgs` 把未知长选项存进 `unknownFlags`（`--` 开头
+  的未知项不报错，只有单横线未知项才 error 退出）。
+  - 陷阱：快照里写 `enabled:true` **无效**。adapter 的开关位叫 `disabled`
+    （`isServerDisabled = definition.disabled === true`），pi 文件的
+    `enabled:false` 在导入时被译成 `disabled:true`。要开就写
+    `{"<名>":{"disabled":false}}`。
+  - 项目 `.pi/mcp.json` 里写 `enabled:true` 也能开（pi 自己的口径），但那是
+    **项目永久改动**——任务/会话范围只想影响本次就别用。
+  - PF 用法：会话显式集 `Some(list)`（任务配方，或普通会话内 MCP 菜单勾选
+    ——2026-12-01 起**普通会话与任务会话同口径**，勾选不再改全局文件）
+    → spawn 前 `pi_link::mcp::write_session_mcp_config`
+    写 `<数据目录>/tmp/mcp/<会话 key>.json`（选中 `disabled:false`、其余
+    `disabled:true`），argv 加 `--mcp-config <该文件>`：一会话一份、不落
+    用户项目；`/reload` 会重读同一路径 ⇒ 「改文件 + reload」即 turn 级切换。
+    PF 的会话区 MCP 菜单与胶囊 `[n]` 也读这张表（`read_session_switches`），
+    所以菜单显示的是**本会话生效态**，不是全局 `enabled`。快照随草稿晋级
+    迁移（draft-N → 会话路径，session_ops 与 session_ext 同批）；菜单底部
+    「↺ 跟随全局默认」（仅普通会话）置 `None` + 删快照 + 标重绑，撤销
+    会话显式集；`~/.pi/agent/mcp.json` 从此只有设置页能写。清扫入口见
+    052 会话管理（7 天 mtime 过期）。
+  - 实测（2026-12-01，`loadMcpConfigWithSources` + 真 `~/.pi/agent/mcp.json`）：
+    快照 `{"ghzw":{"disabled":false}}` → ghzw `disabled:false` 且 command
+    从全局继承；`{"ghzw":{"enabled":true}}` → disabled 仍为 true（选不
+    开的陷阱）。adapter 未启用时该旗标被 pi 当未知选项忽略，内置 MCP 仍只读
+    全局 `enabled`。
+
 ## 1.7.0 升级复核（2026-11-30，npm tarball dist diff）
 
 - **wire 层零变化**：`rpc-types.js`/`rpc-client.js`/`rpc-mode.js`/`jsonl.js` 与 1.6.1 **逐字节一致**；`agent-session.js` + `agent-session.d.ts` 逐字节一致（事件字符串集零增删，`AgentSessionEvent` 无新事件）；内置工具名仍 8 个；`get_commands` 未触碰（catalog.rs 不动）；`auth-storage.js`/`model-runtime.js`/`session-manager.js`/`image-resize.js`/`index.js` 全 SAME（ReadOnlyAuthStorage 只读闸、registry dump、坐标标注剥除、readStoredCredential 照旧）；pi-ai `utils/transcript.js`/`utils/retry.js` 全 SAME（transcript.rs 与 auto_retry 泛化消费照旧）；`"Model not found: "` 文案原样（rpc-mode.js:389，set_model 兜底安全）。protocol.rs 未动。pi-link 317 单测 + 3 集成测试全绿；`PI_VENDOR_VERSION`（lib.rs）已同步 1.7.0。

@@ -117,7 +117,7 @@ impl Chat {
             root = root.child(el);
         }
         // MCP 勾选面板（043）：同上，独立挂载，锚点 = 扩展按钮右边的 MCP 按钮
-        if let Some(el) = session::mcp_picker::view(self, &weak_for_dialog, window) {
+        if let Some(el) = session::mcp_picker::view(self, &weak_for_dialog, window, cx) {
             root = root.child(el);
         }
         // 模型菜单（042）：同上，独立挂载，锚点 = 输入面板的模型按钮

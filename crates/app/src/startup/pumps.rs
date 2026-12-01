@@ -320,6 +320,9 @@ fn spawn_splash_gate(cx: &mut gpui::Context<Chat>) {
             // 052 延迟加载：会话自动清理（后排任务——扫描+回收站搬运全在
             // 后台线程，主线程只做状态摘除；0 天 = 关闭）
             c.spawn_session_auto_clean(cx);
+            // 052 附属：临时件清扫（会话 MCP 快照孤儿，不挂旗标、只删 PF 自产
+            // 临时文件；7 天内有活会话可能还在用，故按 mtime 留窗）
+            c.spawn_tmp_sweep();
             if crate::PERF.load(std::sync::atomic::Ordering::Relaxed) {
                 eprintln!("[perf] splash reveal: {:?}", t0.elapsed());
             }

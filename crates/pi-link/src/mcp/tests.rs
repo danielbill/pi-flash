@@ -119,3 +119,41 @@ fn shellwords_respect_quotes_and_name_rules() {
     assert!(!valid_name("a b"));
     assert!(!valid_name(""));
 }
+
+/// 会话级快照（`--mcp-config`）的读写 + 孤儿清扫（052 附属）。
+#[test]
+fn session_snapshot_roundtrip_and_sweep() {
+    use std::fs::FileTimes;
+    use std::time::{Duration, SystemTime};
+
+    let base = std::env::temp_dir().join(format!("pi-flash-mcp-snap-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let old = base.join("draft-1.json");
+    let fresh = base.join("draft-2.json");
+    write_session_mcp_config(&old, &["ghzw".into()], &["opengame".into()]).unwrap();
+    write_session_mcp_config(&fresh, &[], &["ghzw".into()]).unwrap();
+
+    // 开关表口径：disabled:true ⇒ false
+    let sw = read_session_switches(&old);
+    assert_eq!(sw.get("ghzw"), Some(&true), "{sw:?}");
+    assert_eq!(sw.get("opengame"), Some(&false), "{sw:?}");
+    assert!(read_session_switches(&base.join("absent.json")).is_empty());
+
+    // 30 天前的一份该被扫掉；今天的留着；非 json 不碰
+    let keep_txt = base.join("keep.txt");
+    std::fs::write(&keep_txt, "x").unwrap();
+    let f = std::fs::OpenOptions::new().write(true).open(&old).unwrap();
+    f.set_times(
+        FileTimes::new().set_modified(SystemTime::now() - Duration::from_secs(30 * 86_400)),
+    )
+    .unwrap();
+    drop(f);
+    let removed = sweep_stale_session_mcp_configs(&base, Duration::from_secs(7 * 86_400));
+    assert_eq!(removed, 1, "只删超期的那份");
+    assert!(!old.exists());
+    assert!(fresh.exists());
+    assert!(keep_txt.exists());
+
+    std::fs::remove_dir_all(&base).unwrap();
+}

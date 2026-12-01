@@ -112,13 +112,13 @@ delete（删除）：按 id 删除任务（连带运行历史，不可恢复）�
       extensions: Type.Optional(
         Type.Array(Type.String(), {
           description:
-            "update：任务专属扩展清单（full+ 档 -e 源串，候选见 add 结果 select.extensions）；[] = 一个不挂；不传 = 保持原值",
+            "update：任务专属扩展清单（full+ 档 -e 源串，候选见 add 结果 select.extensions；全清单，enabled 标全局启用态）；[] = 一个不挂；不传 = 保持原值",
         }),
       ),
       mcp: Type.Optional(
         Type.Array(Type.String(), {
           description:
-            "update：任务级 MCP server 名清单（候选见 add 结果 select.mcp）；[] = 全部禁用；不传 = 保持原值（继承全局装载）",
+            "update：任务级 MCP server 名清单（候选见 add 结果 select.mcp，全清单，enabled 标全局开关态）；[] = 全部禁用；不传 = 保持原值（继承全局装载）。enabled:false 的 server 选中也能用：任务运行时 PF 会在任务项目的 .pi/mcp.json 写项目级启用覆盖",
         }),
       ),
     }),

@@ -41,25 +41,42 @@ pub(crate) fn composer_bar(
         .flex()
         .items_center()
         .px(px(10.))
-        .child(bar_left_group(
-            chat,
-            locked,
-            tools_locked,
-            tools_open,
-            tools_label,
-            bash_mode,
-            bash_excluded,
-            t,
-            cx,
-        ));
+        // 左组定宽不缩（2026-12-01）：窄容器收缩量全部由模型 pill 吸收
+        // （bar_trigger label 省略壳），左组 pill 不被压扁
+        .child(
+            div()
+                .flex_shrink_0()
+                .child(bar_left_group(
+                    chat,
+                    locked,
+                    tools_locked,
+                    tools_open,
+                    tools_label,
+                    bash_mode,
+                    bash_excluded,
+                    t,
+                    cx,
+                )),
+        )
+        // 右组不再用 ml_auto（无弹性空隙子项）：右组自己 flex_1 吃掉剩余
+        // 宽度、内容 justify_end 靠右（见下方 right，2026-12-01 统一规则）
+        ;
     // 右侧：环 + 模型 + 思考 + 发送，按钮间距统一 15px（2026-10-13 用户
     // 定夺，与左组一致）；操作栏左右 padding 10px = 发送钮距胶囊边框 10px。
     // 任务嵌入态无上下文环（2026-11-19 用户令：会话用量与任务表单无关）
     let ctx_tip = ctx_tip_element(chat, t, cx);
+    // 布局契约（2026-12-01 用户令：同一 InputPanel 两处表现必须一致）：
+    // 右组 **flex_1 + min_w_0 + justify_end**——宽度由父行剩余空间决定，
+    // 不依赖自身内容测量。这是关键：ml_auto 时组宽=内容宽，内部文本的
+    // 可省略测量会反馈给父级（文本按可用宽截断→内容宽变小→父级又变
+    // 小），最终能把模型 pill 收敛到 0；flex_1 把组宽钉到「剩余空间」后，
+    // 子项拿到确定宽度预算，反馈环不存在。
     let mut right = div()
-        .ml_auto()
+        .flex_1()
+        .min_w_0()
         .flex()
         .items_center()
+        .justify_end()
         .gap(px(15.))
         .when(!task_form, |d| {
             d.child(
@@ -73,6 +90,7 @@ pub(crate) fn composer_bar(
                     .m(px(-4.)) // 命中区扩到 26px，视觉位置不变
                     .cursor_pointer()
                     .rounded_full()
+                    .flex_shrink_0()
                     .hover(|s| s.bg(rgb(t.bg_hover)))
                     .on_hover(
                         cx.listener(|this, h: &bool, _w, cx| ctx_tip_hover(this, true, *h, cx)),
@@ -117,7 +135,11 @@ pub(crate) fn composer_bar(
             )
         });
     // 模型 ∨（基座 = bar_trigger；锚点与守卫留在本处）。cpu 前缀：
-    // 与思考/工具钮同款 icon+label 节奏（2026-11-08 用户定稿）
+    // 与思考/工具钮同款 icon+label 节奏（2026-11-08 用户定稿）。
+    // min_w 56 = 硬地板（2026-12-01 真机）：这是本行唯一可压缩的 pill——
+    // 窄容器里它吃掉全部负空间。没有地板时 taffy 能把它压到 0（只剩
+    // chevron）；56px 保证「几字 + … + ∨」永远可见，思考 pill 又不会被
+    // 挤出行（它是 flex_shrink_0）。宽容器不受影响（base = 文本宽）。
     right = right.child(
         super::bar_trigger(
             "open-model-select",
@@ -128,6 +150,7 @@ pub(crate) fn composer_bar(
             if locked { t.text_faint } else { t.text_muted },
             !locked,
         )
+        .min_w(px(56.))
         .when(!locked, |d| {
             d.on_mouse_down(
                 MouseButton::Left,
@@ -145,7 +168,7 @@ pub(crate) fn composer_bar(
         // 统一定位测量端：抓按钮 bounds（paint 期，每帧覆盖）
         .child(crate::PillBtns::tracker(&chat.dlg.pill_btn.model)),
     );
-    // 思考强度 ∨（基座 = bar_trigger）
+    // 思考强度 ∨（基座 = bar_trigger；定宽不缩——收缩量全由模型 pill 吸收）
     right = right.child(
         super::bar_trigger(
             "thinking-menu",
@@ -161,6 +184,7 @@ pub(crate) fn composer_bar(
             },
             !locked,
         )
+        .flex_shrink_0()
         .when(!locked, |d| {
             d.on_mouse_down(
                 MouseButton::Left,
@@ -190,6 +214,7 @@ pub(crate) fn composer_bar(
         right = right.child(
             div()
                 .id("send")
+                .flex_shrink_0()
                 .mr(px(2.)) // 右边距=栏padding10+2=12（与下边距对齐）
                 .mt(px(-13.))
                 .mb(px(5.)) // 行高守恒：36-13+5=28 与行内 pill 齐平，行高不被撑高

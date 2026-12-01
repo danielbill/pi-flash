@@ -99,6 +99,11 @@ pub(super) const TABLE: &[(&str, &str, &str, &str)] = &[
     ("tokens.prompt_size", "说明大小", "說明大小", "Prompt size"),
     ("tokens.sum", "合计：", "合計：", "Total:"),
     ("mcp.enabled_count", "已开启 {n}/{total}", "已開啟 {n}/{total}", "{n}/{total} enabled"),
+    ("mcp.follow_global", "↺ 跟随全局默认", "↺ 跟隨全局默認", "↺ Follow global defaults"),
+    ("mcp.follow_global_done", "已回到全局默认，下一轮生效", "已回到全局默認，下一輪生效", "Back to global defaults, next turn"),
+    // 任务页 MCP 清单里的 disabled 标记（白名单只能收窄，不能强开）
+    ("mcp.global_off", "全局关→任务启用", "全域關→任務啟用", "off · task-enabled"),
+    ("mcp.off", "关", "關", "off"),
     ("extensions.source_example", "例：pi install npm:pi-web-access", "例：pi install npm:pi-web-access", "e.g. pi install npm:pi-web-access"),
     ("mcp.closed", "已关闭", "", ""),
     ("mcp.failed_count", "{count} 个服务器未能更改", "", ""),

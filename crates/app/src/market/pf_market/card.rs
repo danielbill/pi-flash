@@ -28,8 +28,7 @@ fn owner_line(name: &str) -> String {
     }
 }
 
-/// 描述超长截断（超出 `max` 字补省略号；`session::input::area::elide_chars`
-/// 同形口径——`mod area` 私有借不动，market 域自带一份）。
+/// 描述超长截断（超出 `max` 字补省略号；与 `pool::tab_title` 同形口径）。
 fn elide_chars(s: &str, max: usize) -> String {
     let mut out: String = s.chars().take(max).collect();
     if s.chars().count() > max {

@@ -4,6 +4,60 @@
 > 与 `docs/agents/*.md`。`待复验` 条目 = 当前待跑的手工清单。2026-11-11 全文压缩：过程
 > 叙事与返工史删去，需要时查 git 历史。
 
+## 待复验（2026-12-01 修复）——任务页 MCP 菜单接错宿主（写全局 mcp.json、不读任务配方）
+
+- 现象（真机截图）：任务页指令区「选择 MCP」显示「已开启 0/2」、ghzw /
+  opengame 全未勾——**即便任务 spec 里就有 `mcp:["ghzw"]`**（agent 经
+  `schedule_task update` 写入、接口校验通过）；点勾改的是全局
+  `~/.pi/agent/mcp.json` 并标 `pending_mcp_reload` 把背后会话拉去重绑，
+  任务配方一个字节也不变。
+- 根因：`session/input/bar/mod.rs::mcp_button` + `session/mcp_picker.rs`
+  只有会话一套逻辑（勾选写全局文件、清单只列 `Global && enabled`）。
+  tools / extensions 都做了 `ContentView::Tasks` 分流，**MCP 没做**——
+  二段式改造只落了 add/update/spawn 三段，UI 这一段漏了。
+- 修法：
+  ① `TaskPage` 新增 `mcp: Option<Vec<String>>`，`FormSnap.mcp` + 
+     `build_spec` 透传 → 随【保存】进 `spec.agent.mcp`；载入回填 /
+     新建清空；
+  ② `McpPicker.entries` + `host`（`Global`/`TaskPage`/`Session`）：任务页
+     **打开瞬间快照一次** `mcp::load(任务项目)` 全清单（全局 ∪ 项目、含
+     disabled；渲染帧不读盘）；普通会话保持原行为；
+  ③ 勾选分流：任务页写 `tasks.page.mcp` 白名单（`None` 先物化成全局
+     启用集再增删，避免「勾一个丢其余」；按全清单序归一，dirty 比对
+     稳定），不写文件、不标重绑；会话区照旧写 `enabled` + 重绑；
+  ④ 计数分流：会话 `[n]` = 全局启用数、任务页 = 配方条数；菜单头
+     n/total = 勾选数 / 全清单数；
+  ⑤ **全清单**（用户令）：菜单与 `schedule_task` 的 `select` 候选都改
+     成全量（全部已装包 / 全部已配置 server），`enabled` 标全局开关态；
+     任务页 disabled 行标「· 全局关→任务启用」。
+  ⑥ 运行侧兑现：spawn 前写**会话级 MCP 快照**（`<数据目录>/tmp/mcp/<key>.json`，
+     选中 `disabled:false`、其余 `disabled:true` 的完整开关表）并给 argv 加
+     `--mcp-config <该文件>`——pi-mcp-adapter 认这个开关，按字段合并在全局
+     定义之上；不落项目文件、不改全局（写 `enabled:true` 无效，adapter 只认
+     `disabled`）。否则勾了也白勾（真机 2026-12-01：任务跑起来 `mcp` 工具报
+     `0/0 servers (2 disabled)`，agent 转去试 `/mcp-adapter enable`）。
+  ⑦ 一致性（2026-12-01）：任务跑出的会话里，MCP 菜单与胶囊 `[n]` 改读会话
+     快照开关表（否则真机现「菜单 0/0 / 没有已配置的 MCP 服务器，但 ghzw
+     明明可用」）；菜单勾选只改本会话快照 + 配方镜像，下一轮发送前重绑生效
+     （turn 级），不碰 `~/.pi/agent/mcp.json`。
+- 清理：快照是临时件，两个回收口——`purge_session_state`（会话删除即删本会话
+  路径键）+ `spawn_tmp_sweep`（揭幕后后台清 mtime > 7 天的孤儿，不挂 dev-flag，
+  只删 PF 自产文件）。任务被删后遗留的 `draft-N` 快照走后者。
+- 已知边界：pi 装载期按 mcp.json `enabled` 过滤、本体无 CLI 开关，但
+  adapter 的 `--mcp-config` 可做**会话级**开关面（实测，见 `pi-rpc.md`），
+  所以默认不向用户项目写任何文件。未启用 adapter 时该旗标被忽略、内置 MCP
+  仍只读全局 `enabled`；adapter 之外的额外源（~/.agents、mcp-adapter.json）
+  里的 server 靠 `--exclude-tools` denylist 兼底；项目 `.pi/mcp.json` 里
+  显式写死的条目合并在后（会盖过快照的 `disabled`）。
+- 验证：**待 rebuild 复验**（遵 2026-12-01 禁编译令，本轮未跑 cargo）：
+  ① 打开该 agent 任务详情，MCP 菜单应勾上 ghzw、头显示 1/2；
+  ② 取消勾选 → 保存钮点亮 → 保存后重开仍为未勾；
+  ③ 勾选/取消后再点「立即运行」，spawn 日志应出现「任务 MCP 会话快照：
+     开 [ghzw] 关 [opengame]」；
+  ④ 任务跑出来的会话里点 MCP 胶囊：应显示全清单（ghzw 已勾），而非
+     「没有已配置的 MCP 服务器」；胶囊 `[n]` = 配方条数（不再是 0）；
+     在该会话里取消勾选 → 只改该会话快照，下一轮发送前重绑。
+
 ## 待复验（2026-12-01 修复）——schedule_task 建的任务工具能力与承诺脱节（二段式改造）
 
 - 现象：agent 经 schedule_task 建任务，prompt 承诺「可使用 web_search」
@@ -935,3 +989,18 @@
   `plugin_cache_len.{row,fn_bar}`（状态读、窗口无关）——真机「变卡」投诉先查缓存条数。
 - 备注：同日改名卡 Enter 误插两处 `\n`（7ddb0ffb）疑似本卡顿连带——帧延迟数秒，用户以为未提交
   连按 Enter。另 11-09 输入卡顿遗留①（pump 批处理 699ms）与本条独立，未涉。
+
+## MCP：普通会话勾选污染全局默认（2026-12-01 修，待构建验收）
+
+- 现象：会话区 MCP 菜单勾选直接改 `~/.pi/agent/mcp.json` 的 `enabled` —— 会话内的临时选择
+  变成全局默认（新会话也跟着挂、占上下文），用完要手动点回；任务会话却早已是会话快照口径。
+  同日另证「菜单 0/0 但 ghzw 可用」（胶囊与菜单读全局、生效走快照）。
+- 修法：普通会话与任务会话**同口径**——勾选写本会话快照（`tmp/mcp/<key>.json` 完整开关表）
+  + 镜像 `rt.session_mcp_servers`（原 `task_mcp_servers` 改名，None=跟随全局）+ 标重绑；
+  spawn 写快照传 `--mcp-config` 的逻辑原样复用；菜单/胶囊初始态回落全局 enabled；
+  菜单底部新增「↺ 跟随全局默认」（仅普通会话：置 None + 删快照 + 重绑）；草稿晋级时快照
+  随 session_ext 同批 rename；`~/.pi/agent/mcp.json` 从此只有设置页能写。宿主枚举
+  `McpHost` 删 `Global` 变体（script 任务页并入 TaskPage 口径，配方字段对 script 无效但无害）。
+- 验收：①普通会话勾全局关闭的 server → 下一轮工具出现，`mcp.json` 不变，快照出现；
+  ②「跟随全局默认」→ 快照删、下一轮工具消失；③新会话先勾再发首条 → 快照随晋级迁移；
+  ④设置页改全局不影响已点过 MCP 的会话。

@@ -78,14 +78,25 @@ fn mcp_button(
     t: &'static crate::appearance::theme::Theme,
     cx: &mut Context<Chat>,
 ) -> gpui::AnyElement {
-    let (n, open) = (
-        chat.cfg
-            .mcp_servers
-            .iter()
-            .filter(|s| s.scope == pi_link::mcp::Scope::Global && s.enabled)
-            .count(),
-        chat.dlg.mcp_picker.is_some(),
-    );
+    // 计数按宿主分流（2026-12-01）：任务页 = 任务配方里的 server 数（None
+    // = 沿用全局启用集）；会话区（任务会话与普通会话同口径）= 本会话显式集
+    // session_mcp_servers（否则真机 2026-12-01 出现「胶囊 [0] 但 ghzw 明明
+    // 可用」）；无显式集回落全局启用数。
+    let enabled_n = chat
+        .cfg
+        .mcp_servers
+        .iter()
+        .filter(|s| s.scope == pi_link::mcp::Scope::Global && s.enabled)
+        .count();
+    let n = if chat.layout.content_view == crate::ContentView::Tasks {
+        chat.tasks.page.mcp.clone().map_or(enabled_n, |l| l.len())
+    } else {
+        match chat.rt().read(cx).session_mcp_servers.clone() {
+            Some(list) => list.len(),
+            None => enabled_n,
+        }
+    };
+    let open = chat.dlg.mcp_picker.is_some();
     let label = format!("[{n}]");
     let color = if open { t.accent } else { t.text_muted };
     let el = bar_trigger("mcp-menu", Some("server"), &label, false, color, true).on_mouse_down(
@@ -166,6 +177,9 @@ pub(crate) fn bar_trigger(
     let mut el = div()
         .id(id)
         .h(px(28.))
+        // 允许整钮收缩到内容以下（flex item min-width:auto 默认不缩）；
+        // 收缩量由 label 壳吸收（下方省略壳），icon/chevron 定宽不缩
+        .min_w_0()
         .flex()
         .items_center()
         .gap(px(5.))
@@ -173,14 +187,28 @@ pub(crate) fn bar_trigger(
         .rounded(px(4.))
         .text_size(ui(BAR_FONT))
         .text_color(rgb(color))
-        .children(icon_name.map(|name| icon_hover(name, crate::ui::tokens::icon::MD, color)))
-        .child(SharedString::from(label.to_string()))
+        .children(icon_name.map(|name| {
+            div()
+                .flex_shrink_0()
+                .child(icon_hover(name, crate::ui::tokens::icon::MD, color))
+        }))
+        .child(
+            // label 省略壳（2026-12-01）：文本层 TextOverflow::Truncate 出
+            // ——窄容器（右 dock/详情面板）长模型名自动缩成 …，思考 pill
+            // 不再被挤出行；宽容器全名照旧。短文案零影响。
+            div()
+                .min_w_0()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .child(SharedString::from(label.to_string())),
+        )
         .when(chevron, |d| {
-            d.child(icon(
+            d.child(div().flex_shrink_0().child(icon(
                 "chevron-down",
                 10.,
                 if hoverable { t.text_dim } else { t.text_faint },
-            ))
+            )))
         });
     if hoverable {
         el = el

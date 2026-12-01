@@ -15,7 +15,7 @@
 
 use std::path::{Path, PathBuf};
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::config::read_json;
 
@@ -238,6 +238,94 @@ pub fn set_exposure(path: &Path, name: &str, exposure: &str) -> Result<(), Strin
         }
         Ok(())
     })
+}
+
+/// 会话级 MCP 开关快照（写给 pi-mcp-adapter 的 `--mcp-config <file>`）。
+///
+/// 该开关把「Pi 全局 mcp.json」这一**读取源**替换成给定文件（pi 本体把未知
+/// 长选项存进 `unknownFlags`，不报错），其余源照旧合并且**按字段后写者胜**：
+/// 真正的 `~/.pi/agent/mcp.json` 仍作定义导入，项目 `.pi/mcp.json` 仍生效。
+/// 所以快照里只写开关位就能把全局 `enabled:false`（adapter 导入时译作
+/// `disabled:true`）的 server 顶开、把没选的关掉——一份文件 = 一个会话的
+/// MCP 开关面，不落用户项目、不改全局配置。
+///
+/// 实测陷阱（2026-12-01，adapter `dist/config.js` `loadMcpConfigWithSources`）：
+/// 快照写 `enabled:true` **无效**（adapter 只认自己的 `disabled`），必须写
+/// `disabled` 字段。
+pub fn write_session_mcp_config(
+    path: &Path,
+    enable: &[String],
+    disable: &[String],
+) -> Result<(), String> {
+    let mut servers = serde_json::Map::new();
+    for name in disable {
+        servers.insert(name.clone(), json!({ "disabled": true }));
+    }
+    for name in enable {
+        servers.insert(name.clone(), json!({ "disabled": false }));
+    }
+    crate::config::write_json(path, &json!({ "mcpServers": servers }))
+}
+
+/// 清扫 `<数据目录>/tmp/mcp/` 下 mtime 早于 `max_age` 的会话快照，返回删除
+/// 个数。这些是 PF 自己生成的临时件（丢了随时重建），故直接删、不进回收站；
+/// 目录不存在 / 单项 stat 失败一律跳过，不向上报错。
+pub fn sweep_session_mcp_configs(max_age: std::time::Duration) -> usize {
+    let Some(dir) = crate::paths::session_mcp_config_dir() else {
+        return 0;
+    };
+    sweep_stale_session_mcp_configs(&dir, max_age)
+}
+
+/// [`sweep_session_mcp_configs`] 的目录版（纯函数，测试注入目录）。
+pub fn sweep_stale_session_mcp_configs(dir: &Path, max_age: std::time::Duration) -> usize {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    let cutoff = std::time::SystemTime::now()
+        .checked_sub(max_age)
+        .unwrap_or(std::time::UNIX_EPOCH);
+    let mut removed = 0usize;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("json") {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        let Ok(mtime) = meta.modified() else {
+            continue;
+        };
+        if mtime < cutoff && std::fs::remove_file(&path).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
+}
+
+/// 读会话级 MCP 快照的开关表：`name -> enabled`（`disabled:true` 即 false）。
+/// 文件不存在/损坏 = 空表（调用方退回全局态）。会话区 MCP 菜单据此显示
+/// 「本会话实际生效」的勾选态（而不是全局 enabled）。
+pub fn read_session_switches(path: &Path) -> std::collections::HashMap<String, bool> {
+    let mut out = std::collections::HashMap::new();
+    let Ok(value) = crate::config::read_json(path) else {
+        return out;
+    };
+    let Some(servers) = value.get("mcpServers").and_then(|v| v.as_object()) else {
+        return out;
+    };
+    for (name, cfg) in servers {
+        let disabled = cfg
+            .get("disabled")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        out.insert(name.clone(), !disabled);
+    }
+    out
 }
 
 /// Read-modify-write one server entry in place.

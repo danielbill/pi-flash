@@ -191,9 +191,10 @@ fn spawn_agent_turn(
         // 此前「沿用会话级配方」= fresh runtime 回落全局启用集，任务页勾的
         // 清单从来到不了这里——beads pi-flash-jt44）
         r.tools_preset = a.tools.clone();
-        // 任务级 MCP 选择（2026-12-01 二段式）：Some = spawn 时名单外 server
-        // 工具被 --exclude-tools 排除（spawn.rs 通用段，None 不干预）
-        r.task_mcp_servers = a.mcp.clone();
+        // 会话级 MCP 显式集（2026-12-01 二段式 + 快照）：Some = spawn 时名单外
+        // server 工具被 --exclude-tools 排除 + 写完整开关表快照传 --mcp-config；
+        // None 不干预（跟随全局默认）（spawn.rs 通用段）
+        r.session_mcp_servers = a.mcp.clone();
         r.ext_sources = ext_sources;
         r.status = "任务运行中".into();
         r

@@ -81,10 +81,11 @@ pub(crate) fn input_area(
                     .unwrap_or_else(|| tr("model.select_title").to_string())
             }
         };
-        // 模型信息限 25 字（2026-11-22 用户令：30 再砍 5——30 字 + … 实测仍
-        // 顶到思考 pill，详情列窄；超长截断补 …，tab_title「30 字 + …」同形口径）。
-        // 只整形 pill 显示——菜单 ✓ 匹配读 page.model 原始 provider/id，不受影响
-        let model_label = elide_chars(&model_label, 25);
+        // 模型名不做字符截断（2026-12-01 用户令：同一组件必须表现一致）：
+        // 长短由布局决定——宽容器全名，窄容器由 bar_trigger 的省略壳
+        // （overflow_hidden + whitespace_nowrap + text_ellipsis）自动缩成 …，
+        // 模型 pill min_w 56 硬地板保证永不为 0。菜单 ✓ 匹配读 page.model
+        // 原始 provider/id，不受影响。
         (
             model_label,
             page.thinking.to_string(),
@@ -122,6 +123,8 @@ pub(crate) fn input_area(
             .or_else(|| r.thinking_override.clone())
             .or_else(|| draft_thinking.clone())
             .unwrap_or_else(|| "auto".to_string());
+        // 模型名不截断：与任务页分支完全同一规则（宽则全名、窄则……，
+        // pill min_w 56 地板）。两分支只差数据源，不差布局。
         (
             model_label,
             thinking_label,
@@ -258,7 +261,7 @@ pub(crate) fn input_area(
     // 走组件内滚动；原 min_h 随 AutoGrow 地板向下长，agent 写的长指令把
     // 操作栏顶出详情列视口。2026-12-01 用户令「textarea 默认高度就是设计
     // 高度，回车换行不得向下延伸」——定高由 vendored 定高地板实现
-    // （composer.set_fixed_height → min=max=6 行，min_size=6×行高）：容器
+    // （composer.set_fixed_height → min=max=7 行，min_size=7×行高）：容器
     // 不钉高度、由子元素内在高度撑起，恒为行高整数倍。曾硬编 h(160)（视
     // 口 156 非整数行倍），vendored 滚动 max 按 ceil 整行数算差出半行，
     // 底行永远露不全（真机 2026-12-01）；会话区保持 min_h 60 自增高不变。
@@ -382,37 +385,4 @@ pub(crate) fn input_area(
             ),
         );
     composer_wrap(inner, hero || task_form, show_scroll_btn, weak, t)
-}
-
-/// pill 文案限宽整形：超 `max` 字截断补 …（「30 字 + …」，pool::tab_title 同形，
-/// 仓库统一口径）。任务页模型 pill 专用——只动显示串，不碰数据源。
-pub(crate) fn elide_chars(s: &str, max: usize) -> String {
-    let mut out: String = s.chars().take(max).collect();
-    if s.chars().count() > max {
-        out.push('…');
-    }
-    out
-}
-
-#[cfg(test)]
-mod elide_chars_tests {
-    use super::elide_chars;
-
-    #[test]
-    fn keeps_short_name() {
-        assert_eq!(elide_chars("claude-opus-4", 30), "claude-opus-4");
-        assert_eq!(elide_chars("", 30), "");
-        // 恰 30 字不补 …
-        assert_eq!(elide_chars(&"字".repeat(30), 30).chars().count(), 30);
-    }
-
-    #[test]
-    fn truncates_over_30_chars() {
-        let long = format!("NVIDIA: {} (free)", "很长的模型名".repeat(10));
-        let out = elide_chars(&long, 30);
-        assert_eq!(out.chars().count(), 31); // 30 字 + …
-        let expect: String = long.chars().take(30).collect();
-        assert!(out.starts_with(&expect));
-        assert!(out.ends_with('…'));
-    }
 }

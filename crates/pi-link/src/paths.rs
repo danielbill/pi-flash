@@ -238,6 +238,32 @@ pub fn session_ext_file() -> Option<PathBuf> {
     file("session-ext.json")
 }
 
+/// `…/tmp/mcp/` — 会话级 MCP 开关快照目录（见 [`session_mcp_config_file`]）。
+pub fn session_mcp_config_dir() -> Option<PathBuf> {
+    Some(dir()?.join("tmp").join("mcp"))
+}
+
+/// `…/tmp/mcp/<key>.json` — 会话级 MCP 开关快照（给 pi-mcp-adapter 的
+/// `--mcp-config`）：一个会话一份，同 key 覆写；**不在用户项目里落文件**。
+pub fn session_mcp_config_file(key: &str) -> Option<PathBuf> {
+    let safe: String = key
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let safe = if safe.is_empty() {
+        "session".to_string()
+    } else {
+        safe
+    };
+    Some(session_mcp_config_dir()?.join(format!("{safe}.json")))
+}
+
 /// 会话旁异步任务台账 `…/<主名>.tasks.jsonl`（095-1 §5）。
 ///
 /// **与 `extensions/pf-taskrunner/src/paths.ts` 的 `ledgerPathForSession` 必须

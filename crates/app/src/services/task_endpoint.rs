@@ -283,27 +283,37 @@ pub(crate) fn add_via(store: &TaskStore<'_>, v: &Value, now: i64) -> Result<Valu
         .find(|d| d.id == id)
         .and_then(|d| d.next_run_at);
     // 二段式回显（2026-12-01）：add 只定 full+ 档，ext/MCP 候选随结果返回，
-    // 模型按需 update 二次选择（extensions = 全局启用集源串+包描述；mcp =
-    // 全局∪项目 enabled server 名+mcp.json description）。script 任务无会话
-    // 无工具面，不带 select。
+    // 模型按需 update 二次选择。**全清单**（用户令）：候选 = 全部已装包 /
+    // 全部已配置 server，`enabled` 标全局开关态（任务配方只能收窄、不能强开）。
+    // script 任务无会话无工具面，不带 select。
     let select = if kind == TaskKind::Agent {
         let cwd = std::path::Path::new(&spec.agent.as_ref().unwrap().project);
         let (entries, _) = pi_link::mcp::load(Some(cwd));
         let mcp_names: Vec<Value> = entries
             .iter()
-            .filter(|e| e.enabled)
-            .map(|e| match e.description.as_deref() {
-                Some(d) if !d.trim().is_empty() => json!({ "name": e.name, "desc": d }),
-                _ => json!({ "name": e.name }),
+            .map(|e| {
+                let mut o = json!({ "name": e.name, "enabled": e.enabled });
+                if let Some(d) = e.description.as_deref().filter(|d| !d.trim().is_empty()) {
+                    o["desc"] = json!(d);
+                }
+                o
             })
             .collect();
-        let exts: Vec<Value> = pi_link::skills::enabled_package_sources()
+        let mut exts: Vec<Value> = Vec::new();
+        for e in pi_link::config::read_packages(&pi_link::config::settings_path())
+            .unwrap_or_default()
             .iter()
-            .map(|s| match npm_desc(s, cwd) {
-                Some(d) => json!({ "source": s, "desc": d }),
-                None => json!({ "source": s }),
-            })
-            .collect();
+        {
+            let s = pi_link::skills::entry_source_str(e);
+            if s.is_empty() || exts.iter().any(|x| x["source"] == s) {
+                continue;
+            }
+            let mut o = json!({ "source": s, "enabled": !pi_link::skills::entry_disabled(e) });
+            if let Some(d) = npm_desc(s, cwd) {
+                o["desc"] = json!(d);
+            }
+            exts.push(o);
+        }
         Some(json!({
             "extensions": exts,
             "mcp": mcp_names,

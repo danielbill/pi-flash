@@ -256,7 +256,7 @@ impl ComposerInput {
             return;
         }
         self.fixed_height = on;
-        let (min, max) = if on { (6, 6) } else { (3, 10) };
+        let (min, max) = if on { (7, 7) } else { (3, 10) };
         self.min_rows = min;
         self.max_rows = max;
         if let Some(state) = &self.state {
