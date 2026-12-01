@@ -329,7 +329,7 @@ pub(crate) fn update_via(store: &TaskStore<'_>, v: &Value, now: i64) -> Result<V
     // ---- 补丁合并（未传字段保持原值）
     let title = match opt_str(v, "title") {
         Some(t) if !t.trim().is_empty() => t,
-        Some(t) => return Err("title 不能为空".into()),
+        Some(_) => return Err("title 不能为空".into()),
         None => def.title.clone(),
     };
     let enabled = match v.get("enabled") {
