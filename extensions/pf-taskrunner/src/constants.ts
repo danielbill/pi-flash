@@ -30,3 +30,7 @@ export const MAX_QUERY_ROWS = 50;
  *  description/guideline 同源。教训同 zcode（095-1 §4.5）：拦截阈值与模型
  *  引导必须读同一个常量，否则模型看到的和实际被拦的会漂移。 */
 export const FOREGROUND_SLEEP_MIN_SECONDS = 25;
+
+/** 任务完成声音提示总开关（脚本内部控制变量，纯预留）——默认 off：当前不做
+ *  声音通知，无任何消费者；将来接「结算 → 响铃」时从这里读，置 true 才启用。 */
+export const SOUND_NOTIFY_ENABLED = false;
