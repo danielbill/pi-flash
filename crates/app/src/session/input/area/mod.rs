@@ -257,13 +257,16 @@ pub(crate) fn input_area(
     // multi-line 的 height:100% 生效，textarea 恒等于设计高 160，内容超出
     // 走组件内滚动；原 min_h 随 AutoGrow 地板向下长，agent 写的长指令把
     // 操作栏顶出详情列视口。2026-12-01 用户令「textarea 默认高度就是设计
-    // 高度，回车换行不得向下延伸」）；会话区保持 min_h 60 自增高不变。
+    // 高度，回车换行不得向下延伸」——定高由 vendored 定高地板实现
+    // （composer.set_fixed_height → min=max=6 行，min_size=6×行高）：容器
+    // 不钉高度、由子元素内在高度撑起，恒为行高整数倍。曾硬编 h(160)（视
+    // 口 156 非整数行倍），vendored 滚动 max 按 ceil 整行数算差出半行，
+    // 底行永远露不全（真机 2026-12-01）；会话区保持 min_h 60 自增高不变。
     let weak_menu = weak.clone();
     capsule = capsule.child(
         div()
             .id("composer-editor")
             .w_full()
-            .when(task_form, |d| d.h(px(160.)))
             .when(!task_form, |d| d.min_h(px(60.)))
             .pt(px(2.))
             .pb(px(2.))

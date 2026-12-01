@@ -137,11 +137,13 @@ pub struct ComposerInput {
     /// 无粘贴、无点击定位，整块输入区替换为 placeholder 样式提示。
     /// 草稿仍留在 self.value / chat.composer.input，解锁即恢复。
     read_only: bool,
-    /// 定高模式（046 任务页嵌入态）：置 true 时外层链给 definite 高度
-    /// （容器 h(160) + wrapper h_full）+ vendored AutoGrow min=max 地板，
-    /// textarea 恒等于设计高——回车换行不向下延伸，内容超出走组件内滚动
-    /// （2026-12-01 用户令「textarea 默认高度就是设计高度」）；会话区保持
-    /// AutoGrow 3..10 自增高。实体全局共用一份，由 input_area 每帧分流。
+    /// 定高模式（046 任务页嵌入态）：置 true 时 vendored AutoGrow 落
+    /// min=max=6 行地板（set_auto_grow），min_size=6×行高由子元素内在高度
+    /// 撑起外层 auto 容器——恒为行高整数倍（2026-12-01 用户定 6 行），textarea 恒等于设计高：回车
+    /// 换行不向下延伸，内容超出走组件内滚动（2026-12-01 用户令「textarea
+    /// 默认高度就是设计高度」）；会话区保持 AutoGrow 3..10 自增高。实体
+    /// 全局共用一份，由 input_area 每帧分流。曾配容器 h(160)+wrapper
+    /// h_full 的 definite 链——视口非整数行倍致底行半裁，已废。
     fixed_height: bool,
 }
 
@@ -254,7 +256,7 @@ impl ComposerInput {
             return;
         }
         self.fixed_height = on;
-        let (min, max) = if on { (3, 3) } else { (3, 10) };
+        let (min, max) = if on { (6, 6) } else { (3, 10) };
         self.min_rows = min;
         self.max_rows = max;
         if let Some(state) = &self.state {
@@ -525,11 +527,6 @@ impl Render for ComposerInput {
                 div()
                     .flex_1()
                     .min_w_0()
-                    // 定高链一环：根 div items_start，这里拉满父高（根由
-                    // 容器 h(160) 拉伸得 definite），GpInput 的 height:100%
-                    // 才有 definite 父可解（会话区父高 auto，百分高退化为
-                    // auto，不加）
-                    .when(self.fixed_height, |d| d.h_full())
                     .when(empty && self.token.is_none() && !ph.is_empty(), |d| {
                         d.child(
                             div()
