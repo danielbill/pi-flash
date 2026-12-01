@@ -162,12 +162,13 @@ list（查看）：返回全部任务（id/类型/开关/计划/下次触发时�
 
       if (params.action === "add") {
         const next = fmtLocal(data.next_run_at as number | null);
-        const isScript = params.kind === "script";
+        // kind 以服务端返回为准（显式字段，不藏文案里——模型可字段级自校验）
+        const kind = data.kind === "script" ? "script" : "agent";
         return {
           content: [
             {
               type: "text",
-              text: `已创建计划任务「${params.title ?? ""}」（id=${data.id ?? "?"}${next ? `，下次触发 ${next}` : "，当前停用"}）。到点 PF 会${isScript ? "直接运行脚本" : "自动启动新会话执行指令"}；如需修改或删除，请用户在任务面板操作。`,
+              text: `已创建计划任务「${params.title ?? ""}」（id=${data.id ?? "?"}，类型=${kind}${next ? `，下次触发 ${next}` : "，当前停用"}）。到点 PF 会${kind === "script" ? "直接运行脚本" : "自动启动新会话执行指令"}；如需修改或删除，请用户在任务面板操作。`,
             },
           ],
           details: data,

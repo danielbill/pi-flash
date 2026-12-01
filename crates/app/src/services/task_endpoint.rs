@@ -104,6 +104,42 @@ pub(crate) fn spawn_env() -> Option<(String, String)> {
 /// 扩展名白名单前置校验）。仅周期档（once 档已删：对话内一次性用
 /// 「跑完即弃」的周期不可靠，低价值高危，UI 侧同删）。
 pub(crate) fn add_via(store: &TaskStore<'_>, v: &Value, now: i64) -> Result<Value, String> {
+    // 未知/已废弃字段一律拒绝，绝不静默忽略（2026-11-30 真机错误链复盘：
+    // 模型持旧参数形状复放，传已删的 at 被吞——调用在协议层「成功」，失败
+    // 被推迟到语义层，错误链 4 连才断；硬报错第一轮就闭环）
+    const ALLOWED: &[&str] = &[
+        "action",
+        "title",
+        "kind",
+        "script_path",
+        "prompt",
+        "unit",
+        "interval",
+        "hour",
+        "minute",
+        "weekdays",
+        "month_day",
+        "project",
+        "tools",
+        "thinking",
+    ];
+    if let Some(obj) = v.as_object() {
+        let unknown: Vec<&String> = obj
+            .keys()
+            .filter(|k| !ALLOWED.contains(&k.as_str()))
+            .collect();
+        if !unknown.is_empty() {
+            return Err(format!(
+                "未知/已废弃字段: {}（合法字段: {}）",
+                unknown
+                    .iter()
+                    .map(|s| s.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                ALLOWED.join("/")
+            ));
+        }
+    }
     let title = str_field(v, "title")?;
     if title.trim().is_empty() {
         return Err("title 不能为空".into());
@@ -114,6 +150,36 @@ pub(crate) fn add_via(store: &TaskStore<'_>, v: &Value, now: i64) -> Result<Valu
         Some(other) => return Err(format!("kind 非法: {other}（agent/script）")),
     };
     // agent 专属字段（script 分支不适用——脚本没有会话，无 prompt/project/tools）
+    // kind 互斥字段：对方分支的字段出现即拒（同静默吞盲区——script 带
+    // prompt/tools、agent 带 script_path 都曾是「传了但没人读」）
+    let other_kind_keys: &[&str] = if kind == TaskKind::Agent {
+        &["script_path"]
+    } else {
+        &["prompt", "project", "tools", "thinking"]
+    };
+    let clash: Vec<&String> = v
+        .as_object()
+        .map(|o| {
+            o.keys()
+                .filter(|k| other_kind_keys.contains(&k.as_str()))
+                .collect()
+        })
+        .unwrap_or_default();
+    if !clash.is_empty() {
+        return Err(format!(
+            "kind={} 任务不应携带字段: {}（该字段只属于另一类型）",
+            if kind == TaskKind::Agent {
+                "agent"
+            } else {
+                "script"
+            },
+            clash
+                .iter()
+                .map(|s| s.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+    }
     let (prompt, project, tools, thinking) = if kind == TaskKind::Agent {
         let prompt = str_field(v, "prompt")?;
         if prompt.trim().is_empty() {
@@ -206,7 +272,12 @@ pub(crate) fn add_via(store: &TaskStore<'_>, v: &Value, now: i64) -> Result<Valu
         .iter()
         .find(|d| d.id == id)
         .and_then(|d| d.next_run_at);
-    Ok(json!({ "ok": true, "id": id, "next_run_at": next }))
+    Ok(json!({
+        "ok": true,
+        "id": id,
+        "kind": if kind == TaskKind::Agent { "agent" } else { "script" },
+        "next_run_at": next
+    }))
 }
 
 /// list：定义全量 + 每任务最近一次运行摘要（面板同一读点 store::list_cached）。
@@ -384,6 +455,50 @@ mod tests {
         obj.entry("prompt").or_insert(json!("写日报"));
         obj.entry("project").or_insert(json!("D:\\work"));
         v
+    }
+
+    #[test]
+    fn add_rejects_unknown_and_cross_kind_fields() {
+        let (_dir, db) = db();
+        let s = TaskStore::new(&db);
+        let now = 1_799_999_000_000i64;
+        // 已废弃字段（once 时代的 at/delay_minutes）硬拒不静默吞
+        let e = add_via(
+            &s,
+            &base(json!({ "unit": "daily", "at": "2020-01-01 09:00" })),
+            now,
+        )
+        .unwrap_err();
+        assert!(e.contains("未知/已废弃"), "at 应拒: {e}");
+        let e = add_via(
+            &s,
+            &base(json!({ "unit": "daily", "delay_minutes": 5 })),
+            now,
+        )
+        .unwrap_err();
+        assert!(e.contains("未知/已废弃"));
+        // kind 互斥：script 带 prompt / agent 带 script_path
+        let e = add_via(
+            &s,
+            &json!({
+                "action": "add", "title": "x", "kind": "script",
+                "script_path": "C:\\x\\d.ps1", "unit": "daily",
+                "prompt": "多余"
+            }),
+            now,
+        )
+        .unwrap_err();
+        assert!(e.contains("不应携带字段"), "script+prompt 应拒: {e}");
+        let e = add_via(
+            &s,
+            &base(json!({ "unit": "daily", "script_path": "C:\\x\\d.ps1" })),
+            now,
+        )
+        .unwrap_err();
+        assert!(e.contains("不应携带字段"));
+        // create 返回显式 kind（模型可当字段校验，不藏中文句子里）
+        let out = add_via(&s, &base(json!({ "unit": "daily" })), now).unwrap();
+        assert_eq!(out["kind"], json!("agent"));
     }
 
     #[test]
