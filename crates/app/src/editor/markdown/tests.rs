@@ -78,7 +78,9 @@ fn html_block_doc_extracts_img_with_width() {
     );
     assert_eq!(blocks.len(), 1);
     match &blocks[0] {
-        MdBlock::Image { url, alt, width } => {
+        MdBlock::Image {
+            url, alt, width, ..
+        } => {
             assert_eq!(url, "crates/app/assets/icon/pi-flash-256.png");
             assert_eq!(*width, Some(88.));
             assert_eq!(text_of(alt), "");
@@ -479,13 +481,34 @@ fn table_parses_head_and_rows() {
 fn image_parses_url_and_alt() {
     let blocks = parse("![alt text](img.png)");
     match &blocks[0] {
-        MdBlock::Image { url, alt, width } => {
+        MdBlock::Image {
+            url, alt, width, ..
+        } => {
             assert_eq!(url, "img.png");
             assert_eq!(text_of(alt), "alt text");
             assert_eq!(*width, None);
         }
         other => panic!("{other:?}"),
     }
+}
+
+/// GIF 播帧依赖 img 元素 id：Image 块解析出口必须统一落唯一 seq
+/// （同文档多图递增，Quote 嵌套也覆盖）。
+#[test]
+fn image_seq_numbered_uniquely() {
+    let blocks = parse("![a](a.png)\n\n![b](b.png)\n\n> ![q](q.png)\n\n![c](a.png)");
+    let seqs: Vec<usize> = blocks
+        .iter()
+        .filter_map(|b| match b {
+            MdBlock::Image { seq, .. } => Some(*seq),
+            MdBlock::Quote { blocks } => blocks.iter().find_map(|b| match b {
+                MdBlock::Image { seq, .. } => Some(*seq),
+                _ => None,
+            }),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(seqs, vec![0, 1, 2, 3], "同文档 Image seq 必须唯一递增");
 }
 
 #[test]

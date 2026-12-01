@@ -97,7 +97,13 @@ pub(crate) fn render_image_surface(path: &Path, format: gpui::ImageFormat) -> gp
             .flex()
             .justify_center()
             .items_start()
-            .child(img(image).max_w_full())
+            .child(
+                img(image)
+                    // GIF 播帧前提：img 自身带 .id()（外层 div 的 id 不算，
+                    // gpui 的 global_id 只看元素自身 id()），否则恒静止第 0 帧
+                    .id("fv-img-view")
+                    .max_w_full(),
+            )
             .into_any_element(),
         None => empty_hint(tr("file_view.image_read_failed"), t),
     }

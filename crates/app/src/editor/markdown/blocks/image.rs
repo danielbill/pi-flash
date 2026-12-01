@@ -5,10 +5,12 @@ use super::*;
 
 /// 图片：本地文件 gpui img() 直渲染；http/不存在 → alt 文本占位。
 /// 相对路径按 md 文件目录解析（IMG_BASE，render_themed 设置）。
+/// seq = 解析序号，拼 img 元素 id —— GIF 播帧前提（见 assign_image_seq）。
 pub(super) fn render_image(
     url: &str,
     width: Option<f32>,
     alt: &[Run],
+    seq: usize,
     t: &Theme,
 ) -> gpui::AnyElement {
     let placeholder = || {
@@ -49,6 +51,10 @@ pub(super) fn render_image(
         .w_full()
         .child(
             gpui::img(local_image_cached(format, bytes))
+                // GIF 播帧前提：img 自身带 .id()（global_id 为 Some 才推进
+                // ImgState.frame_index 并 request_animation_frame），否则恒
+                // 静止在第 0 帧。zed markdown 同款做法（range.start → seq）。
+                .id(("md-img", seq))
                 .max_w_full()
                 .when_some(width, |d, w| d.w(px(w.max(24.))))
                 .rounded(px(6.)),

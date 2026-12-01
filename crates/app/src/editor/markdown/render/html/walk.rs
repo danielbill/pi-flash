@@ -177,6 +177,7 @@ pub(super) fn walk_block(node: &NodeRef<'_, Node>, out: &mut Vec<MdBlock>, depth
                         url: None,
                     }],
                     width: None,
+                    seq: 0,
                 });
             }
         }

@@ -396,7 +396,12 @@ pub(crate) fn render_block(
                 .into_any_element()
         }
         MdBlock::Table { head, rows } => render_table(head, rows, t).into_any_element(),
-        MdBlock::Image { url, alt, width } => render_image(url, *width, alt, t),
+        MdBlock::Image {
+            url,
+            alt,
+            width,
+            seq,
+        } => render_image(url, *width, alt, *seq, t),
         MdBlock::Math { latex } => crate::editor::markdown::render::math::block_element(latex, t),
         MdBlock::Mermaid { source } => {
             // pi-web MermaidBlock parity：流式期间只显源码；失败回退源码块

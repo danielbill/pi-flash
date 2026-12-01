@@ -112,6 +112,7 @@ pub(super) fn html_block_doc(h: &str) -> Vec<MdBlock> {
                 url,
                 width,
                 alt: Vec::new(),
+                seq: 0,
             });
         }
         rest = &rest[pos + end + 1..];

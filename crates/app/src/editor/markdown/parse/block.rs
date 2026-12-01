@@ -120,6 +120,9 @@ pub(in crate::editor::markdown) fn parse_blocks(events: &[Event], html: bool) ->
             _ => i += 1,
         }
     }
+    // 解析出口统一给 Image 块落 seq（唯一入口，4 个构造点全部在此收拢）：
+    // gpui img() 播 GIF 帧前提 = 元素自带 .id()，id 用解析序号保同文档唯一
+    assign_image_seq(&mut out);
     out
 }
 
@@ -185,6 +188,7 @@ fn parse_block(
                         url,
                         alt,
                         width: None,
+                        seq: 0,
                     });
                 }
                 while *i < events.len() && !matches!(events[*i], Event::End(TagEnd::Paragraph)) {
@@ -290,6 +294,7 @@ fn parse_block(
                 url: dest_url.to_string(),
                 alt,
                 width: None,
+                seq: 0,
             });
         }
         Tag::List(start) => {
@@ -437,6 +442,27 @@ fn parse_block(
             }
         }
     }
+}
+
+/// Image 块解析序号：Quote 嵌套也递归覆盖。md 预览 img 元素用它拼
+/// .id()（("md-img", seq)）——没有 id 的 img global_id 为 None，GIF 恒静止在第 0 帧。
+/// ⚠️ 落号在 parse_blocks（入口）出口做，不在这里——parse_block 是递归工作函数，
+/// 每层各有一份局部 out，在出口编号会对同一张图重复计数。
+fn assign_image_seq(blocks: &mut [MdBlock]) {
+    fn walk(blocks: &mut [MdBlock], seq: &mut usize) {
+        for b in blocks {
+            match b {
+                MdBlock::Image { seq: s, .. } => {
+                    *s = *seq;
+                    *seq += 1;
+                }
+                MdBlock::Quote { blocks } => walk(blocks, seq),
+                _ => {}
+            }
+        }
+    }
+    let mut seq = 0;
+    walk(blocks, &mut seq);
 }
 
 /// Parse `Start(TableCell) … End(TableCell)` sequences until `is_end` fires

@@ -101,6 +101,11 @@ pub(crate) enum MdBlock {
         url: String,
         alt: Vec<Run>,
         width: Option<f32>,
+        /// 解析出口统一编号（parse_blocks 落号，Quote 嵌套也递归覆盖）：
+        /// gpui img() 播 GIF 帧的前提是元素自带 .id()（global_id 为 None
+        /// 时恒画第 0 帧、不请求动画帧），id 需同文档内唯一——对齐 zed
+        /// markdown 的 ("markdown-image", range.start)。
+        seq: usize,
     },
 
     /// 块级公式（$$…$$，v57-2）
