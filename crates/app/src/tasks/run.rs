@@ -32,7 +32,7 @@ use crate::services::scheduler::{self, JobOutcome};
 use crate::session::runtime::SessionRuntime;
 use crate::{Chat, services};
 
-use super::store::open_store;
+use super::store::{open_store, store_changed};
 use super::tasks_log;
 
 /// 脚本任务超时（§1.3 说明行：超时 30 分钟自动终止）。
@@ -106,6 +106,7 @@ pub(crate) fn dispatch(
         .ok_or_else(|| format!("任务不存在: {def_id}"))?;
     let spec = TaskSpec::from_json(&def.spec_json)?;
     let run_id = store.start_run(def_id, trigger, scheduler::now_ms(), None)?;
+    store_changed();
     let (tx, rx) = futures::channel::oneshot::channel();
     let spawned = match &spec.kind {
         TaskKind::Agent => spawn_agent_turn(chat, def_id, run_id, trigger, &spec, tx, cx),
@@ -129,6 +130,7 @@ pub(crate) fn dispatch(
                 scheduler::now_ms(),
                 Some(&error_json(&format!("派发失败: {}", e.replace('"', "'")))),
             );
+            store_changed();
             Err(e)
         }
     }
@@ -490,10 +492,11 @@ pub(crate) fn on_session_bound(
     ctx.rt = chat.pool.runtimes.get(&new_key).cloned();
     if let Ok(store) = open_store() {
         let _ = store.bind_run(ctx.run_id, Some(&new_key), None);
+        store_changed();
     }
     chat.tasks.pending.insert(new_key, ctx);
-    // 台账缓存即刻对齐（≤20 行 µs 级）：日志行名当场可点，不等泵 tick
-    chat.tasks_refresh();
+    // 台账缓存即刻对齐：bind_run → store_changed 信号 → 泵即刷（单通道），
+    // 日志行名当场可点
     cx.notify();
 }
 

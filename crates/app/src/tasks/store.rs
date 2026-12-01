@@ -3,8 +3,15 @@
 //! CRUD 入口（S4 UI 消费）+ 状态面缓存来源（[`list_cached`]）+ 锚点/next_run
 //! 业务规则（创建即锚、编辑 schedule 才重锚——ZCode automationService 同款）。
 //! 存储行形状与校验在 pf-context（S1），本层不重复。
+//!
+//! 写后通知单通道：所有写点成功后统一发 [`store_changed`] 信号，调度泵
+//! select 唤醒立即重读（services/scheduler.rs）——UI / endpoint / 结算
+//! 写后均不自刷（2026-12-01 用户令：禁止第二条 update 通道）。
 
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
+
+use futures::channel::mpsc::UnboundedSender;
 
 use pf_context::domain::tasks::{TaskDef, TaskRun, TaskSpec, TaskStore};
 
@@ -14,6 +21,24 @@ use super::{DefRow, tasks_err, tasks_log};
 /// 进程内 id 序号（时间戳已保唯一，序号防同 ms 内撞）。
 #[allow(dead_code)] // 046-S4 创建任务接线
 static ID_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// 库写变更信号端（唯一「写 → UI」通道）：[`set_signal_sender`] 由调度泵
+/// 启动时注册；写点经 [`store_changed`] 发一记，泵 select 即到即刷。
+/// endpoint 线程无 gpui 也能发——纯 handle，unbounded 不阻塞不 panic。
+static STORE_TX: OnceLock<UnboundedSender<()>> = OnceLock::new();
+
+/// 泵启动时注册信号端（services/scheduler.rs spawn；重复注册保留首个）。
+pub(crate) fn set_signal_sender(tx: UnboundedSender<()>) {
+    let _ = STORE_TX.set(tx);
+}
+
+/// 写点统一出口：库已变更 → 唤醒调度泵（泵 = 唯一「库 → UI」刷新者）。
+/// 泵未起（单测/裸跑）时静默丢弃。
+pub(crate) fn store_changed() {
+    if let Some(tx) = STORE_TX.get() {
+        let _ = tx.unbounded_send(());
+    }
+}
 
 /// 打开任务存储（hub 懒开 context.db；&'static 直接喂 TaskStore）。
 pub(crate) fn open_store() -> Result<TaskStore<'static>, String> {
@@ -88,6 +113,7 @@ pub(crate) fn create_via(
         updated_at: now,
     };
     store.create(&def)?;
+    store_changed();
     tasks_log(&format!("创建任务: id={id} title={}", def.title));
     Ok(id)
 }
@@ -135,6 +161,7 @@ pub(crate) fn save_edit_via(
         updated_at: now,
     };
     store.update_def(&def)?;
+    store_changed();
     tasks_log(&format!("编辑任务: id={def_id} title={}", def.title));
     Ok(())
 }
@@ -157,6 +184,7 @@ pub(crate) fn set_enabled_task(def_id: &str, enabled: bool, now: i64) -> Result<
         }
     }
     store.set_enabled(def_id, enabled)?;
+    store_changed();
     tasks_log(&format!(
         "{}: id={def_id}",
         if enabled { "启用" } else { "停用" }
@@ -174,6 +202,35 @@ pub(crate) fn delete_task(def_id: &str) -> Result<usize, String> {
 /// store 注入版（同 save_edit_via）。
 pub(crate) fn delete_task_via(store: &TaskStore<'_>, def_id: &str) -> Result<usize, String> {
     let n = store.delete(def_id)?;
+    store_changed();
     tasks_log(&format!("删除任务: id={def_id} 连带 run {n} 条"));
     Ok(n)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::services::task_endpoint::add_via;
+    use futures::StreamExt;
+    use futures::channel::mpsc;
+
+    /// 单通道不变量：写点成功必发信号（泵据此即时刷新面板）。
+    #[test]
+    fn write_emits_store_changed_signal() {
+        let (tx, mut rx) = mpsc::unbounded::<()>();
+        set_signal_sender(tx);
+        let dir = tempfile::tempdir().unwrap();
+        let db = pf_context::domain::DbSource::open(dir.path()).unwrap();
+        let s = TaskStore::new(&db);
+        add_via(
+            &s,
+            &serde_json::json!({
+                "action": "add", "title": "x", "kind": "script",
+                "script_path": "C:\\t.py", "unit": "daily"
+            }),
+            1_799_999_000_000i64,
+        )
+        .unwrap();
+        assert!(matches!(futures::executor::block_on(rx.next()), Some(())));
+    }
 }

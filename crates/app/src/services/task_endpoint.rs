@@ -7,8 +7,9 @@
 //! 档——once 档已随 2026-11-30 用户决策整体移除（工具面/UI/域层同删）。
 //!
 //! 线程模型：独立 accept 线程串行处理（低频，连接级 5s 超时防挂死）；
-//! 无 gpui 耦合（store 纯函数面），任务面板刷新走泵 tick 的
-//! `tasks_refresh`（写点清单见 tasks/mod.rs）。rusqlite 连接自带 Mutex，
+//! 无 gpui 耦合（store 纯函数面）；写成功即经 store 层 store_changed 信号
+//! 唤醒调度泵——面板与 UI 写后同款即时刷新（唯一「写 → UI」通道，
+//! 2026-12-01 由「等泵 20s 兑底」改造）。rusqlite 连接自带 Mutex，
 //! 与 UI CRUD / 调度泵并发安全。
 //!
 //! 门控：dev-flag `auto_tasks`（与 `tasks::register` 同源，startup/pumps

@@ -4,12 +4,13 @@
 //! in-flight 集合；**无存储、无业务语义、无 dev-flag**——空注册表时泵空转
 //! 成本 ≈ 0（20s 查一次）。后续闲时队列等周期类需求同泵注册，不另起 timer。
 //!
-//! - ticking / tick_requested 两变量合并去重（ZCode scheduler/index.ts 同款）：
-//!   tick 进行中到来的唤醒不丢弃，本轮结束立即补跑；tick 间隙到来的唤醒等
-//!   下一轮 20s timer 兜底；
+//! - 唤醒源 = 20s timer ∪ 库写信号（tasks/store.rs [`store_changed`]——
+//!   唯一「写 → UI」通道：UI / endpoint / 结算写点一律不自刷，信号到 →
+//!   立即 tick；tick 进行中到来的信号由 channel 缓冲，不丢弃）；
 //! - 启动时序：[`spawn`] 先跑全部 source 的 recover（source 自清上个实例
-//!   残留）再开 timer；
-//! - 作业结算后统一 cx.notify() 驱动 UI 刷新（状态驱动，不自建轮询）；
+//!   残留）再进等待循环；
+//! - UI 刷新唯一出口 = tick 末尾 tasks_refresh + cx.notify()（状态驱动，
+//!   不自建轮询）；
 //! - misfire 宽限等通用判定以纯函数 helper 提供在消费侧（tasks/sched.rs）。
 //!
 //! log 约定 `[scheduler]`：source 注册/移除、recover 清理条数、tick 认领/
@@ -19,6 +20,8 @@
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+
+use futures::StreamExt;
 
 use crate::Chat;
 
@@ -114,10 +117,8 @@ static SOURCES: Mutex<Vec<Arc<dyn ScheduleSource>>> = Mutex::new(Vec::new());
 /// 已派发未结算的作业 key（单飞集合；claim 时传给 source 防重复派发）。
 /// 内部 Vec（`HashSet::new` 非 const 不能进 static；条目 ≤ 并发作业数）。
 static IN_FLIGHT: Mutex<Vec<String>> = Mutex::new(Vec::new());
-/// tick 进行中（重入保护 + 合并去重的一半）。
+/// tick 进行中（重入保护；合并去重由信号 channel 缓冲天然承担）。
 static TICKING: AtomicBool = AtomicBool::new(false);
-/// tick 进行中到来的唤醒（本轮结束立即补跑）。
-static TICK_REQUESTED: AtomicBool = AtomicBool::new(false);
 /// 仅变化时记 log：上次 (认领, 派发) 条数。
 static LAST_TICK_LOG: Mutex<(usize, usize)> = Mutex::new((0, 0));
 
@@ -203,18 +204,13 @@ pub(crate) fn source_by_id(id: &str) -> Option<Arc<dyn ScheduleSource>> {
     sources().into_iter().find(|s| s.id() == id)
 }
 
-/// 外部唤醒（作业结算 / S4 任务增删改后即时排程）。tick 间隙到来的唤醒等
-/// 下一轮 20s timer 兜底；tick 进行中到来的不丢弃（见 [`tick`]）。
-#[allow(dead_code)] // 046-S4 任务 CRUD 接线
-pub(crate) fn request_tick() {
-    TICK_REQUESTED.store(true, Ordering::SeqCst);
-}
-
 /// 启动泵（startup/pumps.rs 拉起）：recover 编排 → 首轮 tick 即刻 →
-/// 20s timer 循环。
+/// 等待循环（20s timer ∪ 库写信号任一到来即 tick）。
 pub(crate) fn spawn(cx: &mut gpui::Context<Chat>) {
+    let (tx, mut rx) = futures::channel::mpsc::unbounded::<()>();
+    crate::tasks::store::set_signal_sender(tx);
     cx.spawn(async move |this, cx| {
-        // 启动时序：先跑全部 source 的 recover，再开 timer
+        // 启动时序：先跑全部 source 的 recover，再进等待循环
         let ok = this.update(cx, |_, _| recover_all()).is_ok();
         if !ok {
             return; // 实体已亡（窗口秒关）
@@ -227,9 +223,15 @@ pub(crate) fn spawn(cx: &mut gpui::Context<Chat>) {
             return;
         }
         loop {
-            cx.background_executor()
-                .timer(std::time::Duration::from_secs(TICK_SECS))
-                .await;
+            // 等待源 = timer ∪ store_changed 信号：写点（UI CRUD / endpoint
+            // 工具 / 结算）成功即发信号 → 这里立即醒来刷状态面，不再等 20s
+            // 兑底。timer 每轮重建（语义不变：距上次 tick ≤ 20s）。
+            let timer = cx
+                .background_executor()
+                .timer(std::time::Duration::from_secs(TICK_SECS));
+            let _ = futures::future::select(Box::pin(timer), rx.next()).await;
+            // 合并同刻多信号：一次 tick 全量重读
+            while rx.try_recv().is_ok() {}
             if !tick_round(&this, cx).await {
                 return;
             }
@@ -238,23 +240,10 @@ pub(crate) fn spawn(cx: &mut gpui::Context<Chat>) {
     .detach();
 }
 
-/// 一轮合并去重 tick（tick 进行中到来的唤醒不丢弃，本轮结束立即补跑）。
-/// 返回 false = 实体已亡。
+/// 一轮 tick（信号经 channel 缓冲合并，无需补跑循环——旧 tick_requested
+/// 两变量方案随信号通道化退役）。返回 false = 实体已亡。
 async fn tick_round(this: &gpui::WeakEntity<Chat>, cx: &mut gpui::AsyncApp) -> bool {
-    loop {
-        let mut again = false;
-        let ok = this
-            .update(cx, |chat, cx| {
-                again = tick(chat, cx);
-            })
-            .is_ok();
-        if !ok {
-            return false;
-        }
-        if !again {
-            return true;
-        }
-    }
+    this.update(cx, |chat, cx| tick(chat, cx)).is_ok()
 }
 
 /// 启动 recover：逐 source 自清上个实例残留。
@@ -267,13 +256,11 @@ fn recover_all() {
     }
 }
 
-/// 一轮 tick：逐 source 认领 → 派发（spawn 结算协程）→ 统一 notify。
-/// 返回 true = tick 进行中又来了唤醒（调用方立即补跑）。
-fn tick(chat: &mut Chat, cx: &mut gpui::Context<Chat>) -> bool {
+/// 一轮 tick：逐 source 认领 → 派发（spawn 结算协程）→ 统一刷新。
+fn tick(chat: &mut Chat, cx: &mut gpui::Context<Chat>) {
     if TICKING.swap(true, Ordering::SeqCst) {
-        return false; // 重入保护（主线程串行下理论不可达）
+        return; // 重入保护（主线程串行下理论不可达）
     }
-    TICK_REQUESTED.store(false, Ordering::SeqCst);
     let now = now_ms();
     let mut claimed = 0usize;
     let mut dispatched = 0usize;
@@ -299,9 +286,7 @@ fn tick(chat: &mut Chat, cx: &mut gpui::Context<Chat>) -> bool {
     chat.tasks_refresh();
     cx.notify();
     log_tick_counts(claimed, dispatched);
-    let more = TICK_REQUESTED.swap(false, Ordering::SeqCst);
     TICKING.store(false, Ordering::SeqCst);
-    more
 }
 
 /// 结算协程（tick 定时派发与 run_now 手动派发共用）：等 oneshot → settle →
@@ -312,17 +297,16 @@ pub(crate) fn spawn_settle(
     rx: JobRx,
     cx: &mut gpui::Context<Chat>,
 ) {
-    cx.spawn(async move |this, cx| {
+    cx.spawn(async move |_this, _cx| {
         let outcome = rx.await.unwrap_or_else(|_| JobOutcome::lost());
         let kind = outcome.kind;
         source.settle(job.clone(), outcome, now_ms());
         remove_in_flight(&job.key);
         // 095-0-A S1：结算即事件（总线广播，A 期无注入对象——B/046 订阅）
+        // 面板刷新不在此处：settle 写台账 → store_changed 信号 → 泵即到即刷
+        // （单通道；同步段无 await，泵只能在本段让出后才可能 tick，in_flight
+        // 已先清，running 快照不会出鬼影）。
         crate::services::eventbus::sources::task_settle::publish(source.id(), &job.key, kind);
-        let _ = this.update(cx, |chat, cx| {
-            chat.tasks_refresh();
-            cx.notify();
-        });
     })
     .detach();
 }
@@ -346,9 +330,8 @@ pub(crate) fn dispatch_manual(
         }
         Err(e) => {
             sched_log(format!("手动派发失败 {}: {e}", job.key));
+            // 派发失败落台账（run.rs 派发失败路径）→ store_changed 信号 → 泵刷新
             source.settle(job, JobOutcome::dispatch_failed(&e), now_ms());
-            chat.tasks_refresh();
-            cx.notify();
         }
     }
 }

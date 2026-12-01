@@ -31,6 +31,7 @@ use pf_context::domain::tasks::{Outcome, RUN_KEEP_LIMIT, ScheduleUnit, TaskSpec}
 
 use crate::services::scheduler::{DueJob, JobOutcome};
 
+use super::store::store_changed;
 use super::{tasks_err, tasks_log};
 
 /// misfire 宽限：next_run_at 早于 now 超过该值 → 视为「关机/休眠/退出期间
@@ -231,6 +232,7 @@ pub(crate) fn settle_job(
     if let Some(row) = store.running_runs()?.iter().find(|r| r.def_id == def_id) {
         let oc = map_outcome(outcome);
         store.settle_run(row.id, oc, now, outcome.detail.as_deref())?;
+        store_changed();
         tasks_log(&format!(
             "结算: task={def_id} outcome={} 耗时={}ms",
             oc.as_str(),

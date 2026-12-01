@@ -68,7 +68,8 @@ pub(crate) struct DefRow {
 /// 046 任务状态面（Chat 直属字段）。
 #[derive(Default)]
 pub(crate) struct TasksState {
-    /// 任务定义缓存（refresh 点 = CRUD / 泵 tick / 结算回执）。
+    /// 任务定义缓存（唯一刷新者 = 调度泵 tick：20s timer ∪ store_changed
+    /// 信号即时唤醒——写点一律不自刷，单通道 2026-12-01 用户令）。
     pub defs: Vec<DefRow>,
     /// 运行中 def id（= 调度泵 in-flight 快照；spinner + ⋯菜单置灰读点）。
     pub running: Vec<String>,
@@ -174,7 +175,7 @@ impl TaskAnchors {
 }
 
 impl Chat {
-    /// 046 任务状态面刷新（写点 = CRUD / 泵 tick / 结算回执）。
+    /// 046 任务状态面刷新（唯一调用者 = 调度泵 tick；写点/结算不自刷）。
     pub(crate) fn tasks_refresh(&mut self) {
         self.tasks.defs = store::list_cached();
         let mut running = scheduler::in_flight_keys();
@@ -512,8 +513,8 @@ impl Chat {
                 self.tasks.page.sel = Some(id);
                 // 保存成功即新基线：保存钮回灰（dirty 清零），再改再亮
                 self.tasks.page.origin = Some(snap);
-                self.tasks_refresh();
-                scheduler::request_tick();
+                // 面板刷新不在写点：store 层 save_edit → store_changed 信号
+                // → 泵即到即刷（单通道，与 schedule_task 工具同路径）
             }
             Err(e) => {
                 let msg = if e.contains("上限") {
@@ -540,7 +541,7 @@ impl Chat {
         if let Err(e) = store::set_enabled_task(def_id, enabled, now_ms()) {
             tasks_err(&format!("启停失败: {e}"));
         }
-        self.tasks_refresh();
+        // 状态面由 store_changed 信号 → 泵即时刷新；notify 只管本页局部重绘
         cx.notify();
     }
 
@@ -606,7 +607,7 @@ impl Chat {
         }
         self.tasks.page.sel = None;
         self.tasks.page.confirm_del = None;
-        self.tasks_refresh();
+        // 状态面由 store_changed 信号 → 泵即时刷新；notify 只管本页局部重绘
         cx.notify();
     }
 
