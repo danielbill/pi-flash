@@ -2,6 +2,32 @@
 
 All notable changes to released versions live here; see `docs/CHANGELOG规范.md` for the format.
 
+## [0.8.1] - 2026-12-01
+
+Highlights of this release:
+1. Fixed Plan Mode stalling on submission: live character-count progress while generating the plan, plus a 25s model-stream silence watchdog.
+2. Fixed question cards, extension dialogs, and plan approvals drifting into and misrouting to the newly switched session.
+3. Fixed "Update all" extensions failing as a whole on a single incompatible package or swallowing error details behind unreplaced placeholders, and filtered out extension updates that do not support the current platform.
+4. Stronger async-task anti-blocking: explicit long bash timeouts are redirected to background execution; selected rows in the session list and file tree are now more distinct.
+
+### Install & Update
+
+```bash
+npm install -g pi-flash@latest   # same command for first install and updates
+pi-flash
+```
+
+Requires Node.js ≥ 22.19. Alternatively, download the portable zip, unzip and double-click `pi-flash.exe`. Windows x64 only.
+
+### Bug fixes
+- Plan Mode submission hang / apparent freeze: added a live "Generating plan… N chars" progress line while `present_plan` arguments stream in instead of an empty blank box; added a model-stream idle watchdog that aborts and notifies after 25 seconds of complete silence during streaming (tool execution pauses are excluded) and automatically retries once on pure-generation turns. (98a6da5b)
+- Session overlays drifting across session switches: question cards (`ask_user_question`), blocking extension dialogs, and plan approval popups are now stashed and restored per session — switching sessions no longer carries them into another window or routes responses to the wrong session process; switching back restores them (including partial input), and deleting an active session clears its on-screen overlays. (e4911620)
+- Extension "Update all" batch failures and swallowed errors: switched to per-package fault-tolerant updates so one failing package no longer blocks the rest (partial failures list failing package names; total failures surface the first package's readable npm error); fixed unreplaced `{}` placeholders in `pi {} failed: {}` error toasts. (2474c5a0)
+- Extensions without Windows support repeatedly prompting for updates: update checks now filter by platform compatibility (matching npm's `os` field), staying quiet when the latest version does not support the current platform so the installed version remains usable. (772307b1)
+
+### Improvements
+- Stronger async-task anti-blocking: explicit `timeout > 25s` on the bash tool is now intercepted and redirected to `run_async`, alongside expanded tool guidance directing slow or uncertain-duration commands to run asynchronously without blocking the main conversation. (a3da9298, 6b01ccfa)
+- Clearer sidebar selection state: selected rows in the session list and file tree now display a 1px accent outline without shifting row layout. (b354c69d)
 ## [0.8.0] - 2026-11-30
 
 Highlights of this release:
