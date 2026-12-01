@@ -1,0 +1,244 @@
+// 046-S6 对话内建任务：schedule_task 工具（单工具面，显示名「计划任务」）。
+//
+// 注册门（本文件头部）：env PF_TASK_ENDPOINT / PF_TASK_TOKEN 任一缺席即
+// 不注册——覆盖三类缺席：PF 未启动端点（auto_tasks 关）、user 手动裸跑
+// pi（无 PF spawn）、任务会话自身（spawn.rs 递归硬门：无 env 无端点）。
+//
+// 数据流：模型 → 本工具 fetch → PF task-endpoint（127.0.0.1 + token，
+// services/task_endpoint.rs）→ TaskStore → 调度泵。校验在 PF 侧当轮
+// 闭环：错误随 HTTP 响应回传，模型可当轮自纠（相对时长 delay_minutes
+// 由 PF 宿主时钟换算——工具描述明令模型禁止自算当前时间，ZCode 曾因此
+// 静默滚一年：'29 7 29 7 *'）。修改/暂停/删除不进工具面，用户走任务
+// 面板（单工具方案的刻意收窄：写面只剩 add，读面 list）。
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { Type } from "typebox";
+
+export default function (pi: ExtensionAPI) {
+  const endpoint = process.env.PF_TASK_ENDPOINT;
+  const token = process.env.PF_TASK_TOKEN;
+  if (!endpoint || !token) return;
+
+  const UNITS = ["once", "minute", "hourly", "daily", "weekly", "monthly"] as const;
+  const TOOL_TIERS = ["chat-only", "read-only", "default", "full", "custom"] as const;
+
+  pi.registerTool({
+    name: "schedule_task",
+    label: "计划任务",
+    description: `创建或查看 PF 计划任务（到点自动启动一个新 agent 会话执行指令）。
+
+add（创建）：
+- 一次性任务：delay_minutes（N 分钟后触发，推荐——PF 宿主时钟锚定）或 at（"YYYY-MM-DD HH:MM" 本地时间）。严禁自行推算当前时间或生成时间戳。
+- 周期任务：unit=minute（每 interval 分钟）/ hourly（每小时第 minute 分）/ daily / weekly（配 weekdays，1-7 周一=1）/ monthly（配 month_day）；daily/weekly/monthly 默认 09:00，可用 hour/minute 调整。
+- prompt 是到点启动的新会话的完整指令：新会话看不到当前对话，必须自带全部上下文（做什么、在哪做、产出写到哪）。
+list（查看）：返回全部任务（id/开关/计划/下次触发时刻/最近一次结果）。
+
+修改、暂停、删除请让用户在 PF 任务面板操作（工具面不提供）；任务上限 20 条。`,
+    promptSnippet: "计划任务（定时自动运行 agent 会话：创建/查看）",
+    parameters: Type.Object({
+      action: Type.Union([Type.Literal("add"), Type.Literal("list")], {
+        description: "add=创建任务，list=列出任务",
+      }),
+      title: Type.Optional(
+        Type.String({ description: "add：任务名（面板列表展示用）" }),
+      ),
+      prompt: Type.Optional(
+        Type.String({
+          description:
+            "add：到点启动的新会话的完整指令（自带全部上下文，不继承本对话）",
+        }),
+      ),
+      unit: Type.Optional(
+        Type.Union(
+          UNITS.map((u) => Type.Literal(u)),
+          { description: "add：once(默认) | minute | hourly | daily | weekly | monthly" },
+        ),
+      ),
+      delay_minutes: Type.Optional(
+        Type.Number({
+          description: "add+once：N 分钟后触发（推荐，宿主时钟锚定，1..=43200）",
+        }),
+      ),
+      at: Type.Optional(
+        Type.String({
+          description: 'add+once：本地绝对时刻 "YYYY-MM-DD HH:MM"',
+        }),
+      ),
+      interval: Type.Optional(
+        Type.Number({ description: "add+unit=minute：每 N 分钟（默认 1）" }),
+      ),
+      hour: Type.Optional(
+        Type.Number({
+          description: "add+daily/weekly/monthly：时 0-23（默认 9）",
+        }),
+      ),
+      minute: Type.Optional(
+        Type.Number({ description: "add+hourly/daily/weekly/monthly：分 0-59（默认 0）" }),
+      ),
+      weekdays: Type.Optional(
+        Type.Array(Type.Number(), {
+          description: "add+weekly：1-7（周一=1），如 [1,3,5]",
+        }),
+      ),
+      month_day: Type.Optional(
+        Type.Number({ description: "add+monthly：几号 1-31（默认 1）" }),
+      ),
+      project: Type.Optional(
+        Type.String({ description: "add：新会话工作目录（默认当前工作区）" }),
+      ),
+      tools: Type.Optional(
+        Type.Union(
+          TOOL_TIERS.map((t) => Type.Literal(t)),
+          { description: "add：新会话工具档位（默认 full，与任务面板同默认）" },
+        ),
+      ),
+    }),
+    async execute(_toolCallId, params, _signal, _onUpdate, _ctx) {
+      const body: Record<string, unknown> = { action: params.action };
+      if (params.action === "add") {
+        for (const key of [
+          "title",
+          "prompt",
+          "unit",
+          "delay_minutes",
+          "at",
+          "interval",
+          "hour",
+          "minute",
+          "month_day",
+          "project",
+          "tools",
+        ] as const) {
+          const v = params[key];
+          if (v !== undefined) body[key] = v;
+        }
+        if (Array.isArray(params.weekdays) && params.weekdays.length > 0) {
+          body.weekdays = params.weekdays;
+        }
+        if (body.project === undefined) body.project = process.cwd();
+      }
+
+      let res: Response;
+      try {
+        res = await fetch(endpoint!, {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${token}`,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify(body),
+        });
+      } catch (e) {
+        return {
+          content: [
+            {
+              type: "text",
+              text: `计划任务服务不可达（PF 端点未响应：${String(e)}）。请让用户在任务面板手动操作。`,
+            },
+          ],
+          details: { ok: false },
+        };
+      }
+      const data = (await res.json().catch(() => null)) as
+        | (Record<string, unknown> & { ok?: boolean; error?: string })
+        | null;
+      if (!res.ok || !data || data.ok !== true) {
+        const err = data?.error ?? `HTTP ${res.status}`;
+        return {
+          content: [
+            {
+              type: "text",
+              text:
+                params.action === "add"
+                  ? `计划任务创建失败：${err}`
+                  : `计划任务查询失败：${err}`,
+            },
+          ],
+          details: { ok: false },
+        };
+      }
+
+      if (params.action === "add") {
+        const next = fmtLocal(data.next_run_at as number | null);
+        return {
+          content: [
+            {
+              type: "text",
+              text: `已创建计划任务「${params.title ?? ""}」（id=${data.id ?? "?"}${next ? `，下次触发 ${next}` : "，当前停用"}）。到点 PF 会自动启动新会话执行指令；如需修改或删除，请用户在任务面板操作。`,
+            },
+          ],
+          details: data,
+        };
+      }
+
+      // list：模型友好的紧凑文本（机器明细在 details）
+      const tasks = Array.isArray(data.tasks) ? data.tasks : [];
+      if (tasks.length === 0) {
+        return {
+          content: [{ type: "text", text: "当前没有计划任务。" }],
+          details: data,
+        };
+      }
+      const lines = tasks.map((t) => {
+        const r = record(t);
+        const sched = r.schedule ? describeSchedule(record(r.schedule)) : "?";
+        const last = r.last_run ? describeLast(record(r.last_run)) : "未运行过";
+        return `- [${r.id}] ${r.title} — ${r.enabled ? "启用" : "停用"}，${sched}，下次 ${fmtLocal(r.next_run_at as number | null) ?? "—"}，上次 ${last}`;
+      });
+      return {
+        content: [{ type: "text", text: `共 ${tasks.length} 个计划任务：\n${lines.join("\n")}` }],
+        details: data,
+      };
+    },
+  });
+}
+
+// ---- 展示辅助（无依赖，纯格式化）----
+
+function record(v: unknown): Record<string, unknown> {
+  return v && typeof v === "object" ? (v as Record<string, unknown>) : {};
+}
+
+function pad(n: number): string {
+  return n < 10 ? `0${n}` : String(n);
+}
+
+function fmtLocal(ms: unknown): string | null {
+  if (typeof ms !== "number" || !Number.isFinite(ms) || ms <= 0) return null;
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function describeSchedule(s: Record<string, unknown>): string {
+  const hm = `${pad(Number(s.hour) || 0)}:${pad(Number(s.minute) || 0)}`;
+  switch (s.unit) {
+    case "once":
+      return `仅一次 ${fmtLocal(s.at) ?? "?"}`;
+    case "minute":
+      return `每 ${s.interval ?? 1} 分钟`;
+    case "hourly":
+      return `每小时第 ${s.minute ?? 0} 分`;
+    case "daily":
+      return `每天 ${hm}`;
+    case "weekly": {
+      const names = ["一", "二", "三", "四", "五", "六", "日"];
+      const wd = Array.isArray(s.weekdays)
+        ? (s.weekdays as unknown[])
+            .map((w) => Number(w))
+            .filter((w) => w >= 1 && w <= 7)
+            .map((w) => `周${names[w - 1]}`)
+            .join("、")
+        : "";
+      return `每${wd || "周?"} ${hm}`;
+    }
+    case "monthly":
+      return `每月 ${s.month_day ?? 1} 日 ${hm}`;
+    default:
+      return JSON.stringify(s);
+  }
+}
+
+function describeLast(r: Record<string, unknown>): string {
+  const at = fmtLocal(r.finished_at);
+  const outcome = typeof r.outcome === "string" ? r.outcome : "?";
+  return `${outcome}${at ? ` @ ${at}` : ""}`;
+}

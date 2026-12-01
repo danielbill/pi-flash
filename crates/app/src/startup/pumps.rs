@@ -89,6 +89,9 @@ pub(crate) fn spawn_boot_tasks(cx: &mut gpui::Context<Chat>) {
     // 共有泵不受其管。
     if crate::services::workspace::auto_tasks_enabled() {
         crate::tasks::register();
+        // 对话内建任务回调端点（127.0.0.1+token，tasks/schedule_tool.ts 经
+        // env 回调）：同门拉起；绑定失败仅留痕，工具面随 env 缺席自动消失
+        crate::services::task_endpoint::start();
     }
     crate::services::scheduler::spawn(cx);
 }

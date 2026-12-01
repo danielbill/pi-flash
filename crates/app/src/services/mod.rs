@@ -21,6 +21,7 @@ pub(crate) mod script_exec;
 pub(crate) mod session_clean;
 pub(crate) mod shell_open;
 pub mod sound;
+pub(crate) mod task_endpoint;
 pub mod token_probe;
 pub mod updater;
 pub mod watcher;

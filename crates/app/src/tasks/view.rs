@@ -486,11 +486,15 @@ fn tasks_list(chat: &mut Chat, weak: &gpui::WeakEntity<Chat>, t: &'static Theme)
             div()
                 .flex_1()
                 .flex()
+                .flex_col()
                 .items_center()
                 .justify_center()
+                .gap_1()
                 .text_size(ui_size(12.))
                 .text_color(rgb(t.text_faint))
-                .child(tr("task.empty").to_string()),
+                .child(tr("task.empty").to_string())
+                // 046-S6：对话内建任务入口提示（schedule_task 工具）
+                .child(tr("task.empty_hint").to_string()),
         );
     } else {
         for DefRow { def, spec, .. } in &chat.tasks.defs {
@@ -559,7 +563,7 @@ fn tasks_detail(
                 .mt(px(crate::ui::tokens::space::SP7))
                 .flex_1()
                 .child(field("task.type", type_seg(chat, weak, t, window), false))
-                .child(field("task.sched", sched_row(chat, weak, t), false))
+                .child(field("task.sched", sched_row(chat, weak, t, cx), false))
                 .children(kind_block(chat, weak, t, window, cx)),
         );
     detail.into_any_element()

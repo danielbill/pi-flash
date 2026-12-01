@@ -145,15 +145,25 @@ impl SessionRuntime {
             // 系统提示词零插件注入（041 §1.3）
             "full" => {
                 extra.push("--tools".into());
-                // present_plan 同上（031-1 注册级 allowlist 点名）
+                // present_plan 同上（031-1 注册级 allowlist 点名）；
+                // schedule_task（046-S6）仅在端点在位时点名（与 env 注入
+                // 同门：task 会话 / 端点未起不点名——指向永不注册的工具
+                // 没有意义）
+                let sched = if self.session_type != Some("task")
+                    && crate::services::task_endpoint::spawn_env().is_some()
+                {
+                    ",schedule_task"
+                } else {
+                    ""
+                };
                 let mut tools = if crate::services::workspace::subagent_module_active() {
                     format!(
-                        "bash,read,edit,write,grep,find,ls,agent,{}",
+                        "bash,read,edit,write,grep,find,ls,agent,{}{sched}",
                         crate::mode::PRESENT_PLAN_TOOL
                     )
                 } else {
                     format!(
-                        "bash,read,edit,write,grep,find,ls,{}",
+                        "bash,read,edit,write,grep,find,ls,{}{sched}",
                         crate::mode::PRESENT_PLAN_TOOL
                     )
                 };
@@ -257,6 +267,10 @@ impl SessionRuntime {
         // ——task 会话（PF_SESSION_TYPE=task）落 pf/session-type entry，
         // 见 crate::tasks::session_type。
         extra.extend(crate::tasks::session_type::mount_args());
+        // 对话内建任务扩展（046-S6）：全档位 `-e` 挂载，自身按 env 无值
+        // 零注册——注册门在扩展头部（PF_TASK_ENDPOINT/TOKEN 缺席即返），
+        // 见 crate::tasks::schedule_task。
+        extra.extend(crate::tasks::schedule_task::mount_args());
         // pi 原则：不逐次审批工具调用（vendor security.md），任何档位都
         // 不挂 permission 门禁；扩展自己的 ctx.ui.* 请求仍照常呈现（060 翻案）。
         // draft picks made before the process existed ride the spawn flags
@@ -302,6 +316,15 @@ impl SessionRuntime {
         // 扩展据此落 pf/session-type custom entry；None = user 不传 env。
         if let Some(t) = self.session_type {
             envs.push(("PF_SESSION_TYPE".into(), t.to_string()));
+        }
+        // 046-S6 计划任务工具回调（127.0.0.1 + token）：task 会话不注入
+        // =（递归硬门）任务会话里工具因无 env 不注册；端点未起（auto_tasks
+        // 关）同样不注入。user/sub 会话拿到后，schedule_task 工具才可用。
+        if self.session_type != Some("task") {
+            if let Some((url, token)) = crate::services::task_endpoint::spawn_env() {
+                envs.push(("PF_TASK_ENDPOINT".into(), url));
+                envs.push(("PF_TASK_TOKEN".into(), token));
+            }
         }
         if let Some(base) = pi_link::paths::dir() {
             if let Some(cfg) = pi_link::service_ext::config_path_if_any(&base, &self.key) {

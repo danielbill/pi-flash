@@ -59,9 +59,18 @@ pub(crate) fn list_runs_cached() -> Vec<TaskRun> {
 
 /// 创建任务：id 生成、创建即锚（anchor_at = now）、next_run 从锚点起算。
 /// 返回 id。上限 20 与 spec 校验在存储层（非法值拒写）。
-/// 046-S4 创建表单接线。
-#[allow(dead_code)]
+/// 046-S4 创建表单接线 + 对话内建任务（schedule_tool → task_endpoint）。
 pub(crate) fn create_task(title: &str, spec: &TaskSpec, now: i64) -> Result<String, String> {
+    create_via(&open_store()?, title, spec, now)
+}
+
+/// 注入 store 的创建核心（task_endpoint 测试直跑临时库用）。
+pub(crate) fn create_via(
+    store: &TaskStore<'_>,
+    title: &str,
+    spec: &TaskSpec,
+    now: i64,
+) -> Result<String, String> {
     let id = format!(
         "task-{:x}-{:x}",
         now,
@@ -78,7 +87,7 @@ pub(crate) fn create_task(title: &str, spec: &TaskSpec, now: i64) -> Result<Stri
         created_at: now,
         updated_at: now,
     };
-    open_store()?.create(&def)?;
+    store.create(&def)?;
     tasks_log(&format!("创建任务: id={id} title={}", def.title));
     Ok(id)
 }

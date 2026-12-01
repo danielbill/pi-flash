@@ -1,6 +1,7 @@
 //! 046 任务表单区（form.rs）：从 view.rs 拆出（行数红线 §1）。
 //! 名称输入 + 类型 seg + 调度行 + 指令/脚本块 + freq/interval/time 弹层菜单。
 
+use chrono::TimeZone as _;
 use gpui::{AnyElement, MouseButton, SharedString, div, prelude::*, px, rgb};
 
 use crate::Chat;
@@ -277,7 +278,7 @@ fn sched_text(s: &'static str) -> AnyElement {
 }
 
 /// 调度摘要（本地时区；HTML summary 去 GMT+8 硬编码）。
-fn sched_summary(chat: &Chat) -> String {
+fn sched_summary(chat: &Chat, cx: &gpui::Context<Chat>) -> String {
     let p = &chat.tasks.page;
     let hm = format!("{:02}:{:02}", p.hour, p.minute);
     match p.unit_ix {
@@ -291,11 +292,42 @@ fn sched_summary(chat: &Chat) -> String {
             let w = weekday_label(p.weekdays);
             tf(tr("task.sum_weekly"), &[("w", w), ("t", hm)])
         }
-        _ => tf(
+        4 => tf(
             tr("task.sum_monthly"),
             &[("d", p.month_day.to_string()), ("t", hm)],
         ),
+        _ => {
+            // once：解析成功才显摘要，否则给格式提示（同保存钮禁用口径）
+            match once_at_parsed(&chat.tasks.page, cx) {
+                Some(at) => tf(
+                    tr("task.sum_once"),
+                    &[(
+                        "t",
+                        chrono::Local
+                            .timestamp_millis_opt(at)
+                            .single()
+                            .map(|t| t.format("%Y-%m-%d %H:%M").to_string())
+                            .unwrap_or_default(),
+                    )],
+                ),
+                None => tr("task.once_invalid").to_string(),
+            }
+        }
     }
+}
+
+/// once 文本 → 本地绝对 ms（非法/歧义返回 None；build_spec 同口径）。
+fn once_at_parsed(p: &crate::tasks::TaskPage, cx: &gpui::Context<Chat>) -> Option<i64> {
+    let text = p
+        .once_text
+        .as_ref()
+        .map(|i| i.read(cx).value().trim().to_string())
+        .unwrap_or_default();
+    let naive = chrono::NaiveDateTime::parse_from_str(&text, "%Y-%m-%d %H:%M").ok()?;
+    chrono::Local
+        .from_local_datetime(&naive)
+        .single()
+        .map(|t| t.timestamp_millis())
 }
 
 /// weekly 单选的周几文案（1–7 周一=1；空表回落「一」）。
@@ -341,7 +373,8 @@ fn freq_label(chat: &Chat) -> String {
         1 => tr("task.unit_hour").to_string(),
         2 => tr("task.unit_day").to_string(),
         3 => tr("task.unit_week").to_string(),
-        _ => tr("task.unit_month").to_string(),
+        4 => tr("task.unit_month").to_string(),
+        _ => tr("task.unit_once").to_string(),
     }
 }
 
@@ -360,9 +393,10 @@ pub(crate) fn sched_row(
     chat: &Chat,
     weak: &gpui::WeakEntity<Chat>,
     t: &'static Theme,
+    cx: &gpui::Context<Chat>,
 ) -> AnyElement {
     let page = &chat.tasks.page;
-    let summary = sched_summary(chat);
+    let summary = sched_summary(chat, cx);
 
     // HTML：非分钟档先渲染 freqPill；分钟档（cmin）= 频率与间隔合一的单钮
     let mut row = div().flex().flex_wrap().items_center().gap(px(8.));
@@ -443,7 +477,7 @@ pub(crate) fn sched_row(
             .child(sched_text("task.run_at"))
             .child(time_pick(chat, weak, t))
         }
-        _ => {
+        4 => {
             // 每月：[X 号] 于 HH:MM
             row.child(trg_wrap(
                 popup_slot::MDAY,
@@ -460,6 +494,14 @@ pub(crate) fn sched_row(
             .child(sched_text("task.run_at"))
             .child(time_pick(chat, weak, t))
         }
+        5 => {
+            // 仅一次：触发时刻文本输入（YYYY-MM-DD HH:MM 本地时间；格式
+            // 非法时保存钮经 build_spec=None 自动禁用，摘要位给提示）
+            let once = page.once_text.clone().expect("page open ensures inputs");
+            row.child(sched_text("task.once_at"))
+                .child(div().w(px(150.)).min_w_0().child(once))
+        }
+        _ => row, // 不可达（unit_ix 界内 0..=5）
     };
     row.child(
         div()
