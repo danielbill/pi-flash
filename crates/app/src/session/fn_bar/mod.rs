@@ -95,6 +95,7 @@ pub(crate) fn session_fn_bar(
             "folder-input",
             tr("session.open_dir"),
             false,
+            false,
             true,
             sess_dir_btn,
         ))
@@ -104,6 +105,7 @@ pub(crate) fn session_fn_bar(
             "icon-terminal-solid",
             tr("session.open_terminal"),
             chat.layout.content_view == crate::ContentView::Term,
+            false,
             true,
             cx.listener({
                 // 终端起点跟界面当前项目
@@ -135,6 +137,7 @@ pub(crate) fn session_fn_bar(
                     "bot",
                     label,
                     on,
+                    running > 0,
                     enabled,
                     cx.listener(|this, _: &gpui::MouseDownEvent, _w, cx| {
                         this.subagent_list_toggle(cx);
@@ -164,6 +167,7 @@ pub(crate) fn session_fn_bar(
                     "monitor-play",
                     label,
                     on,
+                    running > 0,
                     enabled,
                     cx.listener(|this, _: &gpui::MouseDownEvent, _w, cx| {
                         this.agent_tasks_toggle(cx);
@@ -194,23 +198,28 @@ pub(crate) fn session_fn_bar(
 }
 
 /// 功能栏按钮：icon 在前 + 文案，段内对称 padding（内容居中）；`on` =
-/// 对应面板/视图开着（accent 点亮）；`enabled = false` = 无内容 disable 态
-/// （text_faint、无 hover、点不动；2026-11-30 用户定规）。字号 = 面板字号-1、
+/// 对应面板/视图开着（accent 点亮）；`alert` = 有活动运行（2026-12-04
+/// 用户令：子代理/后台任务运行中时，icon+文案+数目整钮 accent 常亮，
+/// 与面板开合无关）；`enabled = false` = 无内容 disable 态（text_faint、
+/// 无 hover、点不动；2026-11-30 用户定规）。字号 = 面板字号-1、
 /// 族 = 面板字体（017）。
 pub(crate) fn fn_bar_btn(
     id: &'static str,
     icon_name: &'static str,
     label: impl Into<gpui::SharedString>,
     on: bool,
+    alert: bool,
     enabled: bool,
     handler: impl Fn(&gpui::MouseDownEvent, &mut gpui::Window, &mut gpui::App) + 'static,
 ) -> gpui::AnyElement {
     let t = T();
     let label: gpui::SharedString = label.into();
-    let hover_fg = if on { t.accent } else { t.text };
+    // 点亮 = 面板开着（on）或有活动运行（alert）；数目已拼进文案，随钮同色
+    let lit = on || alert;
+    let hover_fg = if lit { t.accent } else { t.text };
     let (fg, icon_fg) = if !enabled {
         (t.text_faint, t.text_faint)
-    } else if on {
+    } else if lit {
         (t.accent, t.accent)
     } else {
         (t.text_muted, t.text_muted)
