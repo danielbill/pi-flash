@@ -19,18 +19,33 @@
 use serde_json::Value;
 
 /// 已知旗标键（模块发版排除注册表）。新增可配置模块 = 在此加一个键。
-pub const KNOWN: &[&str] = &["subagents", "pi_native_market", "auto_tasks", "taskrunner"];
+pub const KNOWN: &[&str] = &[
+    "subagents",
+    "pi_native_market",
+    "auto_tasks",
+    "taskrunner",
+    "session_auto_clean",
+];
 
 /// 键默认值（044-0 拍板 subagents 默认开——发布包子代理可见；046 任务管理
 /// 0.6.0 起正式开放默认开；095-1 异步任务 0.8.0 起正式开放默认开——此前只在
 /// 开发旗标开启的环境可见，首装用户拿不到 run_async 等工具）；其余重型模块
 /// 维持发版排除语义默认关。dev-flags.json 显式值 / env 覆盖仍可翻转。
+/// 例外：`session_auto_clean` 按**构建档位**取默认（052 自动清理，
+/// pi-flash-0caq）——release 默认开（用户机器行为不变）；debug 默认关
+/// （dev 实验实例与 release 日常实例共用 sessions 目录，各自只护本 home
+/// 的 pin 清单会互删对方 pin 的会话，且 HEAD 实验代码不该对真实数据做
+/// 破坏性回收），dev 上要测 052 本身时置 1。
 pub(crate) fn default_for(key: &str) -> bool {
-    key == "subagents" || key == "auto_tasks" || key == "taskrunner"
+    key == "subagents"
+        || key == "auto_tasks"
+        || key == "taskrunner"
+        || (key == "session_auto_clean" && !cfg!(debug_assertions))
 }
 
 /// 某模块旗标是否开启：env 覆盖 > dev-flags.json 键值 > 默认值（subagents /
-/// auto_tasks / taskrunner 开）。
+/// auto_tasks / taskrunner 开；session_auto_clean 按档位——release 开 /
+/// debug 关）。
 pub fn enabled(key: &str) -> bool {
     let env_name = format!("PI_FLASH_{}", key.to_uppercase());
     if let Ok(flag) = std::env::var(&env_name) {
@@ -123,11 +138,17 @@ mod tests {
     #[test]
     fn file_keys_and_summary_all_paths() {
         let _g = DirGuard::new("all");
-        // 缺文件 = 默认值（subagents/auto_tasks/taskrunner 默认开；其余键默认关）
+        // 缺文件 = 默认值（subagents/auto_tasks/taskrunner 默认开；其余键默认关；
+        // session_auto_clean 按档位：release 开 / debug 关）
         assert!(from_file("subagents"));
         assert!(from_file("auto_tasks"));
         assert!(from_file("taskrunner"));
         assert!(!from_file("pi_native_market"));
+        assert_eq!(
+            from_file("session_auto_clean"),
+            !cfg!(debug_assertions),
+            "052 自动清理默认随构建档位"
+        );
         let empty = summary();
         assert!(empty.contains("subagents=on"), "{empty}");
         assert!(empty.contains("auto_tasks=on"), "{empty}");

@@ -62,7 +62,18 @@ impl Chat {
 
     /// 052 延迟加载入口：揭幕后调用（spawn_splash_gate 揭幕帧，与
     /// token_probe / 更新检查同批）。days = 0 直接返回。
+    ///
+    /// **debug 构建默认不做自动清理**（dev-flag `session_auto_clean`，
+    /// pi-flash-0caq）：052 是全应用唯一的自动删除器，而 dev/release 两
+    /// 个实例共用同一 sessions 目录、各自只护本 home 的 pin 清单——dev
+    /// 实例清一轮就把 release 置顶的老会话扔进回收站（反之亦然，两 home
+    /// 合计 10 条被 pin 文件实锤消失），且 HEAD 实验代码不该对真实数据
+    /// 做破坏性回收。release 侧旗标默认开，行为不变；dev 上要测 052
+    /// 本身时 `PI_FLASH_SESSION_AUTO_CLEAN=1`（或 dev-flags.json）强开。
     pub(crate) fn spawn_session_auto_clean(&mut self, cx: &mut gpui::Context<Self>) {
+        if !pi_link::dev_flags::enabled("session_auto_clean") {
+            return;
+        }
         let days = crate::services::workspace::auto_clean_days();
         if days == 0 {
             return;
