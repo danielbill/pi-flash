@@ -39,10 +39,10 @@ test("引导与拦截同源：description/guideline 读同一个阈值常量，�
 	const { find } = defsFor(makeTmpDir().dir);
 	const run = find("run_async");
 	const limit = String(FOREGROUND_SLEEP_MIN_SECONDS);
-	assert.match(run.description, new RegExp(`takes longer than ${limit} seconds or whose duration is uncertain`));
+	assert.match(run.description, new RegExp(`takes longer than ${limit} seconds or duration is uncertain`));
 	const guidelines = run.promptGuidelines ?? [];
 	assert.equal(guidelines.length, 2);
-	assert.match(guidelines[0] ?? "", new RegExp(`more than ${limit} seconds or whose duration is uncertain`));
+	assert.match(guidelines[0] ?? "", new RegExp(`more than ${limit} seconds or duration is uncertain`));
 	assert.match(guidelines[0] ?? "", /always run asynchronously via run_async/);
 	assert.match(guidelines[0] ?? "", /never block the main conversation/);
 	assert.match(guidelines[0] ?? "", /end your turn/);
