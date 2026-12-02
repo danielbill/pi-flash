@@ -74,7 +74,7 @@ impl Chat {
                     let input = cx.new(|cx| {
                         TextInput::new(cx)
                             .placeholder(tr("git.commit_placeholder"))
-                            .lines(4)
+                            .lines(3)
                             .submit_on_enter()
                             // Shift+Enter 插裸换行不走提交链（内件统一方法，
                             // plan 意见框同款；038-4：曾漏挂致换行失效）
