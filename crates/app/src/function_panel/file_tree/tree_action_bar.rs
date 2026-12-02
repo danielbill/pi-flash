@@ -9,8 +9,12 @@ pub(crate) fn action_bar(
     weak: &gpui::WeakEntity<Chat>,
     t: &'static crate::appearance::theme::Theme,
 ) -> gpui::AnyElement {
+    // 操作栏项目名 = **树根**名（2026-12-02 解绑：标题描述的是树上看得见
+    // 的根，树漂到别的项目时名字跟过去；cwd/会话不动）。无树根 → 无项目
     let project: SharedString = chat
-        .project()
+        .ws
+        .tree_root
+        .as_ref()
         .map(|p| {
             p.file_name()
                 .map(|n| n.to_string_lossy().to_string())
