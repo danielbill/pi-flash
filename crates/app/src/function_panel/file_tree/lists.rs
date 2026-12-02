@@ -3,6 +3,7 @@
 //! vlist（文件名前置 + 目录段后置 dim）+ 共用滚动条条带。行渲染本体在
 //! `super::rows`（tree_row / changes_row）。
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui::{SharedString, UniformListDecoration, div, prelude::*, px, rgb};
@@ -205,6 +206,30 @@ pub(crate) fn changes_list_view(
     // 038-2 重设计：勾选常驻（进来即可提交），行点选 = 勾/取消勾选
     //（不开文件）；082 选中高亮随「点击开文件」一并退场
     let pick_set = std::sync::Arc::new(chat.ws.commit_pick.clone());
+    // 目录行三态勾选（038-4）：逐目录预算（子树全选 ✓ / 部分 − / 空），
+    // 渲染期查表零重算
+    let dir_tri: std::sync::Arc<std::collections::HashMap<PathBuf, (bool, bool)>> = {
+        let mut m = std::collections::HashMap::new();
+        for r in rows.iter().filter(|r| r.is_dir) {
+            let mut n = 0usize;
+            let mut got = 0usize;
+            for f in &chat.ws.git_files {
+                if f.path.starts_with(&r.path) {
+                    n += 1;
+                    if chat.ws.commit_pick.contains(&f.path) {
+                        got += 1;
+                    }
+                }
+            }
+            let st = match (got, n) {
+                (0, _) => (false, false),
+                (p, tot) if p == tot => (true, false),
+                _ => (false, true),
+            };
+            m.insert(r.path.clone(), st);
+        }
+        std::sync::Arc::new(m)
+    };
     div()
         .flex_1()
         .min_h_0()
@@ -259,6 +284,7 @@ pub(crate) fn changes_list_view(
                             row.clone(),
                             editing.clone(),
                             pick_set.contains(&row.path),
+                            dir_tri.get(&row.path).copied(),
                             weak_c.clone(),
                         ),
                         None => div().into_any_element(),
@@ -307,12 +333,15 @@ fn changes_row(
     row: crate::services::file_tree::TreeRow,
     editing: Option<crate::function_panel::TreeEdit>,
     picked: bool,
+    dir_state: Option<(bool, bool)>,
     weak: gpui::WeakEntity<Chat>,
 ) -> gpui::AnyElement {
     let t = theme::theme();
-    // 树模式目录行（onu1）：folder 开/闭图标 + 目录名，点击折叠/展开；
-    // 无 checkbox（勾选只对文件）；行基左距与文件行同 px(12)、depth 步进
-    // 14（同树行缩进观感）；行高同 CHANGES_ROW_H（vlist 统一行高零改动）
+    // 树模式目录行（onu1）：folder 开/闭图标 + 目录名（含单链压缩段，
+    // Zed 同款整段暗色），点击折叠/展开；行尾三态勾选框（038-4 对齐 Zed：
+    // ✓ 全选/− 部分/空未选，点击整子树选/清，不冒泡到折叠）；行基左距与
+    // 文件行同 px(12)、depth 步进 14（同树行缩进观感）；行高同
+    // CHANGES_ROW_H（vlist 统一行高零改动）
     if row.is_dir {
         let folder = crate::services::file_icons::get_generic_folder_icon(row.expanded);
         let mut el = div()
@@ -342,10 +371,47 @@ fn changes_row(
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .text_ellipsis()
-                    .text_color(rgb(t.text))
+                    .text_color(rgb(t.text_dim))
                     .child(SharedString::from(row.name.clone())),
             )
             .child(div().flex_1());
+        // 三态勾选框：点击整子树选/清（部分态点击 → 全选），压住冒泡
+        // 不触发行折叠
+        let (dir_checked, dir_partial) = dir_state.unwrap_or((false, false));
+        let dp_pick = row.path.clone();
+        let weak_tri = weak.clone();
+        el = el.child(
+            div()
+                .id(SharedString::from(format!(
+                    "chg-tri-{}",
+                    row.path.display()
+                )))
+                .cursor_pointer()
+                .child(crate::ui::kit::checkbox_xl_tri(dir_checked, dir_partial))
+                .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    let _ = weak_tri.update(cx, |c, cx| {
+                        let sub: Vec<PathBuf> =
+                            c.ws.git_files
+                                .iter()
+                                .map(|f| f.path.clone())
+                                .filter(|p| p.starts_with(&dp_pick))
+                                .collect();
+                        let all =
+                            !sub.is_empty() && sub.iter().all(|p| c.ws.commit_pick.contains(p));
+                        if all {
+                            for p in sub {
+                                c.ws.commit_pick.remove(&p);
+                            }
+                        } else {
+                            for p in sub {
+                                c.ws.commit_pick.insert(p);
+                            }
+                        }
+                        cx.notify();
+                    });
+                }),
+        );
         let dp = row.path.clone();
         let weak_fold = weak.clone();
         el = el.on_click(move |_, _, cx| {
@@ -376,10 +442,12 @@ fn changes_row(
         .h(px(CHANGES_ROW_H))
         .flex()
         .items_center()
-        .px(px(12.))
-        .gap(px(7.))
         .overflow_hidden()
         .cursor_pointer()
+        // 树模式按 depth 缩进（List 模式 depth 恒 0 = 原 px(12) 等价）
+        .pl(px(12. + row.depth as f32 * 14.))
+        .pr(px(12.))
+        .gap(px(7.))
         // 行框恒挂透明占位（同 tree_row：编辑态只换色不动布局，防 1px 抖动）
         .border_1()
         .border_color(gpui::transparent_black())
@@ -395,15 +463,37 @@ fn changes_row(
             .child(edit_input_slot(e.input.clone()))
             .children(message.map(|m| validation_note(m, border)));
     } else {
-        // 021 五改：文件名前置（各行文件名同一起点左对齐、恒可见），目录段
-        // 后置 dim、仅在过长时收缩截断（中段省略），尾部弹性空隙吃掉剩余宽
+        // 状态图标列（038-4 对齐 Zed git_ui GitStatusIcon）：形状随状态
+        //（plus/minus/dot/alert），色走 GitStatus::color 语义盘
+        if let Some(st) = row.git {
+            el = el.child(div().flex_shrink_0().child(crate::ui::icon(
+                st.status_icon(),
+                14.,
+                st.color(),
+            )));
+        }
+        // 删除/冲突行名字染状态色（Zed 同款）；其余名字正常色。文件名前置
+        //（各行同一起点左对齐、恒可见），目录段后置 dim、仅在过长时收缩
+        // 截断（中段省略），尾部弹性空隙吃掉剩余宽
+        let name_color = match row.git {
+            Some(s)
+                if matches!(
+                    s,
+                    crate::services::git::GitStatus::Deleted
+                        | crate::services::git::GitStatus::Conflict
+                ) =>
+            {
+                s.color()
+            }
+            _ => t.text,
+        };
         el = el.child(
             div()
                 .flex_shrink_0()
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis()
-                .text_color(rgb(t.text))
+                .text_color(rgb(name_color))
                 .child(SharedString::from(file_name)),
         );
         el = el.child(

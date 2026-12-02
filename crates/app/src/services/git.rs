@@ -32,6 +32,18 @@ impl GitStatus {
             GitStatus::Renamed => 0x60a5fa,
         }
     }
+
+    /// 状态图标（Zed git_ui `GitStatusIcon` 同形：SquarePlus/
+    /// SquareMinus/SquareDot/TriangleAlert；色由 [`Self::color`] 出）
+    pub fn status_icon(&self) -> &'static str {
+        match self {
+            GitStatus::Deleted => "icon-gst-deleted",
+            GitStatus::Modified => "icon-gst-modified",
+            GitStatus::Conflict => "icon-gst-conflict",
+            // Added/Untracked/Renamed 同落 plus 方框（Zed else 分支同款）
+            _ => "icon-gst-added",
+        }
+    }
 }
 
 #[derive(Debug, Clone)]

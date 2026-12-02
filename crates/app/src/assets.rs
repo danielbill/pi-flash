@@ -155,6 +155,12 @@ assets! {
     // pi-flash-onu1 变更列表 List/Tree 切换钮（lucide list-tree / list）
     "icons/icon-list-tree.svg",
     "icons/icon-list.svg",
+    // 038-4 变更树状态图标（Zed git_ui GitStatusIcon 同形：SquarePlus /
+    // SquareMinus / SquareDot / TriangleAlert，色走 GitStatus::color 语义盘）
+    "icons/icon-gst-added.svg",
+    "icons/icon-gst-deleted.svg",
+    "icons/icon-gst-modified.svg",
+    "icons/icon-gst-conflict.svg",
     // 021 文件树操作栏/右键菜单（lucide，路径照官方 24x24 stroke-2）
     "icons/git-commit-horizontal.svg",
     "icons/at-sign.svg",

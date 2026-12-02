@@ -50,3 +50,36 @@ pub(crate) fn checkbox_xl(checked: bool) -> AnyElement {
         })
         .into_any_element()
 }
+
+/// 20px XL 三态勾选框（038-4 对齐 Zed 目录行）：`partial` = 部分
+/// 子文件选中，accent 底 + 白横线（Zed indeterminate 同款）；`checked`
+/// 优先级低于 partial。视觉件由 ui/kit 统一产出。
+pub(crate) fn checkbox_xl_tri(checked: bool, partial: bool) -> AnyElement {
+    let t = T();
+    let on = checked || partial;
+    div()
+        .size(px(checkbox::SIZE_XL))
+        .flex_shrink_0()
+        .rounded(px(5.))
+        .border_1()
+        .border_color(rgb(if on { t.accent } else { t.border }))
+        .bg(rgb(if on { t.accent } else { t.bg_panel }))
+        .flex()
+        .items_center()
+        .justify_center()
+        .when(partial, |d| {
+            d.child(crate::ui::icon(
+                "minus",
+                checkbox::CHECK_XL,
+                t.accent_contrast,
+            ))
+        })
+        .when(!partial && checked, |d| {
+            d.child(crate::ui::icon(
+                "check",
+                checkbox::CHECK_XL,
+                t.accent_contrast,
+            ))
+        })
+        .into_any_element()
+}

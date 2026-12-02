@@ -266,6 +266,20 @@ pub fn flatten_changes(cwd: &Path, git_files: &[GitFile]) -> Vec<TreeRow> {
         .collect()
 }
 
+/// 内存聚合树节点（变更树）：子目录（字典序）+ 直挂文件
+struct Node {
+    dirs: std::collections::BTreeMap<String, Node>,
+    files: Vec<(String, PathBuf, GitStatus)>,
+}
+impl Node {
+    fn new() -> Self {
+        Self {
+            dirs: std::collections::BTreeMap::new(),
+            files: Vec::new(),
+        }
+    }
+}
+
 /// 「只看变更」的树形行表（pi-flash-onu1，Zed git panel Tree 视图，默认）：
 /// 纯内存聚合 git_files（**不读盘**），只有含变更文件的目录出现；目录默认
 /// 折叠，展开集复用全树 `expanded`（两视图展开习惯互通）。行 `name` =
@@ -277,19 +291,6 @@ pub fn flatten_changes_tree(
     git_files: &[GitFile],
     expanded: &HashSet<PathBuf>,
 ) -> Vec<TreeRow> {
-    /// 内存聚合树节点：子目录（字典序）+ 直挂文件
-    struct Node {
-        dirs: std::collections::BTreeMap<String, Node>,
-        files: Vec<(String, PathBuf, GitStatus)>,
-    }
-    impl Node {
-        fn new() -> Self {
-            Self {
-                dirs: std::collections::BTreeMap::new(),
-                files: Vec::new(),
-            }
-        }
-    }
     let mut root = Node::new();
     for f in git_files {
         let rel = f.path.strip_prefix(cwd).unwrap_or(&f.path);
@@ -308,49 +309,68 @@ pub fn flatten_changes_tree(
             ));
         }
     }
-    fn walk(
-        node: &Node,
-        dir: &Path,
-        depth: usize,
-        expanded: &HashSet<PathBuf>,
-        out: &mut Vec<TreeRow>,
-    ) {
-        // 目录先（BTreeMap 已字典序），展开才下钻
-        for (name, child) in &node.dirs {
-            let sub = dir.join(name);
-            let open = expanded.contains(&sub);
-            out.push(TreeRow {
-                path: sub.clone(),
-                name: name.clone(),
-                depth,
-                is_dir: true,
-                expanded: open,
-                git: None,
-                changed_dot: true,
-                ignored: false,
-            });
-            if open {
-                walk(child, &sub, depth + 1, expanded, out);
-            }
-        }
-        let mut files = node.files.clone();
-        files.sort_by(|a, b| a.0.cmp(&b.0));
-        for (name, path, status) in files {
-            out.push(TreeRow {
-                path,
-                name,
-                depth,
-                is_dir: false,
-                expanded: false,
-                git: Some(status),
-                changed_dot: false,
-                ignored: false,
-            });
+    let mut out = Vec::new();
+    walk_with_chain(&root, cwd, 0, expanded, &mut out);
+    out
+}
+
+/// 单链目录压缩（Zed 同语义）：自身无直挂文件、且只有一个子目录时，
+/// 沿链合并为一行 `a/b/c`（展开态/下钻取链尾目录）；分叉或有文件即止。
+/// 返回（压缩名、链尾绝对路径、链尾节点引用）。
+fn chain_tail<'a>(node: &'a Node, dir: &Path, name: &str) -> (String, PathBuf, &'a Node) {
+    let mut name = name.to_string();
+    let mut cur = node;
+    let mut cur_dir = dir.to_path_buf();
+    while cur.files.is_empty() && cur.dirs.len() == 1 {
+        let (seg, child) = cur.dirs.iter().next().unwrap();
+        name.push('/');
+        name.push_str(seg);
+        cur_dir = cur_dir.join(seg);
+        cur = child;
+    }
+    (name, cur_dir, cur)
+}
+
+fn walk_with_chain(
+    node: &Node,
+    dir: &Path,
+    depth: usize,
+    expanded: &HashSet<PathBuf>,
+    out: &mut Vec<TreeRow>,
+) {
+    // 目录先（BTreeMap 已字典序），单链压缩成一行，展开才下钻
+    for (name, child) in &node.dirs {
+        let sub = dir.join(name);
+        let (chain, tail_dir, tail) = chain_tail(child, &sub, name);
+        let open = expanded.contains(&tail_dir);
+        out.push(TreeRow {
+            path: tail_dir.clone(),
+            name: chain,
+            depth,
+            is_dir: true,
+            expanded: open,
+            git: None,
+            changed_dot: true,
+            ignored: false,
+        });
+        if open {
+            walk_with_chain(tail, &tail_dir, depth + 1, expanded, out);
         }
     }
-    let mut out = Vec::new();
-    walk(&root, cwd, 0, expanded, &mut out);
-    out
+    let mut files = node.files.clone();
+    files.sort_by(|a, b| a.0.cmp(&b.0));
+    for (name, path, status) in files {
+        out.push(TreeRow {
+            path,
+            name,
+            depth,
+            is_dir: false,
+            expanded: false,
+            git: Some(status),
+            changed_dot: false,
+            ignored: false,
+        });
+    }
 }
 
 /// Per-directory `.gitignore`, or `None` when the directory has none.

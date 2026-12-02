@@ -161,34 +161,12 @@ pub(crate) fn files_view(
                         .child(SharedString::from(format!("-{del}"))),
                 );
             }
-            // 全选框：贴统计行尾（flex_1 吃掉余宽），与下方勾选列对齐
-            //（头行/行同 px(12) 右内距）；点选 = 全选/全不选切换
-            let all_picked = chat.ws.commit_pick.len() == n;
-            let weak_all = weak.clone();
-            head = head.child(div().flex_1()).child(
-                div()
-                    .id("git-select-all")
-                    .cursor_pointer()
-                    .child(crate::ui::kit::checkbox_xl(all_picked))
-                    .on_click(move |_, _, cx| {
-                        let _ = weak_all.update(cx, |c, cx| {
-                            if c.ws.commit_pick.len() == c.ws.git_files.len()
-                                && !c.ws.git_files.is_empty()
-                            {
-                                c.ws.commit_pick.clear();
-                            } else {
-                                c.ws.commit_pick =
-                                    c.ws.git_files.iter().map(|f| f.path.clone()).collect();
-                            }
-                            cx.notify();
-                        });
-                    }),
-            );
-            // 视图切换钮（onu1）：全选框右侧，循环 List/Tree；图标 = 当前
-            // 形态（tree → list-tree / list → list）。默认 Tree。
+            // 视图切换钮（onu1）：循环 List/Tree，图标 = 当前形态
+            //（tree → list-tree / list → list）；放全选框左侧，让全选
+            // 框贴右缘与下方勾选列对齐
             let weak_view = weak.clone();
             let tree_mode = chat.ws.git_changes_tree;
-            head = head.child(
+            head = head.child(div().flex_1()).child(
                 div()
                     .id("git-view-toggle")
                     .cursor_pointer()
@@ -208,6 +186,29 @@ pub(crate) fn files_view(
                         let _ = weak_view.update(cx, |c, cx| {
                             c.ws.git_changes_tree = !c.ws.git_changes_tree;
                             c.rebuild_tree();
+                            cx.notify();
+                        });
+                    }),
+            );
+            // 全选框：贴统计行尾（切换钮让位后仍贴右缘），与下方勾选列对齐
+            //（头行/行同 px(12) 右内距）；点选 = 全选/全不选切换
+            let all_picked = chat.ws.commit_pick.len() == n;
+            let weak_all = weak.clone();
+            head = head.child(
+                div()
+                    .id("git-select-all")
+                    .cursor_pointer()
+                    .child(crate::ui::kit::checkbox_xl(all_picked))
+                    .on_click(move |_, _, cx| {
+                        let _ = weak_all.update(cx, |c, cx| {
+                            if c.ws.commit_pick.len() == c.ws.git_files.len()
+                                && !c.ws.git_files.is_empty()
+                            {
+                                c.ws.commit_pick.clear();
+                            } else {
+                                c.ws.commit_pick =
+                                    c.ws.git_files.iter().map(|f| f.path.clone()).collect();
+                            }
                             cx.notify();
                         });
                     }),
