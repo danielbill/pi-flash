@@ -267,23 +267,39 @@ pub fn write_session_mcp_config(
     crate::config::write_json(path, &json!({ "mcpServers": servers }))
 }
 
-/// 清扫 `<数据目录>/tmp/mcp/` 下 mtime 早于 `max_age` 的会话快照，返回删除
-/// 个数。这些是 PF 自己生成的临时件（丢了随时重建），故直接删、不进回收站；
-/// 目录不存在 / 单项 stat 失败一律跳过，不向上报错。
-pub fn sweep_session_mcp_configs(max_age: std::time::Duration) -> usize {
+/// 会话路径键快照的孤儿窗（活进程引用窗远小于此，超窗必无人引用）。
+pub const SNAPSHOT_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(7 * 86_400);
+
+/// draft 键快照的孤儿窗：活草稿只活几分钟（一个 turn + 空闲退役），晋级后
+/// rebind 即按会话路径键重写；超 24h 还叫 `draft-*.json` 的必是孤儿（进程
+/// 引用早已消失）。启动一次扫描时用双窗，避免这类文件躺满 7 天。
+pub const DRAFT_SNAPSHOT_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(86_400);
+
+/// 启动清扫（pumps 揭幕后一次）：会话路径键窗 [`SNAPSHOT_MAX_AGE`]，
+/// draft 键窗 [`DRAFT_SNAPSHOT_MAX_AGE`]。
+pub fn sweep_session_mcp_configs() -> usize {
     let Some(dir) = crate::paths::session_mcp_config_dir() else {
         return 0;
     };
-    sweep_stale_session_mcp_configs(&dir, max_age)
+    sweep_stale_session_mcp_configs(&dir, SNAPSHOT_MAX_AGE, DRAFT_SNAPSHOT_MAX_AGE)
 }
 
 /// [`sweep_session_mcp_configs`] 的目录版（纯函数，测试注入目录）。
-pub fn sweep_stale_session_mcp_configs(dir: &Path, max_age: std::time::Duration) -> usize {
+/// 双窗口：`draft-*.json` 用 `draft_max_age`（活草稿只活几分钟，超窗必孤儿），
+/// 其余（会话路径键）用 `max_age`；只删 `*.json`，单项失败跳过。
+pub fn sweep_stale_session_mcp_configs(
+    dir: &Path,
+    max_age: std::time::Duration,
+    draft_max_age: std::time::Duration,
+) -> usize {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return 0;
     };
     let cutoff = std::time::SystemTime::now()
         .checked_sub(max_age)
+        .unwrap_or(std::time::UNIX_EPOCH);
+    let draft_cutoff = std::time::SystemTime::now()
+        .checked_sub(draft_max_age)
         .unwrap_or(std::time::UNIX_EPOCH);
     let mut removed = 0usize;
     for entry in entries.flatten() {
@@ -300,7 +316,16 @@ pub fn sweep_stale_session_mcp_configs(dir: &Path, max_age: std::time::Duration)
         let Ok(mtime) = meta.modified() else {
             continue;
         };
-        if mtime < cutoff && std::fs::remove_file(&path).is_ok() {
+        let is_draft = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .is_some_and(|s| s.starts_with("draft-"));
+        let due = if is_draft {
+            mtime < draft_cutoff
+        } else {
+            mtime < cutoff
+        };
+        if due && std::fs::remove_file(&path).is_ok() {
             removed += 1;
         }
     }

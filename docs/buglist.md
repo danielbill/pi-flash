@@ -998,12 +998,13 @@
 - 修法：普通会话与任务会话**同口径**——勾选写本会话快照（`tmp/mcp/<key>.json` 完整开关表）
   + 镜像 `rt.session_mcp_servers`（原 `task_mcp_servers` 改名，None=跟随全局）+ 标重绑；
   spawn 写快照传 `--mcp-config` 的逻辑原样复用；菜单/胶囊初始态回落全局 enabled；
-  菜单底部新增「↺ 跟随全局默认」（仅普通会话：置 None + 删快照 + 重绑）；草稿晋级时快照
-  随 session_ext 同批 rename；`~/.pi/agent/mcp.json` 从此只有设置页能写。宿主枚举
+  菜单底部新增「↺ 跟随全局默认」（仅普通会话：置 None + 删快照 + 重绑）；快照路径**终身稳定**
+  （draft 名不随晋级改，孤儿交启动清扫；12-02 竞态教训后定稿，严禁 rename）；
+  `~/.pi/agent/mcp.json` 从此只有设置页能写。宿主枚举
   `McpHost` 删 `Global` 变体（script 任务页并入 TaskPage 口径，配方字段对 script 无效但无害）。
 - 验收：①普通会话勾全局关闭的 server → 下一轮工具出现，`mcp.json` 不变，快照出现；
-  ②「跟随全局默认」→ 快照删、下一轮工具消失；③新会话先勾再发首条 → 快照随晋级迁移；
-  ④设置页改全局不影响已点过 MCP 的会话。
+  ②「跟随全局默认」→ 快照删、下一轮工具消失；③新会话先勾再发首条 → draft 名快照原地保留，
+  下一轮重绑按当前 key 另写新份；④设置页改全局不影响已点过 MCP 的会话。
 
 ## MCP：定时任务快照悬空——晋级 rename 与 adapter 迟读竞态（2026-12-02 修，待构建验收）
 
@@ -1014,8 +1015,8 @@
   晋级 rename（12-01 为防孤儿加的）把文件搬到会话路径键 → argv 路径悬空 → adapter 迟读
   不列 → 回落全局默认（双 `enabled:false`）→ 双 disabled。07:28 是竞态赢家。
 - 修法：`session_ops` 删 rename，**快照路径终身稳定**（argv 持有原路径）；孤儿 `draft-N.json`
-  由 7 天清扫 + purge 回收；下一轮重绑 spawn 本就按当前 key 重写新快照。文档同步
-  pi-rpc.md / 052。
+  由启动双窗清扫（draft 键 24h / 会话路径键 7 天，`SNAPSHOT_MAX_AGE`/`DRAFT_SNAPSHOT_MAX_AGE`）
+  + purge 回收；下一轮重绑 spawn 本就按当前 key 重写新快照。文档同步 pi-rpc.md / 052。
 - 验收：定时 agent 任务（带 ghzw 配方）三轮全绿——每轮网关 `1/2 servers`、`mcp__ghzw__*`
   直调成功、`tmp/mcp` 里 draft-N.json 原地保留（不再出现会话路径名的新 json）。
 - 附带教训：子代理拿不到工具时会自行「修配置」（改全局文件）——任务 prompt 应明示

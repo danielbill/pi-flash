@@ -72,7 +72,7 @@ impl Chat {
     /// 路径重写」的正常双写窗口，比这更旧的必是孤儿。
     pub(crate) fn spawn_tmp_sweep(&mut self) {
         std::thread::spawn(|| {
-            pi_link::mcp::sweep_session_mcp_configs(std::time::Duration::from_secs(7 * 86_400));
+            pi_link::mcp::sweep_session_mcp_configs();
         });
     }
 

@@ -127,7 +127,7 @@
     07:28 读得早才碰上）；孤儿 draft-N.json 由清扫回收。菜单底部
     「↺ 跟随全局默认」（仅普通会话）置 `None` + 删快照 + 标重绑，撤销
     会话显式集；`~/.pi/agent/mcp.json` 从此只有设置页能写。清扫入口见
-    052 会话管理（7 天 mtime 过期）。
+    052 会话管理（启动清扫：会话键 7 天 / draft 键 24h 双窗）。
   - 实测（2026-12-01，`loadMcpConfigWithSources` + 真 `~/.pi/agent/mcp.json`）：
     快照 `{"ghzw":{"disabled":false}}` → ghzw `disabled:false` 且 command
     从全局继承；`{"ghzw":{"enabled":true}}` → disabled 仍为 true（选不
