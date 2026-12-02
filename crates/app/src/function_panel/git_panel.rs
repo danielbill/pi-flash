@@ -117,10 +117,11 @@ impl Chat {
                 }
                 chat.ws.git_files = files;
                 chat.ws.git_add_del = add_del;
-                // 038-4 Zed 同款初始展开：首次换入把压缩链目录（A/B/C）
-                // 全部展开，变更文件直接可见；分叉目录仍折叠，后续展开
-                // 习惯由用户点击决定（expanded_dirs 跨刷新持久）
-                if !chat.ws.git_changes_tree || chat.ws.expanded_dirs.is_empty() {
+                // 038-4 Zed 同款初始展开：每个项目首次换入把压缩链目录
+                //（A/B/C）全部展开，变更文件直接可见；与主树展开习惯解耦
+                //（expanded_dirs 常非空，不能作守卫——曾致进项目不展开）。
+                // 分叉目录仍折叠；之后刷新不再动，用户折叠/展开跨刷新持久
+                if chat.ws.git_tree_seeded.insert(cwd.clone()) {
                     for f in &chat.ws.git_files {
                         let Ok(rel) = f.path.strip_prefix(cwd.as_path()) else {
                             continue;

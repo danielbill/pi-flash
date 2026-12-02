@@ -164,6 +164,9 @@ pub(crate) struct WsUi {
     pub(crate) git_changes_tree: bool,
     /// 提交信息输入框（4 行高，Enter = 提交）
     pub(crate) git_commit_input: gpui::Entity<TextInput>,
+    /// 已做过变更树初始展开的项目（038-4）：每 cwd 只 seed 一次，回老
+    /// 项目保持用户折叠/展开习惯，不再自动撑开
+    pub(crate) git_tree_seeded: std::collections::HashSet<PathBuf>,
 }
 
 impl Chat {
