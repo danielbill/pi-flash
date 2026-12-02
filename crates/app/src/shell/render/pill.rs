@@ -93,6 +93,12 @@ impl Chat {
                     items.extend(
                         crate::session::menu_rows::tools_preset_rows(&preset_key)
                             .into_iter()
+                            // chat-only 档自 InputPanel 菜单隐藏（2026-12-01
+                            // 用户令：用不到了）——只在消费端滤，共享表不删
+                            // 行：档位本身与 spawn 分支保留（存量会话可能停
+                            // 在该档，pill 照显示、可换出），设置·子代理页
+                            // 044-0 六档不变
+                            .filter(|row| row.key != "chat-only")
                             // 046 任务页嵌入态：档位固定 full+ 单档（2026-12-01
                             // 用户令：其余档会让 agent 运行卡死，工具胶囊已改
                             // 静态不弹菜单）——此过滤兜「会话区开着菜单切到
