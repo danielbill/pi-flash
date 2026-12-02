@@ -173,6 +173,8 @@ pub(crate) fn commit_section(
                         crate::ui::BtnSize::Md,
                         crate::ui::BtnVariant::Secondary,
                     )
+                    // 文本字号 = 面板字号 - 1（Md 默认 ui_size(12) 覆盖到 10）
+                    .text_size(crate::appearance::ui_size(10.))
                     .ml_auto()
                     .flex()
                     .items_center()

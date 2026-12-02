@@ -132,9 +132,14 @@ pub(crate) fn files_view(
                         t.text_muted,
                     ))
                     .child(SharedString::from(chat.ws.branch.clone()))
+                    // 分隔符对齐 fn_bar（footer_bar.rs 同款）：两侧 4px、
+                    // 字号面板-1、面板字体、text_faint
                     .child(
                         div()
-                            .text_color(rgb(t.text_muted))
+                            .mx(px(crate::ui::tokens::space::SP2))
+                            .text_size(crate::appearance::ui_size(10.))
+                            .font_family(crate::appearance::panel_font().family)
+                            .text_color(rgb(t.text_faint))
                             .child(SharedString::from("|")),
                     );
             }
