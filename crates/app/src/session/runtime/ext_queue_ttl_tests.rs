@@ -34,9 +34,9 @@ fn blocking_ttl_gates_retire() {
         std::time::Duration::from_secs(1),
         true
     )]));
-    // 超过保护窗（600s）的阻塞件放行——泵死扩展不再钉死退役
+    // 超过保护窗（= 通用空闲窗 60s）的阻塞件放行——泵死扩展不再钉死退役
     assert!(ext_queue_allows_retire(&[pending(
-        std::time::Duration::from_secs(601),
+        std::time::Duration::from_secs(crate::session::retire::EXT_BLOCKING_TTL_SECS + 1,),
         true
     )]));
     // fire-and-forget 恒放行（黄点事故口径）

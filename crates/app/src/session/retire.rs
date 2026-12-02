@@ -5,13 +5,18 @@
 //! 虚拟化、节流等管理纪律仍在各自域（047 文档钉口径），本模块只管退役
 //! 决策与执行。
 //!
-//! 口径（2026-11-24 拍板）：
+//! 口径（2026-12-02 拍板，演进自 2026-11-24 双窗）：
 //! - 参数**模块内定，不进 app_settings**——内存策略不是用户决策面；
-//! - **双窗**：通用会话 [`IDLE_RETIRE_SECS`]（600s）；定时任务会话
-//!   [`TASK_IDLE_RETIRE_SECS`]（30s）——任务结算后驱动体内存无消费者
+//! - **失焦短窗**：池内会话除 active 外皆已失焦（active_key 硬闸保前台），
+//!   通用会话失焦且空闲 [`IDLE_RETIRE_SECS`]（60s）即连实体退役；定时任务
+//!   会话 [`TASK_IDLE_RETIRE_SECS`]（30s）——任务结算后驱动体内存无消费者
 //!   且页签已关（046-T：任务页签开着 = 页面上有消费者，用户可能回来
 //!   插话，按通用窗待遇；关了才落回 30s 快窗），30s 即弃，零 UX 回退；
 //!   回看/续聊走 [`Chat::open_task_session`] 可交互重开（不再走 observer）；
+//! - **切走不废后台任务**（2026-12-02 用户定案）：`agent_running` 硬闸挡
+//!   运行中会话，且 pump 每事件批都 touch（last_activity 持续刷新）——
+//!   切走的会话继续跑到跑完，跑完时刻起算短窗再退；重开走 tail 秒开
+//!   + ensure_spawned 重连（发送链自动），消息全在磁盘不丢；
 //! - 任务会话**跳过**扩展阻塞件保护窗：任务无输入通道，阻塞件永远无人
 //!   兑现（放弃是必然），留着只会把 30s 快窗钉回保护窗时长；
 //! - 豁免闸不变：`agent_running`（跑着不动）、`has_live_service`（090-6
@@ -29,12 +34,15 @@ use crate::Chat;
 // ---------------------------------------------------------------------------
 
 /// 通用空闲退役窗（秒）：非 active 用户会话空闲超过此值即连实体退役。
-pub(crate) const IDLE_RETIRE_SECS: u64 = 600;
+/// 60s 失焦短窗（2026-12-02）：实测每退役会话还 ~110MB 进程常驻
+/// （node 基线 ~50 + pi 模块图 ~75，SDK/RPC 同价），600s 意味着翻看
+/// 过的历史会话驻留十分钟；60s 内回切零感知，超窗回切走 tail 秒开。
+pub(crate) const IDLE_RETIRE_SECS: u64 = 60;
 /// 定时任务会话退役窗（秒，046）：结算后 30s 即弃。
 pub(crate) const TASK_IDLE_RETIRE_SECS: u64 = 30;
-/// 扩展阻塞件保护窗（秒，047 P0-4）：对齐通用窗——超过一个空闲周期未兑现
-/// = 泵死扩展或用户已放弃，不再钉死退役。
-pub(crate) const EXT_BLOCKING_TTL_SECS: u64 = 600;
+/// 扩展阻塞件保护窗（秒，047 P0-4）：对齐通用窗（「一个空闲周期」）——
+/// 超窗未兑现 = 泵死扩展或用户已放弃，不再钉死退役。
+pub(crate) const EXT_BLOCKING_TTL_SECS: u64 = IDLE_RETIRE_SECS;
 /// 泵 tick（秒）：≤ 任务窗，保证 30s 快窗不被 tick 粒度稀释到翻倍以上。
 pub(crate) const TICK_SECS: u64 = 30;
 
@@ -61,8 +69,10 @@ pub(crate) fn ext_queue_allows_retire(q: &[ExtPending]) -> bool {
         .all(|p| !p.req.method.is_blocking() || p.at.elapsed() >= ttl)
 }
 
-/// 退役判定（纯函数，单测钉死）：`idle` = `last_activity.elapsed()`。
-/// 硬闸（运行中 / 活插件 / 无进程）先挡，再看窗口，最后阻塞件保护窗
+/// 退役判定（纯函数，单测钉死）：`idle` = `last_activity.elapsed()`
+///（agent 流式运行期间 pump 每事件批 touch，天然凑不够窗；加上
+/// `agent_running` 硬闸，切走的工作中会话双保险不退役）。硬闸
+///（运行中 / 活插件 / 无进程）先挡，再看窗口，最后阻塞件保护窗
 /// （任务页签关着的任务会话跳过——见模块头注释）。`task_tab_open` =
 /// 该会话有 [`crate::PanelTab::Task`] 页签开着（046-T）：任务窗只在页签
 /// 关闭后生效，开着按通用窗待遇（阻塞件保护窗同样恢复）。
@@ -179,7 +189,7 @@ mod tests {
 
     #[test]
     fn dual_idle_windows() {
-        assert_eq!(idle_cap_for(false), Duration::from_secs(600));
+        assert_eq!(idle_cap_for(false), Duration::from_secs(60));
         assert_eq!(idle_cap_for(true), Duration::from_secs(30));
     }
 
@@ -195,8 +205,8 @@ mod tests {
 
     #[test]
     fn general_window_respects_blocking_ttl() {
-        let fresh = Duration::from_secs(599);
-        let stale = Duration::from_secs(601);
+        let fresh = Duration::from_secs(59);
+        let stale = Duration::from_secs(61);
         // 通用窗内不退
         assert!(!retire_due(false, false, false, true, false, fresh, &[]));
         // 通用窗外 + 新鲜阻塞件拦（P0-4）
@@ -240,8 +250,8 @@ mod tests {
     #[test]
     fn task_tab_open_upgrades_to_general_window() {
         // 046-T：页签开着 = 有消费者，按通用窗待遇（阻塞件保护窗同步恢复）
-        let fresh = Duration::from_secs(599);
-        let stale = Duration::from_secs(601);
+        let fresh = Duration::from_secs(59);
+        let stale = Duration::from_secs(61);
         assert!(!retire_due(true, true, false, true, false, fresh, &[]));
         // 通用窗外 + 新鲜阻塞件拦（页签开着恢复保护窗）
         assert!(!retire_due(
