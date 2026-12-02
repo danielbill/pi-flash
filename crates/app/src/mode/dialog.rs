@@ -49,6 +49,7 @@ impl PlanUi {
                     .flat()
                     .lines(4)
                     .submit_on_enter()
+                    .shift_enter_newline()
                     .placeholder(tr("plan.feedback_ph"))
             }),
             focus_approve: cx.focus_handle(),
@@ -244,8 +245,7 @@ pub(crate) fn render_plan_approval(
                             div()
                                 .relative()
                                 .px(px(10.))
-                                .pt(px(10.))
-                                .pb(px(space::SP2))
+                                .py(px(10.))
                                 .border_2()
                                 .border_color(rgb(if fb_focused { t.accent } else { t.border }))
                                 .rounded(px(radius::INLINE))

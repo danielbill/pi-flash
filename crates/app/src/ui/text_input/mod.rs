@@ -44,6 +44,8 @@ pub struct TextInput {
     /// Enter = 提交（不插换行，vendor InputState::enter_submits）：多行显示
     /// 但单行语义的输入框（会话改名卡——标题不该含换行）用。
     submit_on_enter: bool,
+    /// 意见框档：Shift+Enter 插裸换行且不走提交链，裸 Enter 照旧提交
+    shift_enter_newline: bool,
     /// 紧凑档（22px 高 + XSmall 内距）：文件树行内改名用，塞进 24px 行
     compact: bool,
     /// 平面档（无组件底色/边框）：行内编辑的 chrome（边框/底色）由所在
@@ -95,6 +97,7 @@ impl TextInput {
             multiline: false,
             lines: None,
             submit_on_enter: false,
+            shift_enter_newline: false,
             compact: false,
             flat: false,
             form: false,
@@ -154,6 +157,13 @@ impl TextInput {
     /// 的输入框用（会话改名卡）。提交链照走 on_submit（PressEnter）。
     pub fn submit_on_enter(mut self) -> Self {
         self.submit_on_enter = true;
+        self
+    }
+
+    /// 意见框档：Shift+Enter 插裸换行且不走提交链（vendor 同名档转发），
+    /// 裸 Enter 照旧提交。仅与 submit_on_enter 组合有意义
+    pub fn shift_enter_newline(mut self) -> Self {
+        self.shift_enter_newline = true;
         self
     }
 
@@ -335,6 +345,9 @@ impl TextInput {
             }
             if submit_on_enter {
                 st = st.enter_submits();
+                if self.shift_enter_newline {
+                    st = st.shift_enter_newline();
+                }
             }
             st
         });

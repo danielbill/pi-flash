@@ -376,6 +376,8 @@ pub struct InputState {
     /// pi-flash patch：宿主声明「Enter = 提交」的多行框（会话改名卡）——
     /// enter() 不插换行，只 emit PressEnter（wrapper on_submit 链照走）
     pub(super) enter_submits: bool,
+    /// pi-flash patch：意见框档——Shift+Enter 插裸换行且不走提交链
+    pub(super) shift_enter_newline: bool,
     pub(super) soft_wrap: bool,
     /// v57: 宿主在编辑器外渲染命令/技能 chip（ZCode 原子节点 parity）。
     /// 编辑器文本为空时按退格 = 删除整个 chip（经 on_chip_backspace 回调）
@@ -532,6 +534,7 @@ impl InputState {
             masked: false,
             clean_on_escape: false,
             enter_submits: false,
+            shift_enter_newline: false,
             soft_wrap: true,
             chip_active: false,
             on_chip_backspace: None,
@@ -1177,6 +1180,14 @@ impl InputState {
         self
     }
 
+    /// pi-flash patch：意见框档——Shift+Enter 插裸换行且不走提交链，
+    /// 裸 Enter 照旧提交（PressEnter emit）。默认 false（改名卡等
+    /// 保持 Shift+Enter 同提交语义）
+    pub fn shift_enter_newline(mut self) -> Self {
+        self.shift_enter_newline = true;
+        self
+    }
+
     /// Set the soft wrap mode for multi-line input, default is true.
     pub fn soft_wrap(mut self, wrap: bool) -> Self {
         debug_assert!(self.mode.is_multi_line());
@@ -1649,6 +1660,14 @@ impl InputState {
             // 当前行缩进截到光标列，贴缩进末尾时清残留空白）；
             // 非 code_editor（composer 等）维持裸换行，行为不变
             if self.enter_submits {
+                // pi-flash patch：意见框档——Shift+Enter 插裸换行并提前
+                // 返回（不 emit PressEnter，不触发宿主 on_submit 链）；
+                // 裸 Enter 照旧不插换行、走末尾提交
+                if self.shift_enter_newline && window.modifiers().shift {
+                    self.replace_text_in_range_silent(None, "\n", window, cx);
+                    self.pause_blink_cursor(cx);
+                    return;
+                }
                 // pi-flash patch：宿主声明 Enter = 提交的多行框（会话改名
                 // 卡）：不插换行，只走末尾的 PressEnter emit（wrapper
                 // on_submit 链）；Shift+Enter 同语义（换行路径全封）
