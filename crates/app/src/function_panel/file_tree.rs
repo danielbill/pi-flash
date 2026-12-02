@@ -154,6 +154,29 @@ pub(crate) fn files_view(
                         .child(SharedString::from(format!("-{del}"))),
                 );
             }
+            // 全选框：贴统计行尾（flex_1 吃掉余宽），与下方勾选列对齐
+            //（头行/行同 px(12) 右内距）；点选 = 全选/全不选切换
+            let all_picked = chat.ws.commit_pick.len() == n;
+            let weak_all = weak.clone();
+            head = head.child(div().flex_1()).child(
+                div()
+                    .id("git-select-all")
+                    .cursor_pointer()
+                    .child(crate::ui::kit::checkbox_xl(all_picked))
+                    .on_click(move |_, _, cx| {
+                        let _ = weak_all.update(cx, |c, cx| {
+                            if c.ws.commit_pick.len() == c.ws.git_files.len()
+                                && !c.ws.git_files.is_empty()
+                            {
+                                c.ws.commit_pick.clear();
+                            } else {
+                                c.ws.commit_pick =
+                                    c.ws.git_files.iter().map(|f| f.path.clone()).collect();
+                            }
+                            cx.notify();
+                        });
+                    }),
+            );
             col = col.child(head);
         }
         col = col.child(lists::changes_list_view(chat, rows, &weak, cx));

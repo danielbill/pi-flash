@@ -28,13 +28,13 @@ pub(crate) fn checkbox(checked: bool) -> AnyElement {
         .into_any_element()
 }
 
-/// 16px 大档勾选框（038-3）：行高 28 的变更列表行尾用，14 太羞涩。
-pub(crate) fn checkbox_lg(checked: bool) -> AnyElement {
+/// 20px XL 档勾选框（038-3 终验收）：只看变更视图行选/全选用。
+pub(crate) fn checkbox_xl(checked: bool) -> AnyElement {
     let t = T();
     div()
-        .size(px(checkbox::SIZE_LG))
+        .size(px(checkbox::SIZE_XL))
         .flex_shrink_0()
-        .rounded(px(4.))
+        .rounded(px(5.))
         .border_1()
         .border_color(rgb(if checked { t.accent } else { t.border }))
         .bg(rgb(if checked { t.accent } else { t.bg_panel }))
@@ -44,7 +44,7 @@ pub(crate) fn checkbox_lg(checked: bool) -> AnyElement {
         .when(checked, |d| {
             d.child(crate::ui::icon(
                 "check",
-                checkbox::CHECK_LG,
+                checkbox::CHECK_XL,
                 t.accent_contrast,
             ))
         })
