@@ -153,19 +153,21 @@ pub(crate) fn commit_section(
         .bg(rgb(t.bg_panel))
         .flex()
         .flex_col()
-        .px(px(space::SP4))
+        // 水平 10：按钮距框右同此值（038-3 验收统一）
+        .px(px(space::SP5))
         .pt(px(space::SP2))
         .child(chat.ws.git_commit_input.clone())
         .child(
             div()
                 .flex()
                 .items_center()
-                .pt(px(space::SP2))
-                .pb(px(space::SP2))
+                .pt(px(space::SP3))
+                // 按钮距框底 10（038-3 验收：与右侧统一）
+                .pb(px(space::SP5))
                 .child(
                     crate::ui::button_base(
                         "git-commit-btn",
-                        crate::ui::BtnSize::Sm,
+                        crate::ui::BtnSize::Md,
                         crate::ui::BtnVariant::Secondary,
                     )
                     .ml_auto()

@@ -124,7 +124,11 @@ pub(crate) fn files_view(
                 .text_color(rgb(t.text_dim));
             if !chat.ws.branch.is_empty() {
                 head = head
-                    .child(crate::ui::icon("git-branch", 13., t.text_muted))
+                    .child(crate::ui::icon(
+                        "git-branch",
+                        f32::from(crate::appearance::ui_size(11.)),
+                        t.text_muted,
+                    ))
                     .child(SharedString::from(chat.ws.branch.clone()))
                     .child(
                         div()

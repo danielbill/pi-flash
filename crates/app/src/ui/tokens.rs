@@ -89,6 +89,9 @@ pub mod checkbox {
     pub const SIZE: f32 = 14.;
     pub const CHECK: f32 = 10.;
     pub const RADIO_DOT: f32 = 6.;
+    /// 大档（只看变更行尾勾选，038-3 验收：14 在 28px 行高里太羞涩）。
+    pub const SIZE_LG: f32 = 16.;
+    pub const CHECK_LG: f32 = 12.;
 }
 
 /// §5.5 输入框（px）：单行 30 / 多行 170；聚焦 accent 1px。

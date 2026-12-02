@@ -367,8 +367,8 @@ fn changes_row(
         );
         el = el.child(div().flex_1());
         // 038-2：勾选框右对齐（视觉件 = ui/kit checkbox，点行使勾选切换，
-        // 见下方 on_click）
-        el = el.child(crate::ui::kit::checkbox(picked));
+        // 见下方 on_click）；038-3 验收改大档 16px
+        el = el.child(crate::ui::kit::checkbox_lg(picked));
         let fp = row.path.clone();
         let weak_click = weak.clone();
         // on_click 与树行同款（mouse-up 触发，面板内点击语义统一）；
