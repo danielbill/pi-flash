@@ -268,6 +268,15 @@ impl Chat {
     }
 
     fn wake_batch(&mut self, batch: WakeBatch, cx: &mut gpui::Context<Chat>) {
+        // 095-1 topbar 总数的增量入口：task.* 事件的 target 会话进后台
+        // 标记观察集（046 铸的 task 会话、隐藏会话等清单外会话全靠它；
+        // psp 清单会话本来每拍 stat，这里只是事件驱动加速）。放在 action
+        // 分派之前：settled（Wake）与 started/updated（View）都覆盖
+        if batch.events.iter().any(|e| e.kind.starts_with("task.")) {
+            if let Some(target) = batch.target.as_deref() {
+                self.bg_note_session(target);
+            }
+        }
         // gen fencing：拿「开始那一代」与当前分支代号比；过期批次只记账不投递。
         // 先算当前代号，再给本批的 task.started 盖章（未带代号 → 用当前代）。
         let current = self.wake_current_gen(&batch.target, cx);

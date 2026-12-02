@@ -16,7 +16,7 @@
 use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
 use pf_context::domain::tasks::{TaskKind, TaskRun, TaskStatus};
@@ -87,7 +87,9 @@ pub(crate) fn spawn_scan() {
         .name("pf-scan-tasks".into())
         .spawn(move || {
             let t0 = std::time::Instant::now();
-            let rows = scan_ledgers(&root);
+            let (rows, sessions) = scan_ledgers_with_sessions(&root);
+            // 基线上交：topbar 后台任务总数的清单外观察集（bg.rs）
+            super::agent::bg::stash_baseline(sessions);
             let n = rows.len();
             if let Ok(mut slot) = scan_slot().lock() {
                 *slot = Some(rows);
@@ -298,9 +300,16 @@ pub(crate) fn status_color(status: TaskStatus, t: &crate::appearance::theme::The
 /// 每次只读文件尾 [`SCAN_TAIL_BYTES`]：目的是发现**还在跑 / 刚结束**的任务，
 /// 不是搬全部历史。调用方应在后台线程里跑（启动一次 + 新项目切换时）。
 pub(crate) fn scan_ledgers(root: &Path) -> Vec<RegistryRow> {
+    scan_ledgers_with_sessions(root).0
+}
+
+/// 同 [`scan_ledgers`]，但顺带返回见过的台账对应会话路径（topbar 后台
+/// 任务总数的观察集基线，bg.rs）。
+pub(crate) fn scan_ledgers_with_sessions(root: &Path) -> (Vec<RegistryRow>, Vec<PathBuf>) {
     let mut out = Vec::new();
+    let mut sessions = Vec::new();
     let Ok(dirs) = std::fs::read_dir(root) else {
-        return out;
+        return (out, sessions);
     };
     for dir in dirs.flatten() {
         let Ok(ft) = dir.file_type() else { continue };
@@ -315,12 +324,15 @@ pub(crate) fn scan_ledgers(root: &Path) -> Vec<RegistryRow> {
             if !super::agent::ledger::is_task_ledger(&p) {
                 continue;
             }
+            if let Some(s) = pi_link::paths::session_file_from_agent_task_ledger(&p) {
+                sessions.push(s);
+            }
             for row in ledger::load_tail(&p, SCAN_TAIL_BYTES) {
                 out.push(from_agent_row(&row));
             }
         }
     }
-    out
+    (out, sessions)
 }
 
 // ---- Chat 接线 ----

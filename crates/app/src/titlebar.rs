@@ -18,6 +18,8 @@ use crate::Chat;
 use crate::TabKey;
 use crate::appearance::theme::theme as T;
 use crate::i18n::tr;
+use crate::ui::WithTip;
+use crate::ui::icon;
 use crate::ui::tokens::{align, space};
 
 /// tab 拖拽载荷（zed `DraggedTab` 单 pane 版）：`ix` 供悬停插入侧判定
@@ -145,6 +147,29 @@ pub(crate) fn topbar_l(
         // 2026-11-26 用户定夺：与收放钮的盒间距从 SP2(4) 放大到 SP4(8)，
         // 图标视觉间距 15→19px；两模式（面板左/右）共用本头部，一处生效
         bar = bar.child(div().ml(px(space::SP4)).child(market_menu_btn(cx)));
+    }
+    // 095-1 后台任务总数指示（2026-12 用户令加）：monitor-play + 运行数，
+    // 全 PF 口径 = BgIndex 投影（psp 清单 + 观察集：046 task 会话、隐藏
+    // 会话——启动扫描基线 + S7 task.* 事件增量）。零 = 不渲染不占位；
+    // 非交互（tip 可点穿，不拦点击）；面板居右时也落在头部钮区尾部
+    let bg_running = chat.agent_tasks.bg.total_running();
+    if bg_running > 0 {
+        bar = bar.child(
+            div()
+                .id("topbar-bg-tasks")
+                .ml(px(space::SP4))
+                .flex()
+                .items_center()
+                .gap(px(space::SP4))
+                .with_tip("psp.bg_tasks")
+                .child(icon("monitor-play", crate::ui::tokens::icon::SM, t.accent))
+                .child(
+                    div()
+                        .text_size(crate::appearance::ui_size(11.))
+                        .text_color(rgb(t.text))
+                        .child(bg_running.to_string()),
+                ),
+        );
     }
     if panel_right {
         // 尾部窗口控制钮（迁入本段 = 窗口右上角定位不变）：flex_1 拖拽
