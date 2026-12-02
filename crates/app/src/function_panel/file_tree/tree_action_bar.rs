@@ -148,11 +148,12 @@ pub(crate) fn action_bar(
                 ))
                 .child(bar_btn(
                     "ft-toggle-changes",
-                    // 同上：树视图 = 变更 icon；变更视图 = 目录树 icon
+                    // 同上：树视图 = git 分支 icon（038-4 定稿：语义即 Git
+                    // 面板入口）；变更视图 = 目录树 icon
                     if changes_only {
                         "folder-tree"
                     } else {
-                        "git-commit-horizontal"
+                        "git-branch"
                     },
                     if changes_only {
                         tr("file_tree.back_to_tree")

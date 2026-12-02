@@ -71,7 +71,7 @@ pub(super) const TABLE: &[(&str, &str, &str, &str)] = &[
     ("file_tree.scanning_files", "正在扫描文件…", "正在掃描檔案…", "Scanning files…"),
     ("file_tree.files", "{n} 个文件", "{n} 個檔案", "{n} files"),
     ("file_tree.no_changes", "暂无变更", "暫無變更", "No changes"),
-    ("file_tree.show_changes_only", "只看变更", "只看變更", "Show changes only"),
+    ("file_tree.show_changes_only", "Git面板", "Git面板", "Git Panel"),
     ("git.commit_placeholder", "提交信息", "提交資訊", "Commit message"),
     ("file_tree.maximize", "最大化文件树", "最大化文件樹", "Maximize file tree"),
     ("file_tree.switch_project", "切换项目", "切換專案", "Switch project"),
