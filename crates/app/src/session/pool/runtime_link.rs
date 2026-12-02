@@ -189,6 +189,12 @@ impl Chat {
                     // 切回自动复位——与后台到达的丢弃路径互补。
                     if is_active && chat.dlg.plan.approval.is_none() {
                         chat.dlg.plan.approval = Some(plan.clone());
+                        // 意见框清稿 + placeholder 重取（i18n 切换随新计划
+                        // 生效；ask 卡同款防残留）
+                        chat.dlg.plan.feedback.update(cx, |ti, cx| {
+                            ti.set_placeholder(Some(crate::i18n::tr("plan.feedback_ph").into()));
+                            ti.set_value(String::new(), cx);
+                        });
                         cx.notify();
                     }
                 }

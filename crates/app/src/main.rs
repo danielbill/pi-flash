@@ -108,7 +108,8 @@ actions!(
         PreviewPageUp,
         PreviewPageDown,
         PreviewHome,
-        PreviewEnd
+        PreviewEnd,
+        PlanFocusNext
     ]
 );
 use crate::appearance::theme::theme as T;
@@ -333,6 +334,12 @@ fn main() {
                 KeyBinding::new("pagedown", PreviewPageDown, Some("MdPreview")),
                 KeyBinding::new("home", PreviewHome, Some("MdPreview")),
                 KeyBinding::new("end", PreviewEnd, Some("MdPreview")),
+                // 031-1 计划审批弹窗：tab 循环焦点（意见框→批准→否决）。
+                // 浮层监听器收不到 tab（Root tab→Tab 吞键，gpui.md keymap
+                // 节），锚定 "PlanCard" 上下文绑定；意见框内件 Input 上下
+                // 文里 tab 出 ComposerTab（后注册压 IndentInline），由卡层
+                // on_action 转发到同一循环（mode/dialog.rs）
+                KeyBinding::new("tab", PlanFocusNext, Some("PlanCard")),
                 // psp 全局三键（无上下文 = 任意焦点可用；组件输入框未占这三个键）
                 // 禁注册 cmd-*：gpui 的 cmd 是 platform 修饰键（≠ctrl 别名），
                 // 后注册会赢得 tooltip 键位反查，Windows 上显示成 Win+P

@@ -1,17 +1,28 @@
-//! 031-1 P3 计划审批弹窗：**标准模态卡**，骨架 1:1 抄
-//! `dialogs/ext_ui/dialog.rs::render_ext_dialog`（overlay::layer 遮罩 +
-//! 居中卡片 + 40px 标题栏 + info 滚动区 + footer 按钮行——不手搓）。
-//! 卡宽 = 聊天内容区宽（`workspace::chat_content_width()`，composer 胶囊
-//! /消息列同源），高 = 94% 上下居中；标题「计划」+ 标准 × 控件（§5.7）。
-//! 正文 100% 卡宽 markdown（`editor::markdown::render` 复用）；footer 两钮
-//! 一行 250×50、间距 50 并排居中。Esc/×/点外 = 否决路径（计划模式保持），
-//! 焦点走老控件链（dialog_focus + focus_arbitrate 白名单）。
+//! 031-1 P3 计划审批弹窗（2026-11-22 重设计定稿，原型 =
+//! docs/UI设计/计划弹窗-重设计-原型.html 的 gpui 直译）。骨架仍是
+//! overlay::layer 遮罩 + 居中卡片，卡宽 = 聊天内容区宽、高 = 94%；区别：
+//! - 头部：黄徽章「计划」（WARN 底 + 墨字 + 圆点）+ 计划大标题（取正文
+//!   首个 markdown 标题行，正文随之去重）+ 标准 × 控件；
+//! - 正文：100% 卡宽 markdown（editor::markdown::render 复用，独立滚动）；
+//! - 脚部：三行意见框（Enter = /plan-feedback 发回 Agent 重排，Esc = 否决）
+//!   + 键帽提示行（enter 批准 · esc 否决 · tab 切换焦点）+ 两钮等宽
+//!   120×28（批准执行 accent 实底在左 / 否决取消描边在右）。
+//! 键盘模型（Enter = 确认焦点所在组件）：意见框 on_submit 自理（打字态
+//! 卡级监听器让位防双发，ask 卡同款教训）；批准/否决钮与 dialog_focus 由
+//! 卡级监听器确认（无焦点 = 默认批准）。tab 循环走 "PlanCard" 上下文
+//! 绑定（Root tab→Tab 吞浮层监听器，gpui.md keymap 节）；意见框内件在
+//! Input 上下文里 tab 出 ComposerTab（后注册压过 IndentInline），由卡层
+//! on_action 转发到同一循环。Esc/点外/× = 否决路径（计划模式保持）。
 
-use gpui::{Context, MouseButton, SharedString, div, prelude::*, px, relative, rgb};
+use gpui::{Context, FocusHandle, FontWeight, MouseButton, div, prelude::*, px, relative, rgb};
 
 use crate::appearance::theme::Theme;
 use crate::i18n::tr;
+use crate::ui::tokens::{btn, checkbox, dialog, radius, space};
 use crate::*;
+
+/// 徽章墨字/圆点色（WARN 黄底上的定稿墨色，原型 #221d0e）
+const BADGE_INK: u32 = 0x221d0e;
 
 /// 弹窗 UI 态（挂 `DlgUi.plan`；动作在 state.rs，渲染在本文件）。
 pub(crate) struct PlanUi {
@@ -20,15 +31,47 @@ pub(crate) struct PlanUi {
     pub approval: Option<String>,
     /// 计划正文滚动句柄（info 区独立滚动）
     pub scroll: gpui::ScrollHandle,
+    /// 意见框（重设计常驻件）：Enter = /plan-feedback 发回 Agent 重排 /
+    /// Esc = 否决；on_submit/on_escape 在 boot 装配（要 root weak）。
+    pub feedback: gpui::Entity<crate::ui::TextInput>,
+    /// 批准/否决钮焦点句柄（tab 循环 + Enter 确认焦点组件的锚点）
+    pub focus_approve: FocusHandle,
+    pub focus_reject: FocusHandle,
 }
 
 impl PlanUi {
-    pub(crate) fn new(_cx: &mut Context<Chat>) -> Self {
+    pub(crate) fn new(cx: &mut Context<Chat>) -> Self {
         Self {
             approval: None,
             scroll: gpui::ScrollHandle::new(),
+            feedback: cx.new(|cx| {
+                crate::ui::TextInput::new(cx)
+                    .flat()
+                    .lines(3)
+                    .submit_on_enter()
+                    .placeholder(tr("plan.feedback_ph"))
+            }),
+            focus_approve: cx.focus_handle(),
+            focus_reject: cx.focus_handle(),
         }
     }
+}
+
+/// 计划正文首个非空行是 markdown 标题（#…）→ 提为头部大标题并从正文
+/// 去掉该行（重设计：标题只出现一次）；否则标题回落「计划」、正文原样。
+fn split_plan_title(plan: &str) -> (String, String) {
+    let mut lines = plan.lines();
+    if let Some(first) = lines.next() {
+        let t = first.trim_start();
+        if let Some(rest) = t.strip_prefix('#') {
+            let rest = rest.trim_start_matches('#').trim();
+            if !rest.is_empty() {
+                let body = lines.collect::<Vec<_>>().join("\n");
+                return (rest.to_string(), body.trim_start_matches('\n').to_string());
+            }
+        }
+    }
+    (tr("plan.title").to_string(), plan.to_string())
 }
 
 /// 渲染审批弹窗（调用方保证 `chat.dlg.plan.approval.is_some()`；未挂起时
@@ -42,16 +85,39 @@ pub(crate) fn render_plan_approval(
         return div().into_any_element();
     };
     let scroll = chat.dlg.plan.scroll.clone();
+    let (title, body) = split_plan_title(&plan);
     let weak_close = weak.clone();
-    // Esc / 点外 / 标题 × = 否决路径（需求：否决/取消（Esc）——计划模式
+    // Esc / 点外 / × = 否决路径（需求：否决/取消（Esc）——计划模式
     // 保持，agent 随 abort 停止，用户在 composer 自行输入新想法）
     let weak_dismiss = weak_close.clone();
     let dismiss = move |_w: &mut gpui::Window, cx: &mut gpui::App| {
         let _ = weak_dismiss.update(cx, |c, cx| c.mc_plan_reject(cx));
     };
-    // 标准模态 = render_ext_dialog 同款骨架：layer 遮罩 + 居中卡片 +
-    // stop_click（卡片内点击不冒泡成否决）；焦点 = dialog_focus（ESC 派发）
+    // Enter = 确认焦点所在组件。监听器挂在 layer 外壳（dialog_focus 与
+    // 卡内输入框/按钮两条焦点路径的共同祖先）；打字态让位见 state.rs。
+    let weak_enter = weak.clone();
+    let on_enter = move |ev: &gpui::KeyDownEvent, window: &mut gpui::Window, cx: &mut gpui::App| {
+        if ev.keystroke.key == "enter" {
+            let _ = weak_enter.update(cx, |c, cx| c.plan_enter_confirm(window, cx));
+        }
+    };
+    // tab 循环：PlanCard 上下文绑定（Root tab→Tab 吞键，监听器必死） +
+    // ComposerTab 兜底（意见框内件的 Input 上下文更深，PlanCard 绑定够
+    // 不到；tab 在内件里出 ComposerTab，冒泡到卡层转发同一循环）。
+    let weak_tab = weak.clone();
+    let on_tab = move |_: &crate::PlanFocusNext, window: &mut gpui::Window, cx: &mut gpui::App| {
+        let _ = weak_tab.update(cx, |c, cx| c.plan_cycle_focus(window, cx));
+    };
+    let weak_tab2 = weak.clone();
+    let on_composer_tab =
+        move |_: &crate::ComposerTab, window: &mut gpui::Window, cx: &mut gpui::App| {
+            let _ = weak_tab2.update(cx, |c, cx| c.plan_cycle_focus(window, cx));
+        };
     crate::ui::overlay::layer(true, Some(&chat.dlg.dialog_focus), dismiss)
+        .key_context("PlanCard")
+        .on_action(on_tab)
+        .on_action(on_composer_tab)
+        .on_key_down(on_enter)
         .flex()
         .items_center()
         .justify_center()
@@ -65,29 +131,35 @@ pub(crate) fn render_plan_approval(
                 .bg(rgb(t.bg_panel))
                 .border_1()
                 .border_color(rgb(t.border))
-                .rounded_lg()
+                .rounded(px(dialog::RADIUS))
                 .overflow_hidden()
                 .flex()
                 .flex_col()
                 .shadow_lg()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                // ── 标题栏 40px（§5.7：标题左、关闭钮右上；ext 弹窗同款） ──
+                // ── 头部：黄徽章 + 大标题 + ×（定稿：无渐变线/无元信息行，
+                //    徽章与标题同一水平线，标题栏较旧版削 10px） ──
                 .child(
                     div()
-                        .h(px(40.))
                         .flex_shrink_0()
                         .flex()
                         .items_center()
-                        .justify_between()
-                        .px_4()
+                        .gap(px(space::SP6))
+                        .pt(px(space::SP6))
+                        .pb(px(space::SP4))
+                        .px(px(dialog::PAD))
                         .border_b_1()
                         .border_color(rgb(t.border))
+                        .child(plan_badge())
                         .child(
                             div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
                                 .text_size(crate::appearance::ui_size(14.))
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(rgb(t.text))
-                                .child(tr("plan.title")),
+                                .child(title),
                         )
                         .child(crate::ui::overlay::close_btn(
                             "plan-close",
@@ -97,7 +169,8 @@ pub(crate) fn render_plan_approval(
                             },
                         )),
                 )
-                // ── 计划正文（100% 卡宽，独立滚动，markdown 复用件） ──
+                // ── 计划正文（100% 卡宽，独立滚动，markdown 复用件；
+                //    标题行已上头部，正文去重） ──
                 .child(
                     div()
                         .flex_1()
@@ -111,76 +184,196 @@ pub(crate) fn render_plan_approval(
                                 .left(px(0.))
                                 .w_full()
                                 .h_full()
-                                .px_4()
-                                .py_3()
+                                .px(px(dialog::PAD))
+                                .py(px(space::SP6))
                                 .overflow_y_scroll()
                                 .track_scroll(&scroll)
-                                .child(crate::editor::markdown::render(&plan, t, false)),
+                                .child(crate::editor::markdown::render(&body, t, false)),
                         )
                         .child(crate::ui::psp_scrollbar::menu_scrollbar(&scroll)),
                 )
-                // ── footer 按钮行（ext 弹窗同款：border_t + px_4 py_3）；
-                //    背景同左侧功能面板（nav 层）；两钮一行 300×50、间距 50
-                //    并排居中，文字居中（2026-11-09 定稿） ──
+                // ── 脚部：意见框 + 提示/按钮行（nav 层底，同 ext 弹窗） ──
                 .child(
                     div()
                         .flex_shrink_0()
                         .bg(rgb(t.nav))
                         .flex()
-                        .justify_center()
-                        .gap(px(50.))
-                        .px_4()
-                        .py_3()
+                        .flex_col()
+                        .gap(px(space::SP4))
+                        .px(px(dialog::PAD))
+                        .pt(px(space::SP6))
+                        .pb(px(space::SP6))
                         .border_t_1()
                         .border_color(rgb(t.border))
-                        .child(plan_btn(
-                            "plan-approve",
-                            weak.clone(),
-                            tr("plan.approve").into(),
-                            t,
-                            |c, cx| c.mc_plan_approve(cx),
-                        ))
-                        .child(plan_btn(
-                            "plan-reject",
-                            weak.clone(),
-                            tr("plan.reject").into(),
-                            t,
-                            |c, cx| c.mc_plan_reject(cx),
-                        )),
+                        // 意见框：三行高 flat 输入 + ✎ 图标；Enter 发回
+                        // Agent 重排（on_submit 装配在 boot），Esc = 否决
+                        .child(
+                            div()
+                                .relative()
+                                .border_1()
+                                .border_color(rgb(t.border))
+                                .rounded(px(radius::INLINE))
+                                .child(
+                                    div()
+                                        .absolute()
+                                        .left(px(space::SP6))
+                                        .top(px(space::SP4))
+                                        .text_size(crate::appearance::ui_size(12.))
+                                        .text_color(rgb(t.text_dim))
+                                        .child("✎"),
+                                )
+                                .child(
+                                    div()
+                                        .pl(px(30.))
+                                        .child(chat.dlg.plan.feedback.clone().into_any_element()),
+                                ),
+                        )
+                        .child(plan_footer(chat, weak, t)),
                 ),
         ))
         .into_any_element()
 }
 
-/// 两钮同款 Secondary 定制大钮（2026-11-09 定稿：300×50 并排居中，文字
-/// 居中）。点击 stop_propagation 不触发浮层外点关闭。
-fn plan_btn(
-    id: &'static str,
-    weak: gpui::WeakEntity<Chat>,
-    label: SharedString,
-    t: &Theme,
-    on: impl Fn(&mut Chat, &mut Context<Chat>) + 'static,
-) -> gpui::AnyElement {
+/// 黄徽章「计划」（WARN 底 + 墨字圆点 + 墨字；h24 = BTN_SM、r5，原型定稿）
+fn plan_badge() -> gpui::Div {
     div()
-        .id(id)
-        .w(px(300.))
-        .h(px(50.))
-        .px(px(14.))
-        .rounded(px(6.))
+        .h(px(btn::SM_H))
+        .px(px(space::SP5))
+        .rounded(px(radius::INLINE))
+        .bg(rgb(crate::appearance::theme::WARN))
+        .flex()
+        .items_center()
+        .gap(px(space::SP3))
+        .child(
+            div()
+                .size(px(checkbox::RADIO_DOT))
+                .rounded_full()
+                .bg(rgb(BADGE_INK)),
+        )
+        .child(
+            div()
+                .text_size(crate::appearance::ui_size(11.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(rgb(BADGE_INK))
+                .child(tr("plan.title").to_string()),
+        )
+}
+
+/// 脚部行：键帽提示居左 + 两钮居右（批准 accent 实底在左、否决描边在右，
+/// 等宽 120×28 —— 原型定稿）
+fn plan_footer(chat: &Chat, weak: &gpui::WeakEntity<Chat>, t: &Theme) -> gpui::Div {
+    let hints = div()
+        .flex()
+        .items_center()
+        .gap(px(space::SP3))
+        .child(kbd_chip(t, "enter"))
+        .child(hint_label(t, &tr("plan.hint_approve")))
+        .child(hint_sep(t))
+        .child(kbd_chip(t, "esc"))
+        .child(hint_label(t, &tr("plan.hint_reject")))
+        .child(hint_sep(t))
+        .child(kbd_chip(t, "tab"))
+        .child(hint_label(t, &tr("plan.hint_tab")));
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .child(hints)
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(space::SP5))
+                .child(plan_btn(
+                    "plan-approve",
+                    &chat.dlg.plan.focus_approve,
+                    weak.clone(),
+                    tr("plan.approve").to_string(),
+                    t,
+                    true,
+                    |c, cx| c.mc_plan_approve(cx),
+                ))
+                .child(plan_btn(
+                    "plan-reject",
+                    &chat.dlg.plan.focus_reject,
+                    weak.clone(),
+                    tr("plan.reject").to_string(),
+                    t,
+                    false,
+                    |c, cx| c.mc_plan_reject(cx),
+                )),
+        )
+}
+
+/// 键帽（规范键帽 r5：mono 小字 + border 圆角盒；高 16 为原型定稿一次性
+/// 值——规范无键帽高 token）
+fn kbd_chip(t: &Theme, label: &'static str) -> gpui::Div {
+    div()
+        .h(px(16.))
+        .px(px(space::SP2))
+        .rounded(px(radius::INLINE))
         .border_1()
         .border_color(rgb(t.border))
+        .flex()
+        .items_center()
+        .font_family(crate::editor::markdown::MONO_FAMILY)
+        .text_size(crate::appearance::ui_size(10.))
+        .text_color(rgb(t.text_dim))
+        .child(label)
+}
+
+fn hint_label(t: &Theme, label: &str) -> gpui::Div {
+    div()
+        .text_size(crate::appearance::ui_size(11.))
+        .text_color(rgb(t.text_dim))
+        .child(label.to_string())
+}
+
+fn hint_sep(t: &Theme) -> gpui::Div {
+    div()
+        .text_size(crate::appearance::ui_size(11.))
+        .text_color(rgb(t.text_faint))
+        .child("·")
+}
+
+/// 弹窗按钮（原型定稿：120×28 等宽、文字居中；primary = accent 实底）。
+/// 点击 stop_propagation 不触发浮层外点关闭；track_focus = tab 循环与
+/// Enter 确认焦点组件的锚点。
+fn plan_btn(
+    id: &'static str,
+    focus: &FocusHandle,
+    weak: gpui::WeakEntity<Chat>,
+    label: String,
+    t: &Theme,
+    primary: bool,
+    on: impl Fn(&mut Chat, &mut Context<Chat>) + 'static,
+) -> gpui::AnyElement {
+    let base = div()
+        .id(id)
+        .track_focus(focus)
+        .w(px(120.))
+        .h(px(btn::MD_H))
+        .rounded(px(radius::CTRL))
         .flex()
         .items_center()
         .justify_center()
         .cursor_pointer()
         .text_size(crate::appearance::ui_size(12.))
-        .font_weight(gpui::FontWeight::SEMIBOLD)
-        .text_color(rgb(t.text))
-        .hover(|s| s.bg(rgb(t.bg_hover)))
-        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-            cx.stop_propagation();
-            let _ = weak.update(cx, |c, cx| on(c, cx));
-        })
-        .child(label)
-        .into_any_element()
+        .font_weight(FontWeight::SEMIBOLD);
+    let base = if primary {
+        base.bg(rgb(t.accent))
+            .text_color(rgb(t.accent_contrast))
+            .hover(|s| s.bg(rgb(t.accent_hover)))
+    } else {
+        base.border_1()
+            .border_color(rgb(t.border))
+            .text_color(rgb(t.text))
+            .hover(|s| s.bg(rgb(t.bg_hover)))
+    };
+    base.on_mouse_down(MouseButton::Left, move |_, _, cx| {
+        cx.stop_propagation();
+        let _ = weak.update(cx, |c, cx| on(c, cx));
+    })
+    .child(label)
+    .into_any_element()
 }

@@ -15,7 +15,9 @@
  *
  * 通道契约（P1 消费）：
  * - PF→ext：`prompt "/plan"`（支持 on/off 参数）、`"/plan-approve"`、
- *   `"/plan-reject"` —— 扩展命令，流式中也立即执行（rpc-commands.md:31）。
+ *   `"/plan-reject"`、`"/plan-feedback <意见>"`（重设计：意见回传，模型
+ *   同轮重排再 present，计划态保持）—— 扩展命令，流式中也立即执行
+ *   （rpc-commands.md:31）。
  * - ext→PF：ctx.ui.setStatus("pf-plan", JSON) fire-and-forget 广播：
  *   `{"v":1,"enabled":bool,"pending":string|null}`，pending = 挂起计划正文。
  * - 持久化：pi.appendEntry("pf-plan-mode",{enabled})；session_start 恢复
@@ -71,7 +73,10 @@ function isSafeCommand(command: string): boolean {
 
 let planEnabled = false;
 let pendingPlan: string | null = null;
-let resolvePending: ((verdict: "approved" | "rejected" | "aborted") => void) | null = null;
+let pendingFeedback = "";
+let resolvePending: ((
+	verdict: "approved" | "rejected" | "feedback" | "aborted",
+) => void) | null = null;
 
 function broadcast(ctx: ExtensionContext): void {
 	try {
@@ -107,7 +112,9 @@ function syncToolExposure(pi: ExtensionAPI): void {
 	}
 }
 
-function settle(verdict: "approved" | "rejected" | "aborted"): void {
+function settle(
+	verdict: "approved" | "rejected" | "feedback" | "aborted",
+): void {
 	if (resolvePending) {
 		const res = resolvePending;
 		resolvePending = null;
@@ -233,6 +240,20 @@ When the plan is complete (and only then), call the '${PLAN_TOOL}' tool with the
 						details: undefined,
 					};
 				}
+				if (verdict === "feedback") {
+					const fb = pendingFeedback;
+					pendingFeedback = "";
+					return {
+						content: [{
+							type: "text",
+							text:
+								`The user rejected the plan and sent feedback (plan mode is still on). ` +
+								`Address the feedback, refine the plan, and call the '${PLAN_TOOL}' tool again with the revised plan.\n\n` +
+								`<user-feedback>\n${fb}\n</user-feedback>`,
+						}],
+						details: undefined,
+					};
+				}
 				if (verdict === "rejected") {
 					if (planEnabled) {
 						return {
@@ -292,10 +313,23 @@ When the plan is complete (and only then), call the '${PLAN_TOOL}' tool with the
 		},
 	});
 
+	pi.registerCommand("plan-feedback", {
+		description: "Reject the pending plan with feedback, agent re-plans (PF plan mode)",
+		handler: async (args, ctx) => {
+			if (!pendingPlan) {
+				ctx.ui.notify("plan-feedback: no pending plan.");
+				return;
+			}
+			pendingFeedback = (args ?? "").trim();
+			settle("feedback");
+		},
+	});
+
 	// ---- 会话切换/冷恢复：重置后从会话条目恢复并广播（裁决 1）----
 	pi.on("session_start", async (_event, ctx) => {
 		planEnabled = false;
 		pendingPlan = null;
+		pendingFeedback = "";
 		resolvePending = null;
 		try {
 			const entries = ctx.sessionManager.getEntries() as Array<{

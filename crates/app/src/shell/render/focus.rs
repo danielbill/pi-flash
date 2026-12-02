@@ -78,9 +78,24 @@ impl Chat {
                 }
             }
         } else if self.dlg.plan.approval.is_some() {
-            // 031-1 计划审批弹窗：无输入件——开窗焦点归 dialog_focus（overlay
-            // 层 = ESC 否决派发路径），逐帧保持不被 composer 抢回
-            if !self.dlg.dialog_focus.is_focused(window) {
+            // 031-1 计划审批弹窗（2026-11-22 重设计）：默认焦点归意见输入
+            // 框（Enter = 发回重排）。内件建好后恒向真句柄收口（tab 在内件
+            // 建好前循环到 fallback 句柄也能自愈移交）；钮持焦不抢（用户
+            // 点钮后逐帧仲裁不再拽回输入框，Enter 确认焦点组件才成立）。
+            // 首帧内件未建先落 dialog_focus（fallback 句柄不在元素树里，
+            // 推上焦点位是空路径）。ESC：输入框 on_escape 与浮层
+            // dialog_focus 两路同语义 = 否决。
+            if self.dlg.plan.focus_approve.is_focused(window)
+                || self.dlg.plan.focus_reject.is_focused(window)
+            {
+                return;
+            }
+            if self.dlg.plan.feedback.read(cx).has_inner() {
+                let handle = self.dlg.plan.feedback.read(cx).focus_handle_in(cx);
+                if !handle.is_focused(window) {
+                    window.focus(&handle);
+                }
+            } else if !self.dlg.dialog_focus.is_focused(window) {
                 window.focus(&self.dlg.dialog_focus);
             }
         } else if self.dlg.dialog.is_some()

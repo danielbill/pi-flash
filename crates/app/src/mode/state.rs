@@ -6,7 +6,7 @@
 //! plan_sync_pending 的 spawn 同步）。
 
 use crate::*;
-use gpui::Context;
+use gpui::{Context, Window};
 use pi_link::protocol::Command;
 
 impl Chat {
@@ -64,5 +64,55 @@ impl Chat {
         self.dlg.plan.approval = None;
         self.rt().update(cx, |r, cx| r.abort_stream(cx));
         cx.notify();
+    }
+
+    /// 弹窗意见框【回车】（2026-11-22 重设计）：`/plan-feedback <意见>`
+    /// 发回——扩展以 feedback 判定放行 present_plan（计划态保持，模型
+    /// 看到意见同轮重排再 present），PF 关弹窗等下一份计划到达。
+    pub(crate) fn mc_plan_feedback(&mut self, feedback: String, cx: &mut Context<Self>) {
+        self.rt().read(cx).rpc(&Command::Prompt {
+            message: format!("/plan-feedback {}", feedback).into(),
+            images: Vec::new(),
+            streaming_behavior: None,
+        });
+        self.dlg.plan.approval = None;
+        cx.notify();
+    }
+
+    /// Enter = 确认焦点所在组件（2026-11-22 重设计）：意见框打字态让位
+    /// （on_submit 自理，卡级监听器再确认 = 双发，ask 卡同款教训）；焦点
+    /// 在否决钮 = 否决，其余（批准钮/dialog_focus 悬空）= 默认批准。
+    pub(crate) fn plan_enter_confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self
+            .dlg
+            .plan
+            .feedback
+            .read(cx)
+            .focus_handle_in(cx)
+            .is_focused(window)
+        {
+            return;
+        }
+        if self.dlg.plan.focus_reject.is_focused(window) {
+            self.mc_plan_reject(cx);
+        } else {
+            self.mc_plan_approve(cx);
+        }
+    }
+
+    /// tab 循环焦点：意见框 → 批准钮 → 否决钮 → 回意见框（PlanCard 上下
+    /// 文绑定 + ComposerTab 兜底两条路都汇到这里；意见框用内件真句柄——
+    /// fallback 句柄不在元素树里，推上焦点位是空路径，text_input has_inner
+    /// 注释）。
+    pub(crate) fn plan_cycle_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let input = self.dlg.plan.feedback.read(cx).focus_handle_in(cx);
+        let order = [
+            input,
+            self.dlg.plan.focus_approve.clone(),
+            self.dlg.plan.focus_reject.clone(),
+        ];
+        let cur = order.iter().position(|h| h.is_focused(window));
+        let next = cur.map_or(0, |i| (i + 1) % order.len());
+        window.focus(&order[next]);
     }
 }

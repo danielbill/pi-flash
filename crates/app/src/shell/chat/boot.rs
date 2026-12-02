@@ -348,6 +348,28 @@ impl Chat {
                 });
             }));
         });
+        // 计划弹窗意见框（2026-11-22 重设计）：Enter = /plan-feedback 发
+        // 回 Agent 重排（defer 同 ask_input——回调在输入框自身 update 里
+        // 发起，mc_plan_feedback 会回头动 Chat 态，防 double-lease）；
+        // Esc = 否决（浮层 dialog_focus 的 Esc 同语义，两路都收敛到
+        // mc_plan_reject）。
+        let weak_fb = cx.entity().downgrade();
+        let weak_esc = weak_fb.clone();
+        chat.dlg.plan.feedback.update(cx, |ti, _| {
+            ti.set_on_submit(Box::new(move |v, cx| {
+                let text = v.trim().to_string();
+                if text.is_empty() {
+                    return;
+                }
+                let weak_fb = weak_fb.clone();
+                cx.defer(move |cx| {
+                    let _ = weak_fb.update(cx, |c, cx| c.mc_plan_feedback(text, cx));
+                });
+            }));
+            ti.set_on_escape(Box::new(move |app| {
+                let _ = weak_esc.update(app, |c, cx| c.mc_plan_reject(cx));
+            }));
+        });
         // 文件树 / git / fs watch 的挂载全部随「进入项目」动作走
         //（spawn_boot_restore / switch_project），无项目态零挂载。
 

@@ -1,0 +1,430 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>031-1 计划弹窗 · 重设计原型 — PF</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:ital,wght@0,400;0,500;0,700;1,400&display=swap" rel="stylesheet">
+<style>
+/* ============================================================
+   031-1 计划审批弹窗 · 重设计原型（对齐 ask_card 设计语言）
+   基准：docs/UI设计/UI组件规范.md + theme.rs ONE_DARK 实测色板
+   关键变化 vs 现状：
+   ① 头部黄徽章「计划」+ 计划标题 + 元信息行（同问卡语言）
+   ② 步骤清单 / 文件表 / 代码块 富排版（markdown 复用件观感）
+   ③ 底部：意见输入行 + 键帽提示 + 右对齐按钮组（次要左·主要右）
+   ④ 顶部 2px 琥珀→accent 渐变发丝线 + 入场/逐行动效
+   令牌：modal 760 R10 · BTN_MD 28 r6 · 键帽 r5 · 步骤框 14 r3
+   ============================================================ */
+:root{
+  /* ONE_DARK（theme.rs::ONE_DARK 1:1） */
+  --bg:#22252b; --bg-panel:#282c33; --bg-hover:#343843; --bg-selected:#3b3f4a;
+  --border:#353a45; --text:#d7dadf; --text-muted:#9ea4af; --text-dim:#828996;
+  --text-soft:#767d8a; --text-faint:#6b7280;
+  --accent:#6189eb; --accent-hover:#7ba0f0; --accent-contrast:#ffffff;
+  --user-bg:#2f333d; --assistant-bg:#262931; --tool-bg:#2a2e36;
+  --chrome:#23262c; --nav:#2b2f36; --danger:#df5561;
+  --plan:#eec559;          /* 问卡徽章黄（截图实测） */
+  --plan-ink:#221d0e;      /* 黄底上的深字 */
+  --ok:#7fb285; --mod:#d0a35f;
+  --mono:'JetBrains Mono',Consolas,monospace;
+  --ui:'Segoe UI','Microsoft YaHei UI','PingFang SC',sans-serif;
+}
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{height:100%}
+body{
+  background:#141519;
+  background-image:
+    radial-gradient(1200px 600px at 18% -10%, rgba(238,197,89,.045), transparent 60%),
+    radial-gradient(900px 500px at 95% 110%, rgba(97,137,235,.05), transparent 60%);
+  font-family:var(--ui);color:var(--text);
+  display:flex;flex-direction:column;align-items:center;
+  padding:22px 24px 30px;gap:14px;font-size:13px;
+}
+
+/* ---------- 页眉说明条 ---------- */
+.specbar{width:min(1240px,100%);display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.specbar h1{font-size:14px;font-weight:600;letter-spacing:.2px}
+.specbar .tag{
+  font-size:11px;color:var(--text-muted);border:1px solid var(--border);
+  border-radius:5px;padding:3px 8px;background:#1b1d22;
+}
+.specbar .tag b{color:var(--plan);font-weight:600}
+.specbar .dims{font-size:11.5px;color:var(--text-dim);font-family:var(--mono);letter-spacing:.2px;margin-left:auto}
+
+/* ---------- 设计要点卡 ---------- */
+.notes{width:min(1240px,100%);display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+.note{
+  background:#1d2026;border:1px solid var(--border);border-radius:8px;
+  padding:10px 12px;font-size:11.5px;line-height:1.55;color:var(--text-muted);
+}
+.note b{display:block;color:var(--text);font-size:12px;margin-bottom:3px;font-weight:600}
+.note .no{font-family:var(--mono);font-size:10px;color:var(--plan);margin-right:6px}
+
+/* ---------- 应用窗框（CSD 10px 特例） ---------- */
+.app{
+  width:min(1240px,100%);height:782px;flex:none;
+  background:var(--bg);border:1px solid #3a3f4b;border-radius:10px;overflow:hidden;
+  box-shadow:0 24px 80px rgba(0,0,0,.55),0 4px 16px rgba(0,0,0,.4);
+  display:flex;flex-direction:column;position:relative;
+}
+.titlebar{
+  height:40px;flex:none;background:var(--chrome);
+  border-bottom:1px solid rgba(53,58,69,.6);
+  display:flex;align-items:center;padding-left:14px;gap:10px;
+}
+.titlebar .logo{width:16px;height:16px;border-radius:4px;background:linear-gradient(135deg,#6189eb,#9a6bff)}
+.titlebar .t{font-size:12px;color:var(--text-muted);font-weight:600}
+.titlebar .sess{font-size:12px;color:var(--text-faint);margin-left:6px}
+.win-controls{margin-left:auto;display:flex;height:100%}
+.win-controls .wc{width:42px;height:40px;display:grid;place-items:center;color:var(--text-muted);font-size:10px;font-family:var(--mono)}
+.win-controls .wc:hover{background:var(--bg-hover)}
+.win-controls .wc.close:hover{background:#d8626a;color:#fff}
+
+.main{flex:1;display:flex;min-height:0}
+
+/* dock —— 弹窗只盖会话区 */
+.dock{
+  width:224px;flex:none;background:var(--nav);
+  border-right:1px solid rgba(53,58,69,.6);
+  display:flex;flex-direction:column;padding:10px 10px 0;gap:2px;font-size:12px;
+}
+.dock .sec{font-size:10px;color:var(--text-faint);letter-spacing:.6px;padding:6px 2px 4px}
+.dock .row{height:28px;border-radius:5px;display:flex;align-items:center;gap:8px;padding:0 8px;color:var(--text-dim);white-space:nowrap;overflow:hidden}
+.dock .row .ic{width:12px;text-align:center;opacity:.75;font-size:11px}
+.dock .row.active{background:var(--bg-selected);color:var(--text);font-weight:600}
+.dock .row .meta{margin-left:auto;font-size:10px;color:var(--text-faint);font-family:var(--mono)}
+.dock .spacer{flex:1}
+
+/* 会话区（被弹窗压暗的底景） */
+.session{flex:1;min-width:0;position:relative;background:var(--bg);overflow:hidden}
+.ghost{position:absolute;inset:0;padding:22px 28px;display:flex;flex-direction:column;gap:12px;filter:blur(.4px)}
+.ghost .bub{border-radius:8px;padding:10px 14px;font-size:12.5px;line-height:1.6;max-width:72%}
+.ghost .bub.user{background:var(--user-bg);align-self:flex-end;color:var(--text-muted)}
+.ghost .bub.ai{background:var(--assistant-bg);color:var(--text-dim)}
+.ghost .composer{
+  margin-top:auto;height:40px;border-radius:20px;background:var(--bg-panel);
+  border:1px solid var(--border);display:flex;align-items:center;padding:0 16px;
+  color:var(--text-faint);font-size:12px;gap:8px;
+}
+/* 压暗层 */
+.session .dim{position:absolute;inset:0;background:rgba(18,19,23,.62);backdrop-filter:blur(1.5px)}
+
+/* ============================================================
+   计划弹窗本体：浮动卡 760 · R_MODAL 10 · 垂直撑满留 24
+   ============================================================ */
+.modal-wrap{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:24px}
+.plan{
+  width:760px;max-height:100%;display:flex;flex-direction:column;
+  background:var(--bg-panel);border:1px solid #3d4350;border-radius:10px;
+  box-shadow:0 32px 90px rgba(0,0,0,.6),0 6px 22px rgba(0,0,0,.45);
+  overflow:hidden;position:relative;
+  animation:cardIn .26s cubic-bezier(.2,.7,.3,1);
+}
+@keyframes cardIn{from{opacity:0;transform:translateY(10px) scale(.985)}to{opacity:1;transform:none}}
+.plan.leaving{animation:cardOut .18s ease forwards}
+@keyframes cardOut{to{opacity:0;transform:translateY(6px) scale(.99)}}
+
+/* ---------- 头部：黄徽章 + 标题 + 元信息 ---------- */
+.plan-head{flex:none;padding:12px 16px 8px;display:flex;gap:12px;align-items:center}
+.badge{
+  flex:none;height:24px;display:inline-flex;align-items:center;gap:6px;
+  background:var(--plan);color:var(--plan-ink);border-radius:5px;
+  padding:0 10px;font-size:11px;font-weight:700;letter-spacing:.5px;
+}
+.badge .dot{width:6px;height:6px;border-radius:99px;background:var(--plan-ink);opacity:.85;animation:pulse 2.2s ease-in-out infinite}
+@keyframes pulse{0%,100%{opacity:.85}50%{opacity:.35}}
+.head-main{flex:1;min-width:0}
+.plan-title{font-size:14px;font-weight:700;line-height:1.45;letter-spacing:.2px}
+.head-close{
+  flex:none;width:28px;height:28px;border-radius:6px;border:none;cursor:pointer;
+  background:transparent;color:var(--text-muted);font-size:13px;line-height:1;
+  display:grid;place-items:center;transition:background .12s,color .12s;
+}
+.head-close:hover{background:var(--bg-hover);color:var(--text)}
+
+/* ---------- 正文：markdown 预览 ---------- */
+.plan-body{flex:1;min-height:0;overflow-y:auto;border-top:1px solid rgba(53,58,69,.6)}
+.plan-body::-webkit-scrollbar{width:10px}
+.plan-body::-webkit-scrollbar-thumb{width:6px;border-radius:99px;background:rgba(158,164,175,.28);border:4px solid transparent;background-clip:padding-box}
+.plan-body::-webkit-scrollbar-thumb:hover{width:10px;border-width:1px;background:rgba(158,164,175,.5);background-clip:padding-box}
+.md{padding:18px 24px 22px;font-size:12.5px;line-height:1.7;color:var(--text)}
+.md .lead{color:var(--text-muted)}
+.md .lead code{font-family:var(--mono);font-size:11px;color:#98c3f0;background:var(--tool-bg);border:1px solid rgba(53,58,69,.7);border-radius:3px;padding:1px 5px}
+.md h2{
+  font-size:13px;font-weight:700;margin:20px 0 8px;display:flex;align-items:center;gap:7px;letter-spacing:.2px;
+}
+.md h2:first-of-type{margin-top:6px}
+.md h2 .hash{color:var(--accent);font-family:var(--mono);font-size:12px;font-weight:700}
+.md h2 .cnt{margin-left:auto;font-family:var(--mono);font-size:10px;font-weight:400;color:var(--text-faint)}
+
+/* 步骤清单（§5.4：框 14 r3 勾 10；行 hover 洗底） */
+.steps{list-style:none;margin:4px 0}
+.steps li{
+  display:flex;gap:10px;align-items:flex-start;margin:2px 0;
+  padding:6px 8px;border-radius:6px;cursor:default;
+  transition:background .12s;animation:rowIn .3s cubic-bezier(.2,.7,.3,1) backwards;
+}
+.steps li:nth-child(1){animation-delay:.05s}.steps li:nth-child(2){animation-delay:.09s}
+.steps li:nth-child(3){animation-delay:.13s}.steps li:nth-child(4){animation-delay:.17s}
+.steps li:nth-child(5){animation-delay:.21s}
+@keyframes rowIn{from{opacity:0;transform:translateX(-6px)}to{opacity:1;transform:none}}
+.steps li:hover{background:rgba(52,56,67,.55)}
+.steps li:hover .cbx{border-color:var(--accent)}
+.cbx{
+  flex:none;width:14px;height:14px;border-radius:3px;margin-top:3px;
+  border:1px solid var(--border);background:transparent;cursor:pointer;
+  display:grid;place-items:center;font-size:10px;color:var(--accent-contrast);
+  transition:background .12s,border-color .12s;
+}
+.steps li.done .cbx{background:var(--accent);border-color:var(--accent)}
+.steps li.done .cbx::after{content:'✓';font-size:9px;font-weight:700}
+.steps li.done .tx{color:var(--text-dim);text-decoration:line-through;text-decoration-color:rgba(130,137,150,.5)}
+.steps .tx strong{font-weight:600}
+.steps .f{font-family:var(--mono);font-size:11px;color:var(--text-dim)}
+
+/* 代码块 */
+.md pre{
+  background:#1e2127;border:1px solid var(--border);border-radius:8px;
+  padding:12px 14px;margin:8px 0;overflow-x:auto;
+}
+.md pre code{font-family:var(--mono);font-size:11.5px;line-height:1.65;color:#c3c8d1;white-space:pre}
+.md pre .cm{color:#6b7280}.md pre .kw{color:#7ba0f0}.md pre .st{color:#8ec07c}.md pre .fn{color:#e0b589}
+
+/* 影响文件表 */
+.md table{border-collapse:collapse;width:100%;margin:8px 0;font-size:12px}
+.md th{text-align:left;font-size:10.5px;font-weight:600;color:var(--text-muted);padding:5px 10px;border-bottom:1px solid var(--border);background:var(--tool-bg)}
+.md td{padding:6px 10px;border-bottom:1px solid rgba(53,58,69,.5)}
+.md td.mono{font-family:var(--mono);font-size:11px;color:#98c3f0}
+.md td .pill-add{color:var(--ok);font-size:11px}
+.md td .pill-mod{color:var(--mod);font-size:11px}
+.md td .stage{font-family:var(--mono);font-size:10.5px;color:var(--text-dim)}
+
+/* 普通列表 */
+.md ul{margin:6px 0;padding-left:20px}
+.md ul li{margin:3px 0;color:var(--text)}
+.md ul li code{font-family:var(--mono);font-size:11px;color:#98c3f0;background:var(--tool-bg);border:1px solid rgba(53,58,69,.7);border-radius:3px;padding:1px 5px}
+
+/* ---------- 底部操作面板 ---------- */
+.plan-foot{flex:none;border-top:1px solid rgba(53,58,69,.6);padding:12px 16px 14px;display:flex;flex-direction:column;gap:10px;background:rgba(35,38,44,.5)}
+/* 行 1：意见输入（高 30 r5，聚焦 accent） */
+.fb{position:relative;display:flex;align-items:center}
+.fb .pen{position:absolute;left:11px;font-size:11px;color:var(--text-faint);pointer-events:none}
+.fb textarea{
+  width:100%;height:72px;resize:none;border-radius:5px;background:var(--bg);
+  border:1px solid var(--border);color:var(--text);
+  font-family:var(--ui);font-size:12px;line-height:1.6;padding:7px 12px 7px 30px;outline:none;
+  transition:border-color .12s,background .12s;
+}
+.fb textarea::placeholder{color:var(--text-faint)}
+.fb textarea:focus{border-color:var(--accent);background:var(--bg-panel)}
+.fb .pen{top:9px}
+/* 行 2：键帽提示居左（上版布局），等宽双钮居右、批准在左 */
+.foot-row{display:flex;align-items:center;gap:8px}
+.hints{display:flex;align-items:center;gap:10px;margin-right:auto}
+.hint{display:flex;align-items:center;gap:5px;font-size:10.5px;color:var(--text-soft)}
+kbd{
+  font-family:var(--mono);font-size:9.5px;font-weight:600;color:var(--text-muted);
+  background:var(--bg);border:1px solid var(--border);border-radius:5px;
+  padding:2px 6px;line-height:1;letter-spacing:.3px;
+}
+.foot-row .btn{width:120px;justify-content:center}
+.btn{
+  height:28px;border-radius:6px;border:none;cursor:pointer;
+  font-family:var(--ui);font-size:12px;font-weight:600;letter-spacing:.2px;
+  display:inline-flex;align-items:center;gap:7px;padding:0 14px;
+  transition:background .12s,border-color .12s,color .12s,box-shadow .12s,transform .06s;
+}
+.btn:active{transform:translateY(1px)}
+.btn:focus-visible{outline:1px solid var(--accent);outline-offset:1px}
+/* 次要（否决）：透明底 + border，文字中性；主要（批准）accent 实底在左 */
+.btn-reject{background:transparent;color:var(--text-muted);border:1px solid var(--border)}
+.btn-reject:hover{background:var(--bg-hover);color:var(--text)}
+/* 主要（批准）：accent 实底，hover 微光 */
+.btn-approve{background:var(--accent);color:var(--accent-contrast)}
+.btn-approve:hover{background:var(--accent-hover);box-shadow:0 2px 14px rgba(97,137,235,.35)}
+.btn-approve.ok{background:#3f7d54;box-shadow:0 2px 14px rgba(127,178,133,.3)}
+/* 已批准后的状态条 */
+.approved-strip{
+  display:none;align-items:center;gap:8px;font-size:11.5px;color:var(--ok);
+  animation:rowIn .25s ease backwards;
+}
+.approved-strip.show{display:flex}
+.approved-strip.show{display:flex}
+.approved-strip .tick{width:14px;height:14px;border-radius:99px;background:rgba(127,178,133,.15);border:1px solid rgba(127,178,133,.5);display:grid;place-items:center;font-size:9px}
+</style>
+</head>
+<body>
+
+<div class="specbar">
+  <h1>031-1 计划审批弹窗 · 重设计原型</h1>
+  <span class="tag"><b>对齐 ask_card</b> 徽章/键帽/行语言</span>
+  <span class="tag">modal 760 · R_MODAL 10</span>
+  <span class="tag">BTN_MD 28 · 等宽双钮 · 批准在左</span>
+  <span class="tag">意见输入 3 行 72px</span>
+  <span class="dims">esc 关闭 · enter 批准 · 点步骤框可勾</span>
+</div>
+
+<div class="notes">
+  <div class="note"><b><span class="no">01</span>头部 = 问卡语言</b>黄徽章「计划」+ 计划标题升为弹窗主行，仅此一行，不加元信息。</div>
+  <div class="note"><b><span class="no">02</span>正文富排版</b>步骤清单带 hover 与勾选、文件表 +/- 着色、代码块降底色——markdown 复用件的原生观感。</div>
+  <div class="note"><b><span class="no">03</span>底部 = 意见优先</b>意见框三行高（回车换行、发回按钮另说），下方批准/否决等宽双钮、批准在左，键帽随钮走。</div>
+  <div class="note"><b><span class="no">04</span>动效克制</b>顶部无渐变无发丝线；入场 240ms + 步骤 stagger 40ms，无常驻动画。</div>
+</div>
+
+<div class="app">
+  <div class="titlebar">
+    <div class="logo"></div>
+    <span class="t">pi-flash</span>
+    <span class="sess">— 031 计划模式实现</span>
+    <div class="win-controls"><div class="wc">─</div><div class="wc">□</div><div class="wc close">✕</div></div>
+  </div>
+
+  <div class="main">
+    <div class="dock">
+      <div class="sec">会话</div>
+      <div class="row"><span class="ic">▤</span>031 计划模式实现<span class="meta">now</span></div>
+      <div class="row"><span class="ic">▤</span>090 插件生命周期收尾<span class="meta">2h</span></div>
+      <div class="sec">文件</div>
+      <div class="row"><span class="ic">▸</span>crates / app / src</div>
+      <div class="row"><span class="ic">·</span>session / input</div>
+      <div class="spacer"></div>
+    </div>
+
+    <div class="session">
+      <!-- 底景：被压暗的会话 -->
+      <div class="ghost">
+        <div class="bub user">进入计划模式，先调研 ZCode 的 plan 审批交互，然后给我一份实施计划。</div>
+        <div class="bub ai">已读完 mode/ 与 dialogs/ 相关代码。计划已起草完毕，提交审批——批准后我将退出计划模式开始执行。</div>
+        <div class="composer"><span>▸</span> 输入消息…</div>
+      </div>
+      <div class="dim"></div>
+
+      <!-- ============ 计划弹窗 ============ -->
+      <div class="modal-wrap">
+        <div class="plan" id="plan">
+          <div class="plan-head">
+            <span class="badge"><span class="dot"></span>计划</span>
+            <div class="head-main">
+              <div class="plan-title">为输入面板新增「计划模式」</div>
+            </div>
+            <button class="head-close" id="closeBtn" title="否决并关闭 (Esc)">✕</button>
+          </div>
+
+          <div class="plan-body">
+            <div class="md">
+              <p class="lead">依据 031-1 需求与 ZCode 对照调研结论。闸门落在 pi 进程内（asset 扩展 <code>plan_mode.ts</code>），PF 侧只做状态投影与审批 UI。</p>
+
+              <h2><span class="hash">##</span>实施步骤<span class="cnt">0/5</span></h2>
+              <ul class="steps" id="steps">
+                <li><span class="cbx"></span><span class="tx"><strong>扩展核心</strong>：状态机 / 三命令 / <code>tool_call</code> 硬闸 / 提醒注入 — <span class="f">assets/plan_mode.ts</span></span></li>
+                <li><span class="cbx"></span><span class="tx"><strong>装配</strong>：全档位挂载 + 磁盘落盘 — <span class="f">tools_recipe.rs</span></span></li>
+                <li><span class="cbx"></span><span class="tx"><strong>状态通道</strong>：<code>setStatus("pf-plan")</code> 拦截 → <code>plan_enabled</code> 字段 + disposition 校验</span></li>
+                <li><span class="cbx"></span><span class="tx"><strong>菜单</strong>：工具菜单顶部「计划模式」+ 分隔线（正交勾选）</span></li>
+                <li><span class="cbx"></span><span class="tx"><strong>审批弹窗</strong>：本原型对应件，复用 <span class="f">editor/markdown::render</span></span></li>
+              </ul>
+
+              <h2><span class="hash">##</span>关键裁决</h2>
+              <pre><code><span class="cm">// block 而非摘工具：硬闸是唯一可靠执行点</span>
+<span class="kw">fn</span> <span class="fn">on_tool_call</span>(tool, input) {
+  <span class="kw">if</span> plan_enabled &amp;&amp; !read_only(tool) {
+    <span class="kw">return</span> { block: <span class="kw">true</span>, reason: <span class="st">"计划模式：只读探索"</span> }
+  }
+}</code></pre>
+
+              <h2><span class="hash">##</span>影响文件</h2>
+              <table>
+                <tr><th>文件</th><th>改动</th><th>阶段</th></tr>
+                <tr><td class="mono">assets/plan_mode.ts</td><td><span class="pill-add">+ 新增</span></td><td><span class="stage">P0</span></td></tr>
+                <tr><td class="mono">session/tools_recipe.rs</td><td><span class="pill-mod">~ 修改</span></td><td><span class="stage">P0</span></td></tr>
+                <tr><td class="mono">session/runtime/mod.rs</td><td><span class="pill-mod">~ plan_enabled 字段</span></td><td><span class="stage">P1</span></td></tr>
+                <tr><td class="mono">session/menu_rows.rs</td><td><span class="pill-mod">~ 菜单顶项</span></td><td><span class="stage">P2</span></td></tr>
+              </table>
+
+              <h2><span class="hash">##</span>风险与回滚</h2>
+              <ul>
+                <li>扩展未装载时 <code>/plan</code> 会被当普通消息发出 —— 以 disposition 校验兜底；</li>
+                <li><code>setActiveTools</code> 下轮生效，硬闸不可省；</li>
+                <li>回滚 = 摘掉挂载一行，无持久化迁移。</li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="plan-foot">
+            <div class="fb">
+              <span class="pen">✎</span>
+              <textarea id="fbInput" rows="3" autofocus placeholder="有修改意见？输入后回车，直接发回 Agent 重排计划"></textarea>
+            </div>
+            <div class="approved-strip" id="okStrip"><span class="tick">✓</span>计划已批准，计划模式已退出，Agent 开始执行</div>
+            <div class="foot-row">
+              <div class="hints">
+                <span class="hint"><kbd>enter</kbd>批准</span>
+                <span class="hint"><kbd>esc</kbd>否决</span>
+                <span class="hint"><kbd>tab</kbd>切换焦点</span>
+              </div>
+              <button class="btn btn-approve" id="approveBtn">批准执行</button>
+              <button class="btn btn-reject" id="rejectBtn">否决取消</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+// 轻交互：勾步骤 / Enter=确认焦点组件 / esc 关闭重开 —— 只为演示状态，非最终实现
+const plan=document.getElementById('plan'),steps=[...document.querySelectorAll('#steps li')],cnt=document.querySelector('.cnt');
+const fb=document.getElementById('fbInput'),ap=document.getElementById('approveBtn'),rj=document.getElementById('rejectBtn'),ok=document.getElementById('okStrip');
+fb.focus();
+steps.forEach(li=>li.querySelector('.cbx').addEventListener('click',()=>{
+  li.classList.toggle('done');
+  cnt.textContent=steps.filter(x=>x.classList.contains('done')).length+'/'+steps.length;
+}));
+function approve(){
+  if(ap.classList.contains('ok'))return;
+  ap.classList.add('ok');ap.textContent='✓ 已批准';ok.classList.add('show');
+  setTimeout(()=>{ap.classList.remove('ok');ap.textContent='批准执行';ok.classList.remove('show');},1800);
+}
+function reject(){
+  plan.classList.add('leaving');
+  setTimeout(()=>{plan.classList.remove('leaving');void plan.offsetWidth;},190);
+}
+ap.addEventListener('click',approve);
+rj.addEventListener('click',reject);
+document.getElementById('closeBtn').addEventListener('click',reject);
+// 意见框：回车=确认发送（Shift+Enter 换行）
+fb.addEventListener('keydown',e=>{
+  if(e.key==='Enter'&&!e.shiftKey){
+    e.preventDefault();
+    if(fb.value.trim()){
+      fb.value='';const ph=fb.placeholder;
+      fb.placeholder='✓ 已发回 Agent，等待重排';setTimeout(()=>fb.placeholder=ph,1400);
+    }
+  }
+});
+document.addEventListener('keydown',e=>{
+  // tab：意见框 → 批准 → 否决 循环切换
+  if(e.key==='Tab'){
+    e.preventDefault();
+    const cyc=[fb,ap,rj],i=cyc.indexOf(document.activeElement);
+    cyc[(i+1)%cyc.length].focus();
+    return;
+  }
+  // enter=确认焦点所在组件：意见框发意见、批准钮批准、否决钮否决；无焦点时默认批准
+  if(e.key==='Enter'){
+    const el=document.activeElement;
+    if(el===fb)return;
+    e.preventDefault();
+    if(el===rj)reject();else approve();
+  }
+  if(e.key==='Escape'){
+    plan.classList.add('leaving');
+    setTimeout(()=>{plan.classList.remove('leaving');void plan.offsetWidth;},190);
+  }
+});
+</script>
+</body>
+</html>
