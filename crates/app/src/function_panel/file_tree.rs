@@ -187,8 +187,8 @@ pub(crate) fn files_view(
                 div()
                     .id("git-view-toggle")
                     .cursor_pointer()
-                    .rounded(px(4.))
-                    .p(px(2.))
+                    .rounded(px(crate::ui::tokens::radius::XS))
+                    .p(px(crate::ui::tokens::space::SP1))
                     .hover(|s| s.bg(rgb(t.bg_hover)))
                     .child(crate::ui::icon(
                         if tree_mode {

@@ -316,6 +316,8 @@ fn changes_row(
     if row.is_dir {
         let folder = crate::services::file_icons::get_generic_folder_icon(row.expanded);
         let mut el = div()
+            // ui-raw: ok 变更树目录行：几何复刻既有变更行同款（pr12/gap7 在
+            // 基线豁免内）+ 树行缩进步进 14 均无 token 可依
             .id(SharedString::from(format!("chg-{}", row.path.display())))
             .w_full()
             .h(px(CHANGES_ROW_H))
