@@ -117,6 +117,24 @@ impl Chat {
                 }
                 chat.ws.git_files = files;
                 chat.ws.git_add_del = add_del;
+                // 038-4 Zed 同款初始展开：首次换入把压缩链目录（A/B/C）
+                // 全部展开，变更文件直接可见；分叉目录仍折叠，后续展开
+                // 习惯由用户点击决定（expanded_dirs 跨刷新持久）
+                if !chat.ws.git_changes_tree || chat.ws.expanded_dirs.is_empty() {
+                    for f in &chat.ws.git_files {
+                        let Ok(rel) = f.path.strip_prefix(cwd.as_path()) else {
+                            continue;
+                        };
+                        let mut dir = rel.parent();
+                        while let Some(d) = dir {
+                            if d.as_os_str().is_empty() {
+                                break;
+                            }
+                            chat.ws.expanded_dirs.insert(cwd.join(d));
+                            dir = d.parent();
+                        }
+                    }
+                }
                 // 038-3：变更集变化后勾选集与现存文件取交集——被提交/删除/
                 // 改名的文件不留在勾选里（幽灵路径会让 stage_many 报错）
                 if !chat.ws.commit_pick.is_empty() {
