@@ -1674,6 +1674,15 @@ impl InputState {
                 // pi-flash patch：宿主声明 Enter = 提交的多行框（会话改名
                 // 卡）：不插换行，只走末尾的 PressEnter emit（wrapper
                 // on_submit 链）；Shift+Enter 同语义（换行路径全封）
+            } else if window.modifiers().shift {
+                // pi-flash patch（038-4 回归修复）：非提交多行框 Shift+Enter
+                // = 纯换行且提前返回，不 emit PressEnter——composer 的发送
+                // 链靠裸 Enter 的 emit（宿主剥 \n 发送），shift-enter 落进
+                // emit 会命中宿主 on_submit_secondary（Ctrl+Enter 语义）
+                // 误发送（InputPanel 事故：9a6eb733 给 shift-enter 加绑定后）
+                self.replace_text_in_range_silent(None, "\n", window, cx);
+                self.pause_blink_cursor(cx);
+                return;
             } else if self.mode.is_code_editor() {
                 self.enter_newline_assist(window, cx);
             } else {
