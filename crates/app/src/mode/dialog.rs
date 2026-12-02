@@ -313,7 +313,7 @@ fn plan_footer(
             div()
                 .flex()
                 .items_center()
-                .gap(px(30.))
+                .gap(px(20.))
                 .child(plan_btn(
                     "plan-approve",
                     &chat.dlg.plan.focus_approve,
@@ -349,7 +349,10 @@ fn kbd_chip(t: &Theme, label: &'static str) -> gpui::Div {
         .flex()
         .items_center()
         .font_family(crate::editor::markdown::MONO_FAMILY)
-        .text_size(crate::appearance::ui_size(10.))
+        // 原型定稿参数：9.5px mono + 600 粗体——粗体小块压得住，
+        // 与中文 11px 提示同重；细体则英文显飘错位
+        .text_size(crate::appearance::ui_size(9.5))
+        .font_weight(FontWeight::SEMIBOLD)
         .text_color(rgb(t.text_dim))
         .child(label)
 }
@@ -387,16 +390,16 @@ fn plan_btn(
     let base = div()
         .id(id)
         .track_focus(focus)
-        .w(px(150.))
-        .h(px(48.))
+        .w(px(120.))
+        .h(px(30.))
         .rounded(px(radius::CTRL))
         .border_2()
         .flex()
         .items_center()
         .justify_center()
         .cursor_pointer()
-        // 字号 = 面板设置值 + 4（绝对像素差模型，设置改字号自动跟随）
-        .text_size(crate::appearance::ui_size(crate::appearance::UI_BASE + 4.))
+        // 字号 = 面板基准（与提示行同级，不再放大）
+        .text_size(crate::appearance::ui_size(12.))
         .font_weight(FontWeight::SEMIBOLD);
     let base = if primary {
         base.bg(rgb(if focused { t.accent_hover } else { t.accent }))
