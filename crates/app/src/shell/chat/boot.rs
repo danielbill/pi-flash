@@ -76,6 +76,8 @@ impl Chat {
                             .placeholder(tr("git.commit_placeholder"))
                             .lines(4)
                             .submit_on_enter()
+                            // Shift+Enter 插裸换行不走提交链（内件统一方法，
+                            // plan 意见框同款；038-4：曾漏挂致换行失效）
                             // 字号 = 变更列表行（ui_size(11.5)，038-3 验收：
                             // placeholder 与正文同号，继承默认 12 偏大）
                             .text_size(11.5)

@@ -188,9 +188,9 @@ pub(crate) fn commit_section(
         .bg(rgb(t.bg_panel))
         .flex()
         .flex_col()
-        // 水平 10：按钮距框右同此值（038-3 验收统一）
+        // 框内 padding 统一 10（038-4 验收：文字/按钮四周同距，原顶 6 偏近）
         .px(px(space::SP5))
-        .pt(px(space::SP2))
+        .pt(px(space::SP5))
         .child(chat.ws.git_commit_input.clone())
         .child(
             div()
