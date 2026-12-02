@@ -148,7 +148,8 @@ pub(crate) fn commit_section(
     div()
         .flex_shrink_0()
         .mx(px(space::SP5))
-        .mt(px(space::SP4))
+        // 上沿 6 = 统计行/列表容器同一节奏（原 SP4 叠加列表底 6 后 14px 偏厚）
+        .mt(px(space::SP3))
         .mb(px(space::SP4))
         .border_1()
         .border_color(rgb(if focused { t.accent } else { t.border }))

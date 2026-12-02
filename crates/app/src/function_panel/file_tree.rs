@@ -120,7 +120,8 @@ pub(crate) fn files_view(
                 .items_center()
                 .gap(px(8.))
                 .px(px(12.))
-                .py(px(8.))
+                // 上下 6 对齐列表容器（py6）/提交框上沿（mt6），统一 6 体系
+                .py(px(6.))
                 .flex_shrink_0()
                 .text_size(crate::appearance::ui_size(11.))
                 .text_color(rgb(t.text_dim));
