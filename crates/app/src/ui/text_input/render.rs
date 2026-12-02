@@ -109,8 +109,9 @@ impl Render for TextInput {
             // Zed 行内编辑零内距（project_panel 把 Editor 原样塞进 Label 位，
             // 文字起点由宿主行给）：flat 档宿主行已对好起点，内件 XSmall 的
             // input_px(4) 会让改名文字比行标签多缩进 4px（refine_style 在
-            // input_px 之后生效，可覆盖）
-            input = input.pl_0();
+            // input_px 之后生效，可覆盖）。pt_0 同理清默认档 input_py(5)——
+            // 多行提交框顶距叠外框 pt(2) 曾共 7px，视觉偏厚（038-4）
+            input = input.pl_0().pt_0();
         }
         if !self.flat {
             input = input
