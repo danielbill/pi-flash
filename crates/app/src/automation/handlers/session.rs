@@ -105,15 +105,14 @@ pub(super) fn dispatch(
                 .ok_or_else(|| {
                     bad("需要 {\"preset\": \"full|custom|default|read-only|chat-only\"}")
                 })?;
-            // 046 任务页嵌入态：与工具胶囊菜单行同一条分派（pill.rs 的
-            // task_form 分支）——写任务表单字段，不动背后会话的 runtime
+            // 046 任务页嵌入态：工具档固定 full+ 单档（2026-12-01 用户令：
+            // ext/MCP 配方即配 full+，其余档会让 agent 运行卡死，表单已无
+            // 换档入口）——只认 custom，其余档拒绝
             if chat.layout.content_view == crate::ContentView::Tasks {
-                let key = pf_context::domain::tasks::TOOLS_PRESETS
-                    .iter()
-                    .find(|k| **k == preset)
-                    .copied()
-                    .ok_or_else(|| bad("未知 preset"))?;
-                chat.tasks.page.tools = key;
+                if preset != "custom" {
+                    return Err(bad("任务页工具档固定 full+（custom），其余档已停用"));
+                }
+                chat.tasks.page.tools = "custom";
                 cx.notify();
                 return ok();
             }

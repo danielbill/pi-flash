@@ -93,6 +93,12 @@ impl Chat {
                     items.extend(
                         crate::session::menu_rows::tools_preset_rows(&preset_key)
                             .into_iter()
+                            // 046 任务页嵌入态：档位固定 full+ 单档（2026-12-01
+                            // 用户令：其余档会让 agent 运行卡死，工具胶囊已改
+                            // 静态不弹菜单）——此过滤兜「会话区开着菜单切到
+                            // 任务页」的残留路径（pill_menu 是 app 级状态，
+                            // 切视图不自动收起）
+                            .filter(|row| !task_form || row.key == "custom")
                             .map(|row| {
                                 let weak_row = weak_menu.clone();
                                 let key_for_rpc = row.key;

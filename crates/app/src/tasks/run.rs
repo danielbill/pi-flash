@@ -189,8 +189,10 @@ fn spawn_agent_turn(
         // tools 档位：spawn 期 CLI flags 生效（034 档位键）。full+（custom）
         // 档的扩展集 = 任务 spec 的 extensions（每任务配方，2026-11-23；
         // 此前「沿用会话级配方」= fresh runtime 回落全局启用集，任务页勾的
-        // 清单从来到不了这里——beads pi-flash-jt44）
-        r.tools_preset = a.tools.clone();
+        // 清单从来到不了这里——beads pi-flash-jt44）。
+        // 2026-12-01 用户令：任务工具档固定 full+ 单档（其余档 agent 运行
+        // 卡死，表单已无换档入口）——存量台账旧档位在 spawn 侧钳到 custom 兜底
+        r.tools_preset = "custom".to_string();
         // 会话级 MCP 显式集（2026-12-01 二段式 + 快照）：Some = spawn 时名单外
         // server 工具被 --exclude-tools 排除 + 写完整开关表快照传 --mcp-config；
         // None 不干预（跟随全局默认）（spawn.rs 通用段）

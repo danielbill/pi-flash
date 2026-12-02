@@ -393,11 +393,11 @@ impl Chat {
             page.script_path = script_path;
             page.script_err = None;
             if let Some(a) = &agent {
-                page.tools = pf_context::domain::tasks::TOOLS_PRESETS
-                    .iter()
-                    .find(|k| **k == a.tools)
-                    .copied()
-                    .unwrap_or("default");
+                // 工具档固定 full+ 单档（2026-12-01 用户令：ext/MCP 配方即
+                // 配 full+，其余档会让 agent 运行卡死，表单已无换档入口）
+                // ——存量任务的其他档打开即被规范成 full+（保存落 custom；
+                // 未编辑的旧任务由 run 侧 spawn 钳制兜底）
+                page.tools = "custom";
                 page.extensions = a.extensions.clone();
                 page.mcp = a.mcp.clone();
                 page.model = a.model.clone();
@@ -435,7 +435,9 @@ impl Chat {
         page.weekdays = [false; 7];
         page.month_day = 1;
         page.project = proj;
-        page.tools = "full";
+        // 工具档固定 full+ 单档（2026-12-01 用户令：ext/MCP 配方即配
+        // full+，其余档会让 agent 运行卡死——表单不再提供其他档位）
+        page.tools = "custom";
         page.extensions = None;
         page.mcp = None;
         page.model = None;

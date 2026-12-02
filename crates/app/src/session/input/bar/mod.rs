@@ -260,6 +260,10 @@ fn bar_left_group(
     } else {
         // 左侧：图片 + 工具预设（内容裸宽，组内间距 15px——2026-10-13 用户
         // 定夺；盒间距即字形间距，不做按钮内边距）
+        // 任务页嵌入态（046）：工具胶囊 = 静态「full+」单档标签（2026-12-01
+        // 用户令：ext/MCP 配方即配 full+，其余档会让 agent 运行卡死——不再
+        // 给换档入口：无 chevron、不可点、不弹菜单）
+        let task_form = chat.layout.content_view == crate::ContentView::Tasks;
         div()
             .flex()
             .items_center()
@@ -314,45 +318,41 @@ fn bar_left_group(
                     )),
             )
             .child(
-                // 工具预设「默认∨」（基座 = bar_trigger，点击行为与锚点留在本处）
+                // 工具预设 pill（基座 = bar_trigger，点击行为与锚点留在本处）。
+                // 会话区 = 「档名∨」五档菜单；任务页嵌入态见上方 task_form 注
                 bar_trigger(
                     "tools-menu",
                     Some("wrench"),
                     tools_label,
-                    true,
-                    if tools_locked {
+                    !task_form,
+                    if task_form {
+                        t.text_muted
+                    } else if tools_locked {
                         t.text_faint
                     } else if tools_open {
                         t.accent
                     } else {
                         t.text_muted
                     },
-                    !tools_locked,
+                    !tools_locked && !task_form,
                 )
-                .when(!tools_locked, |d| {
+                .when(!tools_locked && !task_form, |d| {
                     d.on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, event: &gpui::MouseDownEvent, _w, cx| {
-                            // 任务嵌入态跳过运行态守卫（口径同 pill.rs 选中端
-                            // content_view==Tasks 直写 tasks.page）：工具档是
-                            // 任务 spec 的 spawn 参数草稿，碰不到在跑的进程；
-                            // agent_running/compacting 守卫只属 InputPanel
-                            //（换预设 = kill+respawn 重绑会话）。外门
-                            // tools_locked 已按任务页放行（streaming 实参
-                            // 分流），内门不同口径就是「pill 亮着点了却被拒」
-                            // 的自相矛盾（2026-12-01 用户报）
-                            if this.layout.content_view != crate::ContentView::Tasks {
-                                if this.rt().read(cx).compacting {
-                                    return;
-                                }
-                                if this.rt().read(cx).agent_running {
-                                    // 置灰之外再给一句说明：工具预设换不了是因为要重绑进程
-                                    this.set_status(
-                                        crate::i18n::tr("compaction.preset_locked").to_string(),
-                                        cx,
-                                    );
-                                    return;
-                                }
+                            // 本处理器只在会话区可达（任务页胶囊已改静态不可
+                            // 点），运行态守卫只属 InputPanel（换预设 =
+                            // kill+respawn 重绑会话）
+                            if this.rt().read(cx).compacting {
+                                return;
+                            }
+                            if this.rt().read(cx).agent_running {
+                                // 置灰之外再给一句说明：工具预设换不了是因为要重绑进程
+                                this.set_status(
+                                    crate::i18n::tr("compaction.preset_locked").to_string(),
+                                    cx,
+                                );
+                                return;
                             }
                             this.dlg.pill_anchor = Some(crate::PillBtns::anchor(
                                 &this.dlg.pill_btn.tools,
