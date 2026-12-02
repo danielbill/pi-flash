@@ -34,6 +34,9 @@ pub(crate) struct PlanUi {
     /// 意见框（重设计常驻件）：Enter = /plan-feedback 发回 Agent 重排 /
     /// Esc = 否决；on_submit/on_escape 在 boot 装配（要 root weak）。
     pub feedback: gpui::Entity<crate::ui::TextInput>,
+    /// 意见框容器聚焦锦（in_focus 样式锚 + 点击边框/空白的落焦点；持焦后
+    /// focus.rs 仲裁会拽回内件真句柄）
+    pub focus_box: FocusHandle,
     /// 批准/否决钮焦点句柄（tab 循环 + Enter 确认焦点组件的锚点）
     pub focus_approve: FocusHandle,
     pub focus_reject: FocusHandle,
@@ -53,6 +56,7 @@ impl PlanUi {
             }),
             focus_approve: cx.focus_handle(),
             focus_reject: cx.focus_handle(),
+            focus_box: cx.focus_handle(),
         }
     }
 }
@@ -104,6 +108,10 @@ pub(crate) fn render_plan_approval(
     // tab 循环：PlanCard 上下文绑定（Root tab→Tab 吞键，监听器必死） +
     // ComposerTab 兜底（意见框内件的 Input 上下文更深，PlanCard 绑定够
     // 不到；tab 在内件里出 ComposerTab，冒泡到卡层转发同一循环）。
+    // 再挂 on_key_down(tab) 双保险：绑定命中时 action 路先行且自动拦停
+    // （gpui：action 监听器 Bubble 后 propagate_event=false，不进
+    // finish_dispatch），监听器不会双发；绑定层失手（context 未进栈、
+    // Root 焦点遍历误胜）时监听器兜底。
     let weak_tab = weak.clone();
     let on_tab = move |_: &crate::PlanFocusNext, window: &mut gpui::Window, cx: &mut gpui::App| {
         let _ = weak_tab.update(cx, |c, cx| c.plan_cycle_focus(window, cx));
@@ -113,10 +121,19 @@ pub(crate) fn render_plan_approval(
         move |_: &crate::ComposerTab, window: &mut gpui::Window, cx: &mut gpui::App| {
             let _ = weak_tab2.update(cx, |c, cx| c.plan_cycle_focus(window, cx));
         };
+    let weak_tab3 = weak.clone();
+    let on_tab_fallback =
+        move |ev: &gpui::KeyDownEvent, window: &mut gpui::Window, cx: &mut gpui::App| {
+            if ev.keystroke.key == "tab" && !ev.keystroke.modifiers.shift {
+                let _ = weak_tab3.update(cx, |c, cx| c.plan_cycle_focus(window, cx));
+                cx.stop_propagation();
+            }
+        };
     crate::ui::overlay::layer(true, Some(&chat.dlg.dialog_focus), dismiss)
         .key_context("PlanCard")
         .on_action(on_tab)
         .on_action(on_composer_tab)
+        .on_key_down(on_tab_fallback)
         .on_key_down(on_enter)
         .flex()
         .items_center()
@@ -137,11 +154,12 @@ pub(crate) fn render_plan_approval(
                 .flex_col()
                 .shadow_lg()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                // ── 头部：黄徽章 + 大标题 + ×（定稿：无渐变线/无元信息行，
-                //    徽章与标题同一水平线，标题栏较旧版削 10px） ──
+                // ── 头部：黄徽章 + 大标题 + ×（nav 层底与脚部同面板层，
+                //    与内容区区分；2026-11-22 验收改） ──
                 .child(
                     div()
                         .flex_shrink_0()
+                        .bg(rgb(t.nav))
                         .flex()
                         .items_center()
                         .gap(px(space::SP6))
@@ -205,28 +223,21 @@ pub(crate) fn render_plan_approval(
                         .pb(px(space::SP6))
                         .border_t_1()
                         .border_color(rgb(t.border))
-                        // 意见框：三行高 flat 输入 + ✎ 图标；Enter 发回
-                        // Agent 重排（on_submit 装配在 boot），Esc = 否决
+                        // 意见框：三行高 flat 输入；内容区底色（bg_panel）
+                        // + 恒 2px 边框，聚焦换 accent 色（in_focus 锚在容器
+                        // track_focus 句柄上——内件持焦时容器在焦点祖先链，
+                        // within_focused 命中；点击边框/空白落焦到容器后
+                        // 由 focus.rs 仲裁拽回内件）
                         .child(
                             div()
                                 .relative()
-                                .border_1()
+                                .track_focus(&chat.dlg.plan.focus_box)
+                                .in_focus(|s| s.border_color(rgb(t.accent)))
+                                .border_2()
                                 .border_color(rgb(t.border))
                                 .rounded(px(radius::INLINE))
-                                .child(
-                                    div()
-                                        .absolute()
-                                        .left(px(space::SP6))
-                                        .top(px(space::SP4))
-                                        .text_size(crate::appearance::ui_size(12.))
-                                        .text_color(rgb(t.text_dim))
-                                        .child("✎"),
-                                )
-                                .child(
-                                    div()
-                                        .pl(px(30.))
-                                        .child(chat.dlg.plan.feedback.clone().into_any_element()),
-                                ),
+                                .bg(rgb(t.bg_panel))
+                                .child(chat.dlg.plan.feedback.clone().into_any_element()),
                         )
                         .child(plan_footer(chat, weak, t)),
                 ),
@@ -337,8 +348,10 @@ fn hint_sep(t: &Theme) -> gpui::Div {
 }
 
 /// 弹窗按钮（原型定稿：120×28 等宽、文字居中；primary = accent 实底）。
-/// 点击 stop_propagation 不触发浮层外点关闭；track_focus = tab 循环与
-/// Enter 确认焦点组件的锚点。
+/// 恒 2px 边框占位（聚焦只换色不跳布局）：primary 平时隐形边（透明），
+/// 聚焦 = 底色+边框同提亮（accent_hover）；secondary 平时 border 色，
+/// 聚焦换 accent。点击 stop_propagation 不触发浮层外点关闭；
+/// track_focus = tab 循环与 Enter 确认焦点组件的锚点。
 fn plan_btn(
     id: &'static str,
     focus: &FocusHandle,
@@ -354,6 +367,7 @@ fn plan_btn(
         .w(px(120.))
         .h(px(btn::MD_H))
         .rounded(px(radius::CTRL))
+        .border_2()
         .flex()
         .items_center()
         .justify_center()
@@ -362,13 +376,15 @@ fn plan_btn(
         .font_weight(FontWeight::SEMIBOLD);
     let base = if primary {
         base.bg(rgb(t.accent))
+            .border_color(gpui::transparent_black())
             .text_color(rgb(t.accent_contrast))
             .hover(|s| s.bg(rgb(t.accent_hover)))
+            .focus(|s| s.border_color(rgb(t.accent_hover)).bg(rgb(t.accent_hover)))
     } else {
-        base.border_1()
-            .border_color(rgb(t.border))
+        base.border_color(rgb(t.border))
             .text_color(rgb(t.text))
             .hover(|s| s.bg(rgb(t.bg_hover)))
+            .focus(|s| s.border_color(rgb(t.accent)))
     };
     base.on_mouse_down(MouseButton::Left, move |_, _, cx| {
         cx.stop_propagation();
