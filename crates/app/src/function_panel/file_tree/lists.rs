@@ -280,13 +280,24 @@ pub(crate) fn changes_list_view(
                     tr("file_tree.no_changes"),
                     None,
                     move |ix, _window, _cx| match rows.get(ix) {
-                        Some(row) => changes_row(
-                            row.clone(),
-                            editing.clone(),
-                            pick_set.contains(&row.path),
-                            dir_tri.get(&row.path).copied(),
-                            weak_c.clone(),
-                        ),
+                        Some(row) => {
+                            // 邻行深度：引导线首尾裁剪（4px PADDING_Y）依据
+                            let prev_d = if ix == 0 {
+                                None
+                            } else {
+                                rows.get(ix - 1).map(|r| r.depth)
+                            };
+                            let next_d = rows.get(ix + 1).map(|r| r.depth);
+                            changes_row(
+                                row.clone(),
+                                editing.clone(),
+                                pick_set.contains(&row.path),
+                                dir_tri.get(&row.path).copied(),
+                                prev_d,
+                                next_d,
+                                weak_c.clone(),
+                            )
+                        }
                         None => div().into_any_element(),
                     },
                 ))
@@ -325,6 +336,38 @@ pub(crate) fn tree_scrollbar(
 /// 变更列表行高（比树行稍宽舒，对齐 pi-web 截图的呼吸感）。
 const CHANGES_ROW_H: f32 = 28.;
 
+/// 缩进引导线（Zed indent_guides 行内画法，rows::guide_lines 的变更行
+/// 变体，几何随变更行：缩进步进 14、pl 基 12、行高 CHANGES_ROW_H）：
+/// 第 L 级竖线在 19+L×14（folder 图标列中央），整段只在首行缩顶 4px、
+/// 尾行缩底 4px（Zed PADDING_Y），段中行互相续上成一条线。
+fn changes_guide_lines(
+    depth: usize,
+    prev: Option<usize>,
+    next: Option<usize>,
+    color: u32,
+) -> impl Iterator<Item = gpui::AnyElement> {
+    (0..depth).map(move |level| {
+        let top = if prev.is_none_or(|d| d <= level) {
+            4.
+        } else {
+            0.
+        };
+        let bottom = if next.is_none_or(|d| d <= level) {
+            4.
+        } else {
+            0.
+        };
+        div()
+            .absolute()
+            .left(px(19. + level as f32 * 14.))
+            .top(px(top))
+            .h(px(CHANGES_ROW_H - top - bottom))
+            .w(px(1.))
+            .bg(rgb(color))
+            .into_any_element()
+    })
+}
+
 /// 「只看变更」的扁平行：文件名前置左对齐（恒可见，shrink 0）+
 /// 目录段后置 dim（过长收缩截断），点击开文件 tab，右键沿用文件菜单。
 /// 行处于行内改名时（Zed 同款）名字段整体换成紧凑输入框，点击开文件
@@ -334,6 +377,8 @@ fn changes_row(
     editing: Option<crate::function_panel::TreeEdit>,
     picked: bool,
     dir_state: Option<(bool, bool)>,
+    prev_depth: Option<usize>,
+    next_depth: Option<usize>,
     weak: gpui::WeakEntity<Chat>,
 ) -> gpui::AnyElement {
     let t = theme::theme();
@@ -348,6 +393,7 @@ fn changes_row(
             // ui-raw: ok 变更树目录行：几何复刻既有变更行同款（pr12/gap7 在
             // 基线豁免内）+ 树行缩进步进 14 均无 token 可依
             .id(SharedString::from(format!("chg-{}", row.path.display())))
+            .relative()
             .w_full()
             .h(px(CHANGES_ROW_H))
             .flex()
@@ -358,7 +404,12 @@ fn changes_row(
             .overflow_hidden()
             .cursor_pointer()
             .hover(|s| s.bg(rgb(t.bg_hover)))
-            .text_size(crate::appearance::ui_size(11.5))
+            .text_size(crate::appearance::ui_size(11.5));
+        // 缩进引导线：Zed indent_guides 行内画法（同主树 guide_lines 语义）
+        for g in changes_guide_lines(row.depth, prev_depth, next_depth, t.border) {
+            el = el.child(g);
+        }
+        el = el
             .child(
                 div()
                     .flex_shrink_0()
@@ -438,6 +489,7 @@ fn changes_row(
     // 数量/增删在头行 numstat），行 = 纯路径
     let mut el = div()
         .id(SharedString::from(format!("chg-{}", row.path.display())))
+        .relative()
         .w_full()
         .h(px(CHANGES_ROW_H))
         .flex()
@@ -453,6 +505,10 @@ fn changes_row(
         .border_color(gpui::transparent_black())
         .hover(|s| s.bg(rgb(t.bg_hover)))
         .text_size(crate::appearance::ui_size(11.5));
+    // 缩进引导线：Zed indent_guides 行内画法（同主树 guide_lines 语义）
+    for g in changes_guide_lines(row.depth, prev_depth, next_depth, t.border) {
+        el = el.child(g);
+    }
     if let Some(e) = editing {
         // 行内改名态：输入框吃满名字区（目录段一并隐去），边框与校验
         // 消息同 Zed 编辑行
