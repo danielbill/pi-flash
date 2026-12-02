@@ -236,7 +236,10 @@ powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { `
 
 **配套**：改颜色/尺寸常量时顺手 `cargo test -p app --bin pi-flash`（热缓
 存约 1 分钟）——常量↔测试断言失配（如 TERM_FG 降亮忘改 palette 测试，
-2026-11-26 两连红）只有测试能抓，静态守卫覆盖不到。
+2026-11-26 两连红）只有测试能抓，静态守卫覆盖不到。同理 i18n 词表删行
+也会打断钉死标本的测试（2026-12-02 git.stage_all 随 038-2 删行，CI 连
+红一下午）：删词表行/动 table/ 时先跑 i18n 测试，新写的回归测试尽量让
+标本运行期自选（见 i18n.rs untranslated_falls_back_to_zh），不钉死具体键。
 
 ## 任务栏固定随更新失效（081 布局 × Windows pin 语义，2026-10-23）
 

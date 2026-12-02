@@ -96,14 +96,24 @@ mod tests {
         set_lang(0);
     }
 
-    /// 存量漏译：繁/英单元格为空 → 回落 zh-CN（**不能**空白、不能回落裸键名）
+    /// 存量漏译：繁/英单元格为空 → 回落 zh-CN（**不能**空白、不能回落裸
+    /// 键名）。标本运行期自选（首个对应语言为空的行），不钉死具体键——
+    /// 词表增删行打不断本测试（2026-12-02 教训：钉死的 git.stage_all 随
+    /// 038-2 删行，CI 被拖红一次）。行数下限由 i18n_audit BACKLOG 挂账保底。
     #[test]
     fn untranslated_falls_back_to_zh() {
         let _g = LOCK.lock();
-        set_lang(2);
-        assert_eq!(tr("composer.hint_esc"), "ESC 叫停");
+        let all = || PARTS.iter().flat_map(|t| t.iter());
+        let tw = all().find(|e| !e.1.is_empty() && e.2.is_empty()).expect(
+            "词表应存在 zh-TW 未翻译行（BACKLOG 挂账保底）；若已全部补齐，请同步改写本测试",
+        );
         set_lang(1);
-        assert_eq!(tr("composer.hint_esc"), "ESC 叫停");
+        assert_eq!(tr(tw.0), tw.1);
+        let en = all()
+            .find(|e| !e.1.is_empty() && e.3.is_empty())
+            .expect("词表应存在 en 未翻译行（BACKLOG 挂账保底）；若已全部补齐，请同步改写本测试");
+        set_lang(2);
+        assert_eq!(tr(en.0), en.1);
         set_lang(0);
     }
 
