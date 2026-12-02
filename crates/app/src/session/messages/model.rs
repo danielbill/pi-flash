@@ -288,59 +288,75 @@ pub(crate) fn apply_child_settled(
     child_id: &str,
     fields: &serde_json::Value,
 ) -> bool {
-    let serde_json::Value::Object(fields) = fields else {
-        return false;
-    };
     let mut changed = false;
     for m in msgs.iter_mut() {
         for b in m.blocks.iter_mut() {
             let Block::ToolCall {
                 name,
-                details: slot,
-                result_arrived,
-                duration_s: dur,
+                details: Some(serde_json::Value::Object(cur)),
                 ..
             } = b
             else {
                 continue;
             };
-            if name != "agent" {
+            if name != "agent" || cur.get("child_id").and_then(|v| v.as_str()) != Some(child_id) {
                 continue;
             }
-            let Some(serde_json::Value::Object(cur)) = slot.as_ref() else {
+            changed |= patch_agent_block(b, fields, None);
+        }
+    }
+    changed
+}
+
+/// 单个派发卡块折终态字段（[`apply_child_settled`] 事件路径与装载匹配
+/// 共用）。`duration_ms` 不进 details：换算秒写块 duration_s（后台派发的
+/// 块时长原是 ack 延迟，快照重建的面板行靠它兜底——见
+/// [`settled_patch_fields`] 注）；`durationMs` 缺失（旧扩展）时用
+/// `fallback_s`（settle − 派发，装载路径计算）兜底。其余字段照常折进
+/// details。幂等：值相同零变更。
+fn patch_agent_block(
+    block: &mut Block,
+    fields: &serde_json::Value,
+    fallback_s: Option<i64>,
+) -> bool {
+    let Block::ToolCall {
+        details: slot,
+        result_arrived,
+        duration_s: dur,
+        ..
+    } = block
+    else {
+        return false;
+    };
+    let serde_json::Value::Object(fields) = fields else {
+        return false;
+    };
+    let mut changed = false;
+    let d = match fields.get("duration_ms").and_then(|v| v.as_i64()) {
+        Some(ms) => Some(ms.max(0) / 1000),
+        None => fallback_s,
+    };
+    if let Some(d) = d {
+        if *dur != Some(d) {
+            *dur = Some(d);
+            changed = true;
+        }
+    }
+    let map = slot.get_or_insert_with(|| serde_json::Value::Object(Default::default()));
+    if let serde_json::Value::Object(map) = map {
+        for (k, v) in fields {
+            if k == "duration_ms" {
                 continue;
-            };
-            if cur.get("child_id").and_then(|v| v.as_str()) != Some(child_id) {
-                continue;
             }
-            // duration_ms 不进 details：换算秒写块 duration_s（后台派发的
-            // 块时长原是 ack 延迟，快照重建的面板行靠它兜底——见
-            // [`settled_patch_fields`] 注）。其余字段照常折进 details。
-            let ms = fields.get("duration_ms").and_then(|v| v.as_i64());
-            if let Some(ms) = ms {
-                let d = Some(ms.max(0) / 1000);
-                if *dur != d {
-                    *dur = d;
-                    changed = true;
-                }
-            }
-            let map = slot.get_or_insert_with(|| serde_json::Value::Object(Default::default()));
-            if let serde_json::Value::Object(map) = map {
-                for (k, v) in fields {
-                    if k == "duration_ms" {
-                        continue;
-                    }
-                    if map.get(k) != Some(v) {
-                        map.insert(k.clone(), v.clone());
-                        changed = true;
-                    }
-                }
-            }
-            if !*result_arrived {
-                *result_arrived = true;
+            if map.get(k) != Some(v) {
+                map.insert(k.clone(), v.clone());
                 changed = true;
             }
         }
+    }
+    if !*result_arrived {
+        *result_arrived = true;
+        changed = true;
     }
     changed
 }
@@ -355,15 +371,77 @@ pub(crate) fn apply_child_settled(
 ///
 /// 只认 `customType == subagent-completion`；`settled` 自定义条目走
 /// [`apply_child_settled`] 的事件路径，不在此重复（两者字段可重叠）。
+///
+/// childId 每轮从 sub-1 重新编号，同 childId 的历史派发卡可有多张——
+/// 每条 completion 按「同 childId、未被认领、可判定时间时块消息 ts ≤
+/// settle ts、取最近派发」贪心认领一张（2026-12-07 老数据兜底时一并修：
+/// 此前按 cid 全量覆盖，多轮 sub-1 会互相污染）。settle ts 取 completion
+/// 消息自身 Msg.ts（快照投影 epoch ms）；`durationMs` 缺失（旧扩展）时
+/// 以 settle − 派发兜底块时长（含 pre-call 轻微高估，量级正确）。
 pub(crate) fn apply_completion_messages(msgs: &mut [Msg]) -> bool {
-    let patches: Vec<(String, serde_json::Value)> = msgs
+    // (settle_ts, cid, fields) 按消息序 = settle 升序
+    let patches: Vec<(Option<i64>, String, serde_json::Value)> = msgs
         .iter()
         .filter(|m| m.role == Role::Custom && m.custom_type.as_deref() == Some(COMPLETION_CUSTOM))
-        .filter_map(|m| m.details.as_ref().and_then(settled_patch_fields))
+        .filter_map(|m| {
+            m.details
+                .as_ref()
+                .and_then(settled_patch_fields)
+                .map(|(cid, fields)| (m.ts, cid, fields))
+        })
         .collect();
+    if patches.is_empty() {
+        return false;
+    }
+    // agent 派发卡索引：(child_id, 所在消息 ts, 消耗标记)，位置隐含在序里
+    let mut slots: Vec<(String, Option<i64>, bool)> = Vec::new();
+    let mut locs: Vec<(usize, usize)> = Vec::new();
+    for (ix, m) in msgs.iter().enumerate() {
+        for (bix, b) in m.blocks.iter().enumerate() {
+            if let Block::ToolCall {
+                name,
+                details: Some(d),
+                ..
+            } = b
+            {
+                if name == "agent" {
+                    if let Some(cid) = d.get("child_id").and_then(|v| v.as_str()) {
+                        slots.push((cid.to_string(), m.ts, false));
+                        locs.push((ix, bix));
+                    }
+                }
+            }
+        }
+    }
     let mut changed = false;
-    for (cid, fields) in &patches {
-        changed |= apply_child_settled(msgs, cid, fields);
+    for (settle_ts, cid, fields) in &patches {
+        let mut best: Option<usize> = None;
+        let mut best_ts = i64::MIN;
+        for (si, (scid, msg_ts, taken)) in slots.iter().enumerate() {
+            if *taken || scid != cid {
+                continue;
+            }
+            if let (Some(mts), Some(sts)) = (msg_ts, settle_ts) {
+                if mts > sts {
+                    continue; // 派发在 settle 之后——不是这条 completion 的卡
+                }
+            }
+            let t = msg_ts.unwrap_or(i64::MIN);
+            if best.is_none() || t > best_ts {
+                best = Some(si);
+                best_ts = t;
+            }
+        }
+        let Some(si) = best else {
+            continue;
+        };
+        slots[si].2 = true;
+        let fallback_s = match (settle_ts, slots[si].1) {
+            (Some(sts), Some(mts)) => Some((sts - mts).max(0) / 1000),
+            _ => None,
+        };
+        let (mix, bix) = locs[si];
+        changed |= patch_agent_block(&mut msgs[mix].blocks[bix], fields, fallback_s);
     }
     changed
 }

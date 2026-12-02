@@ -12,18 +12,29 @@
 - 根因：后台派发（`delivery: parent`）的 `agent` 调用 toolResult 只是
   ack（几秒即达），装载解码 `merge_tool_result` 按条目时间戳把块
   `duration_s` 算成 **ack 延迟**；真实终态只在 `subagent-completion` 消息
-  / `subagent-settled` 条目里，扩展实测的 `durationMs` 虽落盘，但
-  `settled_patch_fields` 折叠时丢弃——重启后 `reset_and_seed` 快照重建
-  拿块 `duration_s` 兑底显面板，全显 ack 时长（与 885d6ccd 标题变 call 号
-  同一重建链路的姊妹 bug）。
+  / `subagent-settled` 条目里。两层缺失叠加：
+  ① 旧扩展 completion details 落盘**无 `durationMs`**（扩展
+  `completion.ts` 只在 result 带时长时才写）——首轮修复只认得新数据，
+  真机复验仍 7s/9s/6s（用户二次确认）；
+  ② `settled_patch_fields` 折叠时丢 `durationMs`；且 childId 每轮从
+  sub-1 重新编号，同 cid 多轮派发卡折叠时全量覆盖互相污染。
+  重启后 `reset_and_seed` 快照重建拿块 `duration_s` 兑底显面板，全显
+  ack 时长（与 885d6ccd 标题变 call 号同一重建链路的姊妹 bug）。
 - 修法：`settled_patch_fields` 提取 `durationMs` 进合并键集；
-  `apply_child_settled` 对 `duration_ms` 分流——不进 details，换算秒写
-  **块的** `duration_s`（装载 `apply_completion_messages` / 实时 settled
-  条目 / stream completion 三通道同源）；面板快照重建与工具卡头部
-  `{d}s` 从此显真实运行时长，前台派发（不走此通道）不受影响。
-- 验证：`settled_patch_fixes_ack_duration_for_replay`（ack 假时长被修正 /
-  无 durationMs 不碰块时长）+ 幂等用例补 `duration_ms`；app 全量
-  661/661 绿。待真机：重启重开本会话，完成行显真实时长。
+  `patch_agent_block` 统一块补丁（`duration_ms` 不进 details，换算秒写
+  **块的** `duration_s`）。装载路径（`apply_completion_messages`）重写：
+  childId 冲突时按「同 cid、未认领、块消息 ts ≤ settle ts、取最近派发」
+  贪心认领；`durationMs` 缺失（旧扩展）以 completion 消息自身 Msg.ts
+  （快照投影 epoch ms）− 派发消息 ts 兑底块时长（含 pre-call 轻微高估，
+  量级正确）。实时 settled 条目 / stream completion 同源受益，前台派发
+  （不走此通道）不受影响。
+- 验证：`settled_patch_fixes_ack_duration_for_replay`（新数据精确时长）
+  + `completion_replay_falls_back_to_settle_minus_dispatch`（旧数据兑底
+  345s）+ `completion_replay_routes_sibling_rounds_by_time`（同 cid 多轮
+  各归其位 284s/37s）；本仓真实会话数据验算兑底后应显 284s/37s/106s。
+  app 全量 666 过 + 本轮新增 2 绿；另 2 失败在 tasks::run bat 用例
+  （环境缺 chcp，净树 stash 验证同样失败，与本改动无关）。待真机：
+  重启重开本会话，完成行显真实时长。
 
 ## 待复验（2026-12-01 修复）——任务页 MCP 菜单接错宿主（写全局 mcp.json、不读任务配方）
 

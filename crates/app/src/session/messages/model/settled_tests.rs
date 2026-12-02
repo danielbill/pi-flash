@@ -220,3 +220,96 @@ fn settled_patch_ignores_non_agent_cards() {
     assert!(!apply_child_settled(&mut msgs, &cid, &fields));
     assert_eq!(card_details(&msgs[0])["status"], json!("started"));
 }
+
+// —— 装载路径（apply_completion_messages）：老数据兑底 + 同 childId 多轮认领 ——
+
+fn completion_msg(child_id: &str, ts: i64, duration_ms: Option<i64>) -> Msg {
+    let mut details = json!({
+        "childId": child_id,
+        "stopReason": "completed",
+    });
+    if let Some(ms) = duration_ms {
+        details["durationMs"] = json!(ms);
+    }
+    Msg {
+        role: Role::Custom,
+        blocks: Vec::new(),
+        usage: None,
+        entry_id: None,
+        ts: Some(ts),
+        end_ts: None,
+        stop_reason: None,
+        error_message: None,
+        custom_type: Some(COMPLETION_CUSTOM.into()),
+        custom_display: true,
+        details: Some(details),
+        model: None,
+        bash: None,
+    }
+}
+
+// 2026-12-07 二次报障回归：旧扩展 completion details 落盘无 durationMs
+//（首次修复只认得新数据），重启后面板仍显 ack 假时长。装载路径以
+// completion 消息自身 Msg.ts（快照投影 epoch ms）− 派发消息 ts 兑底。
+#[test]
+fn completion_replay_falls_back_to_settle_minus_dispatch() {
+    let mut m = running_card("sub-1");
+    if let Block::ToolCall { duration_s, .. } = &mut m.blocks[0] {
+        *duration_s = Some(7); // ack 延迟假时长
+    }
+    m.ts = Some(1_000_000);
+    let mut msgs = vec![
+        user_msg(),
+        m,
+        completion_msg("sub-1", 1_345_600, None), // 旧扩展：无 durationMs
+    ];
+    assert!(apply_completion_messages(&mut msgs));
+    assert_eq!(card_details(&msgs[1])["status"], json!("completed"));
+    assert!(matches!(
+        &msgs[1].blocks[0],
+        Block::ToolCall {
+            duration_s: Some(345),
+            ..
+        }
+    ));
+    // 幂等：重复应用零变更
+    assert!(!apply_completion_messages(&mut msgs));
+}
+
+// childId 每轮从 sub-1 重新编号：多轮同 cid 的 completion 按「块消息 ts ≤
+// settle ts 中最近派发」认领，不再按 cid 全量覆盖互相污染（此前第二条
+// sub-1 会把第一张卡改写成 settle2 − 派发1 的荒谬时长）。
+#[test]
+fn completion_replay_routes_sibling_rounds_by_time() {
+    let mut a = running_card("sub-1"); // 第一轮（gpui 排查）
+    a.ts = Some(1_000_000);
+    if let Block::ToolCall { duration_s, .. } = &mut a.blocks[0] {
+        *duration_s = Some(6);
+    }
+    let mut b = running_card("sub-1"); // 第二轮（zed 变更树）
+    b.ts = Some(2_000_000);
+    if let Block::ToolCall { duration_s, .. } = &mut b.blocks[0] {
+        *duration_s = Some(9);
+    }
+    let mut msgs = vec![
+        a,
+        completion_msg("sub-1", 1_284_000, None), // 第一轮 284s 后 settle
+        b,
+        completion_msg("sub-1", 2_037_000, None), // 第二轮 37s 后 settle
+    ];
+    assert!(apply_completion_messages(&mut msgs));
+    assert!(matches!(
+        &msgs[0].blocks[0],
+        Block::ToolCall {
+            duration_s: Some(284),
+            ..
+        }
+    ));
+    assert!(matches!(
+        &msgs[2].blocks[0],
+        Block::ToolCall {
+            duration_s: Some(37),
+            ..
+        }
+    ));
+}
