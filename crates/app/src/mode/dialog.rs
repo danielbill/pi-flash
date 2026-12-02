@@ -243,8 +243,9 @@ pub(crate) fn render_plan_approval(
                         .child(
                             div()
                                 .relative()
-                                .px(px(space::SP4))
-                                .py(px(space::SP2))
+                                .px(px(10.))
+                                .pt(px(10.))
+                                .pb(px(space::SP2))
                                 .border_2()
                                 .border_color(rgb(if fb_focused { t.accent } else { t.border }))
                                 .rounded(px(radius::INLINE))
