@@ -261,8 +261,18 @@ impl Chat {
                 &self.ws.git_files,
             )
         } else if self.ws.changes_only {
-            // 「只看变更」= 扁平表直接吃 git status 结果（不扫盘）
-            services::file_tree::flatten_changes(&cwd, &self.ws.git_files)
+            // 「只看变更」：git status 直出（不扫盘）。形态二分（onu1）：
+            // Tree = 目录聚合树（默认，展开集复用 expanded_dirs）/
+            // List = 021 二改的扁平表
+            if self.ws.git_changes_tree {
+                services::file_tree::flatten_changes_tree(
+                    &cwd,
+                    &self.ws.git_files,
+                    &self.ws.expanded_dirs,
+                )
+            } else {
+                services::file_tree::flatten_changes(&cwd, &self.ws.git_files)
+            }
         } else {
             services::file_tree::flatten(&cwd, &self.ws.expanded_dirs, &self.ws.git_files)
         });

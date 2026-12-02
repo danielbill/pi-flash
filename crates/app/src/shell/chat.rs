@@ -159,6 +159,9 @@ pub(crate) struct WsUi {
     /// 「只看变更」视图常驻勾选集：集合 = 已勾选待提交文件（行点选切换；
     /// Commit 时一次 git add 后提交已暂存，成功即清空）
     pub(crate) commit_pick: std::collections::HashSet<PathBuf>,
+    /// 「只看变更」视图形态（pi-flash-onu1）：true = Tree（目录聚合树，
+    /// 默认）/ false = List（021 二改的扁平表）。头行切换钮 toggle。
+    pub(crate) git_changes_tree: bool,
     /// 提交信息输入框（4 行高，Enter = 提交）
     pub(crate) git_commit_input: gpui::Entity<TextInput>,
 }

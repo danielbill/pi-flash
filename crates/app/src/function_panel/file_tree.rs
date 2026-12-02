@@ -109,7 +109,9 @@ pub(crate) fn files_view(
         // N 个文件 + numstat（+绿 -红，色同 git 徽标盘）；行 = 文件名
         // 前置左对齐 + 目录段后置（目录段可截断、文件名恒可见）。
         let (add, del) = chat.ws.git_add_del;
-        let n = rows.len();
+        // 计数/全选判据都用变更文件数（git_files）：树模式下 rows 含目录行，
+        // rows.len() 会虚高（List 模式两者恒等）
+        let n = chat.ws.git_files.len();
         // 038-2 重设计：进来即可勾选提交（无模式切换）。头行 = 分支名
         // 收进统计行开头：⎇master | 120 个文件 -44
         if n > 0 {
@@ -173,6 +175,34 @@ pub(crate) fn files_view(
                                 c.ws.commit_pick =
                                     c.ws.git_files.iter().map(|f| f.path.clone()).collect();
                             }
+                            cx.notify();
+                        });
+                    }),
+            );
+            // 视图切换钮（onu1）：全选框右侧，循环 List/Tree；图标 = 当前
+            // 形态（tree → list-tree / list → list）。默认 Tree。
+            let weak_view = weak.clone();
+            let tree_mode = chat.ws.git_changes_tree;
+            head = head.child(
+                div()
+                    .id("git-view-toggle")
+                    .cursor_pointer()
+                    .rounded(px(4.))
+                    .p(px(2.))
+                    .hover(|s| s.bg(rgb(t.bg_hover)))
+                    .child(crate::ui::icon(
+                        if tree_mode {
+                            "icon-list-tree"
+                        } else {
+                            "icon-list"
+                        },
+                        f32::from(crate::appearance::ui_size(14.)),
+                        t.text_muted,
+                    ))
+                    .on_click(move |_, _, cx| {
+                        let _ = weak_view.update(cx, |c, cx| {
+                            c.ws.git_changes_tree = !c.ws.git_changes_tree;
+                            c.rebuild_tree();
                             cx.notify();
                         });
                     }),

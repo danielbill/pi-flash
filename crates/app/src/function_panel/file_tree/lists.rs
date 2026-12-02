@@ -310,6 +310,55 @@ fn changes_row(
     weak: gpui::WeakEntity<Chat>,
 ) -> gpui::AnyElement {
     let t = theme::theme();
+    // 树模式目录行（onu1）：folder 开/闭图标 + 目录名，点击折叠/展开；
+    // 无 checkbox（勾选只对文件）；行基左距与文件行同 px(12)、depth 步进
+    // 14（同树行缩进观感）；行高同 CHANGES_ROW_H（vlist 统一行高零改动）
+    if row.is_dir {
+        let folder = crate::services::file_icons::get_generic_folder_icon(row.expanded);
+        let mut el = div()
+            .id(SharedString::from(format!("chg-{}", row.path.display())))
+            .w_full()
+            .h(px(CHANGES_ROW_H))
+            .flex()
+            .items_center()
+            .pl(px(12. + row.depth as f32 * 14.))
+            .pr(px(12.))
+            .gap(px(7.))
+            .overflow_hidden()
+            .cursor_pointer()
+            .hover(|s| s.bg(rgb(t.bg_hover)))
+            .text_size(crate::appearance::ui_size(11.5))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .child(crate::ui::icon_path(folder, 14., t.text_dim)),
+            )
+            .child(
+                div()
+                    .flex_shrink()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .text_color(rgb(t.text))
+                    .child(SharedString::from(row.name.clone())),
+            )
+            .child(div().flex_1());
+        let dp = row.path.clone();
+        let weak_fold = weak.clone();
+        el = el.on_click(move |_, _, cx| {
+            let _ = weak_fold.update(cx, |c, cx| {
+                if !c.ws.expanded_dirs.remove(&dp) {
+                    c.ws.expanded_dirs.insert(dp.clone());
+                }
+                c.rebuild_tree();
+                cx.notify();
+            });
+        });
+        return el
+            .child(super::rows::tree_right_click(&weak, &row))
+            .into_any_element();
+    }
     let rel = row.name.clone();
     let file_name = rel.rsplit('/').next().unwrap_or(&rel).to_string();
     let dir_part = rel[..rel.len() - file_name.len()].to_string();

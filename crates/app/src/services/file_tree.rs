@@ -266,6 +266,93 @@ pub fn flatten_changes(cwd: &Path, git_files: &[GitFile]) -> Vec<TreeRow> {
         .collect()
 }
 
+/// 「只看变更」的树形行表（pi-flash-onu1，Zed git panel Tree 视图，默认）：
+/// 纯内存聚合 git_files（**不读盘**），只有含变更文件的目录出现；目录默认
+/// 折叠，展开集复用全树 `expanded`（两视图展开习惯互通）。行 `name` =
+/// 尾段名（目录行/文件行都不带路径前缀，渲染层树分支直接显示）；目录行
+/// 开/闭由 `expanded` 回填（同树行惯例：开/闭 folder 图标表态，无 chevron）。
+/// 排序：每层目录先、名称字典序。文件行 `git` = 状态徽标。
+pub fn flatten_changes_tree(
+    cwd: &Path,
+    git_files: &[GitFile],
+    expanded: &HashSet<PathBuf>,
+) -> Vec<TreeRow> {
+    /// 内存聚合树节点：子目录（字典序）+ 直挂文件
+    struct Node {
+        dirs: std::collections::BTreeMap<String, Node>,
+        files: Vec<(String, PathBuf, GitStatus)>,
+    }
+    impl Node {
+        fn new() -> Self {
+            Self {
+                dirs: std::collections::BTreeMap::new(),
+                files: Vec::new(),
+            }
+        }
+    }
+    let mut root = Node::new();
+    for f in git_files {
+        let rel = f.path.strip_prefix(cwd).unwrap_or(&f.path);
+        let mut node = &mut root;
+        let comps: Vec<&std::ffi::OsStr> = rel.components().map(|c| c.as_os_str()).collect();
+        // 末段是文件名，前面的段逐层下沉建目录
+        for seg in &comps[..comps.len().saturating_sub(1)] {
+            let seg = seg.to_string_lossy().into_owned();
+            node = node.dirs.entry(seg).or_insert_with(Node::new);
+        }
+        if let Some(name) = comps.last() {
+            node.files.push((
+                name.to_string_lossy().into_owned(),
+                f.path.clone(),
+                f.status,
+            ));
+        }
+    }
+    fn walk(
+        node: &Node,
+        dir: &Path,
+        depth: usize,
+        expanded: &HashSet<PathBuf>,
+        out: &mut Vec<TreeRow>,
+    ) {
+        // 目录先（BTreeMap 已字典序），展开才下钻
+        for (name, child) in &node.dirs {
+            let sub = dir.join(name);
+            let open = expanded.contains(&sub);
+            out.push(TreeRow {
+                path: sub.clone(),
+                name: name.clone(),
+                depth,
+                is_dir: true,
+                expanded: open,
+                git: None,
+                changed_dot: true,
+                ignored: false,
+            });
+            if open {
+                walk(child, &sub, depth + 1, expanded, out);
+            }
+        }
+        let mut files = node.files.clone();
+        files.sort_by(|a, b| a.0.cmp(&b.0));
+        for (name, path, status) in files {
+            out.push(TreeRow {
+                path,
+                name,
+                depth,
+                is_dir: false,
+                expanded: false,
+                git: Some(status),
+                changed_dot: false,
+                ignored: false,
+            });
+        }
+    }
+    let mut out = Vec::new();
+    walk(&root, cwd, 0, expanded, &mut out);
+    out
+}
+
 /// Per-directory `.gitignore`, or `None` when the directory has none.
 fn build_gitignore_at(dir: &Path, rel: &str) -> Option<Gitignore> {
     let path = dir.join(rel);

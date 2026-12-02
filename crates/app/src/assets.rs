@@ -152,6 +152,9 @@ assets! {
     "icons/message-square-text.svg",
     "icons/user-round.svg",
     "icons/folder-tree.svg",
+    // pi-flash-onu1 变更列表 List/Tree 切换钮（lucide list-tree / list）
+    "icons/icon-list-tree.svg",
+    "icons/icon-list.svg",
     // 021 文件树操作栏/右键菜单（lucide，路径照官方 24x24 stroke-2）
     "icons/git-commit-horizontal.svg",
     "icons/at-sign.svg",
