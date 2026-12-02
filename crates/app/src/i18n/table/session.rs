@@ -75,6 +75,8 @@ pub(super) const TABLE: &[(&str, &str, &str, &str)] = &[
     ("psp.switch_to_flat", "切换为最近会话列表", "切換為最近會話列表", "Switch to recent sessions"),
     ("psp.switch_to_grouped", "切换为项目分组列表", "切換為專案分組列表", "Switch to project groups"),
     ("psp.unpin", "取消置顶", "取消置頂", "Unpin"),
+    // 095-1 会话行后台任务标记（monitor-play 悬停提示）
+    ("psp.bg_tasks", "后台任务运行中", "後台任務執行中", "Background tasks running"),
     ("session_search.tab", "会话查询", "會話查詢", "Session Search"),
     ("session_search.title", "搜索会话", "搜尋會話", "Search Sessions"),
     ("session_search.no_match_hint", "换个关键词，或确认会话已落盘", "換個關鍵詞，或確認會話已落盤", "Try another keyword, or make sure the session is saved"),

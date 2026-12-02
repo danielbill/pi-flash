@@ -5,7 +5,8 @@
 //! 本模块只读、只派生视图：
 //! - [`ledger`]：台账 → 运行中/历史行（started 建、updated 补、settled 收口）；
 //! - [`orphan`]：running 行 pid 探活，死了判 lost（只改视图，不写台账）；
-//! - [`panel`]：fn bar【任务】按钮的锚定弹层。
+//! - [`panel`]：fn bar【任务】按钮的锚定弹层；
+//! - [`bg`]：psp 会话列表的后台任务标记（全列表投影索引，1s 门控）。
 //!
 //! 任务完成通知与 pf-subagents 完全同款：agent 通知 = pi 原生 custom
 //! message（`task-completion`，display:false，PF 三路径过滤不渲染）；人的
@@ -15,6 +16,7 @@
 //! 1s mtime 兜底。运行中行的 elapsed 由面板按本地时钟渲染（1s tick），台账
 //! 不存 elapsed（§4.2）。
 
+pub(crate) mod bg;
 pub(crate) mod ledger;
 pub(crate) mod orphan;
 pub(crate) mod panel;
@@ -40,6 +42,9 @@ pub(crate) struct AgentTasksState {
     last_probe_ms: i64,
     /// 当前台账的 (len, mtime_ms) 签名：未变不重读
     ledger_sig: Option<(u64, i64)>,
+    /// psp 会话列表的后台任务标记投影（[`bg::BgIndex`]：会话 → 运行中
+    /// 数；1s mtime 门控，渲染层查表零读盘）
+    pub(crate) bg: bg::BgIndex,
 }
 
 impl Default for AgentTasksState {
@@ -52,6 +57,7 @@ impl Default for AgentTasksState {
             last_tick_ms: 0,
             last_probe_ms: 0,
             ledger_sig: None,
+            bg: bg::BgIndex::default(),
         }
     }
 }

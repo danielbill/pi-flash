@@ -11,17 +11,22 @@ use crate::ui::WithTip;
 use crate::ui::tokens::align;
 use crate::ui::{icon, spark_spinner};
 
-/// 会话行状态槽（15px）：常态 = 转圈/彩点/空；悬停换成置顶钮（020 会话
-/// 置顶 ①；MD 档中性色）。**任何行都不常显 pin**——置顶组行也不例外
-/// （2026-10-18 二改：常显 pin 白占状态槽，转圈/彩点看不到）。悬停态图标
-/// 随置顶态翻转：未置顶 = pin（置顶）、已置顶 = pin-off（取消置顶）。
+/// 会话行状态槽（15px）：常态 = 转圈/后台任务标记/彩点/空；悬停换成置顶
+/// 钮（020 会话置顶 ①；MD 档中性色）。**任何行都不常显 pin**——置顶组行
+/// 也不例外（2026-10-18 二改：常显 pin 白占状态槽，转圈/彩点看不到）。悬停
+/// 态图标随置顶态翻转：未置顶 = pin（置顶）、已置顶 = pin-off（取消置顶）。
 /// pin 钮只在可见时存在（tracked hover 态门控），不可见的钮不拦截点击
 /// ——状态槽那 15px 未悬停时要留给以后可能的槽位交互。
+///
+/// 优先链（2026-12 用户定夺：活动态整体压过终态色点）：awaiting 橙 >
+/// 转圈 > 后台任务标记 > 红 > 黄 > 青。后台任务标记与转圈互斥由序天然
+/// 保证：轮在飞时转圈已表达「活着」，标记只在轮歇时顶上来。
 pub(crate) fn session_status_slot(
     chat: &Chat,
     path: &std::path::Path,
     running: bool,
     awaiting: bool,
+    bg_tasks: bool,
     hovered: bool,
     pinned: bool,
     weak: gpui::WeakEntity<Chat>,
@@ -51,6 +56,22 @@ pub(crate) fn session_status_slot(
                             .into_any_element()
                     } else if running {
                         spark_spinner(15., t.accent)
+                    } else if bg_tasks {
+                        // 后台任务运行中（095-1）：agent 轮歇了但台账还有
+                        // running 行（等完成通知的间隙）——不标出来就像
+                        // 已经收工。图标 = fn bar【后台任务】钮同款
+                        // monitor-play（用户 2026-11-30 定）；色走 accent
+                        // （registry::status_color 的运行语义色）；tip 可
+                        // 点穿（不拦点击，点行仍开会话）
+                        div()
+                            .id("bg-task-mark")
+                            .size_full()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .with_tip("psp.bg_tasks")
+                            .child(icon("monitor-play", crate::ui::tokens::icon::SM, t.accent))
+                            .into_any_element()
                     } else if chat.psp.turn_errors.contains(path) {
                         // 红 = 外部错误/崩溃（t.danger，§6 danger 系唯一表达）
                         div()
