@@ -162,7 +162,7 @@ pub(crate) fn dock(
         )
         .child({
             let __t = std::time::Instant::now();
-            let el = files_view(chat, weak, cx);
+            let el = files_view(chat, weak, window, cx);
             crate::perf_span("frame.dock.files", __t);
             el
         })
@@ -175,9 +175,10 @@ pub(crate) fn dock(
 pub(crate) fn files_view(
     chat: &mut Chat,
     weak: &gpui::WeakEntity<Chat>,
-    _cx: &mut Context<Chat>,
+    window: &mut gpui::Window,
+    cx: &mut Context<Chat>,
 ) -> gpui::AnyElement {
-    file_tree::files_view(chat, weak, _cx)
+    file_tree::files_view(chat, weak, window, cx)
 }
 
 // ---- psp/文件树 overlay 状态类型（自 shell/types.rs 下沉，本域自持）----

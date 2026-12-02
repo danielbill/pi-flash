@@ -74,6 +74,8 @@ impl Chat {
                             .placeholder(tr("git.commit_placeholder"))
                             .lines(4)
                             .submit_on_enter()
+                            // chrome 由提交区外框出（Zed 同构，038-3）
+                            .flat()
                     });
                     input
                 },

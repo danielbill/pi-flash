@@ -102,6 +102,13 @@ impl Chat {
                 }
                 chat.ws.git_files = files;
                 chat.ws.git_add_del = add_del;
+                // 038-3：变更集变化后勾选集与现存文件取交集——被提交/删除/
+                // 改名的文件不留在勾选里（幽灵路径会让 stage_many 报错）
+                if !chat.ws.commit_pick.is_empty() {
+                    let live: std::collections::HashSet<&std::path::PathBuf> =
+                        chat.ws.git_files.iter().map(|f| &f.path).collect();
+                    chat.ws.commit_pick.retain(|p| live.contains(p));
+                }
                 chat.rebuild_tree();
                 cx.notify();
             });
@@ -114,43 +121,66 @@ impl Chat {
 // 提交区组件（文件树「只看变更」视图底部常驻）
 // ---------------------------------------------------------------------------
 
-/// 底部提交区：commit 输入框（4 行，Enter = 提交，构建见 boot）+
-/// 提交钮（尾缀 = 已勾选数，0 勾选时只显示「提交」）。
+/// 底部提交区（Zed message 录入区同构，038-3）：一个描边圆角框出 chrome
+/// （聚焦换 accent 边框），内装 flat 输入框（4 行，Enter = 提交，构建见
+/// boot）+ 框内底部右对齐提交钮（尾缀 = 已勾选数，0 勾选时只显示「提交」）。
 pub(crate) fn commit_section(
     chat: &mut Chat,
+    window: &mut gpui::Window,
     cx: &mut gpui::Context<Chat>,
     t: &'static Theme,
 ) -> gpui::AnyElement {
+    use crate::ui::tokens::{radius, space};
     let pick_n = chat.ws.commit_pick.len();
+    // 聚焦态直读（plan 意见框 2026-11-22 验收口径）：gpui 的 in_focus 钩子
+    // 方向是「本元素在焦点元素祖先链上」，框容器是内件祖先永不命中——改
+    // 渲染期直读内件焦点句柄换色；window.focus() 变化自带 refresh，每帧跟手
+    let focused = chat
+        .ws
+        .git_commit_input
+        .read(cx)
+        .has_inner()
+        .then(|| chat.ws.git_commit_input.read(cx).focus_handle_in(cx))
+        .is_some_and(|h| h.is_focused(window));
     div()
         .flex_shrink_0()
-        .border_t_1()
-        .border_color(gpui::rgba(crate::appearance::theme::border_alpha(t, 0x66)))
-        .px(px(10.))
-        .pt(px(8.))
-        .pb(px(7.))
+        .mx(px(space::SP5))
+        .mt(px(space::SP4))
+        .mb(px(space::SP4))
+        .border_1()
+        .border_color(rgb(if focused { t.accent } else { t.border }))
+        .rounded(px(radius::CTRL))
+        .bg(rgb(t.bg_panel))
         .flex()
         .flex_col()
-        .gap(px(8.))
+        .px(px(space::SP4))
+        .pt(px(space::SP2))
         .child(chat.ws.git_commit_input.clone())
         .child(
-            crate::ui::button_base(
-                "git-commit-btn",
-                crate::ui::BtnSize::Sm,
-                crate::ui::BtnVariant::Secondary,
-            )
-            .ml_auto()
-            .flex()
-            .items_center()
-            .gap(px(crate::ui::tokens::space::SP3))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _: &gpui::MouseDownEvent, _w, cx| {
-                    this.git_commit_staged(cx);
-                }),
-            )
-            .child(SharedString::from(tr("git.commit")))
-            .children((pick_n > 0).then(|| SharedString::from(format!("({pick_n})")))),
+            div()
+                .flex()
+                .items_center()
+                .pt(px(space::SP2))
+                .pb(px(space::SP2))
+                .child(
+                    crate::ui::button_base(
+                        "git-commit-btn",
+                        crate::ui::BtnSize::Sm,
+                        crate::ui::BtnVariant::Secondary,
+                    )
+                    .ml_auto()
+                    .flex()
+                    .items_center()
+                    .gap(px(space::SP3))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _: &gpui::MouseDownEvent, _w, cx| {
+                            this.git_commit_staged(cx);
+                        }),
+                    )
+                    .child(SharedString::from(tr("git.commit")))
+                    .children((pick_n > 0).then(|| SharedString::from(format!("({pick_n})")))),
+                ),
         )
         .into_any_element()
 }

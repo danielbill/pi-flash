@@ -57,6 +57,7 @@ pub(crate) const FILE_TREE_LIST_ID: &str = "file-tree";
 pub(crate) fn files_view(
     chat: &mut Chat,
     weak: &gpui::WeakEntity<Chat>,
+    window: &mut gpui::Window,
     cx: &mut gpui::Context<Chat>,
 ) -> gpui::AnyElement {
     let files_min = chat.layout.files_min;
@@ -152,12 +153,14 @@ pub(crate) fn files_view(
             col = col.child(head);
         }
         col = col.child(lists::changes_list_view(chat, rows, &weak, cx));
-        // 底部提交区常驻（038-2：进来即可提交）+ 状态/错误条
-        col = col
-            .child(crate::function_panel::git_panel::commit_section(
-                chat, cx, t,
-            ))
-            .children(crate::function_panel::git_panel::error_line(chat, t));
+        // 底部提交区（Zed 同构录入框，038-3）：**无变更不出现**；错误条
+        // 独立于提交组件常驻
+        if !chat.ws.git_files.is_empty() {
+            col = col.child(crate::function_panel::git_panel::commit_section(
+                chat, window, cx, t,
+            ));
+        }
+        col = col.children(crate::function_panel::git_panel::error_line(chat, t));
     } else if !files_min {
         col = col.child(lists::tree_list_view(chat, rows, &weak, cx));
     }
