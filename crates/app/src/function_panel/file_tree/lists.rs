@@ -205,6 +205,9 @@ pub(crate) fn changes_list_view(
     // 021 多选：变更视图无扩选手势（裸点即选中），行高亮仍走动作对象集
     // ——点击行先清标记，集合此刻恒 = 单活动条目
     let sel_set = std::sync::Arc::new(chat.tree_effective_sel());
+    // 038-1 手写提交模式：行点选 = 勾/取消勾选（不开文件），行首加勾选框
+    let pick_mode = chat.ws.commit_pick.is_some();
+    let pick_set = std::sync::Arc::new(chat.ws.commit_pick.clone().unwrap_or_default());
     div()
         .flex_1()
         .min_h_0()
@@ -259,6 +262,8 @@ pub(crate) fn changes_list_view(
                             row.clone(),
                             editing.clone(),
                             sel_set.iter().any(|p| same_path(p, &row.path)),
+                            pick_mode,
+                            pick_set.contains(&row.path),
                             weak_c.clone(),
                         ),
                         None => div().into_any_element(),
@@ -307,6 +312,8 @@ fn changes_row(
     row: crate::services::file_tree::TreeRow,
     editing: Option<crate::function_panel::TreeEdit>,
     selected: bool,
+    pick_mode: bool,
+    picked: bool,
     weak: gpui::WeakEntity<Chat>,
 ) -> gpui::AnyElement {
     let t = theme::theme();
@@ -348,6 +355,11 @@ fn changes_row(
             .child(edit_input_slot(e.input.clone()))
             .children(message.map(|m| validation_note(m, border)));
     } else {
+        // 038-1 手写模式：行首勾选框（视觉件 = ui/kit checkbox，点行使
+        // 勾选切换，见下方 on_click）
+        if pick_mode {
+            el = el.child(crate::ui::kit::checkbox(picked));
+        }
         // 021 五改：文件名前置（各行文件名同一起点左对齐、恒可见），目录段
         // 后置 dim、仅在过长时收缩截断（中段省略），尾部弹性空隙吃掉剩余宽
         el = el.child(
@@ -372,13 +384,24 @@ fn changes_row(
         el = el.child(div().flex_1());
         let fp = row.path.clone();
         let weak_click = weak.clone();
-        // on_click 与树行同款（mouse-up 触发，面板内点击语义统一）；点击
-        // 即选中（082，F2 改名对象）。变更视图无多选手势：裸点清标记
+        // on_click 与树行同款（mouse-up 触发，面板内点击语义统一）；纯列
+        // 表点击开文件 + 选中（082）；手写模式点选 = 切换勾选（不开文件）
         el = el.on_click(move |_, _, cx| {
             let _ = weak_click.update(cx, |c, cx| {
-                c.ws.tree_marked.clear();
-                c.ws.tree_selected = Some(fp.clone());
-                c.open_file_tab(fp.clone(), cx);
+                if pick_mode {
+                    if let Some(set) = c.ws.commit_pick.as_mut() {
+                        if set.remove(&fp) {
+                            cx.notify();
+                        } else {
+                            set.insert(fp.clone());
+                            cx.notify();
+                        }
+                    }
+                } else {
+                    c.ws.tree_marked.clear();
+                    c.ws.tree_selected = Some(fp.clone());
+                    c.open_file_tab(fp.clone(), cx);
+                }
             });
         });
     }

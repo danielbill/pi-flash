@@ -109,6 +109,8 @@ pub(crate) fn files_view(
         // 前置左对齐 + 目录段后置（目录段可截断、文件名恒可见）。
         let (add, del) = chat.ws.git_add_del;
         let n = rows.len();
+        // 038-1 手写提交模式：行变多选勾选 + 底部浮现提交区（git 面板同款）
+        let pick_open = chat.ws.commit_pick.is_some();
         if n > 0 {
             let mut head = div()
                 .flex()
@@ -137,9 +139,42 @@ pub(crate) fn files_view(
                         .child(SharedString::from(format!("-{del}"))),
                 );
             }
+            // 头行右端「手写」钮：进出手写提交模式
+            let w_pick = weak.clone();
+            head = head.child(div().flex_1()).child(
+                crate::ui::button_base(
+                    "ft-commit-pick",
+                    crate::ui::BtnSize::Sm,
+                    if pick_open {
+                        crate::ui::BtnVariant::Primary
+                    } else {
+                        crate::ui::BtnVariant::Secondary
+                    },
+                )
+                .flex()
+                .items_center()
+                .gap(px(crate::ui::tokens::space::SP3))
+                .with_tip(tr("file_tree.handwrite_tip"))
+                .on_mouse_down(gpui::MouseButton::Left, move |_, _, cx| {
+                    let _ = w_pick.update(cx, |c, cx| c.toggle_commit_pick(cx));
+                })
+                .child(crate::ui::icon("pencil", 12., t.text))
+                .child(SharedString::from(tr("file_tree.handwrite"))),
+            );
             col = col.child(head);
         }
         col = col.child(lists::changes_list_view(chat, rows, &weak, cx));
+        // 手写模式：底部浮现提交区（branch/Push + commit 输入 + Commit +
+        // 最近提交条，git 面板 Changes 页同款共用件）+ 状态/错误条
+        if pick_open {
+            col = col
+                .child(crate::function_panel::git_panel::changes::commit_section(
+                    chat, cx, t,
+                ))
+                .children(crate::function_panel::git_panel::changes::error_line(
+                    chat, t,
+                ));
+        }
     } else if !files_min {
         col = col.child(lists::tree_list_view(chat, rows, &weak, cx));
     }

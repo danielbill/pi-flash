@@ -70,6 +70,8 @@ impl Chat {
                 git_add_del: (0, 0),
                 git_refresh_gen: 0,
                 git_files_cwd: PathBuf::new(),
+                commit_pick: None,
+                git_ahead: 0,
                 md_preview_scrollbar: gpui_component::scroll::ScrollbarState::default(),
                 md_preview_list: gpui::ListState::new(0, gpui::ListAlignment::Top, px(1000.)),
                 md_preview_list_path: None,

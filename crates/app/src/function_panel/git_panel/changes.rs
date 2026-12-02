@@ -77,18 +77,6 @@ pub(crate) fn changes_body(
     cx: &mut gpui::Context<Chat>,
 ) -> gpui::AnyElement {
     let t = T();
-    let branch: SharedString = if chat.ws.branch.is_empty() {
-        "no git".into()
-    } else {
-        chat.ws.branch.clone().into()
-    };
-    let ahead = chat
-        .ws
-        .cwd
-        .as_deref()
-        .map(git::git_ahead_count)
-        .unwrap_or(0);
-    let last_commit = chat.ws.git_log.first().cloned();
 
     div()
         .id("gv-changes")
@@ -175,129 +163,162 @@ pub(crate) fn changes_body(
                 .pt(px(2.))
                 .child(section(chat, weak.clone(), t)),
         )
-        // 底部：branch/Push + commit 区 + Commit Tracked + 最近提交
+        // 底部提交区（branch/Push + commit 输入 + Commit + 最近提交条）：
+        // 与文件树「只看变更」手写模式共用（038-1 提取）
+        .child(commit_section(chat, cx, t))
+        .into_any_element()
+}
+
+/// 底部提交区（branch/Push + 融入式 commit 输入 + Commit + 最近提交条）。
+/// git 面板 Changes 页与文件树「只看变更」手写模式共用（038-1 自
+/// changes_body 内联块原样搬移）；ahead 走 ws.git_ahead 缓存
+/// （refresh_git 后台换入）——渲染热路径禁同步 git 子进程。
+pub(crate) fn commit_section(
+    chat: &mut Chat,
+    cx: &mut gpui::Context<Chat>,
+    t: &'static Theme,
+) -> gpui::AnyElement {
+    let branch: SharedString = if chat.ws.branch.is_empty() {
+        "no git".into()
+    } else {
+        chat.ws.branch.clone().into()
+    };
+    let ahead = chat.ws.git_ahead;
+    let last_commit = chat.ws.git_log.first().cloned();
+    // 手写模式：Commit 钮尾缀已勾选数（空勾选在 git_commit_staged 里 no-op）
+    let pick_n = chat.ws.commit_pick.as_ref().map(|s| s.len());
+    div()
+        .flex_shrink_0()
+        .border_t_1()
+        .border_color(gpui::rgba(crate::appearance::theme::border_alpha(t, 0x66)))
+        .px(px(10.))
+        .pt(px(8.))
+        .pb(px(7.))
+        .flex()
+        .flex_col()
+        .gap(px(8.))
         .child(
             div()
-                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .gap(px(7.))
+                .text_size(crate::appearance::ui_size(11.))
+                .child(icon("git-branch", 14., t.text_muted))
+                .child(SharedString::from(branch))
+                .child(
+                    crate::ui::button_base(
+                        "git-push",
+                        crate::ui::BtnSize::Sm,
+                        crate::ui::BtnVariant::Secondary,
+                    )
+                    .ml_auto()
+                    .flex()
+                    .items_center()
+                    .gap(px(5.))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _: &gpui::MouseDownEvent, _w, cx| {
+                            this.git_push_branch(cx);
+                        }),
+                    )
+                    .child(icon_hover("arrow-up", 12., t.text))
+                    .child(SharedString::from(format!("{ahead} Push")))
+                    .child(icon("chevron-down", 10., t.text_dim)),
+                ),
+        )
+        // 融入式 commit message 大区（无边框）
+        .child(chat.ws.git_commit_input.clone())
+        .child(
+            div().flex().items_center().gap(px(8.)).child(
+                crate::ui::button_base(
+                    "git-commit-btn",
+                    crate::ui::BtnSize::Sm,
+                    crate::ui::BtnVariant::Secondary,
+                )
+                .ml_auto()
+                .flex()
+                .items_center()
+                .gap(px(5.))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _: &gpui::MouseDownEvent, _w, cx| {
+                        this.git_commit_staged(cx);
+                    }),
+                )
+                .child(SharedString::from(tr("git.staged")))
+                .children(pick_n.map(|n| SharedString::from(format!("({n})"))))
+                .child(icon("chevron-down", 10., t.text_dim)),
+            ),
+        )
+        // 最近提交条 + uncommit
+        .children(last_commit.map(|c| {
+            let subject: SharedString = c.subject.clone().into();
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
                 .border_t_1()
                 .border_color(gpui::rgba(crate::appearance::theme::border_alpha(t, 0x66)))
-                .px(px(10.))
-                .pt(px(8.))
-                .pb(px(7.))
-                .flex()
-                .flex_col()
-                .gap(px(8.))
+                .pt(px(7.))
                 .child(
                     div()
-                        .flex()
-                        .items_center()
-                        .gap(px(7.))
+                        .flex_1()
+                        .min_w_0()
                         .text_size(crate::appearance::ui_size(11.))
-                        .child(icon("git-branch", 14., t.text_muted))
-                        .child(SharedString::from(branch))
-                        .child(
-                            crate::ui::button_base(
-                                "git-push",
-                                crate::ui::BtnSize::Sm,
-                                crate::ui::BtnVariant::Secondary,
-                            )
-                            .ml_auto()
-                            .flex()
-                            .items_center()
-                            .gap(px(5.))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|this, _: &gpui::MouseDownEvent, _w, cx| {
-                                    this.git_push_branch(cx);
-                                }),
-                            )
-                            .child(icon_hover("arrow-up", 12., t.text))
-                            .child(SharedString::from(format!("{ahead} Push")))
-                            .child(icon(
-                                "chevron-down",
-                                10.,
-                                t.text_dim,
-                            )),
-                        ),
+                        .text_color(rgb(t.text_muted))
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .child(subject),
                 )
-                // 融入式 commit message 大区（无边框）
-                .child(chat.ws.git_commit_input.clone())
                 .child(
-                    div().flex().items_center().gap(px(8.)).child(
-                        crate::ui::button_base(
-                            "git-commit-btn",
-                            crate::ui::BtnSize::Sm,
-                            crate::ui::BtnVariant::Secondary,
-                        )
-                        .ml_auto()
+                    div()
+                        .id("git-uncommit")
+                        .size(px(22.))
                         .flex()
                         .items_center()
-                        .gap(px(5.))
+                        .justify_center()
+                        .rounded(px(5.))
+                        .text_color(rgb(t.text_muted))
+                        .cursor_pointer()
+                        .hover(|s| s.bg(rgb(t.bg_hover)).text_color(rgb(t.text)))
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(|this, _: &gpui::MouseDownEvent, _w, cx| {
-                                this.git_commit_staged(cx);
+                                // 无项目态：没有可撤销提交的仓库，no-op
+                                let Some(cwd) = this.ws.cwd.clone() else {
+                                    return;
+                                };
+                                match git::git_uncommit(&cwd) {
+                                    Ok(()) => {
+                                        this.ws.git_error = None;
+                                        this.refresh_git(cx);
+                                        this.refresh_git_log();
+                                    }
+                                    Err(e) => this.ws.git_error = Some(e),
+                                }
+                                cx.notify();
                             }),
                         )
-                        .child(SharedString::from(tr("git.staged")))
-                        .child(icon("chevron-down", 10., t.text_dim)),
-                    ),
+                        .child(icon_hover("refresh", 13., t.text_muted)),
                 )
-                // 最近提交条 + uncommit
-                .children(last_commit.map(|c| {
-                    let subject: SharedString = c.subject.clone().into();
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .border_t_1()
-                        .border_color(gpui::rgba(crate::appearance::theme::border_alpha(t, 0x66)))
-                        .pt(px(7.))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .text_size(crate::appearance::ui_size(11.))
-                                .text_color(rgb(t.text_muted))
-                                .overflow_hidden()
-                                .whitespace_nowrap()
-                                .text_ellipsis()
-                                .child(subject),
-                        )
-                        .child(
-                            div()
-                                .id("git-uncommit")
-                                .size(px(22.))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .rounded(px(5.))
-                                .text_color(rgb(t.text_muted))
-                                .cursor_pointer()
-                                .hover(|s| s.bg(rgb(t.bg_hover)).text_color(rgb(t.text)))
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(|this, _: &gpui::MouseDownEvent, _w, cx| {
-                                        // 无项目态：没有可撤销提交的仓库，no-op
-                                        let Some(cwd) = this.ws.cwd.clone() else {
-                                            return;
-                                        };
-                                        match git::git_uncommit(&cwd) {
-                                            Ok(()) => {
-                                                this.ws.git_error = None;
-                                                this.refresh_git(cx);
-                                                this.refresh_git_log();
-                                            }
-                                            Err(e) => this.ws.git_error = Some(e),
-                                        }
-                                        cx.notify();
-                                    }),
-                                )
-                                .child(icon_hover("refresh", 13., t.text_muted)),
-                        )
-                })),
-        )
+        }))
         .into_any_element()
+}
+
+/// git_error 状态/错误条：git 面板底部与文件树手写模式共用（两视图互斥
+/// 渲染，不会同屏重复）。
+pub(crate) fn error_line(chat: &Chat, t: &'static Theme) -> Option<gpui::AnyElement> {
+    chat.ws.git_error.as_ref().map(|err| {
+        div()
+            .flex_shrink_0()
+            .px_3()
+            .py_1()
+            .text_size(crate::appearance::ui_size(11.))
+            .text_color(rgb(t.danger))
+            .child(SharedString::from(err.clone()))
+            .into_any_element()
+    })
 }
 
 /// 变更树 section：目录嵌套（拍平行）+ 行尾复选。
@@ -449,12 +470,25 @@ impl Chat {
             return;
         };
         let msg = self.ws.git_commit_input.read(cx).value().to_string();
+        // 手写模式（只看变更视图）：先把勾选文件一次 git add 进暂存区，
+        // 再走统一提交路径。空勾选/空信息直接不动作——不产生只暂存不
+        // 提交的副作用，也不误提交旧暂存内容。
+        if let Some(pick) = &self.ws.commit_pick {
+            if pick.is_empty() || msg.trim().is_empty() {
+                return;
+            }
+            let mut paths: Vec<PathBuf> = pick.iter().cloned().collect();
+            paths.sort();
+            self.ws.git_error = git::git_stage_many(&cwd, &paths).err();
+        }
         match git::git_commit(&cwd, &msg) {
             Ok(()) => {
                 self.ws.git_error = None;
                 self.ws
                     .git_commit_input
                     .update(cx, |ti, cx| ti.set_value(String::new(), cx));
+                // 提交成功即退出手写模式（勾选文件已入库，列表随之变短）
+                self.ws.commit_pick = None;
                 self.refresh_git(cx);
                 self.refresh_git_log();
             }

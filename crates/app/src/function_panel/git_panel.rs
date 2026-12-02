@@ -16,7 +16,7 @@ use crate::i18n::tr;
 use crate::services::git;
 use crate::*;
 
-mod changes;
+pub(crate) mod changes;
 mod history;
 
 /// Active git panel tab.
@@ -97,16 +97,8 @@ pub(crate) fn view(
         GitTab::History => col.child(history::history_body(chat, weak, cx)),
     };
 
-    if let Some(err) = &chat.ws.git_error {
-        col = col.child(
-            div()
-                .flex_shrink_0()
-                .px_3()
-                .py_1()
-                .text_size(crate::appearance::ui_size(11.))
-                .text_color(rgb(t.danger))
-                .child(SharedString::from(err.clone())),
-        );
+    if let Some(err) = changes::error_line(chat, t) {
+        col = col.child(err);
     }
     col
 }
@@ -184,6 +176,8 @@ impl Chat {
                 .await;
             let _ = this.update(cx, |chat, cx| {
                 chat.ws.git_error = r.err().or_else(|| Some(tr("git.pushed").to_string()));
+                // 推完重算 ahead（后台换入），↑N 徽标不残留旧值
+                chat.refresh_git(cx);
                 cx.notify();
             });
         })
@@ -203,9 +197,13 @@ impl Chat {
         let seq = self.ws.git_refresh_gen;
         // 无项目态：清空 git 面（无工作区即无状态），照常走换入守卫
         let Some(cwd) = self.ws.cwd.clone() else {
-            if !self.ws.git_files.is_empty() || self.ws.git_add_del != (0, 0) {
+            if !self.ws.git_files.is_empty()
+                || self.ws.git_add_del != (0, 0)
+                || self.ws.git_ahead != 0
+            {
                 self.ws.git_files.clear();
                 self.ws.git_add_del = (0, 0);
+                self.ws.git_ahead = 0;
                 self.ws.git_files_cwd = PathBuf::new();
                 cx.notify();
             }
@@ -218,8 +216,14 @@ impl Chat {
         }
         let cwd_bg = cwd.clone();
         cx.spawn(async move |this, cx| {
-            let (files, add_del) = cx
-                .background_spawn(async move { (git_status_files(&cwd_bg), git_numstat(&cwd_bg)) })
+            let (files, add_del, ahead) = cx
+                .background_spawn(async move {
+                    (
+                        git_status_files(&cwd_bg),
+                        git_numstat(&cwd_bg),
+                        git::git_ahead_count(&cwd_bg),
+                    )
+                })
                 .await;
             let _ = this.update(cx, |chat, cx| {
                 if chat.ws.git_refresh_gen != seq || chat.ws.cwd.as_deref() != Some(cwd.as_path()) {
@@ -227,6 +231,7 @@ impl Chat {
                 }
                 chat.ws.git_files = files;
                 chat.ws.git_add_del = add_del;
+                chat.ws.git_ahead = ahead;
                 chat.rebuild_tree();
                 cx.notify();
             });

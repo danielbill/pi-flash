@@ -159,6 +159,13 @@ pub(crate) struct WsUi {
     pub(crate) git_tab: function_panel::git_panel::GitTab,
     pub(crate) git_log: Vec<GitCommit>,
     pub(crate) git_error: Option<String>,
+    /// 「手写提交」模式（只看变更视图）：None = 纯列表；Some = 模式开启，
+    /// 集合 = 已勾选待提交文件（行点选切换；Commit 时一次 git add 后
+    /// 提交已暂存，成功即退出模式）
+    pub(crate) commit_pick: Option<std::collections::HashSet<PathBuf>>,
+    /// 上游领先数缓存（refresh_git 后台换入）：渲染热路径禁同步 git 子
+    /// 进程，git 面板与手写提交区共用
+    pub(crate) git_ahead: usize,
     pub(crate) git_commit_input: gpui::Entity<TextInput>,
 }
 

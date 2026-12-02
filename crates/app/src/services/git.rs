@@ -263,6 +263,21 @@ pub fn git_stage_all(cwd: &Path) -> Result<(), String> {
     run_git_checked(cwd, &["add", "-A"]).map(|_| ())
 }
 
+/// Stage a picked batch of files with ONE `git add`（「手写提交」勾选集）。
+/// 逐文件 stage 会开 N 个子进程，勾选多时卡 UI 线程；单次传全路径。
+pub fn git_stage_many(cwd: &Path, paths: &[PathBuf]) -> Result<(), String> {
+    if paths.is_empty() {
+        return Ok(());
+    }
+    let owned: Vec<String> = paths
+        .iter()
+        .map(|p| p.to_string_lossy().to_string())
+        .collect();
+    let mut args: Vec<&str> = vec!["add", "--"];
+    args.extend(owned.iter().map(String::as_str));
+    run_git_checked(cwd, &args).map(|_| ())
+}
+
 /// Undo the last commit, keeping changes staged (`git reset --soft HEAD~1`).
 pub fn git_uncommit(cwd: &Path) -> Result<(), String> {
     run_git_checked(cwd, &["reset", "--soft", "HEAD~1"]).map(|_| ())
