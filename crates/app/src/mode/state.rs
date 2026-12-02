@@ -81,8 +81,7 @@ impl Chat {
 
     /// Enter = 确认焦点所在组件（2026-11-22 重设计）：意见框打字态让位
     /// （on_submit 自理，卡级监听器再确认 = 双发，ask 卡同款教训）；焦点
-    /// 在否决钮 = 否决，意见框容器锦（点边框/空白落焦，仲裁会拽回内件）
-    /// 不动作；其余（批准钮/dialog_focus 悬空）= 默认批准。
+    /// 在否决钮 = 否决，其余（批准钮/dialog_focus 悬空）= 默认批准。
     pub(crate) fn plan_enter_confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self
             .dlg
@@ -91,7 +90,6 @@ impl Chat {
             .read(cx)
             .focus_handle_in(cx)
             .is_focused(window)
-            || self.dlg.plan.focus_box.is_focused(window)
         {
             return;
         }

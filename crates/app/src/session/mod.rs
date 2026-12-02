@@ -303,7 +303,9 @@ pub(crate) fn main_column(
                 // switch_to 浮层寄存换手（session::runtime::SessionOverlay）
                 // ——全局槽只镜像活跃会话，不跟人漂。
                 if chat.dlg.plan.approval.is_some() {
-                    wrap = wrap.child(crate::mode::dialog::render_plan_approval(chat, weak, t));
+                    wrap = wrap.child(crate::mode::dialog::render_plan_approval(
+                        chat, weak, window, cx, t,
+                    ));
                 }
                 wrap
             };

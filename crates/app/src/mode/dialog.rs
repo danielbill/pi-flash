@@ -34,9 +34,6 @@ pub(crate) struct PlanUi {
     /// 意见框（重设计常驻件）：Enter = /plan-feedback 发回 Agent 重排 /
     /// Esc = 否决；on_submit/on_escape 在 boot 装配（要 root weak）。
     pub feedback: gpui::Entity<crate::ui::TextInput>,
-    /// 意见框容器聚焦锦（in_focus 样式锚 + 点击边框/空白的落焦点；持焦后
-    /// focus.rs 仲裁会拽回内件真句柄）
-    pub focus_box: FocusHandle,
     /// 批准/否决钮焦点句柄（tab 循环 + Enter 确认焦点组件的锚点）
     pub focus_approve: FocusHandle,
     pub focus_reject: FocusHandle,
@@ -50,13 +47,12 @@ impl PlanUi {
             feedback: cx.new(|cx| {
                 crate::ui::TextInput::new(cx)
                     .flat()
-                    .lines(3)
+                    .lines(4)
                     .submit_on_enter()
                     .placeholder(tr("plan.feedback_ph"))
             }),
             focus_approve: cx.focus_handle(),
             focus_reject: cx.focus_handle(),
-            focus_box: cx.focus_handle(),
         }
     }
 }
@@ -83,6 +79,8 @@ fn split_plan_title(plan: &str) -> (String, String) {
 pub(crate) fn render_plan_approval(
     chat: &mut Chat,
     weak: &gpui::WeakEntity<Chat>,
+    window: &gpui::Window,
+    cx: &gpui::App,
     t: &'static Theme,
 ) -> gpui::AnyElement {
     let Some(plan) = chat.dlg.plan.approval.clone() else {
@@ -90,6 +88,18 @@ pub(crate) fn render_plan_approval(
     };
     let scroll = chat.dlg.plan.scroll.clone();
     let (title, body) = split_plan_title(&plan);
+    // 聚焦态直读（2026-11-22 验收改）：gpui 的 in_focus 样式钩子方向是
+    // 「本元素在焦点元素祖先链上」，意见框容器是内件的祖先永不命中——
+    // 改渲染期直读焦点句柄换色；window.focus() 变化自带 refresh，每帧跟手
+    let fb_focused = chat
+        .dlg
+        .plan
+        .feedback
+        .read(cx)
+        .focus_handle_in(cx)
+        .is_focused(window);
+    let ap_focused = chat.dlg.plan.focus_approve.is_focused(window);
+    let rj_focused = chat.dlg.plan.focus_reject.is_focused(window);
     let weak_close = weak.clone();
     // Esc / 点外 / × = 否决路径（需求：否决/取消（Esc）——计划模式
     // 保持，agent 随 abort 停止，用户在 composer 自行输入新想法）
@@ -174,6 +184,7 @@ pub(crate) fn render_plan_approval(
                                 .flex_1()
                                 .min_w_0()
                                 .truncate()
+                                .font_family(crate::appearance::panel_font().family)
                                 .text_size(crate::appearance::ui_size(14.))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(rgb(t.text))
@@ -210,36 +221,37 @@ pub(crate) fn render_plan_approval(
                         )
                         .child(crate::ui::psp_scrollbar::menu_scrollbar(&scroll)),
                 )
-                // ── 脚部：意见框 + 提示/按钮行（nav 层底，同 ext 弹窗） ──
+                // ── 脚部：意见框 + 提示/按钮行（nav 层底，面板字体族整体
+                //    覆盖——input/hint/按钮继承，kbd 自带 mono 不受影响） ──
                 .child(
                     div()
                         .flex_shrink_0()
                         .bg(rgb(t.nav))
+                        .font_family(crate::appearance::panel_font().family)
                         .flex()
                         .flex_col()
                         .gap(px(space::SP4))
                         .px(px(dialog::PAD))
                         .pt(px(space::SP6))
-                        .pb(px(space::SP6))
+                        .pb(px(space::SP8))
                         .border_t_1()
                         .border_color(rgb(t.border))
-                        // 意见框：三行高 flat 输入；内容区底色（bg_panel）
-                        // + 恒 2px 边框，聚焦换 accent 色（in_focus 锚在容器
-                        // track_focus 句柄上——内件持焦时容器在焦点祖先链，
-                        // within_focused 命中；点击边框/空白落焦到容器后
-                        // 由 focus.rs 仲裁拽回内件）
+                        // 意见框：四行高 flat 输入；内容区底色（bg_panel）
+                        // + 恒 2px 边框，聚焦换 accent 色（渲染期直读内件
+                        // 焦点句柄，见函数头注释）；容器 padding 让文字
+                        // 离开边框呼吸
                         .child(
                             div()
                                 .relative()
-                                .track_focus(&chat.dlg.plan.focus_box)
-                                .in_focus(|s| s.border_color(rgb(t.accent)))
+                                .px(px(space::SP4))
+                                .py(px(space::SP2))
                                 .border_2()
-                                .border_color(rgb(t.border))
+                                .border_color(rgb(if fb_focused { t.accent } else { t.border }))
                                 .rounded(px(radius::INLINE))
                                 .bg(rgb(t.bg_panel))
                                 .child(chat.dlg.plan.feedback.clone().into_any_element()),
                         )
-                        .child(plan_footer(chat, weak, t)),
+                        .child(plan_footer(chat, weak, t, ap_focused, rj_focused)),
                 ),
         ))
         .into_any_element()
@@ -264,6 +276,7 @@ fn plan_badge() -> gpui::Div {
         .child(
             div()
                 .text_size(crate::appearance::ui_size(11.))
+                .font_family(crate::appearance::panel_font().family)
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(rgb(BADGE_INK))
                 .child(tr("plan.title").to_string()),
@@ -272,7 +285,13 @@ fn plan_badge() -> gpui::Div {
 
 /// 脚部行：键帽提示居左 + 两钮居右（批准 accent 实底在左、否决描边在右，
 /// 等宽 120×28 —— 原型定稿）
-fn plan_footer(chat: &Chat, weak: &gpui::WeakEntity<Chat>, t: &Theme) -> gpui::Div {
+fn plan_footer(
+    chat: &Chat,
+    weak: &gpui::WeakEntity<Chat>,
+    t: &Theme,
+    ap_focused: bool,
+    rj_focused: bool,
+) -> gpui::Div {
     let hints = div()
         .flex()
         .items_center()
@@ -294,10 +313,11 @@ fn plan_footer(chat: &Chat, weak: &gpui::WeakEntity<Chat>, t: &Theme) -> gpui::D
             div()
                 .flex()
                 .items_center()
-                .gap(px(space::SP5))
+                .gap(px(30.))
                 .child(plan_btn(
                     "plan-approve",
                     &chat.dlg.plan.focus_approve,
+                    ap_focused,
                     weak.clone(),
                     tr("plan.approve").to_string(),
                     t,
@@ -307,6 +327,7 @@ fn plan_footer(chat: &Chat, weak: &gpui::WeakEntity<Chat>, t: &Theme) -> gpui::D
                 .child(plan_btn(
                     "plan-reject",
                     &chat.dlg.plan.focus_reject,
+                    rj_focused,
                     weak.clone(),
                     tr("plan.reject").to_string(),
                     t,
@@ -348,13 +369,15 @@ fn hint_sep(t: &Theme) -> gpui::Div {
 }
 
 /// 弹窗按钮（原型定稿：120×28 等宽、文字居中；primary = accent 实底）。
-/// 恒 2px 边框占位（聚焦只换色不跳布局）：primary 平时隐形边（透明），
-/// 聚焦 = 底色+边框同提亮（accent_hover）；secondary 平时 border 色，
-/// 聚焦换 accent。点击 stop_propagation 不触发浮层外点关闭；
-/// track_focus = tab 循环与 Enter 确认焦点组件的锚点。
+/// 恒 2px 边框占位（聚焦只换色不跳布局），聚焦态由渲染期直读传入
+/// （focused 参数，同意见框）：primary 聚焦 = 底色+边框同提亮
+/// （accent_hover）；secondary 聚焦换 accent。点击 stop_propagation
+/// 不触发浮层外点关闭；track_focus = tab 循环与 Enter 确认焦点组件的
+/// 锚点。
 fn plan_btn(
     id: &'static str,
     focus: &FocusHandle,
+    focused: bool,
     weak: gpui::WeakEntity<Chat>,
     label: String,
     t: &Theme,
@@ -364,27 +387,26 @@ fn plan_btn(
     let base = div()
         .id(id)
         .track_focus(focus)
-        .w(px(120.))
-        .h(px(btn::MD_H))
+        .w(px(150.))
+        .h(px(48.))
         .rounded(px(radius::CTRL))
         .border_2()
         .flex()
         .items_center()
         .justify_center()
         .cursor_pointer()
-        .text_size(crate::appearance::ui_size(12.))
+        // 字号 = 面板设置值 + 4（绝对像素差模型，设置改字号自动跟随）
+        .text_size(crate::appearance::ui_size(crate::appearance::UI_BASE + 4.))
         .font_weight(FontWeight::SEMIBOLD);
     let base = if primary {
-        base.bg(rgb(t.accent))
-            .border_color(gpui::transparent_black())
+        base.bg(rgb(if focused { t.accent_hover } else { t.accent }))
+            .border_color(rgb(if focused { t.accent_hover } else { t.accent }))
             .text_color(rgb(t.accent_contrast))
             .hover(|s| s.bg(rgb(t.accent_hover)))
-            .focus(|s| s.border_color(rgb(t.accent_hover)).bg(rgb(t.accent_hover)))
     } else {
-        base.border_color(rgb(t.border))
+        base.border_color(rgb(if focused { t.accent } else { t.border }))
             .text_color(rgb(t.text))
             .hover(|s| s.bg(rgb(t.bg_hover)))
-            .focus(|s| s.border_color(rgb(t.accent)))
     };
     base.on_mouse_down(MouseButton::Left, move |_, _, cx| {
         cx.stop_propagation();
