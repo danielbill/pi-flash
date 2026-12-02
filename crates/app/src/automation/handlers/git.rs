@@ -38,7 +38,7 @@ pub(super) fn dispatch(
             chat.ws
                 .git_commit_input
                 .update(cx, |ti, cx| ti.set_value(msg.to_string(), cx));
-            chat.git_commit_staged(cx);
+            chat.git_commit_staged(msg, cx);
             Ok(json!({"ok": chat.ws.git_error.is_none(), "error": chat.ws.git_error}))
         }
         method::GIT_PUSH => {

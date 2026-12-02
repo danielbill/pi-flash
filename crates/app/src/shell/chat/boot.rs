@@ -485,11 +485,13 @@ impl Chat {
             }
         }
         // git panel: Enter in the commit box commits staged changes
+        //（gpui.md:183：回调只递值不摸实体——git_commit_staged 内部清空
+        // 走 defer，这里传 &str 参数即可，禁回头 read 输入框）
         let entity_for_git = cx.entity();
         chat.ws.git_commit_input.update(cx, |ti, _| {
             let weak_git = entity_for_git.downgrade();
-            ti.set_on_submit(Box::new(move |_, cx| {
-                let _ = weak_git.update(cx, |c, cx| c.git_commit_staged(cx));
+            ti.set_on_submit(Box::new(move |v, cx| {
+                let _ = weak_git.update(cx, |c, cx| c.git_commit_staged(v, cx));
             }));
         });
         chat

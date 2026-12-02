@@ -39,25 +39,28 @@ impl Chat {
         .detach();
     }
 
-    pub(crate) fn git_commit_staged(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn git_commit_staged(&mut self, msg: &str, cx: &mut Context<Self>) {
         let Some(cwd) = self.ws.cwd.clone() else {
             return;
         };
-        let msg = self.ws.git_commit_input.read(cx).value().to_string();
-        // 勾选集先一次 git add 进暂存区，再走统一提交路径。空勾选/空信息
-        // 直接不动作——不产生只暂存不提交的副作用，也不误提交旧暂存内容。
+        // msg 由调用方传入（gpui.md:183 双租约范式第三次）：Enter 回调路径
+        // 此刻仍在 TextInput 自己的 on_submit 栈内，这里 read 它 = 崩溃
+        //（crash-1796195833 实测：勾选+录信息+回车即崩）
         if self.ws.commit_pick.is_empty() || msg.trim().is_empty() {
             return;
         }
+        let msg = msg.trim().to_string();
         let mut paths: Vec<PathBuf> = self.ws.commit_pick.iter().cloned().collect();
         paths.sort();
         self.ws.git_error = git::git_stage_many(&cwd, &paths).err();
         match git::git_commit(&cwd, &msg) {
             Ok(()) => {
                 self.ws.git_error = None;
-                self.ws
-                    .git_commit_input
-                    .update(cx, |ti, cx| ti.set_value(String::new(), cx));
+                // 清空输入框必须 defer：Enter 路径同步 update 自己同样双租
+                let input = self.ws.git_commit_input.clone();
+                cx.defer(move |app| {
+                    input.update(app, |ti, cx| ti.set_value(String::new(), cx));
+                });
                 // 已入库文件从勾选集清除（列表随之变短）
                 self.ws.commit_pick.clear();
                 self.refresh_git(cx);
@@ -177,7 +180,9 @@ pub(crate) fn commit_section(
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, _: &gpui::MouseDownEvent, _w, cx| {
-                            this.git_commit_staged(cx);
+                            // 按钮路径不在输入框 update 栈内，read 安全
+                            let msg = this.ws.git_commit_input.read(cx).value().to_string();
+                            this.git_commit_staged(&msg, cx);
                         }),
                     )
                     .child(SharedString::from(tr("git.commit")))
