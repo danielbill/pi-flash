@@ -135,6 +135,9 @@ pub(crate) fn init(cx: &mut App) {
         KeyBinding::new("ctrl-delete", DeleteToNextWordEnd, Some(CONTEXT)),
         KeyBinding::new("enter", Enter { secondary: false }, Some(CONTEXT)),
         KeyBinding::new("secondary-enter", Enter { secondary: true }, Some(CONTEXT)),
+        // pi-flash patch：Shift+Enter 也派 Enter{secondary}（意见框换行档
+        // 靠 secondary 识别；composer 等非 enter_submits 框走裸换行不变）
+        KeyBinding::new("shift-enter", Enter { secondary: true }, Some(CONTEXT)),
         KeyBinding::new("escape", Escape, Some(CONTEXT)),
         KeyBinding::new("up", MoveUp, Some(CONTEXT)),
         KeyBinding::new("down", MoveDown, Some(CONTEXT)),
@@ -1663,7 +1666,7 @@ impl InputState {
                 // pi-flash patch：意见框档——Shift+Enter 插裸换行并提前
                 // 返回（不 emit PressEnter，不触发宿主 on_submit 链）；
                 // 裸 Enter 照旧不插换行、走末尾提交
-                if self.shift_enter_newline && window.modifiers().shift {
+                if self.shift_enter_newline && (action.secondary || window.modifiers().shift) {
                     self.replace_text_in_range_silent(None, "\n", window, cx);
                     self.pause_blink_cursor(cx);
                     return;
