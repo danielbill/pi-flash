@@ -42,15 +42,6 @@ pub struct GitFile {
     pub staged: bool,
 }
 
-/// One history entry (022 History list; simplified — no graph).
-#[derive(Debug, Clone)]
-pub struct GitCommit {
-    pub hash: String,
-    pub author: String,
-    pub date: String,
-    pub subject: String,
-}
-
 /// `git` 是 console 程序：GUI 宿主裸 spawn 会给它分配控制台，Windows
 /// Terminal 立刻弹一个窗口（tag 名=git）。一律 CREATE_NO_WINDOW 静默跑。
 #[cfg(windows)]
@@ -209,40 +200,6 @@ pub fn git_numstat(cwd: &Path) -> (u64, u64) {
     (add, del)
 }
 
-/// Unified diff for one file; untracked files render as all-added content.
-pub fn git_file_diff(cwd: &Path, path: &Path, untracked: bool) -> String {
-    if untracked {
-        if let Ok(text) = std::fs::read_to_string(path) {
-            let rel = path
-                .strip_prefix(cwd)
-                .unwrap_or(path)
-                .to_string_lossy()
-                .replace("\\", "/");
-            let mut out = format!("@@ -0,0 +1,L @@\n");
-            for line in text.lines() {
-                out.push('+');
-                out.push_str(line);
-                out.push('\n');
-            }
-            let _ = rel;
-            return out;
-        }
-        return String::new();
-    }
-    run_git(
-        cwd,
-        &[
-            "diff",
-            "--no-color",
-            "--no-ext-diff",
-            "--",
-            &path.to_string_lossy(),
-        ],
-    )
-    .unwrap_or_default()
-}
-
-/// run_git with error surface (commit/push report failure text).
 fn run_git_checked(cwd: &Path, args: &[&str]) -> Result<String, String> {
     let out = git_cmd(cwd, args).output().map_err(|e| e.to_string())?;
     if out.status.success() {
@@ -278,18 +235,6 @@ pub fn git_stage_many(cwd: &Path, paths: &[PathBuf]) -> Result<(), String> {
     run_git_checked(cwd, &args).map(|_| ())
 }
 
-/// Undo the last commit, keeping changes staged (`git reset --soft HEAD~1`).
-pub fn git_uncommit(cwd: &Path) -> Result<(), String> {
-    run_git_checked(cwd, &["reset", "--soft", "HEAD~1"]).map(|_| ())
-}
-
-/// Commits the local branch is ahead of its upstream (v54 `↑N Push` badge).
-pub fn git_ahead_count(cwd: &Path) -> usize {
-    run_git(cwd, &["rev-list", "--count", "@{upstream}..HEAD"])
-        .and_then(|out| out.trim().parse().ok())
-        .unwrap_or(0)
-}
-
 /// Unstage one change (`git reset -q HEAD -- <path>`; a repo without a
 /// first commit reports an error, which the panel surfaces verbatim).
 pub fn git_unstage(cwd: &Path, path: &Path) -> Result<(), String> {
@@ -316,54 +261,6 @@ pub fn git_push(cwd: &Path) -> Result<String, String> {
         Ok(text)
     } else {
         Err(text)
-    }
-}
-
-/// Recent commits, newest first (`git log` field-separated by  so
-/// subjects containing `|` stay intact).
-pub fn git_log(cwd: &Path, max: usize) -> Vec<GitCommit> {
-    let Some(out) = run_git(
-        cwd,
-        &[
-            "log",
-            &format!("--max-count={}", max),
-            "--date=format:%Y-%m-%d %H:%M",
-            "--pretty=format:%h%an%ad%s",
-        ],
-    ) else {
-        return Vec::new();
-    };
-    parse_git_log(&out)
-}
-
-fn parse_git_log(out: &str) -> Vec<GitCommit> {
-    out.lines()
-        .filter_map(|line| {
-            let mut it = line.split('');
-            Some(GitCommit {
-                hash: it.next()?.to_string(),
-                author: it.next()?.to_string(),
-                date: it.next()?.to_string(),
-                subject: it.next().unwrap_or_default().to_string(),
-            })
-        })
-        .collect()
-}
-
-#[cfg(test)]
-mod panel_tests {
-    use super::*;
-
-    #[test]
-    fn parses_log_fields() {
-        let out = "abc1234Alice2026-09-26 10:00feat: add | pipe
-beef00Bob2026-09-25 09:00fix";
-        let log = parse_git_log(out);
-        assert_eq!(log.len(), 2);
-        assert_eq!(log[0].hash, "abc1234");
-        assert_eq!(log[0].author, "Alice");
-        assert_eq!(log[0].subject, "feat: add | pipe");
-        assert_eq!(log[1].subject, "fix");
     }
 }
 

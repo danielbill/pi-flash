@@ -103,7 +103,6 @@ pub(super) fn settings_surface(chat: &Chat, cx: &Context<Chat>) -> Value {
 pub(super) fn dialogs_surface(chat: &Chat, cx: &Context<Chat>) -> Value {
     let dialog = chat.dlg.dialog.as_ref().map(|d| match d {
         Dialog::ProviderPicker { .. } => "provider_picker",
-        Dialog::GitDiff { .. } => "git_diff",
         Dialog::ProjectPicker { .. } => "project_picker",
         Dialog::ImagePreview { .. } => "image_preview",
         Dialog::SessionInfo { .. } => "session_info",

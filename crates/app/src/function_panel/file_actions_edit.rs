@@ -103,11 +103,7 @@ impl Chat {
     /// 也能改）。文件树不可见（面板隐藏/最小化/git 视图）或有模态弹层时
     /// 不接管。返回是否接管了这次按键（接管方 stop_propagation）。
     pub(crate) fn tree_f2_rename(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.modal_layer_open()
-            || self.layout.panes_hidden
-            || self.layout.files_min
-            || crate::services::pf_state::dock_is("git")
-        {
+        if self.modal_layer_open() || self.layout.panes_hidden || self.layout.files_min {
             return false;
         }
         let Some(sel) = self.ws.tree_selected.clone() else {

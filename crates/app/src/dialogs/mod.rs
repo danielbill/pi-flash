@@ -52,9 +52,6 @@ pub(crate) fn render_dialogs(
     if let Some(Dialog::ProviderPicker { input, scroll }) = chat.dlg.dialog.as_ref() {
         root = root.child(render_provider_picker(chat, weak, input, scroll, t, cx));
     }
-    if let Some(Dialog::GitDiff { path, patch }) = chat.dlg.dialog.as_ref() {
-        root = root.child(render_git_diff(chat, weak, path, patch, t, cx));
-    }
     if let Some(Dialog::ProjectPicker {
         input,
         fresh,
@@ -339,90 +336,6 @@ fn render_file_dirty(
     )
 }
 
-/// 013 sessionSearchDialog + sessionSearchResultView: query on top, results
-/// grouped by session below; a row click switches sessions and reveals the
-/// GitDiff dialog surface (extracted from render_dialogs).
-fn render_git_diff(
-    chat: &Chat,
-    weak: &gpui::WeakEntity<Chat>,
-    path: &PathBuf,
-    patch: &String,
-    t: &theme::Theme,
-    _cx: &App,
-) -> Div {
-    let path_text: SharedString = path.to_string_lossy().to_string().into();
-    let mut body = patch.clone();
-    if body.chars().count() > 60000 {
-        body = body.chars().take(60000).collect();
-        body.push_str("\n\n\u{2026} (truncated)");
-    }
-    let panel = div()
-        .w(px(760.))
-        .max_h(px(640.))
-        .bg(rgb(t.bg_panel))
-        .border_1()
-        .border_color(rgb(t.border))
-        .rounded(px(10.))
-        .p_4()
-        .flex()
-        .flex_col()
-        .gap_2()
-        .shadow_lg()
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(icon_hover("git-branch", 12., t.accent))
-                        .child(
-                            div()
-                                // §2 mono 辅助标签档（原 text_xs 裸字号）
-                                .text_size(crate::appearance::ui_size(11.))
-                                .font_family(crate::editor::markdown::MONO_FAMILY)
-                                .text_color(rgb(t.text_muted))
-                                .child(path_text),
-                        ),
-                )
-                .child(
-                    div()
-                        .id("diff-close")
-                        .px_2()
-                        .cursor_pointer()
-                        .text_color(rgb(t.text_muted))
-                        .hover(|s| s.text_color(rgb(t.text)))
-                        .on_mouse_down(MouseButton::Left, {
-                            let weak = weak.clone();
-                            move |_, _, cx| {
-                                let _ = weak.update(cx, |c, cx| {
-                                    c.dlg.dialog = None;
-                                    cx.notify();
-                                });
-                            }
-                        })
-                        .child(icon_hover("x", 13., t.text_muted)),
-                ),
-        )
-        .child(
-            div()
-                .flex_1()
-                .max_h(px(520.))
-                .overflow_hidden()
-                .p_2()
-                .rounded(px(6.))
-                .bg(rgb(t.bg))
-                .font_family(crate::editor::markdown::MONO_FAMILY)
-                .text_size(crate::appearance::ui_size(11.))
-                .text_color(rgb(t.text))
-                .child(SharedString::from(body)),
-        );
-    dialog_shell(chat, weak, panel)
-}
-
 /// composer 缩略图点击大图预览（v58）：dialog_shell 金标准外壳（点外关闭
 /// /ESC/遮挡），图片居中按 max 限宽高等比缩放（messages.rs 结果图同款，
 /// img 尊重 max 约束）；无头部控件——ESC 或点击弹窗外任意处关闭。
@@ -458,21 +371,6 @@ fn render_image_preview(
 // ---------------------------------------------------------------------------
 
 impl Chat {
-    pub(crate) fn open_git_diff(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        // 无项目态：没有 git 仓库可 diff（git 面本为空，防御）
-        let Some(cwd) = self.ws.cwd.clone() else {
-            return;
-        };
-        let untracked = self
-            .ws
-            .git_files
-            .iter()
-            .any(|f| f.path == path && f.status == GitStatus::Untracked);
-        let patch = git_file_diff(&cwd, &path, untracked);
-        self.dlg.dialog = Some(Dialog::GitDiff { path, patch });
-        cx.notify();
-    }
-
     /// Jump to a search hit: open (or switch to) the session, then reveal the
     /// matched row — located by payload timestamp, falling back to the first
     /// message containing the needle. `subagent` 随命中行携带（SearchHit，

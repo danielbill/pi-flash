@@ -4,7 +4,7 @@
 /// (key, zh-CN, zh-TW, en)
 #[rustfmt::skip]
 pub(super) const TABLE: &[(&str, &str, &str, &str)] = &[
-    ("git.none", "no git", "no git", "no git"),
+    ("git.commit", "提交", "提交", "Commit"),
     // 023 fileView（标签栏 + 菜单 / 导航栏 / 冲突横幅 / 确认弹窗）
     ("file_view.pick_in_tree", "在左侧文件树中选择一个文件", "在左側檔案樹中選擇一個檔案", "Pick a file in the tree on the left"),
     ("file_view.open_file", "打开文件…", "開啟檔案…", "Open file…"),
@@ -72,8 +72,7 @@ pub(super) const TABLE: &[(&str, &str, &str, &str)] = &[
     ("file_tree.files", "{n} 个文件", "{n} 個檔案", "{n} files"),
     ("file_tree.no_changes", "暂无变更", "暫無變更", "No changes"),
     ("file_tree.show_changes_only", "只看变更", "只看變更", "Show changes only"),
-    ("file_tree.handwrite", "手写", "手寫", "Compose"),
-    ("file_tree.handwrite_tip", "勾选变更文件，手写提交", "勾選變更檔案，手寫提交", "Pick changed files & write a commit"),
+    ("git.commit_placeholder", "提交信息", "提交資訊", "Commit message"),
     ("file_tree.maximize", "最大化文件树", "最大化文件樹", "Maximize file tree"),
     ("file_tree.switch_project", "切换项目", "切換專案", "Switch project"),
     ("tree.delete_root_denied", "不能删除项目根目录", "不能刪除專案根目錄", "Cannot delete the project root"),
@@ -88,13 +87,7 @@ pub(super) const TABLE: &[(&str, &str, &str, &str)] = &[
     ("file_tree.no_pins_view", "暂无收藏", "暫無收藏", "No pins"),
     ("file_tree.search", "搜索文件", "搜尋檔案", "Search files"),
     ("file_view.image_read_failed", "图片读取失败", "", ""),
-    ("git.clean", "工作区干净", "工作區乾淨", "Working tree clean"),
-    ("git.commit_placeholder", "提交信息（提交已暂存更改）", "", ""),
-    ("git.no_commits", "暂无提交", "", ""),
-    ("git.pushed", "推送完成", "", ""),
-    ("git.pushing", "推送中…", "", ""),
-    ("git.stage_all", "Stage All", "Stage All", "Stage All"),
-    ("git.staged", "提交已暂存", "", ""),
+    ("git.pushed", "推送完成", "推送完成", "Pushed"),
+    ("git.pushing", "推送中…", "推送中…", "Pushing…"),
     ("file_tree.no_files", "暂无文件", "暫無檔案", "No files"),
-    ("git.view_diff", "View Diff", "檢視差異", "View Diff"),
 ];

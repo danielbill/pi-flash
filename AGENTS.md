@@ -76,7 +76,7 @@ crates/app/src/         GPUI 界面（组织方式：Chat = 全应用状态实�
   appearance/ i18n.rs     界面域：八主题色板+字体槽位（006/007）/ 三语（zh-CN 为源）+ 审计
   automation/ assets.rs status_bar.rs titlebar.rs top_panels.rs  pif-ui 服务 / 图标编入 / 状态栏 / topbar / 系统提示词面板
   editor/                 文件编辑器域：kind 注册表 + view/tabs + markdown（023/024/025）
-  function_panel/         左 dock 域：psp/file_tree/git 面板（015/020/021/022）
+  function_panel/         左 dock 域：psp/file_tree 面板（015/020/021/022；git 面板 038-2 已废除，提交域收敛进文件树「只看变更」视图 = git_panel.rs）
   search/                 全局搜索域（083 Zed ProjectSearch 复刻）：actions/engine/nav/
                           panel/query/replace/results/sessions
   mode/                   计划模式（031）：dialog/state + plan_mode.ts

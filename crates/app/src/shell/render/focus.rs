@@ -143,6 +143,17 @@ impl Chat {
                 .is_some_and(|i| i.read(cx).focus_handle_in(cx).is_focused(window))
         {
             // 040-1：原生市场搜索框持焦不回收
+        } else if self
+            .ws
+            .git_commit_input
+            .read(cx)
+            .has_inner()
+            .then(|| self.ws.git_commit_input.read(cx).focus_handle_in(cx))
+            .is_some_and(|h| h.is_focused(window))
+        {
+            // 038-2：文件树「只看变更」提交区输入框持焦不回收——否则点
+            // 进去下一帧被仲裁抢回 composer，打不进字（040-1 市场搜索框
+            // 同款白名单）
         } else if !std::mem::take(&mut self.composer.menu_refocus)
             && self.menu_search_focused(window, cx)
         {
@@ -169,12 +180,7 @@ impl Chat {
             // 别处造成的真夺焦（对话框/终端/编辑器/设置）走前面各分支，本
             // 分支看不到，blur 收场照常触发）。020-1：文件树并入整合面板
             // 常驻显示，只要面板不是 git 视图就按在树前处理。
-            match self
-                .dlg
-                .tree_edit
-                .as_ref()
-                .filter(|_| self.layout.dock_panel != DockPanel::Git)
-            {
+            match self.dlg.tree_edit.as_ref() {
                 Some(edit) if edit.input.read(cx).has_inner() => {
                     let handle = edit.input.read(cx).focus_handle_in(cx);
                     if !handle.is_focused(window) {

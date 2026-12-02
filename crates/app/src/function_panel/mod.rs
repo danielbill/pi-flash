@@ -63,21 +63,7 @@ pub(crate) fn dock(
     cx: &mut Context<Chat>,
 ) -> gpui::AnyElement {
     let t = T();
-    // git 面板保留独立视图（022；状态栏 tab 已隐藏，automation panel.dock 可达）
-    // 001-S4：读走 hub.state() 快照
-    if crate::services::pf_state::dock_is("git") {
-        return div()
-            .id("dock")
-            .flex_1()
-            .min_h_0()
-            .relative()
-            .flex()
-            .flex_col()
-            .bg(rgb(t.nav))
-            .child(git_panel::view(chat, weak, cx))
-            .into_any_element();
-    }
-    // 插件面板（beads 360 反馈②）：左列格子视图，互斥于整合面板/git。
+    // 插件面板（beads 360 反馈②）：左列格子视图，互斥于整合面板。
     // **停用/条目不在（已被摘掉）时直接漏到下面的默认 psp 列表**——
     // 左列是「停用后仍旧挂着旧面板」的最后一道口，不能只倚靠状态侧去撤 dock。
     if let DockPanel::Plugin(ix) = chat.layout.dock_panel

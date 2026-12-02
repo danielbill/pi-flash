@@ -1,168 +1,23 @@
-//! gitPanel (v54 设计版): 头部单行（项目名 + Changes(N)/History tabs 右靠，
-//! 激活连体）· Changes（View Diff + Stage All ∨ / 变更树复选 / 底部
-//! ⎇branch + ↑N Push / commit message 融入式大区 / Commit Tracked ∨ /
-//! 最近提交条 + uncommit）· History（提交列表：标题 + ↑ 推送小钮 + 元信息）。
-//!
-//! itlq.12 超规拆分后本文件只剩壳层与跨页共享 actions：Changes 页 =
-//! `changes`（含 stage/commit 动作），History 页 = `history`。
+//! git 提交域（038-2 重设计：git 面板废除，能力收敛进文件树「只看变更」
+//! 视图——该视图进来即可勾选提交，见 file_tree.rs）。本文件只剩：
+//! 底部提交区组件（commit_section / error_line）+ Chat 上的 git 动作
+//! （refresh_git 9rk0 后台化 / git_push_branch / git_commit_staged）。
 
 use std::path::PathBuf;
 
-use gpui::{MouseButton, SharedString, div, prelude::*, px, relative, rgb};
+use gpui::{MouseButton, SharedString, div, prelude::*, px, rgb};
 
 use crate::Chat;
-use crate::appearance::theme::theme as T;
+use crate::appearance::theme::Theme;
 use crate::i18n::tr;
 use crate::services::git;
 use crate::*;
 
-pub(crate) mod changes;
-mod history;
-
-/// Active git panel tab.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum GitTab {
-    Changes,
-    History,
-}
-
-pub(crate) fn view(
-    chat: &mut Chat,
-    weak: &gpui::WeakEntity<Chat>,
-    cx: &mut gpui::Context<Chat>,
-) -> gpui::Div {
-    let t = T();
-    let proj: SharedString = chat
-        .project()
-        .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
-        .unwrap_or_else(|| tr("statusbar.no_project").to_string())
-        .into();
-    let n_changes = chat.ws.git_files.len();
-    let changes_label = format!("Changes ({n_changes})");
-
-    let mut col = div()
-        .flex_1()
-        .min_h_0()
-        .flex()
-        .flex_col()
-        .overflow_hidden()
-        .bg(rgb(t.bg))
-        .text_color(rgb(t.text))
-        // 头部单行：项目名（淡色，截断）+ tabs 右靠（激活连体）
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .flex_shrink_0()
-                .border_b_1()
-                .border_color(gpui::rgba(crate::appearance::theme::border_alpha(t, 0x66)))
-                .child(
-                    div()
-                        .min_w(px(100.))
-                        .max_w(relative(0.5))
-                        .pl(px(14.))
-                        .pr(px(4.))
-                        .py(px(5.))
-                        .text_size(crate::appearance::ui_size(11.))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(rgb(t.text_soft))
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
-                        .child(proj),
-                )
-                .child(div().flex_1())
-                .child(
-                    div()
-                        .flex()
-                        .child(git_tab(
-                            GitTab::Changes,
-                            &changes_label,
-                            chat.ws.git_tab,
-                            weak.clone(),
-                            cx,
-                        ))
-                        .child(git_tab(
-                            GitTab::History,
-                            "History",
-                            chat.ws.git_tab,
-                            weak.clone(),
-                            cx,
-                        )),
-                ),
-        );
-
-    col = match chat.ws.git_tab {
-        GitTab::Changes => col.child(changes::changes_body(chat, weak, cx)),
-        GitTab::History => col.child(history::history_body(chat, weak, cx)),
-    };
-
-    if let Some(err) = changes::error_line(chat, t) {
-        col = col.child(err);
-    }
-    col
-}
-
-/// 连体 tab：激活 = bg 填充 + 边框（底无边）+ 顶圆角 + 压底线。
-/// git 面板全部文字 = 面板设置值 -1（字体大小设置.md §1）。
-fn git_tab(
-    tab: GitTab,
-    label: &str,
-    active_tab: GitTab,
-    weak: gpui::WeakEntity<Chat>,
-    _cx: &mut gpui::Context<Chat>,
-) -> impl gpui::IntoElement {
-    let t = T();
-    let active = tab == active_tab;
-    div()
-        .id(SharedString::from(format!("git-tab-{}", tab as u8)))
-        .px(px(9.))
-        .pt(px(6.))
-        .pb(px(5.))
-        .mb(px(-1.))
-        .text_size(crate::appearance::ui_size(11.))
-        .cursor_pointer()
-        .when(active, |d| {
-            d.bg(rgb(t.bg))
-                .border_1()
-                .border_b_0()
-                .border_color(gpui::rgba(crate::appearance::theme::border_alpha(t, 0x66)))
-                .rounded_tl(px(7.))
-                .rounded_tr(px(7.))
-                .text_color(rgb(t.text))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-        })
-        .when(!active, |d| {
-            d.text_color(rgb(t.text_muted))
-                .hover(|s| s.text_color(rgb(t.text)))
-        })
-        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-            let _ = weak.update(cx, |c, cx| c.git_set_tab(tab, cx));
-        })
-        .child(SharedString::from(label.to_string()))
-}
-
 // ---------------------------------------------------------------------------
-// Chat actions（跨页共享 + 面板生命周期）
+// Chat actions
 // ---------------------------------------------------------------------------
 
 impl Chat {
-    pub(crate) fn git_set_tab(&mut self, tab: GitTab, cx: &mut gpui::Context<Self>) {
-        self.ws.git_tab = tab;
-        if tab == GitTab::History && self.ws.git_log.is_empty() {
-            self.refresh_git_log();
-        }
-        cx.notify();
-    }
-
-    pub(crate) fn refresh_git_log(&mut self) {
-        // 无项目态：无提交历史可言
-        let Some(cwd) = self.ws.cwd.clone() else {
-            return;
-        };
-        self.ws.git_log = git::git_log(&cwd, 50);
-    }
-
     pub(crate) fn git_push_branch(&mut self, cx: &mut Context<Self>) {
         self.ws.git_error = Some(tr("git.pushing").to_string());
         cx.notify();
@@ -176,19 +31,45 @@ impl Chat {
                 .await;
             let _ = this.update(cx, |chat, cx| {
                 chat.ws.git_error = r.err().or_else(|| Some(tr("git.pushed").to_string()));
-                // 推完重算 ahead（后台换入），↑N 徽标不残留旧值
+                // 推完重刷变更面（错误条短暂显示推送结果）
                 chat.refresh_git(cx);
                 cx.notify();
             });
         })
         .detach();
     }
-}
 
-impl Chat {
+    pub(crate) fn git_commit_staged(&mut self, cx: &mut Context<Self>) {
+        let Some(cwd) = self.ws.cwd.clone() else {
+            return;
+        };
+        let msg = self.ws.git_commit_input.read(cx).value().to_string();
+        // 勾选集先一次 git add 进暂存区，再走统一提交路径。空勾选/空信息
+        // 直接不动作——不产生只暂存不提交的副作用，也不误提交旧暂存内容。
+        if self.ws.commit_pick.is_empty() || msg.trim().is_empty() {
+            return;
+        }
+        let mut paths: Vec<PathBuf> = self.ws.commit_pick.iter().cloned().collect();
+        paths.sort();
+        self.ws.git_error = git::git_stage_many(&cwd, &paths).err();
+        match git::git_commit(&cwd, &msg) {
+            Ok(()) => {
+                self.ws.git_error = None;
+                self.ws
+                    .git_commit_input
+                    .update(cx, |ti, cx| ti.set_value(String::new(), cx));
+                // 已入库文件从勾选集清除（列表随之变短）
+                self.ws.commit_pick.clear();
+                self.refresh_git(cx);
+            }
+            Err(e) => self.ws.git_error = Some(e),
+        }
+        cx.notify();
+    }
+
     /// git status/numstat 查询（pi-flash-9rk0：git 后台化，它本来就不是
     /// 主角）：两个同步 git 子进程（暖盘各 ~90ms）曾是切项目/启动主线程
-    /// 冻结的主体——后台跑完换入，面板数据晚 ~150ms 无感。请求序号 + cwd
+    /// 冻结的主体——后台跑完换入，数据晚 ~150ms 无感。请求序号 + cwd
     /// 双守卫：换项目或 fs watch 合批泵又发了一次刷新时，这次的陈旧结果
     /// 直接作废（最后一次说了算）。换项目瞬间先清旧项目的 git 面，数据
     /// 换入前不留上一个项目的痕迹。
@@ -197,13 +78,9 @@ impl Chat {
         let seq = self.ws.git_refresh_gen;
         // 无项目态：清空 git 面（无工作区即无状态），照常走换入守卫
         let Some(cwd) = self.ws.cwd.clone() else {
-            if !self.ws.git_files.is_empty()
-                || self.ws.git_add_del != (0, 0)
-                || self.ws.git_ahead != 0
-            {
+            if !self.ws.git_files.is_empty() || self.ws.git_add_del != (0, 0) {
                 self.ws.git_files.clear();
                 self.ws.git_add_del = (0, 0);
-                self.ws.git_ahead = 0;
                 self.ws.git_files_cwd = PathBuf::new();
                 cx.notify();
             }
@@ -216,14 +93,8 @@ impl Chat {
         }
         let cwd_bg = cwd.clone();
         cx.spawn(async move |this, cx| {
-            let (files, add_del, ahead) = cx
-                .background_spawn(async move {
-                    (
-                        git_status_files(&cwd_bg),
-                        git_numstat(&cwd_bg),
-                        git::git_ahead_count(&cwd_bg),
-                    )
-                })
+            let (files, add_del) = cx
+                .background_spawn(async move { (git_status_files(&cwd_bg), git_numstat(&cwd_bg)) })
                 .await;
             let _ = this.update(cx, |chat, cx| {
                 if chat.ws.git_refresh_gen != seq || chat.ws.cwd.as_deref() != Some(cwd.as_path()) {
@@ -231,11 +102,70 @@ impl Chat {
                 }
                 chat.ws.git_files = files;
                 chat.ws.git_add_del = add_del;
-                chat.ws.git_ahead = ahead;
                 chat.rebuild_tree();
                 cx.notify();
             });
         })
         .detach();
     }
+}
+
+// ---------------------------------------------------------------------------
+// 提交区组件（文件树「只看变更」视图底部常驻）
+// ---------------------------------------------------------------------------
+
+/// 底部提交区：commit 输入框（4 行，Enter = 提交，构建见 boot）+
+/// 提交钮（尾缀 = 已勾选数，0 勾选时只显示「提交」）。
+pub(crate) fn commit_section(
+    chat: &mut Chat,
+    cx: &mut gpui::Context<Chat>,
+    t: &'static Theme,
+) -> gpui::AnyElement {
+    let pick_n = chat.ws.commit_pick.len();
+    div()
+        .flex_shrink_0()
+        .border_t_1()
+        .border_color(gpui::rgba(crate::appearance::theme::border_alpha(t, 0x66)))
+        .px(px(10.))
+        .pt(px(8.))
+        .pb(px(7.))
+        .flex()
+        .flex_col()
+        .gap(px(8.))
+        .child(chat.ws.git_commit_input.clone())
+        .child(
+            crate::ui::button_base(
+                "git-commit-btn",
+                crate::ui::BtnSize::Sm,
+                crate::ui::BtnVariant::Secondary,
+            )
+            .ml_auto()
+            .flex()
+            .items_center()
+            .gap(px(crate::ui::tokens::space::SP3))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _: &gpui::MouseDownEvent, _w, cx| {
+                    this.git_commit_staged(cx);
+                }),
+            )
+            .child(SharedString::from(tr("git.commit")))
+            .children((pick_n > 0).then(|| SharedString::from(format!("({pick_n})")))),
+        )
+        .into_any_element()
+}
+
+/// git_error 状态/错误条：提交区下方常驻检查点（两视图互斥渲染的旧约束
+/// 已随 git 面板废除消失，只看变更视图独占）。
+pub(crate) fn error_line(chat: &Chat, t: &'static Theme) -> Option<gpui::AnyElement> {
+    chat.ws.git_error.as_ref().map(|err| {
+        div()
+            .flex_shrink_0()
+            .px_3()
+            .py_1()
+            .text_size(crate::appearance::ui_size(11.))
+            .text_color(rgb(t.danger))
+            .child(SharedString::from(err.clone()))
+            .into_any_element()
+    })
 }

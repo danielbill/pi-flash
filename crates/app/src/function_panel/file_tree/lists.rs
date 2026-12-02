@@ -202,12 +202,9 @@ pub(crate) fn changes_list_view(
     let weak_bg = weak.clone();
     let cwd_bg = chat.ws.cwd.clone();
     let editing = chat.dlg.tree_edit.clone();
-    // 021 多选：变更视图无扩选手势（裸点即选中），行高亮仍走动作对象集
-    // ——点击行先清标记，集合此刻恒 = 单活动条目
-    let sel_set = std::sync::Arc::new(chat.tree_effective_sel());
-    // 038-1 手写提交模式：行点选 = 勾/取消勾选（不开文件），行首加勾选框
-    let pick_mode = chat.ws.commit_pick.is_some();
-    let pick_set = std::sync::Arc::new(chat.ws.commit_pick.clone().unwrap_or_default());
+    // 038-2 重设计：勾选常驻（进来即可提交），行点选 = 勾/取消勾选
+    //（不开文件）；082 选中高亮随「点击开文件」一并退场
+    let pick_set = std::sync::Arc::new(chat.ws.commit_pick.clone());
     div()
         .flex_1()
         .min_h_0()
@@ -261,8 +258,6 @@ pub(crate) fn changes_list_view(
                         Some(row) => changes_row(
                             row.clone(),
                             editing.clone(),
-                            sel_set.iter().any(|p| same_path(p, &row.path)),
-                            pick_mode,
                             pick_set.contains(&row.path),
                             weak_c.clone(),
                         ),
@@ -311,8 +306,6 @@ const CHANGES_ROW_H: f32 = 28.;
 fn changes_row(
     row: crate::services::file_tree::TreeRow,
     editing: Option<crate::function_panel::TreeEdit>,
-    selected: bool,
-    pick_mode: bool,
     picked: bool,
     weak: gpui::WeakEntity<Chat>,
 ) -> gpui::AnyElement {
@@ -323,10 +316,7 @@ fn changes_row(
     let editing = editing.filter(|e| {
         matches!(&e.kind, crate::function_panel::TreeEditKind::Rename { path } if same_path(path, &row.path))
     });
-    // 082 选中态：10% 前景薄纱常驻（与 psp 会话行选中同色系）；编辑态
-    // 行让位给校验边框，不再叠选中底
-    let selected = selected && editing.is_none();
-    let sel_bg = gpui::rgba((t.text << 8) | 0x1a);
+    // 编辑态行让位给校验边框（不再叠选中底）
     // 021 三改：徽标与文件图标都去掉（信息冗余——变更态整表皆然，
     // 数量/增删在头行 numstat），行 = 纯路径
     let mut el = div()
@@ -342,8 +332,7 @@ fn changes_row(
         // 行框恒挂透明占位（同 tree_row：编辑态只换色不动布局，防 1px 抖动）
         .border_1()
         .border_color(gpui::transparent_black())
-        .when(selected, |d| d.bg(sel_bg).hover(move |s| s.bg(sel_bg)))
-        .when(!selected, |d| d.hover(|s| s.bg(rgb(t.bg_hover))))
+        .hover(|s| s.bg(rgb(t.bg_hover)))
         .text_size(crate::appearance::ui_size(11.5));
     if let Some(e) = editing {
         // 行内改名态：输入框吃满名字区（目录段一并隐去），边框与校验
@@ -355,11 +344,6 @@ fn changes_row(
             .child(edit_input_slot(e.input.clone()))
             .children(message.map(|m| validation_note(m, border)));
     } else {
-        // 038-1 手写模式：行首勾选框（视觉件 = ui/kit checkbox，点行使
-        // 勾选切换，见下方 on_click）
-        if pick_mode {
-            el = el.child(crate::ui::kit::checkbox(picked));
-        }
         // 021 五改：文件名前置（各行文件名同一起点左对齐、恒可见），目录段
         // 后置 dim、仅在过长时收缩截断（中段省略），尾部弹性空隙吃掉剩余宽
         el = el.child(
@@ -382,25 +366,20 @@ fn changes_row(
                 .child(SharedString::from(dir_part)),
         );
         el = el.child(div().flex_1());
+        // 038-2：勾选框右对齐（视觉件 = ui/kit checkbox，点行使勾选切换，
+        // 见下方 on_click）
+        el = el.child(crate::ui::kit::checkbox(picked));
         let fp = row.path.clone();
         let weak_click = weak.clone();
-        // on_click 与树行同款（mouse-up 触发，面板内点击语义统一）；纯列
-        // 表点击开文件 + 选中（082）；手写模式点选 = 切换勾选（不开文件）
+        // on_click 与树行同款（mouse-up 触发，面板内点击语义统一）；
+        // 勾选视图点选 = 切换勾选（不开文件）
         el = el.on_click(move |_, _, cx| {
             let _ = weak_click.update(cx, |c, cx| {
-                if pick_mode {
-                    if let Some(set) = c.ws.commit_pick.as_mut() {
-                        if set.remove(&fp) {
-                            cx.notify();
-                        } else {
-                            set.insert(fp.clone());
-                            cx.notify();
-                        }
-                    }
+                if c.ws.commit_pick.remove(&fp) {
+                    cx.notify();
                 } else {
-                    c.ws.tree_marked.clear();
-                    c.ws.tree_selected = Some(fp.clone());
-                    c.open_file_tab(fp.clone(), cx);
+                    c.ws.commit_pick.insert(fp.clone());
+                    cx.notify();
                 }
             });
         });

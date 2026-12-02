@@ -63,15 +63,20 @@ impl Chat {
                 term_events: None,
                 branch: String::new(),
                 git_files: Vec::new(),
-                git_selected: None,
-                git_tab: function_panel::git_panel::GitTab::Changes,
-                git_log: Vec::new(),
                 git_error: None,
                 git_add_del: (0, 0),
                 git_refresh_gen: 0,
                 git_files_cwd: PathBuf::new(),
-                commit_pick: None,
-                git_ahead: 0,
+                commit_pick: std::collections::HashSet::new(),
+                git_commit_input: {
+                    let input = cx.new(|cx| {
+                        TextInput::new(cx)
+                            .placeholder(tr("git.commit_placeholder"))
+                            .lines(4)
+                            .submit_on_enter()
+                    });
+                    input
+                },
                 md_preview_scrollbar: gpui_component::scroll::ScrollbarState::default(),
                 md_preview_list: gpui::ListState::new(0, gpui::ListAlignment::Top, px(1000.)),
                 md_preview_list_path: None,
@@ -79,11 +84,6 @@ impl Chat {
                 fs_watch_tx,
                 fs_watch_rx: Some(fs_watch_rx_ch),
                 cwd: None,
-                git_commit_input: {
-                    let input =
-                        cx.new(|cx| TextInput::new(cx).placeholder(tr("git.commit_placeholder")));
-                    input
-                },
             },
             layout: LayoutUi {
                 focus,

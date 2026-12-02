@@ -4,7 +4,7 @@
 crates/app/src/dialogs/ask_card/render.rs 5
 crates/app/src/dialogs/ask_card/widgets.rs 2
 crates/app/src/dialogs/ext_ui/dialog.rs 2
-crates/app/src/dialogs/mod.rs 3
+crates/app/src/dialogs/mod.rs 2
 crates/app/src/dialogs/project_picker.rs 2
 crates/app/src/dialogs/provider_picker.rs 2
 crates/app/src/editor/markdown/code_block.rs 1
@@ -17,8 +17,6 @@ crates/app/src/function_panel/file_tree_edit.rs 1
 crates/app/src/function_panel/file_tree_pins.rs 2
 crates/app/src/function_panel/file_tree_sticky.rs 1
 crates/app/src/function_panel/git_panel.rs 1
-crates/app/src/function_panel/git_panel/changes.rs 7
-crates/app/src/function_panel/git_panel/history.rs 1
 crates/app/src/function_panel/project_row.rs 2
 crates/app/src/function_panel/psp_card_btns.rs 1
 crates/app/src/function_panel/psp_hover_card.rs 2
@@ -29,7 +27,7 @@ crates/app/src/function_panel/psp_tree_proj_menu.rs 2
 crates/app/src/function_panel/psp_view.rs 3
 crates/app/src/function_panel/tab_menu.rs 1
 crates/app/src/market/pi_native_market/controls.rs 0
-crates/app/src/mode/dialog.rs 2
+crates/app/src/mode/dialog.rs 1
 crates/app/src/pf_plugin/host_actions/fn_bar.rs 1
 crates/app/src/pf_plugin/panel/popup.rs 1
 crates/app/src/pf_plugin/panel/render_arms.rs 1
@@ -53,7 +51,6 @@ crates/app/src/session/model_picker/view.rs 1
 crates/app/src/session/nav_panel/mod.rs 2
 crates/app/src/session/new_session.rs 2
 crates/app/src/session/pi_extension_picker.rs 1
-crates/app/src/settings/agents/detail.rs 1
 crates/app/src/settings/agents/menus.rs 1
 crates/app/src/settings/form.rs 1
 crates/app/src/settings/general/fonts.rs 2
@@ -64,12 +61,9 @@ crates/app/src/settings/models/list.rs 1
 crates/app/src/settings/models/view.rs 2
 crates/app/src/shell/render/pill.rs 1
 crates/app/src/status_bar.rs 1
+crates/app/src/tasks/popup.rs 0
+crates/app/src/tasks/view.rs 0
 crates/app/src/titlebar.rs 2
 crates/app/src/titlebar/tab_item.rs 2
 crates/app/src/top_panels/system_prompt.rs 1
 crates/app/src/top_panels/tools.rs 1
-# 046 任务页拆分（view.rs → view/form/popup 三件）登记：三文件均 0 命中，
-# 仅带 §10.8 已登记的 ui-raw: ok 豁免；手工补档（非 --update-baseline）。
-crates/app/src/tasks/view.rs 0
-crates/app/src/tasks/form.rs 0
-crates/app/src/tasks/popup.rs 0

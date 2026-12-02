@@ -33,21 +33,6 @@ impl Chat {
         self.open_project_search(cx);
     }
 
-    /// 「手写提交」模式（038-1，只看变更视图）：开 = 行变多选勾选 + 底部
-    /// 浮现提交区；关 = 回纯列表。开启时若提交历史未装载则补一次
-    /// （提交区「最近提交条」用；同 git_set_tab 的懒装载节奏）。
-    pub(crate) fn toggle_commit_pick(&mut self, cx: &mut Context<Self>) {
-        if self.ws.commit_pick.is_some() {
-            self.ws.commit_pick = None;
-        } else {
-            if self.ws.git_log.is_empty() {
-                self.refresh_git_log();
-            }
-            self.ws.commit_pick = Some(Default::default());
-        }
-        cx.notify();
-    }
-
     // -------------------------------------------------------------------
     // Pin 收藏夹（021 三改：与「只看变更」同级的独立视图 = 文件树过滤器，
     // per-project 持久化收藏清单）

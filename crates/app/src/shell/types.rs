@@ -20,10 +20,6 @@ pub(crate) enum Dialog {
         input: gpui::Entity<TextInput>,
         scroll: gpui::ScrollHandle,
     },
-    GitDiff {
-        path: PathBuf,
-        patch: String,
-    },
     /// 004 projectManager 打开项目菜单：搜索框 + 打开文件夹 + 最近 30 天
     /// 项目列表（列表数据在 `project_hits`，扫描完异步回填）。`fresh` =
     /// 新会话页来源：选项目落**全新草稿**（new_session_in，不恢复
@@ -38,21 +34,15 @@ pub(crate) enum Dialog {
     },
     /// composer 缩略图点击大图预览：直接持渲染源（Arc 指针拷贝，无索引
     /// 失效问题）
-    ImagePreview {
-        image: std::sync::Arc<gpui::Image>,
-    },
+    ImagePreview { image: std::sync::Arc<gpui::Image> },
     /// topbar ⋯ 菜单：系统提示词 / 工具定义（窗体 = 设置弹窗那套大卡片，
     /// 见 top_panels / ui::overlay::big_card）
-    SessionInfo {
-        kind: TopPanel,
-    },
+    SessionInfo { kind: TopPanel },
     /// 023 fileView：关闭带未保存修改的文件 tab 前确认。单关持一个 path；
     /// 标签右键批量关闭（tab 菜单移植 zed「N unsaved」）收拢整批待裁决
     /// 文件，弹窗三键对整批生效。持 path 不持 ix——弹窗存活期间的增删
     /// 不会让索引漂移。
-    FileDirty {
-        paths: Vec<PathBuf>,
-    },
+    FileDirty { paths: Vec<PathBuf> },
     /// 095-1-T3【任务】弹层点标题：后台任务命令全文（宽 600、高随内容封顶 500）。
     /// `scroll` 是命令正文的滚动位（跨帧复用，见 `ui/vlist.rs` 的句柄纪律）。
     TaskCommand {

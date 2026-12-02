@@ -293,7 +293,6 @@ pub(super) fn files_surface(chat: &Chat, cx: &Context<Chat>) -> Value {
 pub(super) fn git_surface(chat: &Chat) -> Value {
     json!({
         "branch": chat.ws.branch,
-        "tab": format!("{:?}", chat.ws.git_tab),
         "error": chat.ws.git_error,
         "add_del": {"add": chat.ws.git_add_del.0, "del": chat.ws.git_add_del.1},
         "files": chat.ws.git_files.iter().map(|f| json!({

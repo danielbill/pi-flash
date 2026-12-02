@@ -4,7 +4,7 @@ use gpui::Context;
 use serde_json::{Value, json};
 use std::path::PathBuf;
 
-use super::{OpResult, bad, ok, params_path};
+use super::{OpResult, ok, params_path};
 use crate::Chat;
 use pi_link::automation::method;
 
@@ -50,22 +50,6 @@ pub(super) fn dispatch(
             cx.notify();
             ok()
         }
-        method::GIT_SET_TAB => {
-            let tab = params
-                .get("tab")
-                .and_then(Value::as_str)
-                .ok_or_else(|| bad("需要 {\"tab\": \"changes|history\"}"))?;
-            chat.git_set_tab(
-                match tab {
-                    "changes" => crate::function_panel::git_panel::GitTab::Changes,
-                    "history" => crate::function_panel::git_panel::GitTab::History,
-                    other => return Err(bad(format!("未知 git 页: {other:?}"))),
-                },
-                cx,
-            );
-            ok()
-        }
-
         _ => Err((
             "unknown_method".into(),
             format!("未知 method: {m}（清单见 pi_link::automation::method）"),
