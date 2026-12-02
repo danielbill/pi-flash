@@ -52,7 +52,19 @@ impl Chat {
         let msg = msg.trim().to_string();
         let mut paths: Vec<PathBuf> = self.ws.commit_pick.iter().cloned().collect();
         paths.sort();
-        self.ws.git_error = git::git_stage_many(&cwd, &paths).err();
+        // 038-4 防护：commit 无 pathspec 会吃掉仓库里一切暂存内容（曾把
+        // 120 个陈旧暂存文件随勾选集一并提交）。先 mixed reset 清空暂存
+        // 区（不动工作区），再只 stage 本次勾选集 → 提交恒等于勾选集。
+        if let Err(e) = git::git_reset_all(&cwd) {
+            self.ws.git_error = Some(e);
+            cx.notify();
+            return;
+        }
+        if let Err(e) = git::git_stage_many(&cwd, &paths) {
+            self.ws.git_error = Some(e);
+            cx.notify();
+            return;
+        }
         match git::git_commit(&cwd, &msg) {
             Ok(()) => {
                 self.ws.git_error = None;

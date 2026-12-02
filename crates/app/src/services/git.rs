@@ -247,6 +247,13 @@ pub fn git_stage_many(cwd: &Path, paths: &[PathBuf]) -> Result<(), String> {
     run_git_checked(cwd, &args).map(|_| ())
 }
 
+/// Unstage all changes (`git reset -q`；mixed reset 不动工作区)。手写提交
+/// 前置：只提交本次勾选集，防止仓库里陈旧的暂存内容被顺手带进提交
+///（038-4 事故：用户只勾 AGENTS.md，120 个旧暂存文件被一并提交）。
+pub fn git_reset_all(cwd: &Path) -> Result<(), String> {
+    run_git_checked(cwd, &["reset", "-q"]).map(|_| ())
+}
+
 /// Unstage one change (`git reset -q HEAD -- <path>`; a repo without a
 /// first commit reports an error, which the panel surfaces verbatim).
 pub fn git_unstage(cwd: &Path, path: &Path) -> Result<(), String> {
