@@ -101,9 +101,9 @@ mod tests {
     fn untranslated_falls_back_to_zh() {
         let _g = LOCK.lock();
         set_lang(2);
-        assert_eq!(tr("git.stage_all"), "Stage All");
+        assert_eq!(tr("composer.hint_esc"), "ESC 叫停");
         set_lang(1);
-        assert_eq!(tr("git.stage_all"), "Stage All");
+        assert_eq!(tr("composer.hint_esc"), "ESC 叫停");
         set_lang(0);
     }
 
