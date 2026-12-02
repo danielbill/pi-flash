@@ -146,6 +146,14 @@ pub(crate) struct WsUi {
     pub(crate) term_events:
         Option<futures::channel::mpsc::UnboundedSender<(usize, alacritty_terminal::event::Event)>>,
     pub(crate) cwd: Option<PathBuf>,
+    /// 文件树自有根（2026-12-02 用户定夺：树根与 cwd 解绑）：树域数据（树
+    /// 展平/fs watch/git 状态/Pin/branch 徽章/树动作栏）的唯一根。切换点 =
+    /// switch_tree_root（树标题下拉纯浏览、编辑器跟树定位——不动 cwd、不动
+    /// 会话、不恢复该项目最近会话）+ remount_workspace（切会话/切项目时
+    /// 强制对齐 = cwd）。cwd 保持会话域不变量：当前项目 ≡ 活跃会话的项目
+    /// （2026-10-18 发错项目事故线）；与当年废除的「只改 cwd 不动会话」
+    /// 恰为镜像，事故条件（cwd 动了会话没动）不复存在。
+    pub(crate) tree_root: Option<PathBuf>,
     pub(crate) branch: String,
     // git panel
     pub(crate) git_files: Vec<GitFile>,
@@ -153,8 +161,10 @@ pub(crate) struct WsUi {
     /// refresh_git（9rk0 后台化）的请求序号：后台结果落地时校验仍是最新
     /// 一次请求，陈旧结果作废
     pub(crate) git_refresh_gen: u64,
-    /// git_files 是哪个 cwd 的数据（9rk0 后台化换入窗口里防串项目）
-    pub(crate) git_files_cwd: PathBuf,
+    /// git_files 是哪个树根的数据（9rk0 后台化换入窗口里防串项目；
+    /// 2026-12-02 起随 ws.tree_root 走——038-2 废除独立 git 面板后，git
+    /// 数据唯一消费方就是文件树）
+    pub(crate) git_files_root: PathBuf,
     pub(crate) git_error: Option<String>,
     /// 「只看变更」视图常驻勾选集：集合 = 已勾选待提交文件（行点选切换；
     /// Commit 时一次 git add 后提交已暂存，成功即清空）

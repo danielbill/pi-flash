@@ -126,6 +126,9 @@ impl Chat {
             self.ws.cwd = Some(cwd);
             self.remount_workspace(cx);
         }
+        // 树根拽回会话目录（2026-12-02 解绑）：跨项目路径已随 remount 归位，
+        // 同项目路径补树漂移兑底；已对齐时内部短路
+        self.align_tree_to_cwd(cx);
         if let Some(cur) = &self.ws.cwd {
             // 插件认领线不进桌面恢复线（与远程功能线同口径）
             if !self.plugin_claimed(&path.to_string_lossy()) {

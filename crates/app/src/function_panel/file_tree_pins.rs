@@ -37,8 +37,9 @@ pub(crate) fn pin_list_view(
     let weak = weak.clone();
     let weak_c = weak.clone();
     let weak_bg = weak.clone();
-    let cwd_bg = chat.ws.cwd.clone();
-    let cwd_rows = chat.ws.cwd.clone();
+    // 收藏视图随树根走（2026-12-02 解绑）
+    let root_bg = chat.ws.tree_root.clone();
+    let root_rows = chat.ws.tree_root.clone();
     let editing = chat.dlg.tree_edit.clone();
     // 021 多选：行高亮对象 = 动作对象集（同主树）；拖拽载荷带标记集快照
     let sel_set = std::sync::Arc::new(chat.tree_effective_sel());
@@ -72,10 +73,12 @@ pub(crate) fn pin_list_view(
             gpui::MouseButton::Right,
             move |ev: &gpui::MouseDownEvent, _, cx| {
                 cx.stop_propagation();
-                let Some(cwd_bg) = cwd_bg.clone() else { return };
+                let Some(root_bg) = root_bg.clone() else {
+                    return;
+                };
                 let _ = weak_bg.update(cx, |c, cx| {
                     c.dlg.tree_menu = Some(crate::function_panel::TreeMenu::Dir {
-                        path: cwd_bg,
+                        path: root_bg,
                         x: f32::from(ev.position.x),
                         y: f32::from(ev.position.y),
                     });
@@ -122,7 +125,7 @@ pub(crate) fn pin_list_view(
                             //（pin 项目根本身时 rel 短于名称，置空）
                             let rel = row
                                 .path
-                                .strip_prefix(cwd_rows.as_deref().unwrap_or(Path::new("")))
+                                .strip_prefix(root_rows.as_deref().unwrap_or(Path::new("")))
                                 .unwrap_or(&row.path)
                                 .to_string_lossy()
                                 .replace('\\', "/");

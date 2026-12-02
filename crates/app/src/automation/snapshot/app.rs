@@ -133,6 +133,13 @@ pub(super) fn app_surface(chat: &Chat, window: &gpui::Window, cx: &Context<Chat>
         "theme": crate::appearance::theme::theme_name(),
         "lang": crate::i18n::LANG_LABELS[crate::i18n::lang_ix()],
         "cwd": cwd_json(chat),
+        // 2026-12-02 树根解绑：cwd = 会话项目（发消息落点）；tree_root = 文件
+        // 树当前根（可与 cwd 不同，pif-ui 断言树域时用这个）
+        "tree_root": chat
+            .ws
+            .tree_root
+            .as_ref()
+            .map(|p| p.to_string_lossy().to_string()),
         "branch": chat.ws.branch,
         "booted": chat.pool.booted,
         "focused": focused_str(chat, window, cx),

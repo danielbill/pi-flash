@@ -34,7 +34,7 @@ pub(crate) fn tree_list_view(
     let weak = weak.clone();
     let weak_bg = weak.clone();
     let weak_root_drop = weak.clone();
-    let cwd_bg = chat.ws.cwd.clone();
+    let root_bg = chat.ws.tree_root.clone();
     let edit = chat.dlg.tree_edit.clone();
     // 021 多选：行高亮对象 = 动作对象集（Zed effective_entries 合并规则，
     // 活动条目与标记集的并语义）；拖拽载荷带标记集起手快照
@@ -89,10 +89,12 @@ pub(crate) fn tree_list_view(
             gpui::MouseButton::Right,
             move |ev: &gpui::MouseDownEvent, _, cx| {
                 cx.stop_propagation();
-                let Some(cwd_bg) = cwd_bg.clone() else { return };
+                let Some(root_bg) = root_bg.clone() else {
+                    return;
+                };
                 let _ = weak_bg.update(cx, |c, cx| {
                     c.dlg.tree_menu = Some(crate::function_panel::TreeMenu::Dir {
-                        path: cwd_bg,
+                        path: root_bg,
                         x: f32::from(ev.position.x),
                         y: f32::from(ev.position.y),
                     });
@@ -105,11 +107,11 @@ pub(crate) fn tree_list_view(
         // 行之外的空隙；原地 drop 由 tree_move_commit 静默 no-op
         .on_drop::<TreeDrag>(move |drag, _, cx| {
             let _ = weak_root_drop.update(cx, |c, cx| {
-                if let Some(cwd) = c.ws.cwd.clone() {
+                if let Some(root) = c.ws.tree_root.clone() {
                     // 标记集成员 = 整组移到根（Zed 背景落点逐 item 同语义）；
                     // 逐条落点判定，根内的原地 drop 静默 no-op
                     for (src, src_is_dir) in drag_items(&drag) {
-                        c.tree_move_commit(&src, src_is_dir, &cwd, cx);
+                        c.tree_move_commit(&src, src_is_dir, &root, cx);
                     }
                 }
             });
@@ -201,7 +203,7 @@ pub(crate) fn changes_list_view(
     let weak = weak.clone();
     let weak_c = weak.clone();
     let weak_bg = weak.clone();
-    let cwd_bg = chat.ws.cwd.clone();
+    let root_bg = chat.ws.tree_root.clone();
     let editing = chat.dlg.tree_edit.clone();
     // 038-2 重设计：勾选常驻（进来即可提交），行点选 = 勾/取消勾选
     //（不开文件）；082 选中高亮随「点击开文件」一并退场
@@ -244,10 +246,12 @@ pub(crate) fn changes_list_view(
             gpui::MouseButton::Right,
             move |ev: &gpui::MouseDownEvent, _, cx| {
                 cx.stop_propagation();
-                let Some(cwd_bg) = cwd_bg.clone() else { return };
+                let Some(root_bg) = root_bg.clone() else {
+                    return;
+                };
                 let _ = weak_bg.update(cx, |c, cx| {
                     c.dlg.tree_menu = Some(crate::function_panel::TreeMenu::Dir {
-                        path: cwd_bg,
+                        path: root_bg,
                         x: f32::from(ev.position.x),
                         y: f32::from(ev.position.y),
                     });

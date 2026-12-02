@@ -29,9 +29,11 @@ pub(crate) fn action_bar(
     let w_term = weak.clone();
     let w_menu = weak.clone();
     let w_max = weak.clone();
-    let cwd_menu = chat.ws.cwd.clone();
-    let cwd_explorer = chat.ws.cwd.clone();
-    let cwd_term = chat.ws.cwd.clone();
+    // 2026-12-02 树根解绑：explorer/终端/根菜单三个出口都随**树根**走
+    //（操作的是树上看得见的根），cwd 不参与
+    let root_menu = chat.ws.tree_root.clone();
+    let root_explorer = chat.ws.tree_root.clone();
+    let root_term = chat.ws.tree_root.clone();
     // 021 二改定稿：操作栏即根行——项目名居左（020-1：主题色粗体）、
     // 操作钮右对齐（钮盒 26/间距 2，与会话控制栏右二列对齐，各带 tooltip）；
     // 名字区右键 = 根目录菜单（树体不再有根行，根下的新建/改名等入口保留下）
@@ -106,12 +108,12 @@ pub(crate) fn action_bar(
                     gpui::MouseButton::Right,
                     move |ev: &gpui::MouseDownEvent, _, cx| {
                         cx.stop_propagation();
-                        let Some(cwd_menu) = cwd_menu.clone() else {
+                        let Some(root_menu) = root_menu.clone() else {
                             return;
                         };
                         let _ = w_menu.update(cx, |c, cx| {
                             c.dlg.tree_menu = Some(crate::function_panel::TreeMenu::Dir {
-                                path: cwd_menu,
+                                path: root_menu,
                                 x: f32::from(ev.position.x),
                                 y: f32::from(ev.position.y),
                             });
@@ -191,8 +193,8 @@ pub(crate) fn action_bar(
                     None,
                     move |_, _, _cx| {
                         // 无项目态：没有可展示的目录，按钮 no-op
-                        if let Some(cwd) = &cwd_explorer {
-                            crate::services::shell_open::open_in_explorer(cwd);
+                        if let Some(root) = &root_explorer {
+                            crate::services::shell_open::open_in_explorer(root);
                         }
                     },
                 ))
@@ -206,8 +208,10 @@ pub(crate) fn action_bar(
                     None,
                     move |_, window, cx| {
                         // 无项目态：没有可打开终端的目录，按钮 no-op
-                        let Some(cwd) = cwd_term.clone() else { return };
-                        let _ = w_term.update(cx, |c, cx| c.open_terminal_in(cwd, window, cx));
+                        let Some(root) = root_term.clone() else {
+                            return;
+                        };
+                        let _ = w_term.update(cx, |c, cx| c.open_terminal_in(root, window, cx));
                     },
                 ))
                 .child(bar_btn(

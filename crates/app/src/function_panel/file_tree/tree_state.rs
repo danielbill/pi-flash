@@ -9,13 +9,13 @@ impl Chat {
     /// 行滚进视口。树右键菜单入口行本就可见（幂等）；编辑区右键菜单入口
     /// 可能该行还没展开/滚出视口，不做这些就没有输入框可编辑。
     pub(crate) fn reveal_tree_row(&mut self, path: &Path) {
-        let Some(cwd) = self.ws.cwd.clone() else {
+        let Some(root) = self.ws.tree_root.clone() else {
             return;
         };
         let mut anc = path.parent().map(|p| p.to_path_buf());
         let mut opened = false;
         while let Some(p) = anc {
-            if same_path(&p, &cwd) {
+            if same_path(&p, &root) {
                 break;
             }
             opened |= self.ws.expanded_dirs.insert(p.clone());
@@ -61,7 +61,7 @@ impl Chat {
     pub(crate) fn tree_new_edit_slot(&self, dir: &Path) -> (usize, usize) {
         if self
             .ws
-            .cwd
+            .tree_root
             .as_deref()
             .is_some_and(|cur| same_path(dir, cur))
         {
@@ -77,36 +77,37 @@ impl Chat {
     }
 
     /// 文件标签激活时的树同步（PF 与 Zed 的分歧点：Zed 多 worktree 面板挂
-    /// 多根，PF 单根树跟随激活标签）：文件在当前项目内只定位选中；属于已知
-    /// 其它项目（psp.projects，含当前 cwd 的 0 会话组）则走 **switch_project
-    /// 完整切项目**——树要能定位文件在项目里的位置（插件面板/搜索/消息路径
-    /// 开文件都经这里）。会话标签的去向由 switch_project 定夺（2026-12-06
-    /// 定案）：新项目有上次会话 → 恢复；没有 → **进行中的原会话原地保留**，
-    /// 只有当前本身是空白草稿才落新草稿。内容视图保持不动：用户正看着这个
-    /// 文件，不能被 switch_to 的回 chat 前台拽走。两处都不沾（附件类游离
-    /// 文件）则树不动。定位复用 reveal_tree_row。
+    /// 多根，PF 单根树跟随激活标签）：文件在当前**树根**内只定位选中；属于
+    /// 已知其它项目（psp.projects ∪ cwd）则切树根定位（2026-12-02 解绑：
+    /// **只换树根 switch_tree_root**，不再完整切项目——旧实现走
+    /// switch_project，会把 cwd 重置并把活跃聊天拽到该项目的最近会话；现
+    /// 在 cwd 与会话原地不动）。插件面板/搜索/消息路径开文件都经这里。
+    /// attachments 等游离文件两处都不沾则树不动。定位复用 reveal_tree_row。
     pub(crate) fn sync_tree_to_file(&mut self, path: &Path, cx: &mut gpui::Context<Self>) {
-        let under_current = self
+        let under_root = self
             .ws
-            .cwd
+            .tree_root
             .as_deref()
-            .is_some_and(|cur| services::workspace::is_under(path, cur));
-        if !under_current {
-            let root = self
+            .is_some_and(|root| services::workspace::is_under(path, root));
+        if !under_root {
+            let mut root = self
                 .psp
                 .projects
                 .iter()
                 .filter(|g| services::workspace::is_under(path, &g.path))
                 .max_by_key(|g| g.path.components().count())
                 .map(|g| g.path.clone());
+            // psp.groups 尚未重建时的兑底：文件就在 cwd 里 → 根即 cwd
+            if root.is_none()
+                && let Some(cwd) = self.ws.cwd.as_deref()
+                && services::workspace::is_under(path, cwd)
+            {
+                root = Some(cwd.to_path_buf());
+            }
             let Some(root) = root else {
                 return;
             };
-            let view = self.layout.content_view;
-            self.switch_project(root, cx);
-            if self.layout.content_view != view {
-                self.set_content_view(view);
-            }
+            self.switch_tree_root(root, cx);
         }
         self.ws.tree_selected = Some(path.to_path_buf());
         self.reveal_tree_row(path);
@@ -123,7 +124,7 @@ impl Chat {
             cx.notify();
             return;
         }
-        let cur = self.ws.cwd.clone();
+        let cur = self.ws.tree_root.clone();
         let sel = self
             .psp
             .projects
@@ -159,35 +160,20 @@ impl Chat {
         self.tree_proj_menu_pick(sel, cx);
     }
 
-    /// 点击行 / Enter 共用：切树的项目并收下拉。切换 = **switch_project 完整
-    /// 切项目**（单一语义 2026-10-18：当前项目 ≡ 活跃会话的项目，该项目恢复
-    /// 上次会话或落新草稿，注意力跟过去；树根/branch/git/fs watcher/侧栏
-    /// 当前项目随之重挂）。「只改 cwd 不动活跃会话」的旧语义已废除——不然
-    /// composer 还连着旧项目的草稿，发消息会落错项目（2026-10-18 实测事故）。
-    /// 内容视图保持不动：用户可能停在终端/文件上，不被拽走。
+    /// 点击行 / Enter 共用：切树的项目并收下拉。2026-12-02 用户定夺：树根
+    /// 与 cwd 解绑——这里只换树根（switch_tree_root），**不再切 cwd、不再
+    /// 恢复该项目最近会话**：「当前项目 ≡ 活跃会话的项目」不变量原样保留
+    /// （2026-10-18 发错项目事故保的就是它；当年废除的「只改 cwd 不动会话」
+    /// 与本次「只改树根不动 cwd」是镜像方向，事故条件不复存在）。会切 cwd/
+    /// 恢复最近会话的真项目切换只剩显式入口：打开项目弹窗 / psp 项目行＋ /
+    /// psp 项目菜单「打开文件夹」。旧根的选中条目与 021 多选标记集随切根
+    /// 清空（switch_tree_root 内做）。
     pub(crate) fn tree_proj_menu_pick(&mut self, ix: usize, cx: &mut gpui::Context<Self>) {
         self.dlg.tree_proj_menu = None;
         let Some(g) = self.psp.projects.get(ix) else {
             return;
         };
-        let path = g.path.clone();
-        let cur_same = self
-            .ws
-            .cwd
-            .as_deref()
-            .is_some_and(|cur| same_ws(&path.to_string_lossy(), &cur.to_string_lossy()));
-        if !cur_same {
-            let view = self.layout.content_view;
-            self.switch_project(path, cx);
-            if self.layout.content_view != view {
-                self.set_content_view(view);
-            }
-            // 旧项目的选中条目不再成立（F2/高亮都按行存在性复核，残留无害，
-            // 这里清掉是为了下拉切走再切回来不闪旧高亮）；021 多选标记集
-            // 同步清空——成员全属旧项目
-            self.ws.tree_selected = None;
-            self.ws.tree_marked.clear();
-        }
+        self.switch_tree_root(g.path.clone(), cx);
         cx.notify();
     }
 }
@@ -249,13 +235,13 @@ impl Chat {
     /// （git status 直出）/ 树 → flatten。
     pub(crate) fn rebuild_tree(&mut self) {
         // 无项目态：树恒空（占位 runtime 不挂任何工作区）
-        let Some(cwd) = self.ws.cwd.clone() else {
+        let Some(root) = self.ws.tree_root.clone() else {
             self.ws.tree_rows = std::sync::Arc::new(Vec::new());
             return;
         };
         self.ws.tree_rows = std::sync::Arc::new(if self.ws.pin_view {
             services::file_tree::flatten_pins(
-                &cwd,
+                &root,
                 &self.ws.pinned,
                 &self.ws.expanded_dirs,
                 &self.ws.git_files,
@@ -266,15 +252,15 @@ impl Chat {
             // List = 021 二改的扁平表
             if self.ws.git_changes_tree {
                 services::file_tree::flatten_changes_tree(
-                    &cwd,
+                    &root,
                     &self.ws.git_files,
                     &self.ws.expanded_dirs,
                 )
             } else {
-                services::file_tree::flatten_changes(&cwd, &self.ws.git_files)
+                services::file_tree::flatten_changes(&root, &self.ws.git_files)
             }
         } else {
-            services::file_tree::flatten(&cwd, &self.ws.expanded_dirs, &self.ws.git_files)
+            services::file_tree::flatten(&root, &self.ws.expanded_dirs, &self.ws.git_files)
         });
         // 021 多选标记集随树收口：外部删除的行出集（Zed worktree 事件
         // 同步 marked_entries 同语义；活动条目不在此清——行存在性在使用点
@@ -285,15 +271,16 @@ impl Chat {
             .retain(|p| rows.iter().any(|r| same_path(&r.path, p)));
     }
 
-    /// 挂上 fs watcher（递归 watch cwd；旧句柄 drop 即解除）。切项目时
-    /// 重挂。事件由 startup::spawn_fs_watch_pump 合批后驱动 refresh_git。
+    /// 挂上 fs watcher（递归 watch **树根**；旧句柄 drop 即解除）。切树根/
+    /// 切项目时重挂。事件由 startup::spawn_fs_watch_pump 合批后驱动
+    /// refresh_git。
     pub(crate) fn attach_fs_watch(&mut self) {
         // 无项目态：无工作区监听
-        let Some(cwd) = self.ws.cwd.clone() else {
+        let Some(root) = self.ws.tree_root.clone() else {
             self.ws.fs_watch = None;
             return;
         };
-        self.ws.fs_watch = services::watcher::watch(&cwd, self.ws.fs_watch_tx.clone()).ok();
+        self.ws.fs_watch = services::watcher::watch(&root, self.ws.fs_watch_tx.clone()).ok();
     }
 
     /// 023 外部改动检测的监听面维护（对齐 Zed 的 worktree 监听面）：
@@ -303,7 +290,7 @@ impl Chat {
     ///   挂非递归 watch（Zed single-file worktree 同款），事件与 cwd 事件
     ///   走同一条通道合批，`check_external_file_changes` 按 disk_sig 复查。
     ///
-    /// 打开/关闭文件 tab、切项目后调用；不再被任何打开文件需要的目录卸掉
+    /// 打开/关闭文件 tab、切树根/切项目后调用；不再被任何打开文件需要的目录卸掉
     /// （句柄 drop = 停止监听），避免长期持有无关目录的监听。
     pub(crate) fn retain_file_watches(&mut self) {
         let mut wanted: std::collections::HashSet<PathBuf> = std::collections::HashSet::new();
@@ -312,9 +299,9 @@ impl Chat {
                 && let Some(dir) = p.parent()
                 && !self
                     .ws
-                    .cwd
+                    .tree_root
                     .as_deref()
-                    .is_some_and(|cur| services::workspace::is_under(dir, cur))
+                    .is_some_and(|root| services::workspace::is_under(dir, root))
             {
                 wanted.insert(dir.to_path_buf());
             }

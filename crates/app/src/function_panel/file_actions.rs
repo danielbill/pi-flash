@@ -43,11 +43,12 @@ impl Chat {
     /// cwd 下——收藏清单一律存绝对路径（flatten/gitignore 匹配/改名跟随
     /// 都按绝对路径工作）。
     pub(crate) fn tree_pin_toggle(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        let Some(cwd) = self.ws.cwd.clone() else {
+        // 收藏域随树根走（2026-12-02 解绑）：收藏挂的是「树上看见的项目」
+        let Some(root) = self.ws.tree_root.clone() else {
             return;
         };
         let path = if path.is_relative() {
-            cwd.join(path)
+            root.join(path)
         } else {
             path
         };
@@ -75,8 +76,8 @@ impl Chat {
             .map(|p| p.to_string_lossy().to_string())
             .collect();
         // 无项目态：收藏无归属项目，不落盘（pinned 本应为空）
-        if let Some(cwd) = self.ws.cwd.as_deref() {
-            crate::services::workspace::save_pins_for(&cwd.to_string_lossy(), &pins);
+        if let Some(root) = self.ws.tree_root.as_deref() {
+            crate::services::workspace::save_pins_for(&root.to_string_lossy(), &pins);
         }
     }
 
@@ -152,6 +153,8 @@ impl Chat {
     }
 
     /// 「@到会话输入框」：相对 cwd 路径经 build_at_insert_text（含空格
+    /// 转义）——**这里保持 cwd 不改**：@插入的相对路径是给 pi agent 读的，
+    /// agent 工作目录 = cwd（会话域），与树根无关（2026-12-02 解绑）
     /// 自动引号、目录不闭合供钻取）追加到输入框末尾，光标落在插入之后；
     /// 内容区切回会话让插入可见（在终端/文件视图时）。
     pub(crate) fn tree_at_insert(&mut self, path: PathBuf, is_dir: bool, cx: &mut Context<Self>) {

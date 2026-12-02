@@ -43,10 +43,10 @@ impl Chat {
         match r {
             Ok(_) => {
                 // 沿途目录展开，让新条目立即可见（树与变更过滤两态都认）
-                let cwd = self.ws.cwd.clone();
+                let root = self.ws.tree_root.clone();
                 let mut anc = target.parent().map(|p| p.to_path_buf());
                 while let Some(p) = anc {
-                    if cwd.as_deref().is_some_and(|cur| same_path(&p, cur)) {
+                    if root.as_deref().is_some_and(|cur| same_path(&p, cur)) {
                         break;
                     }
                     self.ws.expanded_dirs.insert(p.clone());
@@ -187,13 +187,14 @@ impl Chat {
         dst_dir: &Path,
         cx: &mut Context<Self>,
     ) {
-        // 护栏：源与目标都必须在项目根内，根本身不可移动（无项目态无树可动）
-        let Some(cwd) = self.ws.cwd.clone() else {
+        // 护栏：源与目标都必须在树根内，根本身不可移动（无根无树可动）。
+        // 2026-12-02 解绑：拖拽域 = 文件树的根（tree_root），与 cwd 无关
+        let Some(root) = self.ws.tree_root.clone() else {
             return;
         };
         let in_root =
-            |p: &Path| same_path(p, &cwd) || crate::services::workspace::is_under(p, &cwd);
-        if same_path(src, &cwd) || !in_root(src) || !in_root(dst_dir) {
+            |p: &Path| same_path(p, &root) || crate::services::workspace::is_under(p, &root);
+        if same_path(src, &root) || !in_root(src) || !in_root(dst_dir) {
             return;
         }
         let Some(name) = src.file_name() else { return };
@@ -219,10 +220,10 @@ impl Chat {
         self.remap_moved_entry(src, &target, src_is_dir);
         self.retain_file_watches();
         // 目标链沿途展开，让移动结果立即可见（同新建提交）
-        let cwd = self.ws.cwd.clone();
+        let root = self.ws.tree_root.clone();
         let mut anc = target.parent().map(|p| p.to_path_buf());
         while let Some(p) = anc {
-            if cwd.as_deref().is_some_and(|cur| same_path(&p, cur)) {
+            if root.as_deref().is_some_and(|cur| same_path(&p, cur)) {
                 break;
             }
             self.ws.expanded_dirs.insert(p.clone());

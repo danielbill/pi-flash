@@ -265,11 +265,11 @@ impl Chat {
     /// 沿途展开 `dir` 的祖先链与自身并重建展平表（新建行要落在可见的
     /// 目录行下方，Zed new_entry 展开 directory_id 同款）。项目根无需展开。
     fn expand_tree_dir(&mut self, dir: &Path) {
-        let cwd = self.ws.cwd.clone();
+        let root = self.ws.tree_root.clone();
         let mut anc = Some(dir.to_path_buf());
         let mut opened = false;
         while let Some(p) = anc {
-            if cwd.as_deref().is_some_and(|cur| same_path(&p, cur)) {
+            if root.as_deref().is_some_and(|cur| same_path(&p, cur)) {
                 break;
             }
             opened |= self.ws.expanded_dirs.insert(p.clone());

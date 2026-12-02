@@ -21,13 +21,16 @@ impl Chat {
     pub(crate) fn git_push_branch(&mut self, cx: &mut Context<Self>) {
         self.ws.git_error = Some(tr("git.pushing").to_string());
         cx.notify();
-        let Some(cwd) = self.ws.cwd.clone() else {
+        // 提交区操作随树根走（2026-12-02 解绑）：变更面展示的是树根的 git
+        // 状态，推/提也必须落在同一根上，否则跨项目浏览时提交的是另一个
+        // 仓库（cwd），与所见不符
+        let Some(root) = self.ws.tree_root.clone() else {
             return;
         };
         cx.spawn(async move |this, cx| {
             // push is network-bound: keep it off the frame path
             let r = cx
-                .background_spawn(async move { git::git_push(&cwd) })
+                .background_spawn(async move { git::git_push(&root) })
                 .await;
             let _ = this.update(cx, |chat, cx| {
                 chat.ws.git_error = r.err().or_else(|| Some(tr("git.pushed").to_string()));
@@ -40,7 +43,8 @@ impl Chat {
     }
 
     pub(crate) fn git_commit_staged(&mut self, msg: &str, cx: &mut Context<Self>) {
-        let Some(cwd) = self.ws.cwd.clone() else {
+        // 提交随树根走（2026-12-02 解绑），理由同 git_push_branch
+        let Some(root) = self.ws.tree_root.clone() else {
             return;
         };
         // msg 由调用方传入（gpui.md:183 双租约范式第三次）：Enter 回调路径
@@ -55,17 +59,17 @@ impl Chat {
         // 038-4 防护：commit 无 pathspec 会吃掉仓库里一切暂存内容（曾把
         // 120 个陈旧暂存文件随勾选集一并提交）。先 mixed reset 清空暂存
         // 区（不动工作区），再只 stage 本次勾选集 → 提交恒等于勾选集。
-        if let Err(e) = git::git_reset_all(&cwd) {
+        if let Err(e) = git::git_reset_all(&root) {
             self.ws.git_error = Some(e);
             cx.notify();
             return;
         }
-        if let Err(e) = git::git_stage_many(&cwd, &paths) {
+        if let Err(e) = git::git_stage_many(&root, &paths) {
             self.ws.git_error = Some(e);
             cx.notify();
             return;
         }
-        match git::git_commit(&cwd, &msg) {
+        match git::git_commit(&root, &msg) {
             Ok(()) => {
                 self.ws.git_error = None;
                 // 清空输入框必须 defer：Enter 路径同步 update 自己同样双租
@@ -82,37 +86,43 @@ impl Chat {
         cx.notify();
     }
 
-    /// git status/numstat 查询（pi-flash-9rk0：git 后台化，它本来就不是
-    /// 主角）：两个同步 git 子进程（暖盘各 ~90ms）曾是切项目/启动主线程
-    /// 冻结的主体——后台跑完换入，数据晚 ~150ms 无感。请求序号 + cwd
-    /// 双守卫：换项目或 fs watch 合批泵又发了一次刷新时，这次的陈旧结果
-    /// 直接作废（最后一次说了算）。换项目瞬间先清旧项目的 git 面，数据
-    /// 换入前不留上一个项目的痕迹。
+    /// 冻结的主体——后台跑完换入，数据晚 ~150ms 无感。请求序号 + 树根
+    /// 双守卫：换树根/换项目或 fs watch 合批泵又发了一次刷新时，这次的
+    /// 陈旧结果直接作废（最后一次说了算）。换根瞬间先清旧根的 git 面，
+    /// 数据换入前不留上一个项目的痕迹。
+    /// 刷新 git 状态（后台 9rk0）：数据随 **树根** ws.tree_root 走（038-2
+    /// 废除独立 git 面板后 git 数据唯一消费方是文件树；2026-12-02 起树根
+    /// 与 cwd 解绑，纯浏览别的项目也能看到它的变更/徽章）。换入守卫比对
+    /// git_files_root + tree_root，防串根。
     pub(crate) fn refresh_git(&mut self, cx: &mut Context<Self>) {
         self.ws.git_refresh_gen += 1;
         let seq = self.ws.git_refresh_gen;
-        // 无项目态：清空 git 面（无工作区即无状态），照常走换入守卫
-        let Some(cwd) = self.ws.cwd.clone() else {
+        // 无树根：清空 git 面（无工作区即无状态），照常走换入守卫
+        let Some(root) = self.ws.tree_root.clone() else {
             if !self.ws.git_files.is_empty() || self.ws.git_add_del != (0, 0) {
                 self.ws.git_files.clear();
                 self.ws.git_add_del = (0, 0);
-                self.ws.git_files_cwd = PathBuf::new();
+                self.ws.git_files_root = PathBuf::new();
                 cx.notify();
             }
             return;
         };
-        if self.ws.git_files_cwd != cwd {
-            self.ws.git_files_cwd = cwd.clone();
+        if self.ws.git_files_root != root {
+            self.ws.git_files_root = root.clone();
             self.ws.git_files.clear();
             self.ws.git_add_del = (0, 0);
         }
-        let cwd_bg = cwd.clone();
+        let root_bg = root.clone();
         cx.spawn(async move |this, cx| {
             let (files, add_del) = cx
-                .background_spawn(async move { (git_status_files(&cwd_bg), git_numstat(&cwd_bg)) })
+                .background_spawn(
+                    async move { (git_status_files(&root_bg), git_numstat(&root_bg)) },
+                )
                 .await;
             let _ = this.update(cx, |chat, cx| {
-                if chat.ws.git_refresh_gen != seq || chat.ws.cwd.as_deref() != Some(cwd.as_path()) {
+                if chat.ws.git_refresh_gen != seq
+                    || chat.ws.tree_root.as_deref() != Some(root.as_path())
+                {
                     return;
                 }
                 chat.ws.git_files = files;
@@ -121,9 +131,9 @@ impl Chat {
                 //（A/B/C）全部展开，变更文件直接可见；与主树展开习惯解耦
                 //（expanded_dirs 常非空，不能作守卫——曾致进项目不展开）。
                 // 分叉目录仍折叠；之后刷新不再动，用户折叠/展开跨刷新持久
-                if chat.ws.git_tree_seeded.insert(cwd.clone()) {
+                if chat.ws.git_tree_seeded.insert(root.clone()) {
                     for f in &chat.ws.git_files {
-                        let Ok(rel) = f.path.strip_prefix(cwd.as_path()) else {
+                        let Ok(rel) = f.path.strip_prefix(root.as_path()) else {
                             continue;
                         };
                         let mut dir = rel.parent();
@@ -131,7 +141,7 @@ impl Chat {
                             if d.as_os_str().is_empty() {
                                 break;
                             }
-                            chat.ws.expanded_dirs.insert(cwd.join(d));
+                            chat.ws.expanded_dirs.insert(root.join(d));
                             dir = d.parent();
                         }
                     }

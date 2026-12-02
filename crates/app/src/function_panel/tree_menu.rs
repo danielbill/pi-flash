@@ -105,9 +105,10 @@ pub(crate) fn tree_menu_layer(
                 ));
             // 根目录（操作栏名字区右键）不出现 改名/删除——项目根本身不是
             // 可操作对象（改名会拖走整个工作区、删除等于删项目）
+            // 「根」= 树根（2026-12-02 解绑：树只认自己的根，cwd 不参与）
             let is_root = chat
                 .ws
-                .cwd
+                .tree_root
                 .as_deref()
                 .is_some_and(|cur| same_path(&path, cur));
             if !is_root {
@@ -155,7 +156,8 @@ pub(crate) fn tree_menu_layer(
                             let dir = path
                                 .parent()
                                 .map(|p| p.to_path_buf())
-                                .or_else(|| c.ws.cwd.clone());
+                                // 新建落点兜底 = 树根（右键根行的父即根）
+                                .or_else(|| c.ws.tree_root.clone());
                             let Some(dir) = dir else { return };
                             c.open_file_new(dir, false, cx)
                         }
@@ -173,7 +175,7 @@ pub(crate) fn tree_menu_layer(
                             let dir = path
                                 .parent()
                                 .map(|p| p.to_path_buf())
-                                .or_else(|| c.ws.cwd.clone());
+                                .or_else(|| c.ws.tree_root.clone());
                             let Some(dir) = dir else { return };
                             c.open_file_new(dir, true, cx)
                         }
@@ -212,7 +214,8 @@ pub(crate) fn tree_menu_layer(
             // 跑 `cmd /k`；失败置灰带原因。不查系统关联（js→wscript 陷阱），
             // 配方表与探测链在 services::script_exec
             if crate::services::script_exec::exec_kind(&path).is_some() {
-                match crate::services::script_exec::resolve(&path, chat.ws.cwd.as_deref()) {
+                // 解释器探测根也随树根走（脚本就在树根域内）
+                match crate::services::script_exec::resolve(&path, chat.ws.tree_root.as_deref()) {
                     Some(plan) => {
                         card = card.child(tree_exec_item(&weak, "ftm-file-exec", &path, plan));
                     }

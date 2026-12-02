@@ -13,8 +13,9 @@ impl Chat {
     /// 集合非空；兜底落菜单槽路径。
     pub(crate) fn confirm_tree_delete_from_slot(&mut self, slot: PathBuf, cx: &mut Context<Self>) {
         let mut targets = self.tree_effective_sel();
-        if let Some(cwd) = self.ws.cwd.as_deref() {
-            targets.retain(|p| !crate::same_path(p, cwd));
+        // 「不可删的根」= 树根（2026-12-02 解绑：树上唯一整根是 tree_root）
+        if let Some(root) = self.ws.tree_root.as_deref() {
+            targets.retain(|p| !crate::same_path(p, root));
         }
         targets = crate::function_panel::file_tree::tree_disjoint_sel(&targets);
         if targets.is_empty() {

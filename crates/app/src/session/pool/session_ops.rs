@@ -269,6 +269,10 @@ impl Chat {
         {
             self.ws.cwd = Some(cwd);
             self.remount_workspace(cx);
+        } else {
+            // 同项目切会话：cwd 未动，但树根可能还停在别的项目（2026-12-02
+            // 解绑后树可自由漂移）——规则：点会话 = 树随会话目录，拽回
+            self.align_tree_to_cwd(cx);
         }
         self.switch_to(rt, cx);
     }
@@ -280,6 +284,9 @@ impl Chat {
         let Some(cwd) = self.ws.cwd.clone() else {
             return;
         };
+        // 树根强制对齐 cwd（2026-12-02 解绑后树可漂移，但会话/项目切换永远
+        // 把树拽回会话目录——规则：切会话/切项目 = 重置 cwd + 树归位）
+        self.ws.tree_root = Some(cwd.clone());
         // ① 归档旧项目的文件树状态（展开集合 + Pin 视图）：对齐 Zed 的
         // per-worktree 内存表，切回来不丢；同时落盘（`__tree`）
         self.archive_tree_state();
@@ -309,5 +316,64 @@ impl Chat {
         self.attach_fs_watch();
         // cwd 变了：cwd 外单文件监听面跟着重算（对齐 switch_project）
         self.retain_file_watches();
+    }
+
+    /// 文件树根切换（2026-12-02 解绑语义）：只换树域数据（展平/fs watch/
+    /// git/Pin/branch/展开集），**不动 cwd、不动活跃会话、不恢复该项目最近
+    /// 会话、不刷 psp**。入口 = 树标题项目下拉（纯浏览）+ 编辑器跟树定位
+    /// （sync_tree_to_file）。cwd 与活跃会话的不变量（当前项目 ≡ 活跃会话
+    /// 项目）不受影响——2026-10-18 发错项目事故的复发条件是「cwd 动了会话
+    /// 没动」，本函数恰为镜像方向（树动了 cwd 不动），天然不沾。
+    pub(crate) fn switch_tree_root(&mut self, root: PathBuf, cx: &mut Context<Self>) {
+        if self
+            .ws
+            .tree_root
+            .as_deref()
+            .is_some_and(|cur| same_path(cur, &root))
+        {
+            return;
+        }
+        // ① 归档旧根的树状态（展开集合 + Pin 视图 → 内存表 + `__tree`）；
+        //    必须在 restore_tree_state 覆写 tree_owner 之前
+        self.archive_tree_state();
+        // ② 换根 + 注册表（纯浏览也注册，用户 2026-12-02 定夺：否则只被树
+        //    看过、无任何会话的项目下次启动会从树下拉消失）+ branch 徽章
+        self.ws.tree_root = Some(root.clone());
+        pi_link::projects::register_project(&root);
+        self.ws.branch = read_branch(&root);
+        // ③ Pin 收藏清单先装载（restore_tree_state 要判断 Pin 视图可用性）
+        self.ws.pinned = crate::services::workspace::pins_for(&root.to_string_lossy())
+            .into_iter()
+            .map(PathBuf::from)
+            .collect();
+        self.restore_tree_state(&root);
+        // ④ 旧根的选中/标记/变更勾选集全部失效（那些行都在别的项目里）
+        self.ws.tree_selected = None;
+        self.ws.tree_marked.clear();
+        self.ws.commit_pick.clear();
+        // ⑤ git 面数据随树根换入（refresh_git 按 git_files_root 守卫清空），
+        //    rebuild 先用空 git 数据同步展平新根（与 remount 同序，防残留）
+        self.refresh_git(cx);
+        self.rebuild_tree();
+        self.attach_fs_watch();
+        self.retain_file_watches();
+        cx.notify();
+    }
+
+    /// 会话域把树拽回 cwd 的兑底（规则：点会话/切项目 = 树随会话目录）。
+    /// remount_workspace 已对齐时短路；树漂在别的项目时补一次
+    /// switch_tree_root。cwd = None（无项目态）不动树。
+    pub(crate) fn align_tree_to_cwd(&mut self, cx: &mut Context<Self>) {
+        let Some(cwd) = self.ws.cwd.clone() else {
+            return;
+        };
+        if !self
+            .ws
+            .tree_root
+            .as_deref()
+            .is_some_and(|root| same_path(root, &cwd))
+        {
+            self.switch_tree_root(cwd, cx);
+        }
     }
 }
