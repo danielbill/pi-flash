@@ -270,10 +270,10 @@ pub fn write_session_mcp_config(
 /// 会话路径键快照的孤儿窗（活进程引用窗远小于此，超窗必无人引用）。
 pub const SNAPSHOT_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(7 * 86_400);
 
-/// draft 键快照的孤儿窗：活草稿只活几分钟（一个 turn + 空闲退役），晋级后
-/// rebind 即按会话路径键重写；超 24h 还叫 `draft-*.json` 的必是孤儿（进程
-/// 引用早已消失）。启动一次扫描时用双窗，避免这类文件躺满 7 天。
-pub const DRAFT_SNAPSHOT_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(86_400);
+/// draft 键快照的孤儿窗：活草稿通常只活几分钟，但草稿态/长会话可能挂多天
+/// （实测同一会话跨 2 天以上使用）；超 120h 还叫 `draft-*.json` 的必是孤儿
+/// （进程引用早已消失）。启动一次扫描时用双窗，避免这类文件躺满 7 天。
+pub const DRAFT_SNAPSHOT_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(5 * 86_400);
 
 /// 启动清扫（pumps 揭幕后一次）：会话路径键窗 [`SNAPSHOT_MAX_AGE`]，
 /// draft 键窗 [`DRAFT_SNAPSHOT_MAX_AGE`]。

@@ -1015,7 +1015,7 @@
   晋级 rename（12-01 为防孤儿加的）把文件搬到会话路径键 → argv 路径悬空 → adapter 迟读
   不列 → 回落全局默认（双 `enabled:false`）→ 双 disabled。07:28 是竞态赢家。
 - 修法：`session_ops` 删 rename，**快照路径终身稳定**（argv 持有原路径）；孤儿 `draft-N.json`
-  由启动双窗清扫（draft 键 24h / 会话路径键 7 天，`SNAPSHOT_MAX_AGE`/`DRAFT_SNAPSHOT_MAX_AGE`）
+  由启动双窗清扫（draft 键 120h / 会话路径键 7 天，`SNAPSHOT_MAX_AGE`/`DRAFT_SNAPSHOT_MAX_AGE`）
   + purge 回收；下一轮重绑 spawn 本就按当前 key 重写新快照。文档同步 pi-rpc.md / 052。
 - 验收：定时 agent 任务（带 ghzw 配方）三轮全绿——每轮网关 `1/2 servers`、`mcp__ghzw__*`
   直调成功、`tmp/mcp` 里 draft-N.json 原地保留（不再出现会话路径名的新 json）。
