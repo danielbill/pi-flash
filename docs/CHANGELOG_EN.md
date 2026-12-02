@@ -2,6 +2,42 @@
 
 All notable changes to released versions live here; see `docs/CHANGELOG规范.md` for the format.
 
+## [0.8.2] - 2026-12-02
+
+Highlights of this release:
+1. Session-scoped MCP switches: toggling servers in a session now affects only that session instead of rewriting the global default; the task page MCP menu now reads and writes the task recipe and shows the full server list (including globally disabled ones).
+2. Manage scheduled tasks directly in conversation: added the `schedule_task` tool so the agent can create, list, update, toggle, and delete recurring tasks in chat (supports both Agent sessions and local scripts across all five schedule intervals).
+3. Task page tool tier consolidated to a single full+ tier, and the chat-only tier is hidden from the tools menu.
+4. Instant task-panel refresh: refactored to a single-channel write-signal pipeline so task updates from either the UI or conversation tools sync immediately instead of waiting up to 20s for polling.
+5. Fixed animated GIFs staying frozen on frame 0 in Markdown preview and the image viewer panel.
+6. Clearer function-bar running state: Subagents and Background Tasks buttons highlight in the theme accent while tasks are running, and panel row titles stay bright only for running items; refined `run_async` guidance to reduce redundant status polling.
+
+### Install & Update
+
+```bash
+npm install -g pi-flash@latest   # same command for first install and updates
+pi-flash
+```
+
+Requires Node.js ≥ 22.19. Alternatively, download the portable zip, unzip and double-click `pi-flash.exe`. Windows x64 only.
+
+### New
+- Session-scoped MCP switches with in-session overrides: checking servers in a session's MCP menu now writes a per-session switch snapshot and rebinds immediately (effective on the next message) instead of rewriting the global `~/.pi/agent/mcp.json` — temporary selections no longer leak into the global default; a "↺ Follow global defaults" action at the menu bottom restores the default; the menu and the pill counter `[n]` show the session's actually effective state. (c6d1749c, b7dedad3)
+- Task page MCP menu wired to the task recipe: the task detail page's "Select MCP" now reads and writes the task recipe (previously mis-wired — it showed 0/0 while checks modified the global file and never touched the recipe); it opens with the full server list (globally disabled ones marked "globally off → enabled for this task"), and checks are saved into the recipe; task runs mount the selected servers via the session snapshot. (c6d1749c)
+- Manage scheduled tasks in conversation (`schedule_task`): ask the agent directly in chat to create, list, partially update, enable/disable, or delete recurring scheduled tasks (046), mirroring the Tasks panel — supports both Agent sessions (spawning a fresh session with a prompt at the scheduled time) and local scripts (`exe`/`com`/`bat`/`cmd`/`ps1`/`js`/`py`/`sh`) across all five intervals (every N minutes / hourly / daily / weekly / monthly). Unknown fields and mutually exclusive parameters by task kind are rejected on the first turn so the model can self-correct; task sessions automatically withhold the tool to prevent recursion; the empty Tasks panel adds a hint that scheduled tasks can also be created directly in conversation. (27f1989e, f7db61d9, ceafd6d2, 3dff524c, 576a9ca0)
+
+### Bug fixes
+- MCP session snapshot race (confirmed by two scheduled runs reading 0/0): snapshot paths are now stable for life — task sessions are born with a draft key, and the previous "promotion rename" left the snapshot path written into the spawn argv dangling, so a late-reading adapter silently fell back to global defaults (checks had no effect); the rename is removed, paths never change, and orphan snapshots go to the sweeper. (b7dedad3)
+- Orphan MCP snapshots mis-swept / never swept: dual-window sweeping — session keys after 7 days, draft keys after 5 days (the 24h window was observed reclaiming live references of cross-day long sessions); deleting a session clears its snapshot immediately, and orphans are collected as their windows mature. (daedb165, 99bc11cc)
+- Animated GIFs not playing in Markdown preview and the image viewer: added explicit element `.id()` to `img` nodes (required by GPUI to advance multi-frame GIF playback), fixing frozen frame-0 GIFs across multiple images, blockquotes, and the image viewer panel. (2b40da88)
+- Delayed task-panel refresh (up to 20s) after tool edits: switched the Tasks panel to a single-channel `store_changed` signal so creates, edits, toggles, deletes, and run settlements immediately wake the scheduler pump to refresh the UI — UI actions and `schedule_task` tool calls now sync at the same speed. (d226a1a9)
+- Models repeatedly polling `query_tasks` after starting a background task: updated `run_async` return text and guidelines to stop inviting status checks and state explicitly that completion, failure, or termination wake-ups are guaranteed, reducing unnecessary reassurance polling. (bb78b583)
+
+### Improvements
+- Task page tool tier consolidated to a single full+ tier: the task pill is now static with no tier-switching entry (the previous tier selection could diverge from actual dispatch), and spawn clamps legacy tiers for compatibility. (5832f3e1)
+- The input panel tools menu hides the chat-only tier: meaningless on desktop, filtered on the consumer side (the tier and spawn branch are kept, so existing configs are unaffected). (816ccb37)
+- Session switcher menu rows: project names are right-aligned and session names extend toward them, so long session names no longer crowd out the project name. (2e189a84)
+- More distinct running state in the function bar: the Subagents and Background Tasks buttons now stay highlighted in the theme accent color whenever tasks are running and return to the muted color once counts drop to zero; inside the expanded list panel, only running rows keep bright titles while completed, failed, and stopped rows use the same muted gray as the subtitle row. (e6d2152e, 7d001062)
 ## [0.8.1] - 2026-12-01
 
 Highlights of this release:
