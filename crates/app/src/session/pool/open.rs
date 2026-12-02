@@ -148,6 +148,8 @@ impl Chat {
                         session::runtime::SessionRuntime::attach_pump(&rt_spawn, rx, epoch, cx);
                     }
                 }
+                crate::perf_mark("load.get_messages_sent");
+                r.seed_subagents_from_disk();
                 r.rpc(&Command::GetMessages);
                 r.refresh_anchors();
                 r.refresh_state();
@@ -281,6 +283,8 @@ impl Chat {
                         session::runtime::SessionRuntime::attach_pump(&rt, rx, epoch, cx);
                     }
                 }
+                crate::perf_mark("load.get_messages_sent");
+                r.seed_subagents_from_disk();
                 r.rpc(&Command::GetMessages);
                 r.refresh_anchors();
                 r.refresh_state();

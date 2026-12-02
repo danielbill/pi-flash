@@ -356,3 +356,48 @@ fn revision_tracks_visible_mutations() {
     led.settle("c1", Some("completed"), 0);
     assert!(led.revision() > r2, "终态要推进修订号");
 }
+
+// —— 磁盘快路径 seed（装载起点，权威投影到达前先出最近行）——
+
+/// 复刻本 bug 会话的磁盘形态：派发→ack（假时长 7s）→ completion（旧扩展
+/// 无 durationMs）。disk_seed_ledger 必须给出兜底时长（settle−派发 345s），
+/// 面板毫秒级先出的行就是真实时长而非 ack 延迟。
+#[test]
+fn disk_seed_replays_tail_to_ledger_with_fallback_duration() {
+    let dir = std::env::temp_dir().join(format!("pf-diskseed-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let f = dir.join("s.jsonl");
+    std::fs::write(
+        &f,
+        concat!(
+            r##"{"type":"message","id":"e1","parentId":null,"timestamp":"2026-09-21T14:13:20.000Z","message":{"role":"user","timestamp":1790000000000,"content":[{"type":"text","text":"开始调研"}]}}"##,
+            "\n",
+            r##"{"type":"message","id":"e2","parentId":"e1","timestamp":"2026-09-21T14:13:21.000Z","message":{"role":"assistant","timestamp":1790000001000,"content":[{"type":"text","text":"派出调研"},{"type":"toolCall","id":"t1","name":"agent","arguments":{"label":"zed 调研","prompt":"调研"}}]}}"##,
+            "\n",
+            r##"{"type":"message","id":"e3","parentId":"e2","timestamp":"2026-09-21T14:13:28.000Z","message":{"role":"toolResult","timestamp":1790000008000,"toolCallId":"t1","content":[{"type":"text","text":"started subagent sub-1"}],"isError":false,"details":{"child_id":"sub-1","delivery":"parent","status":"started","label":"zed 调研"}}}"##,
+            "\n",
+            r##"{"type":"custom_message","id":"e4","parentId":"e3","timestamp":"2026-09-21T14:19:06.000Z","customType":"subagent-completion","content":"done","display":true,"details":{"childId":"sub-1","stopReason":"completed","session_file":"sub.jsonl"}}"##,
+            "\n",
+        ),
+    )
+    .unwrap();
+    let led = disk_seed_ledger(&f, 7);
+    assert_eq!(led.len(), 1, "tail 里的派发卡要回放成行");
+    let (_, rec) = led.records().next().unwrap();
+    assert_eq!(rec.label.as_deref(), Some("zed 调研"));
+    assert_eq!(rec.child_id.as_deref(), Some("sub-1"));
+    assert_eq!(rec.branch_gen, 7);
+    // 旧扩展无 durationMs：兜底 settle−派发 = 345s，而不是 ack 假时长 7s
+    assert_eq!(rec.replay_duration_s, Some(345));
+    std::fs::remove_file(&f).ok();
+}
+
+/// 空/坏文件 → 空账本（不开面板的现口径），不 panic。
+#[test]
+fn disk_seed_on_missing_file_is_empty() {
+    let led = disk_seed_ledger(
+        &std::env::temp_dir().join(format!("pf-diskseed-absent-{}.jsonl", std::process::id())),
+        0,
+    );
+    assert_eq!(led.len(), 0);
+}

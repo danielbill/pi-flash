@@ -287,6 +287,7 @@ impl SessionRuntime {
             // 的落地动作完全一样
             self.on_fork_response(success, error.as_deref(), cx);
         } else if command == "get_messages" && success {
+            crate::perf_mark("load.get_messages_resp");
             if let Some(data) = &data {
                 let rpc_msgs = data["messages"].as_array().cloned().unwrap_or_default();
                 // 系统提示词 + 工具声明：pi 0.86+ 把它们写进 transcript
