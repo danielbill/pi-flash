@@ -349,9 +349,8 @@ fn kbd_chip(t: &Theme, label: &'static str) -> gpui::Div {
         .flex()
         .items_center()
         .font_family(crate::editor::markdown::MONO_FAMILY)
-        // 原型定稿参数：9.5px mono + 600 粗体——粗体小块压得住，
-        // 与中文 11px 提示同重；细体则英文显飘错位
-        .text_size(crate::appearance::ui_size(9.5))
+        // 键帽字号 = 中文提示字号（11px 同大——大小不一最难看）
+        .text_size(crate::appearance::ui_size(11.))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(rgb(t.text_dim))
         .child(label)
@@ -390,8 +389,8 @@ fn plan_btn(
     let base = div()
         .id(id)
         .track_focus(focus)
-        .w(px(120.))
-        .h(px(30.))
+        .w(px(128.))
+        .h(px(36.))
         .rounded(px(radius::CTRL))
         .border_2()
         .flex()
