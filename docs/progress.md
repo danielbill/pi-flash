@@ -670,18 +670,3 @@
 - **落位**：`CascadeTargets`/`cascade_delete_targets`（pi-link 单一真相源，
   手动删除/自动清理两消费点切换）；验收判据 `test/052-会话管理/052-级联删除-case.md`。
 - **验证**：pi-link 317/317（含场景测试+无旁文件测试）、app 651 绿，check 零新增警告。
-
-## 2026-12-07 perf(子代理)：面板数据可用时刻提前到装载起点（磁盘 tail 快路径 seed）
-
-- **背景**（用户报障）：后台任务面板秒开（`.tasks.jsonl` 磁盘直读），子代理
-  面板要等权威装载（get_messages RPC 往返 + 全量 ingest）才出最近行，大会话
-  差距数秒。根因是架构差异：子代理账本事实源=主会话消息流（2026-11-08
-  定夺），面板本身零读盘，慢在账本有数据晚。
-- **修法**：装载起点（open.rs 两路发 GetMessages 的同时）`seed_subagents_from_disk`
-  ——`disk_seed_ledger` 纯函数：read_tail_messages（256KB/400 条，与 tail
-  预渲染同窗）→ msgs_from_tail 伪消息 → apply_completion_messages（终态/
-  时长折叠与新老数据兜底全同源）→ reset_and_seed；权威投影到达整表替换，
-  无陈旧残留。面板行与消息内容**同窗**一致。另补装载链 [perf] 埋点
-  （load.get_messages_sent/resp，PI_FLASH_PERF 门控）供后续瓶颈定位。
-- **验证**：disk_seed 2 测（tail 复刻 ack 假时长 7s → 兜底 345s + 空文件
-  空账本）；app 全量 668 过 + 2 环境性失败（tasks::run bat chcp，净树同败）。

@@ -401,41 +401,6 @@ impl SubagentLedger {
     }
 }
 
-impl super::SessionRuntime {
-    /// 装载起点（发 GetMessages 的同时）磁盘快路径 seed：子代理账本的
-    /// 事实源是主会话消息流（模块文档 2026-11-08 定夺），权威投影
-    /// （get_messages 快照 → `project_rpc_messages` → `reset_and_seed`）
-    /// 要等 pi 进程往返 + 全量 ingest，大会话数秒——期间面板按钮灰、
-    /// 点开无行。这里读 tail 窗口（256KB/400 条，与 tail 预渲染同窗）
-    /// 投影伪消息，completion 折叠后 `reset_and_seed`：面板与消息内容
-    /// **同窗**先出最近行（毫秒级；时长新数据 durationMs 精确、老数据
-    /// settle−派发兑底，与装载同源），权威投影到达时整表替换，无陈旧
-    /// 残留。256KB 直读毫秒级，与 `merge_tail_stamps` 同款主线程口径。
-    pub(crate) fn seed_subagents_from_disk(&mut self) {
-        let Some(f) = self.file.clone() else {
-            return;
-        };
-        let t0 = std::time::Instant::now();
-        let led = disk_seed_ledger(&f, self.branch_gen);
-        self.subagents = led;
-        crate::perf_span("load.subagent_disk_seed", t0);
-    }
-}
-
-/// 磁盘 tail → 子代理账本种子（[`SessionRuntime::seed_subagents_from_disk`]
-/// 的纯函数体，测试直调）。读不到 / 空 tail 返回空账本。
-pub(crate) fn disk_seed_ledger(file: &std::path::Path, branch_gen: u64) -> SubagentLedger {
-    let mut led = SubagentLedger::default();
-    let entries = pi_link::sessions::read_tail_messages(file, 256 * 1024, 400);
-    if entries.is_empty() {
-        return led;
-    }
-    let mut pseudo = crate::session::messages::msgs_from_tail(entries);
-    crate::session::messages::apply_completion_messages(&mut pseudo);
-    led.reset_and_seed(&pseudo, branch_gen);
-    led
-}
-
 #[cfg(test)]
 #[path = "subagents_tests.rs"]
 mod tests;
