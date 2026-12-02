@@ -250,6 +250,12 @@ pub(crate) fn merge_tool_update(msg: &mut Msg, tool_call_id: &str, details: serd
 /// 条目（扩展 `SETTLED_ENTRY_TYPE`）都带同一套扁平 details（childId /
 /// stopReason / errorCode? / session_file? / durationMs?）；这里折成「卡片
 /// details 的终态合并键」。返回 `(child_id, 终态字段)`。
+///
+/// `durationMs`（扩展实测的子代理真实运行时长）特殊：不进卡片 details，
+/// 由 [`apply_child_settled`] 分流写进**块的** `duration_s`——后台派发的
+/// toolResult 只是 ack（几秒即达），`merge_tool_result` 按它算出的块时长
+/// 是 ack 延迟不是运行时长；快照重建（reset_and_seed）读块 `duration_s`
+/// 兜底显面板「运行时长」，2026-12-07 报障：重启后完成行全显 6~9s。
 pub(crate) fn settled_patch_fields(
     details: &serde_json::Value,
 ) -> Option<(String, serde_json::Value)> {
@@ -263,6 +269,12 @@ pub(crate) fn settled_patch_fields(
     }
     if let Some(v) = details.get("session_file") {
         merged.insert("session_file".into(), v.clone());
+    }
+    if let Some(v) = details
+        .get("durationMs")
+        .and_then(|v| v.as_i64().or_else(|| v.as_f64().map(|f| f as i64)))
+    {
+        merged.insert("duration_ms".into(), v.into());
     }
     Some((child_id.to_string(), serde_json::Value::Object(merged)))
 }
@@ -286,6 +298,7 @@ pub(crate) fn apply_child_settled(
                 name,
                 details: slot,
                 result_arrived,
+                duration_s: dur,
                 ..
             } = b
             else {
@@ -300,9 +313,23 @@ pub(crate) fn apply_child_settled(
             if cur.get("child_id").and_then(|v| v.as_str()) != Some(child_id) {
                 continue;
             }
+            // duration_ms 不进 details：换算秒写块 duration_s（后台派发的
+            // 块时长原是 ack 延迟，快照重建的面板行靠它兜底——见
+            // [`settled_patch_fields`] 注）。其余字段照常折进 details。
+            let ms = fields.get("duration_ms").and_then(|v| v.as_i64());
+            if let Some(ms) = ms {
+                let d = Some(ms.max(0) / 1000);
+                if *dur != d {
+                    *dur = d;
+                    changed = true;
+                }
+            }
             let map = slot.get_or_insert_with(|| serde_json::Value::Object(Default::default()));
             if let serde_json::Value::Object(map) = map {
                 for (k, v) in fields {
+                    if k == "duration_ms" {
+                        continue;
+                    }
                     if map.get(k) != Some(v) {
                         map.insert(k.clone(), v.clone());
                         changed = true;

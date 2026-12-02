@@ -84,8 +84,8 @@ fn settled_fields_map_to_card_keys() {
     assert_eq!(fields["status"], json!("completed"));
     assert_eq!(fields["stop_reason"], json!("completed"));
     assert_eq!(fields["session_file"], json!("C:\\x\\sub-1.jsonl"));
-    // durationMs 不进卡片键
-    assert!(fields.get("duration_ms").is_none());
+    // durationMs 进合并键集（apply 时分流写块 duration_s，不进 details）
+    assert_eq!(fields["duration_ms"], json!(42));
 
     let (_, err) = settled_patch_fields(&json!({
         "childId": "sub-2",
@@ -108,6 +108,7 @@ fn settled_patch_flips_the_matching_card() {
         "childId": "sub-2",
         "stopReason": "completed",
         "session_file": "C:\\sessions\\sub-2.jsonl",
+        "durationMs": 5230,
     }))
     .expect("fields");
     assert!(apply_child_settled(&mut msgs, &cid, &fields));
@@ -126,6 +127,15 @@ fn settled_patch_flips_the_matching_card() {
     assert_eq!(hit["status"], json!("completed"));
     assert_eq!(hit["stop_reason"], json!("completed"));
     assert_eq!(hit["session_file"], json!("C:\\sessions\\sub-2.jsonl"));
+    // durationMs 分流写块 duration_s（5230ms→5s 截断），不污染 details
+    assert!(hit.get("duration_ms").is_none());
+    assert!(matches!(
+        &msgs[2].blocks[0],
+        Block::ToolCall {
+            duration_s: Some(5),
+            ..
+        }
+    ));
     // 原有字段不丢
     assert_eq!(hit["child_id"], json!("sub-2"));
     assert_eq!(hit["label"], json!("台积电能力调研"));
@@ -142,11 +152,58 @@ fn settled_patch_flips_the_matching_card() {
 #[test]
 fn settled_patch_is_idempotent() {
     let mut msgs = vec![running_card("sub-1")];
-    let (cid, fields) =
-        settled_patch_fields(&json!({"childId": "sub-1", "stopReason": "completed"}))
-            .expect("fields");
+    let (cid, fields) = settled_patch_fields(&json!({
+        "childId": "sub-1",
+        "stopReason": "completed",
+        "durationMs": 30_000,
+    }))
+    .expect("fields");
     assert!(apply_child_settled(&mut msgs, &cid, &fields));
     assert!(!apply_child_settled(&mut msgs, &cid, &fields));
+}
+
+// 2026-12-07 报障回归：后台派发（delivery: parent）的 toolResult 只是 ack，
+// 块 duration_s 被 merge_tool_result 算成 ack 延迟（几秒）；重启后面板
+// 快照重建拿它兑底，完成行全显「完成 7s」。终态折叠必须把块时长修正为
+// 扩展实测 durationMs（真实运行时长）。
+#[test]
+fn settled_patch_fixes_ack_duration_for_replay() {
+    let mut m = running_card("sub-1");
+    if let Block::ToolCall { duration_s, .. } = &mut m.blocks[0] {
+        *duration_s = Some(7); // merge_tool_result 按 ack 条目时间戳算出的假时长
+    }
+    let mut msgs = vec![m];
+    let (cid, fields) = settled_patch_fields(&json!({
+        "childId": "sub-1",
+        "stopReason": "completed",
+        "durationMs": 345_600,
+    }))
+    .expect("fields");
+    assert!(apply_child_settled(&mut msgs, &cid, &fields));
+    assert!(matches!(
+        &msgs[0].blocks[0],
+        Block::ToolCall {
+            duration_s: Some(345),
+            ..
+        }
+    ));
+
+    // 不带 durationMs 的终态（旧扩展/孤儿消息）不碰块时长
+    let mut m = running_card("sub-2");
+    if let Block::ToolCall { duration_s, .. } = &mut m.blocks[0] {
+        *duration_s = Some(7);
+    }
+    let mut msgs = vec![m];
+    let (cid, fields) = settled_patch_fields(&json!({"childId": "sub-2", "stopReason": "aborted"}))
+        .expect("fields");
+    assert!(apply_child_settled(&mut msgs, &cid, &fields));
+    assert!(matches!(
+        &msgs[0].blocks[0],
+        Block::ToolCall {
+            duration_s: Some(7),
+            ..
+        }
+    ));
 }
 
 // 非 agent 卡片（同 details 形态的其它工具）不动

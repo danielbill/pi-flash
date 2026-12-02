@@ -4,6 +4,27 @@
 > 与 `docs/agents/*.md`。`待复验` 条目 = 当前待跑的手工清单。2026-11-11 全文压缩：过程
 > 叙事与返工史删去，需要时查 git 历史。
 
+## 待复验（2026-12-07 修复）——重启后子代理面板完成行全显几秒（ack 延迟冒充运行时长）
+
+- 现象（真机截图）：重启后打开会话，子代理面板历史行全显「完成 7s / 9s /
+  6s」——三个并行调研任务实际各跑了数分钟；实时路径同会话内计数正常，
+  只有重启回放露馅。
+- 根因：后台派发（`delivery: parent`）的 `agent` 调用 toolResult 只是
+  ack（几秒即达），装载解码 `merge_tool_result` 按条目时间戳把块
+  `duration_s` 算成 **ack 延迟**；真实终态只在 `subagent-completion` 消息
+  / `subagent-settled` 条目里，扩展实测的 `durationMs` 虽落盘，但
+  `settled_patch_fields` 折叠时丢弃——重启后 `reset_and_seed` 快照重建
+  拿块 `duration_s` 兑底显面板，全显 ack 时长（与 885d6ccd 标题变 call 号
+  同一重建链路的姊妹 bug）。
+- 修法：`settled_patch_fields` 提取 `durationMs` 进合并键集；
+  `apply_child_settled` 对 `duration_ms` 分流——不进 details，换算秒写
+  **块的** `duration_s`（装载 `apply_completion_messages` / 实时 settled
+  条目 / stream completion 三通道同源）；面板快照重建与工具卡头部
+  `{d}s` 从此显真实运行时长，前台派发（不走此通道）不受影响。
+- 验证：`settled_patch_fixes_ack_duration_for_replay`（ack 假时长被修正 /
+  无 durationMs 不碰块时长）+ 幂等用例补 `duration_ms`；app 全量
+  661/661 绿。待真机：重启重开本会话，完成行显真实时长。
+
 ## 待复验（2026-12-01 修复）——任务页 MCP 菜单接错宿主（写全局 mcp.json、不读任务配方）
 
 - 现象（真机截图）：任务页指令区「选择 MCP」显示「已开启 0/2」、ghzw /
