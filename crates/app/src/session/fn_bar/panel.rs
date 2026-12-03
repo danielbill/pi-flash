@@ -29,7 +29,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, SharedString, Window, div, px, rgb};
 
 use crate::appearance::theme::Theme;
-use crate::ui::kit::{SingleLine, icon_btn};
+use crate::ui::kit::{SingleLine, icon_btn_lg};
 use crate::ui::tokens::{font, radius, space};
 use crate::ui::vlist::{VListHeight, vlist};
 use pf_context::domain::tasks::TaskStatus;
@@ -46,9 +46,10 @@ pub(crate) const PANEL_W: f32 = 600.;
 pub(crate) const MAX_H: f32 = 500.;
 /// 与 fn bar 下沿的间距（用户定稿 2px）
 pub(crate) const BAR_GAP: f32 = 2.;
-/// 行首状态列宽（用户定稿 2026-11-30：15，内容水平居中，垂直居中由
-/// 行 items_center 给；原装 7px 色点，2026-12 起装三色圈 icon）
-pub(crate) const DOT_COL: f32 = 15.;
+/// 行首状态列宽（原 2026-11-30 定稿 15 装 7px 色点；2026-12 用户令改
+/// 装 lucide 圈 icon 后抬到 20：MD 16px + 两侧余量，内容水平居中，
+/// 垂直居中由行 items_center 给）
+pub(crate) const DOT_COL: f32 = 20.;
 /// 行尾停止钮列宽（用户定稿 2026-11-30：40，恒占位保持文本列宽稳定，
 /// 仅运行中有钮）
 pub(crate) const STOP_COL: f32 = 40.;
@@ -339,15 +340,15 @@ fn row(
         .when(ix > 0, |d| {
             d.child(crate::ui::kit::list_row_divider(12., 12.))
         })
-        // 列一：状态 icon（15px 列内水平居中，行 items_center 垂直居中）；
+        // 列一：状态 icon（列内水平居中，行 items_center 垂直居中）；
         // 运行中不画（2026-11-30 用户令），列仍占位保对齐。2026-12 用户令：
-        // 7px 色点换 lucide 圈形三 icon（12 = tokens icon::XS，同点色）
+        // 色点换 lucide 圈形三 icon，尺寸 MD 16（原 XS 12 太小）
         .child(div().w(px(DOT_COL)).flex().justify_center().when(
             r.status != TaskStatus::Running,
             |d| {
                 d.child(crate::ui::icon(
                     status_icon_name(r.status),
-                    crate::ui::tokens::icon::XS,
+                    crate::ui::tokens::icon::MD,
                     color,
                 ))
             },
@@ -363,16 +364,18 @@ fn row(
                 .child(title)
                 .child(meta),
         );
-    // 列三：停止钮（40px 恒占位保持文本列宽稳定；仅运行中有钮）
+    // 列三：停止钮（40px 恒占位保持文本列宽稳定；仅运行中有钮）。icon
+    // LG 18 与任务管理列表行尾动作钮同档（2026-12 用户令，原 MD 16）
     let mut stop_col = div().w(px(STOP_COL)).flex().justify_center();
     if let Some(stop) = &r.stop {
         let stop = stop.clone();
-        stop_col = stop_col.child(icon_btn(
+        stop_col = stop_col.child(icon_btn_lg(
             SharedString::from(format!("fn-bar-panel-stop-{ix}")),
             weak,
             "stop",
             "task.stop",
             false,
+            crate::ui::tokens::icon::LG,
             move |c, cx| match &stop {
                 StopTarget::Task(task_id) => c.agent_task_stop(task_id, cx),
                 StopTarget::Subagent(child_id) => c.subagent_stop(child_id, cx),
@@ -392,7 +395,7 @@ mod tests {
         assert_eq!(PANEL_W, 600.);
         assert_eq!(MAX_H, 500.);
         assert_eq!(BAR_GAP, 2.);
-        assert_eq!(DOT_COL, 15.);
+        assert_eq!(DOT_COL, 20.);
         assert_eq!(STOP_COL, 40.);
         assert_eq!(ROW_LINE_GAP, 6.);
         assert_eq!(ROW_PAD_Y, 10.);

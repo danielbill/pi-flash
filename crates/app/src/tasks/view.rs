@@ -343,8 +343,8 @@ fn task_row_actions(
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(if running {
             // 046-T2 stop：占运行钮原槽；点击 = InputPanel 停止按钮同效；
-            // 图标 = 实心方块 assets/icons/stop.svg（square.svg 是 12×12
-            // 细描边轮廓，16px 下净宽仅 8px，2026-11-24 用户报太小）
+            // 图标 = lucide square-stop assets/icons/stop.svg（2026-12
+            // 用户令换描边版，原实心方块）
             task_act_btn(
                 format!("task-act-stop-{id_run}"),
                 "stop",
