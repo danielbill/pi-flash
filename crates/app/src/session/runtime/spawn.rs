@@ -431,12 +431,32 @@ impl SessionRuntime {
         }
         // 本次进程实际携带的挂载源快照（存活判定用，见字段注释）
         self.spawned_mounts = spawned_mounts;
+        // 046/044/001 模块运行时开关（三个布尔值两条路径共用）——
+        // 开发旗标 && 用户面；关着就不挂对应扩展。
+        let mount_subagents = crate::services::workspace::subagent_module_active();
+        let mount_pfctx_manager = crate::services::workspace::agent_self_debug();
+        // 095-1：任务模块开关（设置页未接，恒 true）——实际可见性由
+        // 默认开、可显式关停的开发旗标 `taskrunner` 把守。
+        let mount_taskrunner = true;
+
         // 048 P2b：共车池路径（dev-flags `multiplex_pool`，默认关）。装配
         // 逻辑共用（extra/envs 同源同序），出口分叉：params 化 mux 会话
         // （3 会话共 1 进程）或 args 化单进程（现状）。池路径失败不静默
         // 回退单进程——spawn 失败语义与现状一致（用户重试），避免"旗标
         // 开了但悄悄走老路"的误导。
         if pi_link::dev_flags::enabled("multiplex_pool") {
+            // 宿主托管扩展（subagents/pfctx/taskrunner）：solo 路径由
+            // `client::spawn` 拼 `-e`，池化不经过它——必须在这里补上同源
+            // 清单，否则共车会话静默丢 `agent`/`pfctx_*`/`schedule_task`
+            // （2026-12-03 真机实录：重启后 agent 工具 not found）。
+            for ext in pi_link::client::host_mount_extensions(
+                mount_subagents,
+                mount_pfctx_manager,
+                mount_taskrunner,
+            ) {
+                extra.push("-e".into());
+                extra.push(ext.to_string_lossy().into_owned());
+            }
             let params = spawn_params(&self.cwd, &extra, &envs);
             let ev = self.agent.spawn_pooled_with(&self.key, &params, &envs);
             if ev.is_some() {
@@ -459,17 +479,9 @@ impl SessionRuntime {
             &self.cwd,
             &extra,
             &envs,
-            // 044-0：模块运行时开关（开发旗标 && 用户面）——关着就不挂
-            // pf-subagents，子代理四件工具不注册（设置页关开关的另一半
-            // 在 `Chat::apply_subagent_switch`：空闲会话立即重绑）。
-            crate::services::workspace::subagent_module_active(),
-            // 001-4：自我调试开关（设置-更多，默认 on）——关着不挂
-            // pfctx_manager 工具（切换的另一半：misc 页 closure 全池重绑）
-            crate::services::workspace::agent_self_debug(),
-            // 095-1：任务模块开关（设置页未接，恒 true）——实际可见性由
-            // 默认开、可显式关停的开发旗标 `taskrunner` 把守
-            // （`PI_FLASH_TASKRUNNER=0` 强关）。
-            true,
+            mount_subagents,
+            mount_pfctx_manager,
+            mount_taskrunner,
         )
     }
 }
@@ -509,6 +521,14 @@ fn spawn_params(cwd: &Path, extra: &[String], envs: &[(String, String)]) -> serd
             }
             "--no-tools" => {
                 p["noTools"] = json!("all");
+                i += 1;
+            }
+            // 档位语义：`-ne` = 不装默认/用户全局扩展，只装显式 `-e`
+            // （full/full+ 档 tools_recipe 恒定带）。池化路径不走 CLI 参数
+            // 解析，必须显式映射，否则共车会话会额外吞进用户全局扩展与
+            // npm 包，工具面与单进程形状不一致。
+            "-ne" | "--no-extensions" => {
+                p["noExtensions"] = json!(true);
                 i += 1;
             }
             "--exclude-tools" => {

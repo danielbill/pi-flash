@@ -113,6 +113,34 @@ pub(crate) fn node_heap_mb_from_env() -> Option<u64> {
 /// `mount_taskrunner` = 宿主是否允许挂载 095-1 异步任务扩展。同款两层：
 /// 宿主意愿 ∧ [`crate::taskrunner::dev_enabled`]（0.8.0 起默认开，env /
 /// dev-flags.json 可显式关停）。
+/// 宿主托管扩展的挂载清单（**两条 spawn 路径唯一来源**）。
+///
+/// 048 P2b 踩坑：这三项原先直接写在 [`spawn`] 的命令装配里，池化路径
+/// （`multiplex_pool` → mux session_new params）绕过了它，导致共车会话
+/// 静默丢掉 `agent`/`subagent_*`、`pfctx_*`、`schedule_task` 工具面。
+/// 挂载决策与「宿主意愿 ∧ 开发旗标」语义完全不变，只是收口成可复用函数：
+/// solo 路径拼 `-e` argv，池化路径拼 `params.extensions`。
+pub fn host_mount_extensions(
+    mount_subagents: bool,
+    mount_pfctx_manager: bool,
+    mount_taskrunner: bool,
+) -> Vec<std::path::PathBuf> {
+    let mut out = Vec::new();
+    if let Some(ext) = crate::subagents::mount_target(mount_subagents) {
+        out.push(ext);
+    }
+    // 001-4：pfctx_manager 设置工具。宿主意愿 = 设置-更多【自我调试】
+    // （hub `agent.self_debug`，默认开），关掉即不挂（工具清单是 spawn 参数，
+    // 切换由 app 侧仿 apply_subagent_switch 重绑生效）。
+    if let Some(ext) = crate::pfctx_manager::mount_target(mount_pfctx_manager) {
+        out.push(ext);
+    }
+    if let Some(ext) = crate::taskrunner::mount_target(mount_taskrunner) {
+        out.push(ext);
+    }
+    out
+}
+
 pub fn spawn(
     cwd: &Path,
     extra_args: &[&str],
@@ -198,16 +226,7 @@ pub fn spawn(
     // 旗标都开着、且文件存在才挂（`-ne` 下显式 `-e` 仍生效），模型因此多出
     // `agent` 工具；不挂只是没有该工具，不影响启动。工具清单是 spawn 参数，
     // 关掉开关要重绑进程才消失（app 侧 `Chat::apply_subagent_switch`）。
-    if let Some(ext) = crate::subagents::mount_target(mount_subagents) {
-        cmd.arg("-e").arg(ext);
-    }
-    // 001-4：pfctx_manager 设置工具。宿主意愿 = 设置-更多【自我调试】
-    // （hub `agent.self_debug`，默认开），关掉即不挂（工具清单是 spawn 参数，
-    // 切换由 app 侧仿 apply_subagent_switch 重绑生效）。
-    if let Some(ext) = crate::pfctx_manager::mount_target(mount_pfctx_manager) {
-        cmd.arg("-e").arg(ext);
-    }
-    if let Some(ext) = crate::taskrunner::mount_target(mount_taskrunner) {
+    for ext in host_mount_extensions(mount_subagents, mount_pfctx_manager, mount_taskrunner) {
         cmd.arg("-e").arg(ext);
     }
     // 执行域（90-6）唯一例外：PF_SVC_CONFIG = 宿主自带 shim 的配置指针（无凭据）
