@@ -17,6 +17,12 @@ use super::*;
 /// 脏惰性重建，渲染帧零重算。
 pub(crate) mod gutter;
 pub(crate) use gutter::nav_gutter;
+
+/// 刻度条占位宽（gutter.rs 同源）：会话区内容列居中基准的对称补偿用——
+/// chat-and-nav 在 wrap 背离刻度条一侧放同宽透明 spacer，消息列/胶囊才
+/// 相对会话区两缘等距（2026-12 用户令：InputPanel 距左刻度 > 距右功能
+/// 面板的观感即此失衡，13/2=6.5px 偏移）。
+pub(crate) const NAV_GUTTER_W: f32 = 13.;
 /// 总结栏（v63-4 自 nav_gutter 内切抽出）：36px 固定高，滚动区之外。口径
 /// 「按我们自己设计」：N = 用户 + 助手 + 工具调用（ToolCall 块数），非 pi-web
 /// totalMessages。样式「icon 数字」四组：消息总数：用户/助手/工具，
