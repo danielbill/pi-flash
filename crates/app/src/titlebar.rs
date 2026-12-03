@@ -155,11 +155,22 @@ pub(crate) fn topbar_l(
         .agent_tasks
         .index
         .total_running_by(crate::tasks::agent::ledger::AgentCarrier::Shell);
+    let subagents = chat
+        .agent_tasks
+        .index
+        .total_running_by(crate::tasks::agent::ledger::AgentCarrier::Subagent);
+    // 钮区（收放/菜单）与指示区（后台任务/子代理）的组分隔线（2026-12
+    // 用户令：竖线区隔两区；四 icon 同列 padding 统一固定变量 SP4）。
+    // 视觉同 title_sep（1×18、border_alpha 0x8c），仅指示可见时渲染，
+    // 避免竖线尾悬空；左段间距链 = SP4 全程（见 indicator_sep）。
+    if bg_running > 0 || subagents > 0 {
+        bar = bar.child(indicator_sep());
+    }
     if bg_running > 0 {
         bar = bar.child(
             div()
                 .id("topbar-bg-tasks")
-                .ml(px(space::SP4))
+                // ml 缺席：与竖线的间距由竖线 mr(SP4) 统一供给，全段不叠距
                 .flex()
                 .items_center()
                 .gap(px(space::SP4))
@@ -178,10 +189,6 @@ pub(crate) fn topbar_l(
     // bot + 运行数，全 PF 口径 = 同一张台账的 subagent 载体（决策 #22）——
     // 跨会话、跨重启诚实，不再池求和。零 = 不渲染不占位；非交互（tip 可
     // 点穿）；刷新 = index 1s 节拍 + S7 task.* 事件即 notify
-    let subagents = chat
-        .agent_tasks
-        .index
-        .total_running_by(crate::tasks::agent::ledger::AgentCarrier::Subagent);
     if subagents > 0 {
         bar = bar.child(
             div()
@@ -261,6 +268,19 @@ fn title_sep() -> impl gpui::IntoElement {
         .h(px(18.))
         .bg(gpui::rgba(crate::appearance::theme::border_alpha(t, 0x8c)))
         .mx(px(4.))
+}
+
+/// 指示区组分隔线：视觉同 title_sep（1×18、border_alpha 0x8c），但左右
+/// 间距统一 SP4——左段「收放/菜单钮 ↔ 后台任务/子代理指示」的组边界
+/// 装饰（2026-12 用户令）。相邻间距链全程 SP4：钮→线 ml(SP4)、线→首指示
+/// mr(SP4)、指示间 ml(SP4)、icon↔数字 gap(SP4)，不叠距。
+fn indicator_sep() -> impl gpui::IntoElement {
+    let t = T();
+    div()
+        .w(px(1.))
+        .h(px(18.))
+        .bg(gpui::rgba(crate::appearance::theme::border_alpha(t, 0x8c)))
+        .mx(px(space::SP4))
 }
 
 /// 040-1 三横菜单钮（仅 dev-flags `pi_ext_market` 开时渲染；锚点 =
