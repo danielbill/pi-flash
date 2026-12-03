@@ -149,11 +149,18 @@ node 单线程：一个会话 CPU 密集工具短暂阻塞同车事件吞吐。p
 | P3 ✅ | 崩溃广播 + 有界重试 + 投影分页 + retire 语义平移 | 杀进程演练：整组恢复 ≤ tail 秒开×N；LRU/retire 单测 |
 | P4 ✅ | 全量切换 + 兼容旗标（dev-flags：共享车 on/off，出问题一键回退单进程形状） | 全量测试绿 + 真机 24h 灰度 |
 
+**2026-12-03 口径修正（P4 真落地）**：P4 此前写成「全量切换 ✅」，但 dev-flags 键的
+`default_for` **未包含 `multiplex_pool`** → 发版缺省关，用户机器从未走过共车路径（发版实例
+`ext-ui.log` 里 `multiplex-pool` 0 次；10 会话 = 10 个 node，1.4GB 峰值截图即缺省路径）。
+现改为**缺省开**（`dev_flags::default_for` 增键），回滚 = `PI_FLASH_MULTIPLEX_POOL=0` 或
+dev-flags.json 写 `false`。验收用例补 T0（缺省即 1 pid），T2/T10-solo 的 solo 基线改显式 =0
+（`test/048-共车内存`）——**参数默认值也是验收对象，测试不得把「功能没上线」判成绿**。
+
 **施工状态（2026-12-03）**：P2／P2b／P2c／P3／P4 代码均落地，`cargo check -p app --all-targets` 绿，
 pi-link **335 lib 测试全绿 + 2 个真进程探针绿**（`probe_multiplex_two_sessions_one_process`、
 `probe_pool_three_sessions_one_process`，实测 5.4s，3 会话同 pid ＝ 单飞建连铁证；P2c 后探针
-加竞态回归步）。**待用户侧验收**：① `PI_FLASH_MULTIPLEX_POOL=1` 或 dev-flags `"multiplex_pool": true`
-开旗标后真机任务管理器对账（3 会话应共 1 个 node pid，目标 ≤ 320MB）；② 24h 灰度；
+加竞态回归步）。**待用户侧验收**：① 真机任务管理器对账（缺省即共车；3 会话应共 1 个 node pid，
+目标 ≤ 320MB；回滚 `PI_FLASH_MULTIPLEX_POOL=0`）；② 24h 灰度；
 ③ 重开后导航/内容区历史完整、footer usage/自动压缩条目恢复。
 **P3 投影分页降为 P3.5 可选**（与共车主目标正交；当前 retire 直接 respawn `--session` 复接，
 与单进程形状行为等价，分页只影响「整组重启后一次拉起 N 会话」的瞬时开销）。
@@ -164,7 +171,7 @@ P2+P3+P4 交付明细（2026-12-03）：
 - **P2 池本体** `src/multiplex_pool.rs`：池键（vendor 形状+script+扩展清单指纹+**env 白名单指纹**：PF_TASK_ENDPOINT/TOKEN、PF_SESSION_TYPE、PI_FLASH_DIR、PI_FLASH_SUBAGENTS_* 参键；PF_SESSION_KEY/PF_SVC_CONFIG 每会话唯一键排除，仍透传 params.env）分车；单飞建连（Spawning 占位 + Condvar 合并并发）；demux 线程按 sid 定向投递/控制面广播/无主 dropped 计数/Exited 广播清表回 Idle；同 sid 幂等重建（close→等表摘除 2s→建新，app respawn 复用同 key）；两段提交（注册成功但建会话失败→摘表不留半挂）；N=0 不杀进程。
 - **P2b app 接线**：`PiSession` 内部 transport 分派（Solo 进程 / Pooled 池会话），send/id/stderr_tail/Drop 同 API 同形状——app 消费方无感；`client::spawn_pooled(sid, params, envs)` 适配线程 Ev 解包转 Event、控制面吞、Exited→EOF（app 泵/死亡轮终天然兼容）；`AgentSession::spawn_pooled_with`；`runtime/spawn.rs` 装配尾部追加解析器（args→params，零回归：flag off 路径字节级不变）。
 - **P3**：崩溃广播（池层 Exited 广播 + app 适配线程 EOF 等价）；有界退避（`Failed{err, failed_at}` 2s 窗内不重试 spawn）；retire 平移（`shutdown_process` → `session_close_pooled`：发 close dispose 会话实例，进程留同车其他会话；再激活走 spawn 分叉 --session 复接，与现状 retire→respawn 等价）。**投影分页降级 P3.5 可选**（与共车主目标正交，随验收实测再定）。
-- **P4**：dev-flags `multiplex_pool`（默认关=发版排除语义；`PI_FLASH_MULTIPLEX_POOL=1` / dev-flags.json 一键开；env 最高优先）；KNOWN 注册入启动日志 summary。24h 灰度 = 验收动作（用户侧）。
+- **P4**：dev-flags `multiplex_pool`（2026-12-03 起缺省**开**——见 §3 口径修正；回滚 `PI_FLASH_MULTIPLEX_POOL=0` / dev-flags.json `false`；env 最高优先）；KNOWN 注册入启动日志 summary。24h 灰度 = 验收动作（用户侧）。
 
 P2b 真机首跑修复（2026-12-03，commit `40134f35`）：重启后共车会话 8 个全挂上同一 pid（17596，node 共 321MB），
 但 `agent` / `subagent_*` / `run_async` / `schedule_task` 工具面集体 not found。

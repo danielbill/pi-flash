@@ -439,7 +439,8 @@ impl SessionRuntime {
         // 默认开、可显式关停的开发旗标 `taskrunner` 把守。
         let mount_taskrunner = true;
 
-        // 048 P2b：共车池路径（dev-flags `multiplex_pool`，默认关）。装配
+        // 048 P2b：共车池路径（dev-flags `multiplex_pool`，2026-12-03 起默认开；
+        // 回滚 PI_FLASH_MULTIPLEX_POOL=0）。装配
         // 逻辑共用（extra/envs 同源同序），出口分叉：params 化 mux 会话
         // （3 会话共 1 进程）或 args 化单进程（现状）。池路径失败不静默
         // 回退单进程——spawn 失败语义与现状一致（用户重试），避免"旗标

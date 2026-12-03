@@ -9,7 +9,8 @@
 //! 键约定：
 //! - 键名 = 模块名 snake_case，注册在 [`KNOWN`]（后续模块在此加键即接入）；
 //! - 值 bool，缺省 = [`default_for`] 默认值（subagents 默认开 044-0；
-//!   auto_tasks 默认开 046 / 0.6.0，taskrunner 默认开 095-1 / 0.8.0；其余
+//!   auto_tasks 默认开 046 / 0.6.0，taskrunner 默认开 095-1 / 0.8.0；
+//!   multiplex_pool 默认开 2026-12-03（048 全量切换真正落地）；其余
 //!   发版排除语义默认关）；
 //! - 环境变量覆盖最高优先：`PI_FLASH_<键大写>`，`1`/`true` 强开、`0`/`false`
 //!   强关（如 `subagents` → `PI_FLASH_SUBAGENTS`）；
@@ -37,16 +38,22 @@ pub const KNOWN: &[&str] = &[
 /// （dev 实验实例与 release 日常实例共用 sessions 目录，各自只护本 home
 /// 的 pin 清单会互删对方 pin 的会话，且 HEAD 实验代码不该对真实数据做
 /// 破坏性回收），dev 上要测 052 本身时置 1。
+///
+/// `multiplex_pool`（048 会话共享 node）2026-12-03 默认**开**：此前默认关，
+/// 于是「全量切换 ✅」写在文档里、用户机器上却从没生效——10 会话 10 个
+/// node（~83MB/个）的 O(N) 底价照旧。回滚：`PI_FLASH_MULTIPLEX_POOL=0`
+/// 或 dev-flags.json 写 `false`。
 pub(crate) fn default_for(key: &str) -> bool {
     key == "subagents"
         || key == "auto_tasks"
         || key == "taskrunner"
+        || key == "multiplex_pool"
         || (key == "session_auto_clean" && !cfg!(debug_assertions))
 }
 
 /// 某模块旗标是否开启：env 覆盖 > dev-flags.json 键值 > 默认值（subagents /
-/// auto_tasks / taskrunner 开；session_auto_clean 按档位——release 开 /
-/// debug 关）。
+/// auto_tasks / taskrunner / multiplex_pool 开；session_auto_clean 按档位——
+/// release 开 / debug 关）。
 pub fn enabled(key: &str) -> bool {
     let env_name = format!("PI_FLASH_{}", key.to_uppercase());
     if let Ok(flag) = std::env::var(&env_name) {
