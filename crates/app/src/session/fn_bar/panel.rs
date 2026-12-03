@@ -13,9 +13,11 @@
 //!   UI_BASE`] 轨零点，不再取 fn bar 栏的 -1 档）、两行间距 =
 //!   [`ROW_LINE_GAP`]（可调，默认 6）、上下留白 = [`ROW_PAD_Y`]（可调，
 //!   默认 10）——调参数行高自动长，不再折算模型列表公式；
-//! - 行三列（2026-11-30 用户定稿）：状态点列 [`DOT_COL`] 垂直居中 / 文本列
+//! - 行三列（2026-11-30 用户定稿）：状态列 [`DOT_COL`] 垂直居中 / 文本列
 //!   （标题 + 「状态 运行时长」正常灰）/ 停止钮列 [`STOP_COL`] 垂直居中
-//!   （仅运行中有钮）；色只画点，不上文字；
+//!   （仅运行中有钮）；状态列 2026-12 用户令：7px 色点换 lucide 圈形三
+//!   icon（同色：青 circle-check 成功 / 红 circle-x 失败 / 黄 circle-slash
+//!   异常），icon 也上色、色不上文字；
 //! - 行副行（2026-12 用户令）：运行时长左对齐、状态右对齐（与 2026-11-30
 //!   「状态定宽、时长随列」互换）；
 //! - 无内容时按钮 disable（开合判定在各自 `*_toggle`），菜单打不开。
@@ -27,14 +29,15 @@ use gpui::prelude::*;
 use gpui::{AnyElement, SharedString, Window, div, px, rgb};
 
 use crate::appearance::theme::Theme;
-use crate::ui::kit::{SingleLine, icon_btn, status_dot};
+use crate::ui::kit::{SingleLine, icon_btn};
 use crate::ui::tokens::{font, radius, space};
 use crate::ui::vlist::{VListHeight, vlist};
 use pf_context::domain::tasks::TaskStatus;
 
 /// 统一状态色由 [`crate::tasks::registry::status_color`] 提供（四桶语义：
-/// 成功青 / 错误红 / 叫停与意外中止黄 / 取消灰）。色只落在行首状态点
-/// （[`status_dot`]），**不上文字**（2026-11-30 用户令：颜色是画点的）。
+/// 成功青 / 错误红 / 叫停与意外中止黄 / 取消灰）。色只落在行首状态 icon
+/// （2026-12 用户令：7px 色点换 lucide 圈形三 icon），**不上文字**
+/// （2026-11-30 用户令：颜色是画点的）。
 pub(crate) use crate::tasks::registry::status_color;
 
 /// 面板宽（2026-12 用户令：600，原 2026-11-30 定稿 450）
@@ -43,8 +46,8 @@ pub(crate) const PANEL_W: f32 = 600.;
 pub(crate) const MAX_H: f32 = 500.;
 /// 与 fn bar 下沿的间距（用户定稿 2px）
 pub(crate) const BAR_GAP: f32 = 2.;
-/// 行首状态点列宽（用户定稿 2026-11-30：15，点在其中水平居中，
-/// 垂直居中由行 items_center 给）
+/// 行首状态列宽（用户定稿 2026-11-30：15，内容水平居中，垂直居中由
+/// 行 items_center 给；原装 7px 色点，2026-12 起装三色圈 icon）
 pub(crate) const DOT_COL: f32 = 15.;
 /// 行尾停止钮列宽（用户定稿 2026-11-30：40，恒占位保持文本列宽稳定，
 /// 仅运行中有钮）
@@ -69,6 +72,18 @@ pub(crate) const ROW_LINE_GAP: f32 = 6.;
 /// 行上下留白（2026-11-30 用户新增可调参数，默认 10；此前无自持留白，
 /// 行高折算模型列表公式的内建 12 总留白）。调大此值行高随之增长。
 pub(crate) const ROW_PAD_Y: f32 = 10.;
+
+/// 状态列 icon 名（2026-12 用户令：色点换三色圈 icon，色仍走
+/// [`status_color`] 四桶）：成功青 circle-check / 失败红 circle-x /
+/// 其余异常桶（停/杀/失联/取消）黄 circle-slash（取消灰）。运行中不画
+/// （同点规则，见 [`row`]）。
+fn status_icon_name(status: TaskStatus) -> &'static str {
+    match status {
+        TaskStatus::Completed => "circle-check",
+        TaskStatus::Failed => "circle-x",
+        _ => "circle-slash",
+    }
+}
 
 /// 两个面板共用的行数据；领域适配器只填字段，不碰版式。
 pub(crate) struct PanelRow {
@@ -324,17 +339,19 @@ fn row(
         .when(ix > 0, |d| {
             d.child(crate::ui::kit::list_row_divider(12., 12.))
         })
-        // 列一：状态点（15px 列内水平居中，行 items_center 垂直居中）；
-        // 运行中不加点（2026-11-30 用户令），列仍占位保对齐
-        .child(
-            div()
-                .w(px(DOT_COL))
-                .flex()
-                .justify_center()
-                .when(r.status != TaskStatus::Running, |d| {
-                    d.child(status_dot(color))
-                }),
-        )
+        // 列一：状态 icon（15px 列内水平居中，行 items_center 垂直居中）；
+        // 运行中不画（2026-11-30 用户令），列仍占位保对齐。2026-12 用户令：
+        // 7px 色点换 lucide 圈形三 icon（12 = tokens icon::XS，同点色）
+        .child(div().w(px(DOT_COL)).flex().justify_center().when(
+            r.status != TaskStatus::Running,
+            |d| {
+                d.child(crate::ui::icon(
+                    status_icon_name(r.status),
+                    crate::ui::tokens::icon::XS,
+                    color,
+                ))
+            },
+        ))
         // 列二：标题 + 副行（两行间距 = ROW_LINE_GAP，可调）
         .child(
             div()
@@ -408,5 +425,18 @@ mod tests {
             crate::appearance::theme::WARN
         );
         assert_eq!(status_color(TaskStatus::Cancelled, t), t.text_dim);
+    }
+
+    /// 状态列 icon 映射（2026-12 用户令）：成功 check / 失败 x / 异常桶
+    /// slash，运行中不出 icon 但映射仍归 slash（色 accent，绘制层拦）。
+    #[test]
+    fn status_icon_mapping() {
+        assert_eq!(status_icon_name(TaskStatus::Completed), "circle-check");
+        assert_eq!(status_icon_name(TaskStatus::Failed), "circle-x");
+        assert_eq!(status_icon_name(TaskStatus::Killed), "circle-slash");
+        assert_eq!(status_icon_name(TaskStatus::Stopped), "circle-slash");
+        assert_eq!(status_icon_name(TaskStatus::Lost), "circle-slash");
+        assert_eq!(status_icon_name(TaskStatus::Cancelled), "circle-slash");
+        assert_eq!(status_icon_name(TaskStatus::Running), "circle-slash");
     }
 }

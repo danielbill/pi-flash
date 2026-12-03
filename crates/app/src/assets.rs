@@ -195,6 +195,12 @@ assets! {
     // 095-1 fn_bar【后台任务】钮 icon（lucide monitor-play——2026-11-30
     // 用户令，替换原 rotate-clock）
     "icons/monitor-play.svg",
+    // 034 fn_bar 子代理/后台任务弹层状态列三 icon（2026-12 用户令，替换
+    // 7px 色点；icon 同色：青 circle-check 成功 / 红 circle-x 失败 /
+    // 黄 circle-slash 异常，lucide 原样入资产）
+    "icons/circle-check.svg",
+    "icons/circle-x.svg",
+    "icons/circle-slash.svg",
     // v64 topbar：会话标题 icon + ⋯ 菜单（系统提示词 / 工具）
     "icons/message-square-more.svg",
     // 016 topbar：置顶会话标签 icon（lucide bot-message-square）
