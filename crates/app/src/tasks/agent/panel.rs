@@ -12,7 +12,7 @@ use gpui::AnyElement;
 use crate::services::format::{fmt_duration_ms, now_ms};
 use crate::session::fn_bar::panel::{self, PanelAction, PanelKind, PanelRow, StopTarget};
 
-use super::ledger::AgentTaskRow;
+use super::ledger::{AgentCarrier, AgentTaskRow};
 
 /// 停止按钮走扩展命令（pf-taskrunner `stop_task` 的同一实现）
 pub(crate) const STOP_COMMAND: &str = "pf-task-stop";
@@ -95,6 +95,7 @@ mod tests {
     fn sample() -> AgentTaskRow {
         AgentTaskRow {
             task_id: "task_x".into(),
+            carrier: AgentCarrier::Shell,
             command: String::new(),
             description: None,
             status: pf_context::domain::tasks::TaskStatus::Running,

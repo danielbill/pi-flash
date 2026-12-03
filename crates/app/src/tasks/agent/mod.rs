@@ -26,7 +26,7 @@ pub(crate) mod panel;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use ledger::AgentTaskRow;
+use ledger::{AgentCarrier, AgentTaskRow};
 
 /// 每会话的任务视图状态（`Chat` 直属字段 `agent_tasks`）。
 ///
@@ -58,11 +58,19 @@ impl Default for AgentTasksState {
 }
 
 impl AgentTasksState {
-    /// 当前面板属主会话的视图行（查投影，不读盘）
-    pub(crate) fn rows(&self) -> &[AgentTaskRow] {
+    /// 当前面板属主会话的视图行（查投影，不读盘）。只回 shell 载体：
+    /// 决策 #22 后同一张流水还有子代理活性行，它们不进 095-1 面板
+    /// （子代理面板继续用内存账本，字段更富）。
+    pub(crate) fn rows(&self) -> Vec<AgentTaskRow> {
         match self.owner.as_deref() {
-            Some(p) => self.index.rows_of(p),
-            None => &[],
+            Some(p) => self
+                .index
+                .rows_of(p)
+                .iter()
+                .filter(|r| r.carrier == AgentCarrier::Shell)
+                .cloned()
+                .collect(),
+            None => Vec::new(),
         }
     }
 

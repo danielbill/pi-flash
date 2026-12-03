@@ -21,6 +21,24 @@ const MAX_READ_BYTES: u64 = 4 * 1024 * 1024;
 /// （`from_wire` 未知字面 → `lost`；`is_running`/`as_str` 同源）。
 pub(crate) use pf_context::domain::tasks::TaskStatus as AgentStatus;
 
+/// 载体（095-1 决策 #22）：同一张台账流水，`carrier` 缺省 = shell，
+/// 向后兼容旧文件；子代理行由 pf-subagents 写，格式见扩展侧 ledger.ts。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AgentCarrier {
+    Shell,
+    Subagent,
+}
+
+impl AgentCarrier {
+    /// `carrier` 字段解析；缺省/未知字面归 shell（旧文件兼容）。
+    fn from_wire(s: Option<&str>) -> Self {
+        match s {
+            Some("subagent") => Self::Subagent,
+            _ => Self::Shell,
+        }
+    }
+}
+
 /// i18n 键（`agent_task.status.*`；纯 UI 口径，不进 domain）。
 pub(crate) fn label_key(s: AgentStatus) -> &'static str {
     match s {
@@ -38,6 +56,8 @@ pub(crate) fn label_key(s: AgentStatus) -> &'static str {
 #[derive(Clone, Debug)]
 pub(crate) struct AgentTaskRow {
     pub task_id: String,
+    /// 决策 #22：同一张流水两种载体；psp/topbar/面板/聚合全按载体分流
+    pub carrier: AgentCarrier,
     pub command: String,
     pub description: Option<String>,
     pub status: AgentStatus,
@@ -49,6 +69,8 @@ pub(crate) struct AgentTaskRow {
     pub exit_code: Option<i64>,
     pub output_path: Option<String>,
     pub output_bytes: u64,
+    // 子代理行的 childId/childSessionFile/label/profile/depth 落盘但不建模
+    //（v1 只统一统计，面板/卡片不消费；要读时再加字段，不留死字段）
 }
 
 impl AgentTaskRow {
@@ -116,10 +138,14 @@ fn parse(text: &str) -> Vec<AgentTaskRow> {
             continue;
         };
         let ts = v.get("ts").and_then(|x| x.as_i64()).unwrap_or(0);
+        // 决策 #22：同一张流水两种载体；缺省 = shell（旧文件兼容）。子代理
+        // 行的 childId/sessionFile/label 等字段落盘但不建模（v1 只统一统计）
+        let carrier = AgentCarrier::from_wire(v.get("carrier").and_then(|x| x.as_str()));
         match kind {
             "started" => {
                 let row = AgentTaskRow {
                     task_id: task_id.to_string(),
+                    carrier,
                     command: v
                         .get("command")
                         .and_then(|x| x.as_str())
@@ -177,6 +203,7 @@ fn parse(text: &str) -> Vec<AgentTaskRow> {
                         index.insert(task_id.to_string(), rows.len());
                         rows.push(AgentTaskRow {
                             task_id: task_id.to_string(),
+                            carrier,
                             command: String::new(),
                             description: None,
                             status: AgentStatus::Running,
@@ -301,6 +328,7 @@ mod tests {
         for i in 0..(HISTORY_LIMIT + 5) {
             all.push(AgentTaskRow {
                 task_id: format!("t{i}"),
+                carrier: AgentCarrier::Shell,
                 command: "x".into(),
                 description: None,
                 status: AgentStatus::Completed,
@@ -315,6 +343,7 @@ mod tests {
         }
         all.push(AgentTaskRow {
             task_id: "live".into(),
+            carrier: AgentCarrier::Shell,
             command: "y".into(),
             description: None,
             status: AgentStatus::Running,

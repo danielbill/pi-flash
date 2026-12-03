@@ -24,7 +24,7 @@ export type LedgerRow =
 			seq: number;
 			type: "started";
 			taskId: string;
-			carrier: "shell";
+			carrier: TaskCarrier;
 			command: string;
 			description?: string;
 			cwd: string;
@@ -32,6 +32,13 @@ export type LedgerRow =
 			pid?: number;
 			startedAt: number;
 			outputPath: string;
+			/** carrier = "subagent" 专属（决策 #22）：活性索引，不落 prompt 文本。 */
+			childId?: string;
+			childSessionFile?: string;
+			label?: string;
+			profile?: string;
+			depth?: number;
+			model?: string;
 	  }
 	| {
 			ts: number;
@@ -52,6 +59,10 @@ export type LedgerRow =
 			signal?: string | null;
 			durationMs?: number;
 			outputBytes: number;
+			/** carrier = "subagent" 专属：stopReason 直通（completed/aborted/error/max_turns）。 */
+			stopReason?: string;
+			/** 轮转剪掉 started 后的最小史实仍能分辨载体（缺省 = shell）。 */
+			carrier?: TaskCarrier;
 	  };
 
 export interface TaskLedgerOptions {
@@ -115,6 +126,16 @@ export class TaskLedger {
 			if (row.type === "settled") this.#settledRows += 1;
 		}
 		return this;
+	}
+
+	/**
+	 * 通用 append（决策 #22）：pf-subagents 作为同包写手经此落子代理行，不碰
+	 * 节流/轮转/重放内部。载体行必须自带 carrier:"subagent"；seq 由本类续号。
+	 */
+	appendRaw(row: Omit<LedgerRow, "ts" | "seq">): void {
+		this.load();
+		this.#write({ ...row, ts: this.#now(), seq: ++this.#seq } as LedgerRow);
+		if (row.type === "settled") this.#settledRows += 1;
 	}
 
 	appendStarted(snap: TaskSnapshot): void {
@@ -213,7 +234,7 @@ export class TaskLedger {
 				if (row.type === "settled") {
 					out.set(row.taskId, {
 						taskId: row.taskId,
-						carrier: "shell",
+						carrier: row.carrier ?? "shell",
 						status: row.status,
 						command: "",
 						cwd: "",

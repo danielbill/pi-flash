@@ -19,8 +19,19 @@
 import { Capacity, type SlotRelease } from "./capacity.ts";
 import { createDescriptor, type SubagentDescriptor } from "./descriptor.ts";
 import { asSubagentError, SubagentError, SubagentErrorCode } from "./errors.ts";
+import type { SubagentSettleInfo, SubagentStartInfo } from "./ledger.ts";
 import { ProviderRegistry } from "./registry.ts";
 import type { Activation, ChildHandle, Delivery, Provider, SubagentRequest, SubagentResult } from "./types.ts";
+
+/**
+ * 台账钩子（095-1 决策 #22）：manager 不知台账形状，宿主入口注入。started
+ * 在 accept 成功后落行；settled 在结算/启动失败/关停时落行——三条路全收敛，
+ * 台账里不会留下永不终态的 running。
+ */
+export interface SubagentLedgerHooks {
+	started(info: SubagentStartInfo): void;
+	settled(info: SubagentSettleInfo): void;
+}
 
 export interface ManagerOptions {
 	/** Per-lineage online quota (one pool per root). Default 8, matching dsh-subagent. */
@@ -31,6 +42,8 @@ export interface ManagerOptions {
 	now?: () => Date;
 	/** Parent-delivery completion hook; caller delivery never fires it. */
 	onCompleted?: (result: SubagentResult) => void;
+	/** 会话台账钩子（决策 #22）；缺省 = 不记账（纯内存账本照旧）。 */
+	ledger?: SubagentLedgerHooks;
 }
 
 type ActivationState = "starting" | "active" | "settling" | "settled" | "failed";
@@ -58,6 +71,7 @@ export class SubagentManager {
 	#maxDepth: number;
 	#now: () => Date;
 	#onCompleted?: ManagerOptions["onCompleted"];
+	#ledger?: ManagerOptions["ledger"];
 	#records = new Map<string, ActivationRecord>();
 	#childrenByParent = new Map<string, Set<string>>();
 	#sequence = 0;
@@ -67,6 +81,7 @@ export class SubagentManager {
 		this.#maxDepth = options.maxDepth ?? 1;
 	this.#now = options.now ?? (() => new Date());
 	this.#onCompleted = options.onCompleted;
+	this.#ledger = options.ledger;
 	}
 
 	get capacity(): number {
@@ -186,6 +201,16 @@ export class SubagentManager {
 			await handle.accept(request.prompt, { signal: request.signal });
 			record.state = "active";
 			record.admissionOpen = true;
+			// 台账 started（决策 #22）：accept 成功才算真开工；此后任何退出路径
+			//（#settle / 启动失败 / 关停）都会落 settled，running 不会永续。
+			this.#ledger?.started({
+				childId,
+				sessionFile: record.handle?.session_file(),
+				label: request.label,
+				profile: request.profile,
+				depth: request.depth,
+				model: request.model,
+			});
 			record.descriptor = { ...record.descriptor, phase: "active", updatedAt: this.#now().toISOString() };
 			// Live stats stay in memory only (pi-flash-9eck)：descriptor 不再
 			// 持久化（逐条 appendEntry 曾把父会话灌到 209MB，2026-11-07 用户
@@ -215,6 +240,15 @@ export class SubagentManager {
 		} catch (error) {
 			record.state = "failed";
 			record.admissionOpen = false;
+			// 启动失败也要收台账：started 已落行时补一条 failed，不留幽灵 running。
+			if (record.handle?.session_file()) {
+				this.#ledger?.settled({
+					childId,
+					childSessionFile: record.handle.session_file(),
+					stopReason: "error",
+					errorCode: asSubagentError(error, SubagentErrorCode.START_REJECTED).code,
+				});
+			}
 			// Release anything that did start; a failed start owns nothing afterwards.
 			try {
 				await record.handle?.dispose();
@@ -337,6 +371,15 @@ export class SubagentManager {
 			// 回写子会话文件路径：宿主“打开子会话”跳转的数据源（044）。
 			record.descriptor.sessionFile = record.handle?.session_file() ?? record.descriptor.sessionFile;
 			result.session_file = record.descriptor.sessionFile;
+			// 台账 settled（决策 #22）：正常结算/中断/轮次用尽/关停全走这里；
+			// 幂等门在适配器里（尾部已有终态则不写）。
+			this.#ledger?.settled({
+				childId: record.childId,
+				childSessionFile: result.session_file,
+				stopReason: result.stopReason,
+				durationMs: result.durationMs,
+				errorCode: result.errorCode,
+			});
 			record.descriptor = {
 				...record.descriptor,
 				phase:

@@ -18,8 +18,9 @@ export const TERMINAL_STATUSES = [
 export type TerminalStatus = (typeof TERMINAL_STATUSES)[number];
 export type TaskStatus = "running" | TerminalStatus;
 
-/** v1 只有 shell 载体；子代理账本另册（095-1 决策 10）。 */
-export type TaskCarrier = "shell";
+/** 载体：shell 命令（095-1）或子代理派发（决策 #10 修订：同一张台账流水，
+ * carrier 区分；缺省 = shell，向后兼容旧文件与旧读方）。 */
+export type TaskCarrier = "shell" | "subagent";
 
 export interface TaskSnapshot {
 	taskId: string;

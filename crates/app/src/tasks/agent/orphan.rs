@@ -8,7 +8,7 @@
 //! 所以同一任务在扩展重启后可能又显示 running——下一次退出/探活会再纠正；
 //! 真实终态以扩展写下的 settled 行为准。
 
-use super::ledger::{AgentStatus, AgentTaskRow};
+use super::ledger::{AgentCarrier, AgentStatus, AgentTaskRow};
 
 /// 对运行中的行做 pid 探活，返回被判 lost 的条数。
 pub(crate) fn apply(rows: &mut [AgentTaskRow]) -> usize {
@@ -34,6 +34,7 @@ mod tests {
     fn row(id: &str, pid: Option<u32>) -> AgentTaskRow {
         AgentTaskRow {
             task_id: id.into(),
+            carrier: AgentCarrier::Shell,
             command: "sleep 3".into(),
             description: None,
             status: AgentStatus::Running,

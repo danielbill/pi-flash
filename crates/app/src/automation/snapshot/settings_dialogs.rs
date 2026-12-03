@@ -203,10 +203,14 @@ pub(super) fn dialogs_surface(chat: &Chat, cx: &Context<Chat>) -> Value {
         }
     };
 
-    // 095-0-B 聚合视图（只读四源；pif-ui 断言 running 数与行状态）
+    // 095-0-B 聚合视图（只读四源；pif-ui 断言 running 数与行状态）。
+    // subagents_running 全局口径 = 台账投影 subagent 载体（决策 #22）
     let task_registry = json!({
         "running": chat.registry.running,
-        "subagents_running": chat.registry.subagents_running,
+        "subagents_running": chat
+            .agent_tasks
+            .index
+            .total_running_by(crate::tasks::agent::ledger::AgentCarrier::Subagent),
         "rows": chat.registry.rows.iter().map(|r| json!({
             "id": r.id,
             "source": r.source.wire(),

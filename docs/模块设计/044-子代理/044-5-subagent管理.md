@@ -162,7 +162,8 @@ createAgentSession({
 ## 7 持久化与孤儿恢复
 
 - 子会话落 `subagent/child` 标记 entry（provider + 深度）；父会话只落终态两件（`subagent-settled` 条目 + `subagent-completion` 消息），descriptor 不落盘
-- 孤儿对账：宿主重启/侧车重启后，子代理的 `subagent-settled` 条目永远写不出来——重开会话时 `scanSessionBranch` 单趟扫描找出「有派发 ack、无终态记录、manager 不认识」的孤儿，补一条 `aborted` 终态消息（`orphanCompletionMessage`，带 `resumeFrom` 指引；不带 `triggerTurn`，重开不烧轮次）
+- **会话台账行（095-1 决策 #22，2026-12）**：派发开工/结算时另落父会话的 `<会话>.tasks.jsonl`（`carrier:"subagent"`，taskId = `sub:<子会话文件名>`，只记起止；写手 = pf-taskrunner `TaskLedger::appendRaw`，两扩展恒同包）。定位是**活性索引**（PF psp 行/topbar 跨会话计数 + 崩溃收敛），面板历史仍走内存账本 + transcript；详见 095-1 §5 子代理行 schema
+- 孤儿对账：宿主重启/侧车重启后，子代理的 `subagent-settled` 条目永远写不出来——重开会话时 `scanSessionBranch` 单趟扫描找出「有派发 ack、无终态记录、manager 不认识」的孤儿，补一条 `aborted` 终态消息（`orphanCompletionMessage`，带 `resumeFrom` 指引；不带 `triggerTurn`，重开不烧轮次）**并同步补台账 settled**（幂等：尾部已有该 taskId 终态则不写；台账侧的 running 由 PF 孤儿探针先标 Lost 只进视图）
 - 卡片上的「继续」按钮未做（当前由模型/用户经 `agent(resumeFrom)` 触发，路径来自卡片/结算的 `session_file`）
 
 ## 8 profile = Agent 定义（用户资产）

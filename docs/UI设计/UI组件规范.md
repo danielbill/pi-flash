@@ -351,9 +351,9 @@ thread_local——paint 期每帧重注册闭包，局部变量活不过一次�
 | disabled | opacity 0.5，去掉 hover 响应 |
 | 图标 hover | scale 1.06 + 上抬 1px（paint 期矩阵实现） |
 | toast | 全项目两处（status 居中 / ext notice 右上）统一主题配色：`bg_panel` 底 + `t.text` 文字；边框 status 用 `t.border` 2px、ext 用类型色 1px（右上 7px 类型色圆点）；尺寸自适应内容，max 600×200，超高滚动，自动换行，左右 padding 20；定位纵边走 §5.6 统一弹出算法（status 只取纵向判定、水平居中独立保留；ext 右上槽 = 上半向下+右半向左） |
-| 会话状态槽 | 15px 槽：运行 = spinner(accent)；轮歇但后台任务还在跑（095-1 台账 running>0）= monitor-play 图标 `icon::SM` accent（与 spinner 互斥：转圈优先）；无后台任务而有子代理在飞（044-3，2026-12）= bot 图标 `icon::SM` accent（后台任务外延包含子代理，两标记互斥由优先链保证）；活动态整体压过终态通知点，tip「后台任务运行中」/「子代理运行中」；agent 结束时**窗口无焦点或本会话已转后台** → 通知点三色：**外部错误/崩溃 = 7px 红 `t.danger`**、**内部中断（stopReason length/aborted，超时/上限停止）= 7px 黄 `WARN`**、**正常完成 = 7px 青蓝 `NOTICE`**（只是"跑完了回来看"，不承载对错）；绿色不作通知点（绿色只表达正确性）；点径统一 7px，切入会话即清 |
+| 会话状态槽 | 15px 槽：运行 = spinner(accent)；轮歇但后台任务还在跑（095-1 台账 running>0，载体 shell）= monitor-play 图标 `icon::SM` accent（与 spinner 互斥：转圈优先）；无后台任务而有子代理在飞（044-3，2026-12；数据同台账 subagent 载体，决策 #22）= bot 图标 `icon::SM` accent（后台任务外延包含子代理，两标记互斥由优先链保证）；活动态整体压过终态通知点，tip「后台任务运行中」/「子代理运行中」；agent 结束时**窗口无焦点或本会话已转后台** → 通知点三色：**外部错误/崩溃 = 7px 红 `t.danger`**、**内部中断（stopReason length/aborted，超时/上限停止）= 7px 黄 `WARN`**、**正常完成 = 7px 青蓝 `NOTICE`**（只是"跑完了回来看"，不承载对错）；绿色不作通知点（绿色只表达正确性）；点径统一 7px，切入会话即清 |
 | topbar 后台任务总数 | 菜单钮后（ml SP4，095-1，2026-12 用户令加）：monitor-play 20 accent + 运行数 `ui(11)` accent，gap SP4；n=0 不渲染不占位；非交互，tip「后台任务运行中」；数据 = 095-1 台账全 PF 投影（tasks/agent/index.rs：psp 清单 + 观察集） |
-| topbar 子代理总数 | 后台任务指示后（ml SP4，044-3，2026-12 用户令加，**分开两个指示不合并**）：bot 20 accent + 运行数 `ui(11)` accent，同款结构；m=0 不渲染不占位；非交互，tip「子代理运行中」；数据 = registry.subagents_running（池求和，诚实口径「PF 可见」，决策 #21） |
+| topbar 子代理总数 | 后台任务指示后（ml SP4，044-3，2026-12 用户令加，**分开两个指示不合并**）：bot 20 accent + 运行数 `ui(11)` accent，同款结构；m=0 不渲染不占位；非交互，tip「子代理运行中」；数据 = 同一张台账的 subagent 载体（tasks/agent/index.rs `total_running_by(Subagent)`，095-1 决策 #22，跨会话、跨重启诚实；池求和口径已退役） |
 | psp 会话行局部字号 | 标题 = 面板设置值（ui12 基准）；时间 = **面板−2** `ui(10)` text_faint 右对齐列；「显示更多」= **面板−1** `ui(11)` **text_faint（placeholder 色）**，hover 回正文 |
 
 ---

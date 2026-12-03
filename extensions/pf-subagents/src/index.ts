@@ -19,6 +19,7 @@ import type { ChildSession, ResolvedComposition, SessionFactory, SessionFactoryO
 import { LocalProvider } from "./backends/local.ts";
 import { COMPLETION_TYPE, composeCompletion, orphanCompletionMessage, SETTLED_ENTRY_TYPE, settledEntry } from "./completion.ts";
 import { SubagentError, SubagentErrorCode } from "./errors.ts";
+import { SubagentLedger } from "./ledger.ts";
 import { SubagentManager } from "./manager.ts";
 import {
 	TOOL_TIER_WHITELISTS,
@@ -533,9 +534,13 @@ export default function piSubagents(pi: ExtensionAPI): void {
 	let deliverParent: (content: string, details: Record<string, unknown>) => void = () => {};
 
 	const initialConfig = loadModuleConfig(defaultProfilePaths(process.cwd()).globalDir).config;
+	// 会话台账适配器（决策 #22）：与 manager 同生命周期；session_start 重绑
+	// 当前会话文件，started/settled 钩子由 manager 在生命周期里回调。
+	const subLedger = new SubagentLedger();
 	const manager = new SubagentManager({
 		capacity: initialConfig.capacity.default,
 		maxDepth: initialConfig.maxDepth.default,
+		ledger: subLedger,
 		onCompleted: (result) => {
 			const completion = composeCompletion(result);
 			// 卡片自更新（044-0 B4）：终态先落成会话**自定义条目**——pi 当帧广播
@@ -816,6 +821,9 @@ export default function piSubagents(pi: ExtensionAPI): void {
 		// The scan also feeds orphan reconciliation below — one sweep for both.
 		const scan = restoreChildDepth(ctx);
 
+		// 台账跟随本会话（决策 #22）：后续本会话的派发/结算都落 `<本会话>.tasks.jsonl`。
+		subLedger.ensureSession((ctx.sessionManager as unknown as { sessionFile?: string }).sessionFile);
+
 		// 孤儿对账（2026-11-15）：后台派发的终态只走 `subagent-settled` 条目，
 		// 而子代理活在宿主进程里——进程随应用关闭/侧车重启而死时，那条条目
 		// 永远写不出来，卡片就只能永续重放 ack 里的 `status: started`（真机：
@@ -826,6 +834,14 @@ export default function piSubagents(pi: ExtensionAPI): void {
 			scan,
 			(childId) => manager.descriptorOf(childId) !== undefined,
 		)) {
+			// 台账补账（决策 #22）：宿主进程死时 settled 行写不出来，台账里留的
+			// running 由这里收口；幂等门在适配器里，重开不重复落。先于卡片消息：
+			// 即使 appendEntry 失败，台账至少已诚实。
+			subLedger.settled({
+				childId: orphan.childId,
+				childSessionFile: orphan.sessionFile,
+				stopReason: "aborted",
+			});
 			try {
 				const message = orphanCompletionMessage(orphan.childId, orphan.sessionFile);
 				// 不带 triggerTurn：空闲会话只落盘不唤醒模型（pi `_appendCustomMessage`）——

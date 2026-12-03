@@ -38,7 +38,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
-use super::ledger::AgentTaskRow;
+use super::ledger::{AgentCarrier, AgentTaskRow};
 use crate::Chat;
 
 /// 尾读上限：只判「还在跑」，不搬历史（与启动扫描同口径）
@@ -105,6 +105,13 @@ impl Entry {
     fn running(&self) -> usize {
         self.rows.iter().filter(|r| r.status.is_running()).count()
     }
+
+    fn running_by(&self, carrier: AgentCarrier) -> usize {
+        self.rows
+            .iter()
+            .filter(|r| r.status.is_running() && r.carrier == carrier)
+            .count()
+    }
 }
 
 /// 会话路径 → 台账视图（唯一投影；渲染层是 O(1) 查表，零 IO）
@@ -119,14 +126,14 @@ pub(crate) struct AgentTaskIndex {
 }
 
 impl AgentTaskIndex {
-    /// 单会话运行数（psp 状态槽；无投影 = 0）
-    pub(crate) fn count(&self, session: &Path) -> usize {
-        self.map.get(session).map_or(0, |e| e.running())
+    /// 单会话按载体计数（psp 状态槽区分后台任务/子代理；决策 #22）
+    pub(crate) fn count_by(&self, session: &Path, carrier: AgentCarrier) -> usize {
+        self.map.get(session).map_or(0, |e| e.running_by(carrier))
     }
 
-    /// 全 PF 运行总数（topbar 指示 = 清单圈 ∪ 观察圈之和）
-    pub(crate) fn total_running(&self) -> usize {
-        self.map.values().map(|e| e.running()).sum()
+    /// 全 PF 按载体运行总数（topbar 双指示各自的数据源；清单圈 ∪ 观察圈）
+    pub(crate) fn total_running_by(&self, carrier: AgentCarrier) -> usize {
+        self.map.values().map(|e| e.running_by(carrier)).sum()
     }
 
     /// 单会话视图行（fn bar 面板；无投影 = 空切片）
@@ -447,6 +454,114 @@ mod tests {
         )
     }
 
+    /// 测试别名：既有用例全部数 shell 行（决策 #22 后生产方按载体取数）
+    fn count_by_shell(idx: &AgentTaskIndex, s: &Path) -> usize {
+        use super::super::ledger::AgentCarrier;
+        idx.count_by(s, AgentCarrier::Shell)
+    }
+
+    fn total_running_by_shell(idx: &AgentTaskIndex) -> usize {
+        use super::super::ledger::AgentCarrier;
+        idx.total_running_by(AgentCarrier::Shell)
+    }
+
+    fn sub_started_line(id: &str, pid: u32) -> String {
+        format!(
+            r#"{{"type":"started","taskId":"sub:{id}","seq":3,"carrier":"subagent","command":"","pid":{pid},"startedAt":2,"childId":"sub-1","childSessionFile":"/s/{id}","label":"调研","depth":1}}"#
+        )
+    }
+
+    #[test]
+    fn carrier_rows_are_separated_by_count_by() {
+        let dir = tmpdir("carrier");
+        let pid = std::process::id();
+        let body = format!(
+            "{}\n{}\n",
+            started_line("t1", pid),
+            sub_started_line("c1.jsonl", pid)
+        );
+        let s = session_with_ledger(&dir, "mix", &body);
+        let mut idx = AgentTaskIndex::default();
+        idx.tick(std::slice::from_ref(&s), PROBE_MS, false);
+        use super::super::ledger::AgentCarrier;
+        // 同一张流水，载体分开计数
+        assert_eq!(idx.count_by(&s, AgentCarrier::Shell), 1);
+        assert_eq!(idx.count_by(&s, AgentCarrier::Subagent), 1);
+        assert_eq!(idx.total_running_by(AgentCarrier::Shell), 1);
+        assert_eq!(idx.total_running_by(AgentCarrier::Subagent), 1);
+        // 旧行解析：缺省 carrier = shell；子代理行 task_id = sub:<子会话文件名>
+        let rows = idx.rows_of(&s);
+        assert_eq!(rows.len(), 2);
+        let sub = rows
+            .iter()
+            .find(|r| r.carrier == AgentCarrier::Subagent)
+            .unwrap();
+        assert_eq!(sub.task_id, "sub:c1.jsonl");
+        let shell = rows
+            .iter()
+            .find(|r| r.carrier == AgentCarrier::Shell)
+            .unwrap();
+        assert_eq!(shell.task_id, "t1");
+    }
+
+    #[test]
+    fn psp_filter_via_mod_rows_only_shell() {
+        // AgentTasksState::rows()（面板/快照）只回 shell 载体（决策 #22）
+        let dir = tmpdir("carrier-panel");
+        let pid = std::process::id();
+        let body = format!(
+            "{}\n{}\n",
+            started_line("t1", pid),
+            sub_started_line("c1.jsonl", pid)
+        );
+        let s = session_with_ledger(&dir, "panel", &body);
+        let mut chat_state = crate::tasks::agent::AgentTasksState::default();
+        chat_state.owner = Some(s.clone());
+        chat_state
+            .index
+            .tick(std::slice::from_ref(&s), PROBE_MS, false);
+        use super::super::ledger::AgentCarrier;
+        let rows = chat_state.rows();
+        assert_eq!(rows.len(), 1, "子代理行不进 095-1 面板");
+        assert_eq!(rows[0].carrier, AgentCarrier::Shell);
+        assert_eq!(chat_state.running_count(), 1);
+    }
+
+    #[test]
+    fn subagent_settle_clears_only_subagent_count() {
+        let dir = tmpdir("carrier-settle");
+        let pid = std::process::id();
+        let ledger_line = format!(
+            r#"{{"type":"settled","taskId":"sub:c1.jsonl","seq":9,"carrier":"subagent","status":"cancelled","stopReason":"aborted","durationMs":5,"outputBytes":0}}"#
+        );
+        let body = format!("{}\n{}\n", sub_started_line("c1.jsonl", pid), ledger_line);
+        let s = session_with_ledger(&dir, "cs", &body);
+        let mut idx = AgentTaskIndex::default();
+        idx.tick(std::slice::from_ref(&s), PROBE_MS, false);
+        use super::super::ledger::AgentCarrier;
+        assert_eq!(
+            idx.count_by(&s, AgentCarrier::Subagent),
+            0,
+            "settled 后子代理计数归零"
+        );
+        assert_eq!(idx.rows_of(&s).len(), 1, "终态行保留（历史）");
+    }
+
+    #[test]
+    fn settled_only_subagent_row_keeps_carrier() {
+        // 轮转剪掉 started 后的孤立 settled：最小史实仍标 subagent
+        let dir = tmpdir("carrier-orphan");
+        let body = r#"{"type":"settled","taskId":"sub:c9.jsonl","seq":4,"carrier":"subagent","status":"failed","outputBytes":0}"#;
+        let s = session_with_ledger(&dir, "co", body);
+        let mut idx = AgentTaskIndex::default();
+        idx.tick(std::slice::from_ref(&s), PROBE_MS, false);
+        use super::super::ledger::AgentCarrier;
+        let rows = idx.rows_of(&s);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].carrier, AgentCarrier::Subagent);
+        assert!(!rows[0].status.is_running());
+    }
+
     #[test]
     fn flags_running_then_clears_on_settle() {
         let dir = tmpdir("settle");
@@ -454,8 +569,8 @@ mod tests {
         let mut idx = AgentTaskIndex::default();
         let out = idx.tick(std::slice::from_ref(&s), PROBE_MS, false);
         assert!(out.count_changed);
-        assert_eq!(idx.count(&s), 1);
-        assert_eq!(idx.total_running(), 1);
+        assert_eq!(count_by_shell(&idx, &s), 1);
+        assert_eq!(total_running_by_shell(&idx), 1);
         assert_eq!(idx.rows_of(&s).len(), 1);
         // 台账没变再拍：不变化（不 notify）
         let out = idx.tick(std::slice::from_ref(&s), PROBE_MS * 2, false);
@@ -468,8 +583,8 @@ mod tests {
         std::fs::write(&ledger, body).unwrap();
         let out = idx.tick(std::slice::from_ref(&s), PROBE_MS * 3, false);
         assert!(out.count_changed);
-        assert_eq!(idx.count(&s), 0);
-        assert_eq!(idx.total_running(), 0);
+        assert_eq!(count_by_shell(&idx, &s), 0);
+        assert_eq!(total_running_by_shell(&idx), 0);
         // 结算行留下（聚合视图要历史），但不再计入运行数
         assert_eq!(idx.rows_of(&s).len(), 1);
         assert!(!idx.rows_of(&s)[0].status.is_running());
@@ -489,10 +604,10 @@ mod tests {
         body.push_str(&settled_line("t1", "completed"));
         std::fs::write(&ledger, body).unwrap();
         idx.tick(std::slice::from_ref(&s), PROBE_MS * 2, false);
-        assert_eq!(idx.count(&s), 0);
+        assert_eq!(count_by_shell(&idx, &s), 0);
         // 深读入口保持历史行（面板要看结算记录），计数仍为 0
         assert_eq!(idx.rows_of(&s).len(), 1);
-        assert_eq!(idx.total_running(), 0);
+        assert_eq!(total_running_by_shell(&idx), 0);
     }
 
     #[test]
@@ -504,14 +619,14 @@ mod tests {
             idx.tick(std::slice::from_ref(&s), PROBE_MS, false)
                 .count_changed
         );
-        assert_eq!(idx.count(&s), 1);
+        assert_eq!(count_by_shell(&idx, &s), 1);
         // 模拟「进程死了但台账没写 settled」：把缓存行 pid 换成死号
         // （4_000_000，orphan.rs 同款死值）。签名未变，靠常驻行探活纠偏。
         let e = idx.map.get_mut(&s).unwrap();
         e.rows[0].pid = Some(4_000_000);
         let out = idx.tick(std::slice::from_ref(&s), PROBE_MS * 2, false);
         assert!(out.count_changed && out.rows_changed);
-        assert_eq!(idx.count(&s), 0);
+        assert_eq!(count_by_shell(&idx, &s), 0);
     }
 
     #[test]
@@ -523,8 +638,8 @@ mod tests {
         let mut idx = AgentTaskIndex::default();
         let list = vec![bare.clone(), s.clone()];
         assert!(idx.tick(&list, PROBE_MS, false).count_changed);
-        assert_eq!(idx.count(&bare), 0); // 无台账 = 恒 0
-        assert_eq!(idx.count(&s), 1);
+        assert_eq!(count_by_shell(&idx, &bare), 0); // 无台账 = 恒 0
+        assert_eq!(count_by_shell(&idx, &s), 1);
         // 清单收缩：条目被 GC，老键查表落空
         assert!(
             !idx.tick(std::slice::from_ref(&bare), PROBE_MS * 2, false)
@@ -549,11 +664,11 @@ mod tests {
             !idx.tick(std::slice::from_ref(&s), PROBE_MS + 100, false)
                 .any()
         );
-        assert_eq!(idx.count(&s), 1); // 仍是旧投影
+        assert_eq!(count_by_shell(&idx, &s), 1); // 仍是旧投影
         // force 跳门控（面板打开/事件后立刻取数）
         let out = idx.tick(std::slice::from_ref(&s), PROBE_MS + 100, true);
         assert!(out.count_changed);
-        assert_eq!(idx.count(&s), 0);
+        assert_eq!(count_by_shell(&idx, &s), 0);
     }
 
     /// 死 pid 的 started 行首拍即被裁决（读路径就过 orphan::apply）：
@@ -565,8 +680,8 @@ mod tests {
         let mut idx = AgentTaskIndex::default();
         let out = idx.tick(std::slice::from_ref(&s), PROBE_MS, false);
         assert!(!out.count_changed, "死任务不该点亮 psp/topbar");
-        assert_eq!(idx.count(&s), 0);
-        assert_eq!(idx.total_running(), 0);
+        assert_eq!(count_by_shell(&idx, &s), 0);
+        assert_eq!(total_running_by_shell(&idx), 0);
         assert_eq!(idx.rows_of(&s).len(), 1); // 视图留 Lost 行
         assert!(matches!(
             idx.rows_of(&s)[0].status,
@@ -587,16 +702,16 @@ mod tests {
             idx.tick(std::slice::from_ref(&listed), PROBE_MS, false)
                 .count_changed
         );
-        assert_eq!(idx.count(&hidden), 0);
-        assert_eq!(idx.total_running(), 1);
+        assert_eq!(count_by_shell(&idx, &hidden), 0);
+        assert_eq!(total_running_by_shell(&idx), 1);
         // S7 事件到达：note 进观察圈 → 下拍即点亮，总数求和
         idx.note_session(&hidden);
         assert!(
             idx.tick(std::slice::from_ref(&listed), PROBE_MS * 2, false)
                 .count_changed
         );
-        assert_eq!(idx.count(&hidden), 1);
-        assert_eq!(idx.total_running(), 2);
+        assert_eq!(count_by_shell(&idx, &hidden), 1);
+        assert_eq!(total_running_by_shell(&idx), 2);
         // note 置脏跨过短路：台账追加 settled 后一拍归零
         let ledger = pi_link::paths::agent_task_ledger_path(&hidden);
         std::fs::write(&ledger, settled_line("t2", "completed")).unwrap();
@@ -605,8 +720,8 @@ mod tests {
             idx.tick(std::slice::from_ref(&listed), PROBE_MS * 3, false)
                 .count_changed
         );
-        assert_eq!(idx.count(&hidden), 0);
-        assert_eq!(idx.total_running(), 1);
+        assert_eq!(count_by_shell(&idx, &hidden), 0);
+        assert_eq!(total_running_by_shell(&idx), 1);
     }
 
     /// 观察圈退休：零计数且无动静连续 OBSERVED_TTL_PROBES 拍即撤
@@ -636,7 +751,7 @@ mod tests {
             idx.tick(std::slice::from_ref(&listed), now, false);
         }
         assert!(idx.observed.contains(&hidden_live));
-        assert_eq!(idx.count(&hidden_live), 1);
+        assert_eq!(count_by_shell(&idx, &hidden_live), 1);
     }
 
     /// 启动基线：stash 后首拍吸收进观察圈（首见必读）
@@ -651,7 +766,7 @@ mod tests {
             idx.tick(std::slice::from_ref(&listed), PROBE_MS, false)
                 .count_changed
         );
-        assert_eq!(idx.count(&stale), 0); // 死 pid 裁决，不点亮
+        assert_eq!(count_by_shell(&idx, &stale), 0); // 死 pid 裁决，不点亮
         assert!(idx.observed.contains(&stale)); // 但进了观察圈
         stash_baseline(vec![]); // 空基线不炸不覆盖
         idx.tick(std::slice::from_ref(&listed), PROBE_MS * 2, false);

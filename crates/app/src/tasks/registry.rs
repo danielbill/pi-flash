@@ -93,8 +93,6 @@ pub(crate) fn spawn_scan() {
 pub(crate) struct TaskRegistry {
     pub rows: Vec<RegistryRow>,
     pub running: usize,
-    /// 运行中的子代理数（T4 按钮/状态栏聚合的 O(1) 读点）
-    pub subagents_running: u32,
     /// 上次发布时的状态签名（变迁检测）
     sig: u64,
 }
@@ -351,21 +349,24 @@ impl crate::Chat {
             let title = self.session_title_of(key, cx);
             inputs.push(from_running_session(key, &title));
         }
-        let mut subagents_running = 0;
+        // 子代理面板行（044-3）：内存账本（轮次/用量富字段）；全局计数已
+        // 改走台账投影（决策 #22），池求和口径退役
         for (_key, rt) in &self.pool.runtimes {
             let rt = rt.read(cx);
-            subagents_running += rt.subagents.running_count();
             for (call_id, rec) in rt.subagents.records() {
                 inputs.push(from_subagent(call_id, rec.label.as_deref(), rec.status));
             }
         }
-        self.registry.subagents_running = subagents_running;
 
         // 095-1 会话后台任务：从唯一投影派生（不读盘——index 自己的节拍
-        // 负责读；本模块只做跨源聚合）
+        // 负责读；本模块只做跨源聚合）。只派 shell 载体：子代理活性行不进
+        // 聚合视图（决策 #22，与 095-1 面板同口径）
         for (session, rows) in self.agent_tasks.index.entries() {
             let _ = session;
-            for row in rows {
+            for row in rows
+                .iter()
+                .filter(|r| r.carrier == crate::tasks::agent::ledger::AgentCarrier::Shell)
+            {
                 inputs.push(from_agent_row(row));
             }
         }
@@ -401,6 +402,7 @@ mod tests {
     fn agent_row(id: &str, status: TaskStatus, started_at: i64) -> AgentTaskRow {
         AgentTaskRow {
             task_id: id.into(),
+            carrier: crate::tasks::agent::ledger::AgentCarrier::Shell,
             command: format!("cmd {id}"),
             description: None,
             status,

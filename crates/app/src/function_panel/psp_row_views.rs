@@ -6,6 +6,7 @@ use gpui::{MouseButton, SharedString, div, prelude::*, px, rgb};
 
 use crate::Chat;
 use crate::appearance::theme::Theme;
+use crate::tasks::agent::ledger::AgentCarrier;
 use crate::ui::tokens::align;
 
 use super::psp_row_slot::session_status_slot;
@@ -63,17 +64,18 @@ pub(crate) fn session_row_view(
     });
     // 后台任务运行中（095-1）：台账投影（index.rs 缓存，渲染层查表零读盘）——
     // 轮歇（无转圈）但还有活，状态槽顶 monitor-play 标记
-    let bg_tasks = chat.agent_tasks.index.count(&info.path) > 0;
-    // 子代理运行中（044-3）：runtime 内存账本（pi 事件流投影，零读盘），
-    // 同款扫池 + same_path；notify 靠 subagent_list_tick（rev 变化，
-    // 120ms 内）与 registry_refresh（subagents_running 求和变化，1s）
-    let subagent = chat.pool.runtimes.values().any(|rt| {
-        let r = rt.read(cx);
-        r.file
-            .as_deref()
-            .is_some_and(|f| crate::services::workspace::same_path(f, &info.path))
-            && r.subagents.running_count() > 0
-    });
+    let bg_tasks = chat
+        .agent_tasks
+        .index
+        .count_by(&info.path, AgentCarrier::Shell)
+        > 0;
+    // 子代理运行中（044-3 + 决策 #22）：同一张台账的 subagent 载体行——
+    // 跨会话、跨重启诚实（不再扫池：未打开/退役会话不再盲区）
+    let subagent = chat
+        .agent_tasks
+        .index
+        .count_by(&info.path, AgentCarrier::Subagent)
+        > 0;
     let title: SharedString = info
         .name
         .clone()

@@ -149,10 +149,12 @@ pub(crate) fn topbar_l(
         bar = bar.child(div().ml(px(space::SP4)).child(market_menu_btn(cx)));
     }
     // 095-1 后台任务总数指示（2026-12 用户令加）：monitor-play + 运行数，
-    // 全 PF 口径 = BgIndex 投影（psp 清单 + 观察集：046 task 会话、隐藏
-    // 会话——启动扫描基线 + S7 task.* 事件增量）。零 = 不渲染不占位；
-    // 非交互（tip 可点穿，不拦点击）；面板居右时也落在头部钮区尾部
-    let bg_running = chat.agent_tasks.index.total_running();
+    // 全 PF 口径 = AgentTaskIndex 投影，载体 = shell（决策 #22：子代理另算）。
+    // 零 = 不渲染不占位；非交互（tip 可点穿，不拦点击）；面板居右时也落在头部钮区尾部
+    let bg_running = chat
+        .agent_tasks
+        .index
+        .total_running_by(crate::tasks::agent::ledger::AgentCarrier::Shell);
     if bg_running > 0 {
         bar = bar.child(
             div()
@@ -174,11 +176,13 @@ pub(crate) fn topbar_l(
         );
     }
     // 子代理总数指示（044-3，2026-12 用户令加，与后台任务分开两个指示）：
-    // bot + 运行数，全 PF 口径 = registry.subagents_running（池求和，诚
-    // 实口径：未打开/退役会话盲区留 T5 上游——决策 #21）。零 = 不渲染
-    // 不占位；非交互（tip 可点穿）；刷新 = registry_refresh 1s 求和变化
-    // 即 notify（registry.changed）
-    let subagents = chat.registry.subagents_running;
+    // bot + 运行数，全 PF 口径 = 同一张台账的 subagent 载体（决策 #22）——
+    // 跨会话、跨重启诚实，不再池求和。零 = 不渲染不占位；非交互（tip 可
+    // 点穿）；刷新 = index 1s 节拍 + S7 task.* 事件即 notify
+    let subagents = chat
+        .agent_tasks
+        .index
+        .total_running_by(crate::tasks::agent::ledger::AgentCarrier::Subagent);
     if subagents > 0 {
         bar = bar.child(
             div()
