@@ -30,3 +30,14 @@ export const MAX_QUERY_ROWS = 20;
  *  description/guideline 同源。教训同 zcode（095-1 §4.5）：拦截阈值与模型
  *  引导必须读同一个常量，否则模型看到的和实际被拦的会漂移。 */
 export const FOREGROUND_SLEEP_MIN_SECONDS = 25;
+
+/** Stall 看门狗：任务输出持续 N ms 零增长 → 注入一条 advisory（pi-flash-6bxp /
+ *  ctkv / 1ut0 一鱼三吃：「永不退出 + timeoutMs 未武装 = 无任何信号」的兜底信号。
+ *  阈值与 run_async 文案里的「a stall notice every few minutes」同源，勿散改）。 */
+export const STALL_NOTIFY_MS = 300_000;
+
+/** Stall 通知退避倍数：第 n 次间隔 = STALL_NOTIFY_MS × backoff^n（指数封顶见下）。 */
+export const STALL_NOTIFY_BACKOFF = 2;
+
+/** 退避指数封顶（2^5 = 32 倍 = 160 分钟，防天文数字间隔）。 */
+export const STALL_BACKOFF_CAP_EXP = 5;

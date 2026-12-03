@@ -452,10 +452,18 @@ pub(crate) const COMPLETION_CUSTOM: &str = "subagent-completion";
 /// 后台任务终态 custom 消息类型（pf-taskrunner 落盘，模型可见、UI 不渲染）。
 pub(crate) const TASK_COMPLETION_CUSTOM: &str = "task-completion";
 
-/// 任务完成通知只给 agent，不在 PF transcript 里出现（用户定调：不要卡片；
+/// Stall 看门狗 advisory（pf-taskrunner 运行中零增长时落盘；同为 agent-only，
+/// pi-flash-6bxp/ctkv/1ut0 兕底信号）。
+pub(crate) const TASK_STALL_CUSTOM: &str = "task-stall";
+
+/// 任务通知只给 agent，不在 PF transcript 里出现（用户定调：不要卡片；
 /// 人的通知走 `ctx.ui.notify` toast——与 subagent 同一条扩展消息通道）。
+/// 覆盖终态（task-completion）与 stall advisory（task-stall）两条。
 pub(crate) fn is_task_completion(custom_type: Option<&str>) -> bool {
-    custom_type == Some(TASK_COMPLETION_CUSTOM)
+    matches!(
+        custom_type,
+        Some(TASK_COMPLETION_CUSTOM) | Some(TASK_STALL_CUSTOM)
+    )
 }
 
 impl Msg {

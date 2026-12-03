@@ -15,12 +15,13 @@ import { randomUUID } from "node:crypto";
 import type { ChildProcess } from "node:child_process";
 
 import { monotonicMs, spawnShell, terminateTree } from "./bash.ts";
-import { UPDATED_MIN_INTERVAL_MS } from "./constants.ts";
+import { STALL_NOTIFY_BACKOFF, STALL_NOTIFY_MS, UPDATED_MIN_INTERVAL_MS } from "./constants.ts";
 import { TaskLedger } from "./ledger.ts";
 import { outputBytes, readTail } from "./output.ts";
 import { ledgerPathForSession, outputPathForTask } from "./paths.ts";
 import { TaskRegistry, type TaskFilter } from "./registry.ts";
 import { resolveShell } from "./shell.ts";
+import { evalStall, initStall, type StallOptions, type StallState } from "./stall.ts";
 import { isTerminalStatus, type TaskSnapshot, type TerminalStatus } from "./types.ts";
 
 export interface StartOptions {
@@ -35,6 +36,22 @@ export interface StartOptions {
 
 type Intent = "stop" | "timeout";
 
+/** Stall 看门狗发出的 advisory（6bxp/ctkv/1ut0 兜底信号；语义见 stall.ts）。 */
+export interface StallNotice {
+	taskId: string;
+	command: string;
+	description?: string;
+	outputPath: string;
+	/** 距上次字节增长的静默时长。 */
+	stalledMs: number;
+	/** 任务启动至今的总时长。 */
+	elapsedMs: number;
+	/** fire 时刻的累计输出字节（0 = 从未产出，文案分流用）。 */
+	outputBytes: number;
+	/** 第几条 stall 通知（0 起）。 */
+	notifies: number;
+}
+
 export class TaskRunner {
 	readonly registry = new TaskRegistry();
 	#ledger: TaskLedger | null = null;
@@ -44,12 +61,27 @@ export class TaskRunner {
 	#intents = new Map<string, Intent>();
 	#tickers = new Map<string, NodeJS.Timeout>();
 	#timeouts = new Map<string, NodeJS.Timeout>();
+	#stalls = new Map<string, StallState>();
 	#onSettled?: (snap: TaskSnapshot) => void;
+	#onStall?: (notice: StallNotice) => void;
+	#stallOpts: StallOptions;
 
 	/** 测试注入（构造期禁副作用：pi 扩展顶层不能写盘）。 */
-	constructor(options: { ledger?: TaskLedger; onSettled?: (snap: TaskSnapshot) => void } = {}) {
+	constructor(
+		options: {
+			ledger?: TaskLedger;
+			onSettled?: (snap: TaskSnapshot) => void;
+			onStall?: (notice: StallNotice) => void;
+			/** Stall 窗口（默认 STALL_NOTIFY_MS；测试注入小值）。 */
+			stallMs?: number;
+			/** Stall 退避倍数（默认 STALL_NOTIFY_BACKOFF）。 */
+			stallBackoff?: number;
+		} = {},
+	) {
 		this.#ledger = options.ledger ?? null;
 		this.#onSettled = options.onSettled;
+		this.#onStall = options.onStall;
+		this.#stallOpts = { thresholdMs: options.stallMs, backoff: options.stallBackoff };
 	}
 
 	get sessionFile(): string | null {
@@ -117,6 +149,9 @@ export class TaskRunner {
 		const ticker = setInterval(() => this.#tick(taskId), UPDATED_MIN_INTERVAL_MS);
 		ticker.unref?.();
 		this.#tickers.set(taskId, ticker);
+		// Stall 看门狗状态：从启动时刻起算第一扇窗（重放恢复的 running 不建——
+		// 它们的 ticker 随旧进程死了，本进程没有可驱动的 tick；PF 探活管裁决）。
+		this.#stalls.set(taskId, initStall(0, monotonicMs(), this.#stallOpts));
 
 		const timeoutMs = options.timeoutMs;
 		if (timeoutMs !== undefined && timeoutMs > 0) {
@@ -131,13 +166,34 @@ export class TaskRunner {
 		return snap;
 	}
 
-	/** 运行中每 2s 落一条 updated（签名去重 + 最小间隔由 ledger 管）。 */
+	/** 运行中每 2s 落一条 updated（签名去重 + 最小间隔由 ledger 管）；同 tick 喂 stall 看门狗。 */
 	#tick(taskId: string): void {
 		const snap = this.registry.get(taskId);
 		if (!snap || isTerminalStatus(snap.status)) return;
 		this.registry.touchOutput(taskId, outputBytes(snap.outputPath));
 		const tail = this.#tailSnippet(snap.outputPath);
 		this.#ledger?.appendUpdated(snap, { tail, truncated: snap.outputBytes > 0 });
+		const stall = this.#stalls.get(taskId);
+		if (!stall) return;
+		const now = monotonicMs();
+		const decision = evalStall(stall, snap.outputBytes, now, this.#stallOpts);
+		this.#stalls.set(taskId, decision.next);
+		if (!decision.fire) return;
+		const started = this.#startedMono.get(taskId);
+		try {
+			this.#onStall?.({
+				taskId,
+				command: snap.command,
+				description: snap.description,
+				outputPath: snap.outputPath,
+				stalledMs: decision.stalledMs,
+				elapsedMs: started === undefined ? decision.stalledMs : Math.max(0, now - started),
+				outputBytes: snap.outputBytes,
+				notifies: decision.next.notifies - 1,
+			});
+		} catch {
+			// 通知尽力而为：看门狗失败不碰任务本体
+		}
 	}
 
 	#tailSnippet(path: string): string | undefined {
@@ -199,6 +255,8 @@ export class TaskRunner {
 		if (timeout) clearTimeout(timeout);
 		this.#tickers.delete(taskId);
 		this.#timeouts.delete(taskId);
+		// 终态后看门狗退役：迟到的 exit/error 不该再触发 advisory。
+		this.#stalls.delete(taskId);
 	}
 
 	query(filter: TaskFilter = {}): TaskSnapshot[] {

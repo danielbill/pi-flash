@@ -19,14 +19,15 @@
 
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
-import { TaskRunner } from "./runner.ts";
+import { TaskRunner, type StallNotice } from "./runner.ts";
 import { isPosixShell, resolveShell } from "./shell.ts";
 import { evaluateForegroundSleep, evaluateForegroundTimeout } from "./sleep-guard.ts";
-import { buildToolDefs } from "./tools.ts";
+import { buildToolDefs, fmtDuration } from "./tools.ts";
 import type { TaskSnapshot } from "./types.ts";
 
 const TASK_COMPLETION_TYPE = "task-completion";
 const TASK_SETTLED_ENTRY = "task-settled";
+const TASK_STALL_TYPE = "task-stall";
 
 function completionDetails(snap: TaskSnapshot) {
 	return {
@@ -52,13 +53,42 @@ function completionContent(snap: TaskSnapshot): string {
 	return `Background task ${snap.taskId} ${snap.status}${exit}${dur}.${out}\nRead the output file above for the tail; query_tasks for status.`;
 }
 
+/** stall toast（人的通知）：一分钟精度就够，别制造秒级紧迫感。 */
+function stallToast(notice: StallNotice): string {
+	const min = Math.max(1, Math.round(notice.stalledMs / 60_000));
+	return `后台任务 ${min} 分钟无输出 · ${notice.taskId}`;
+}
+
+/** stall 正文（只给 agent）：6bxp/ctkv/1ut0 的共同终点——传达「informational」，
+ *  堵死 echo 空转；0B 与非 0B 文案分流（块缓冲 vs 静默阶段）。 */
+function stallContent(notice: StallNotice): string {
+	const shape =
+		notice.outputBytes === 0
+			? "Zero bytes so far — block-buffered pipes (grep/tail/sort in the command) stay at 0B until exit, and silent compiling looks identical; this is informational, not proof of a hang."
+			: "Output went quiet — it may still be a silent phase (compile/link) rather than a hang.";
+	return [
+		`Background task ${notice.taskId} has produced no new output for ${fmtDuration(notice.stalledMs)} (total elapsed ${fmtDuration(notice.elapsedMs)}, output ${notice.outputBytes}B).`,
+		shape,
+		"Do not echo-idle and do not start duplicate work: end your turn and keep waiting — the next stall notice or the completion notification will wake you. Optionally inspect once via query_tasks / read the output file, and stop_task only if it is proven stuck.",
+	].join("\n");
+}
+
 function sessionFileOf(ctx: ExtensionContext): string | undefined {
 	return (ctx.sessionManager as unknown as { sessionFile?: string }).sessionFile;
 }
 
 export default function pfTaskrunner(pi: ExtensionAPI): void {
 	let notifySettled: ((snap: TaskSnapshot) => void) | null = null;
-	const runner = new TaskRunner({ onSettled: (snap) => notifySettled?.(snap) });
+	let notifyStall: ((notice: StallNotice) => void) | null = null;
+	// stall 窗口可用 env 覆盖（运维调参 / 测试注入小值；默认读 constants，勿在此散改）。
+	const stallMsEnv = Number(process.env.PF_TASKRUNNER_STALL_MS);
+	const stallBackoffEnv = Number(process.env.PF_TASKRUNNER_STALL_BACKOFF);
+	const runner = new TaskRunner({
+		onSettled: (snap) => notifySettled?.(snap),
+		onStall: (notice) => notifyStall?.(notice),
+		stallMs: Number.isFinite(stallMsEnv) && stallMsEnv > 0 ? stallMsEnv : undefined,
+		stallBackoff: Number.isFinite(stallBackoffEnv) && stallBackoffEnv > 1 ? stallBackoffEnv : undefined,
+	});
 
 	for (const def of buildToolDefs(runner)) {
 		pi.registerTool({
@@ -157,6 +187,26 @@ export default function pfTaskrunner(pi: ExtensionAPI): void {
 				idle ? { triggerTurn: true } : { deliverAs: "steer" },
 			);
 		};
+		// Stall 看门狗（6bxp/ctkv/1ut0 兜底信号）走同一套渠道：toast 给人、
+		// custom message 只给 agent。不落 entry——PF 面板只认 task-settled，
+		// stall 是运行中瞬时态，面板无需投影（台账 updated 行已是事实源）。
+		notifyStall = (notice) => {
+			const idle = typeof ctx.isIdle === "function" ? ctx.isIdle() : true;
+			try {
+				ctx.ui.notify(stallToast(notice), "info");
+			} catch {
+				// toast 失败不影响 agent 通知
+			}
+			pi.sendMessage(
+				{
+					customType: TASK_STALL_TYPE,
+					content: stallContent(notice),
+					display: false,
+					details: { ...notice },
+				},
+				idle ? { triggerTurn: true } : { deliverAs: "steer" },
+			);
+		};
 	});
 
 	pi.on("session_shutdown", async (event) => {
@@ -165,6 +215,7 @@ export default function pfTaskrunner(pi: ExtensionAPI): void {
 		if (event.reason === "quit") {
 			// 退出全杀不该再往正在关闭的会话发通知。
 			notifySettled = null;
+			notifyStall = null;
 			runner.stopAll();
 		}
 	});

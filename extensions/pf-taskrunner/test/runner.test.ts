@@ -166,3 +166,49 @@ test("未知 stop 抛错（工具层转 isError）", () => {
 		cleanup();
 	}
 });
+
+test("stall 看门狗：静默任务按窗叫 advisory（0B、指数退避），结算后不再叫（6bxp/ctkv/1ut0 兕底）", async () => {
+	const { dir, cleanup } = makeTmpDir();
+	try {
+		const notices: Array<{ taskId: string; stalledMs: number; outputBytes: number; notifies: number }> = [];
+		const runner = new TaskRunner({
+			stallMs: 200,
+			stallBackoff: 2,
+			onStall: (n) => notices.push({ taskId: n.taskId, stalledMs: n.stalledMs, outputBytes: n.outputBytes, notifies: n.notifies }),
+		});
+		runner.ensureSession(join(dir, "sess.jsonl"));
+		// 永不产出（20s 后才 echo，早于 tick 看到字节）：0B 静默形态
+		const snap = runner.start({ command: nodeDelayedEcho("slow", 20_000), cwd: dir });
+		await waitFor(() => notices.length >= 2, 12_000, 50);
+		assert.equal(notices[0]?.taskId, snap.taskId);
+		assert.equal(notices[0]?.outputBytes, 0, "0B 静默：块缓冲/编译中的不可辨形态");
+		assert.equal(notices[0]?.notifies, 0);
+		assert.ok((notices[0]?.stalledMs ?? 0) >= 200, "stalledMs 从启动起算且过窗");
+		assert.equal(notices[1]?.notifies, 1, "第二条是退避后的下一扇");
+		assert.ok((notices[1]?.stalledMs ?? 0) > (notices[0]?.stalledMs ?? 0), "静默时长单调变长");
+
+		runner.stop(snap.taskId); // 终态 → 看门狗退役
+		const after = notices.length;
+		await new Promise((resolve) => setTimeout(resolve, 2_600)); // 跨一个完整 tick 周期
+		assert.equal(notices.length, after, "终态后不再叫");
+	} finally {
+		cleanup();
+	}
+});
+
+test("持续产出的任务永不触发 stall（增长即重置）", async () => {
+	const { dir, cleanup } = makeTmpDir();
+	try {
+		let fires = 0;
+		const runner = new TaskRunner({ stallMs: 200, stallBackoff: 2, onStall: () => (fires += 1) });
+		runner.ensureSession(join(dir, "sess.jsonl"));
+		// 每 150ms 产出一行：持续增长形态（helpers 无此件，node 表达式 bash/cmd 同跑）
+		const snap = runner.start({ command: `node -e "setInterval(() => console.log('tick'), 150)"`, cwd: dir });
+		await new Promise((resolve) => setTimeout(resolve, 4_600)); // 跨 ≥2 个 tick，全部应判「有增长」
+		assert.equal(fires, 0, "有产出就不打扰");
+		runner.stop(snap.taskId);
+		assert.ok(runner.get(snap.taskId));
+	} finally {
+		cleanup();
+	}
+});
