@@ -180,8 +180,12 @@ pub(crate) fn session_row_view(
                 .child(
                     div()
                         .absolute()
-                        .left_0()
-                        .right_0()
+                        // 色条比行体左右各外扩 4px（2026-12-03 用户反馈：
+                        // 条左缘距状态槽转圈太近）——行体/命中区不动，纯
+                        // 视觉外扩；容器两侧留白 LIST_PX 10 足以容纳
+                        // （外扩后条缘距面板缘 6）。伪标签行同款外扩
+                        .left(px(-4.))
+                        .right(px(-4.))
                         .top(px(1.))
                         .bottom(px(1.))
                         .rounded(px(8.))

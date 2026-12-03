@@ -228,12 +228,13 @@ pub(crate) fn pending_row_view(
                 .pr(px(align::LIST_PX))
                 .rounded(px(8.))
                 .cursor_pointer()
-                // 色条内缩 1px 同 session 行（相邻色条间留隙）
+                // 色条内缩 1px 同 session 行（相邻色条间留隙）；左右各
+                // 外扩 4px 同 session 行（2026-12-03，条左缘距状态槽太近）
                 .child(
                     div()
                         .absolute()
-                        .left_0()
-                        .right_0()
+                        .left(px(-4.))
+                        .right(px(-4.))
                         .top(px(1.))
                         .bottom(px(1.))
                         .rounded(px(8.))
