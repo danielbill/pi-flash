@@ -66,7 +66,9 @@ test("run_async → query_tasks 全链路；输出落文件由自带 read 工具
 		assert.match(started, /the wake cannot be missed/);
 		assert.match(started, /not for reassurance/);
 		// 默认超时兜底（pi-flash-6bxp）：返回必须带「多久后超时杀任务并通知」——未传传默认值
-		assert.match(started, /timeout: 10 min \(default\) — the task is killed and its exit notification is delivered/);
+		assert.match(started, /timeout: 10 min \(default\) — auto-stopped and notified on expiry/);
+		// 单块 \n\n 分行：PF 渲染把多 text 块/单换行黏成一段，空行段落断才保得住（pi-flash 渲染黏连实录）
+		assert.match(started, /\n\n/);
 		// 焦虑回归钉：返回文案不再邀请模型立刻查状态（曾写 "query_tasks for status"）
 		assert.doesNotMatch(started, /query_tasks for status/);
 		const outputPath = /output: (.+)/.exec(started)?.[1]?.trim();

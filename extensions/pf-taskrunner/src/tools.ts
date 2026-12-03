@@ -121,11 +121,13 @@ export function buildToolDefs(runner: TaskRunner): ToolDef[] {
 					shell: process.env.PF_TASKRUNNER_SHELL?.trim() || undefined,
 				});
 				return ok(
-					`Started ${snap.taskId} (pid ${snap.pid ?? "?"}, ${snap.shell}) — running in background.`,
-					`command: ${shortCommand(snap.command, 200)}`,
-					`output: ${snap.outputPath}`,
-					`timeout: ${timeoutMs === undefined ? `${DEFAULT_TIMEOUT_MS / 60_000} min (default)` : fmtDuration(timeoutMs)} — the task is killed and its exit notification is delivered when this fires.`,
-					"You will be notified when it exits (status + duration) — failure and kill included, the wake cannot be missed. Do not check status now and do not sleep-poll: query_tasks and the output file are for on-demand inspection, not for reassurance.",
+					[
+						`Started ${snap.taskId} (pid ${snap.pid ?? "?"}, ${snap.shell}) — running in background.`,
+						`command: ${shortCommand(snap.command, 200)}`,
+						`output: ${snap.outputPath}`,
+						`timeout: ${timeoutMs === undefined ? `${DEFAULT_TIMEOUT_MS / 60_000} min (default)` : fmtDuration(timeoutMs)} — auto-stopped and notified on expiry.`,
+						"You will be notified when it exits (status + duration) — failure and kill included, the wake cannot be missed. Do not check status now and do not sleep-poll: query_tasks and the output file are for on-demand inspection, not for reassurance.",
+					].join("\n\n"),
 				);
 			} catch (error) {
 				return fail(`run_async failed: ${error instanceof Error ? error.message : String(error)}`);
