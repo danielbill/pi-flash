@@ -206,7 +206,8 @@ pub(crate) fn topbar_l(
             "bot",
             "psp.subagents",
             subagents,
-            19., // 视觉间距 19（2026-11-26 实测定值，2026-12-03 延用）
+            16., // 2026-12-04 用户令「间距算好」：全段统一 16 节奏（原 19 为
+                 // 11-26 旧上下文特测值，与当日竖线 padding 16 不同拍）
         ));
     }
     if INDICATORS_ALWAYS_ON || auto_tasks > 0 {
@@ -215,7 +216,7 @@ pub(crate) fn topbar_l(
             "calendar-clock",
             "psp.auto_tasks",
             auto_tasks,
-            19.,
+            16.,
         ));
     }
     bar = bar.child(inds);
@@ -299,7 +300,8 @@ fn indicator_sep() -> impl gpui::IntoElement {
 /// text_dim+opacity0.4 视觉近似，这里纯色不叠层；2026-12-04 用户令
 /// 「无任务默认 disabled」）。造型统一：16 icon（ICON_MD 档，2026-12-03
 /// 用户令降档）+ 13px 数字写死（不随面板字号联动，同日用户令）；
-/// ml 由调用方给（首项 0 = 间距由竖线 mx 供给，不叠距）。
+/// ml 由调用方给——全段节奏统一 16（竖线 padding 同值，同日用户令
+/// 「间距算好」；首项 0 = 间距由竖线 mr 供给，不叠距）。
 fn task_indicator(
     id: &'static str,
     icon_name: &'static str,
