@@ -168,9 +168,10 @@ impl Chat {
         }
         // extension notify toast 队列（右上向下堆叠，pi-web NoticeShelf
         // parity：在屏上限 5、条间 6px、队首倒计时 5s 由 120ms 泵收，见
-        // ext_ui/actions.rs）。单条上限与 status toast 对齐（max 600×200、
-        // 超高滚动、自动换行；2026-10-10 定夺）；不加阴影。2026-11-30
-        // 用户定夺：字体=面板字体、字号=面板设置值-2（ui_size(UI_BASE-2.)）
+        // ext_ui/actions.rs）。2026-12 用户令：固定宽 400px（此前 max 600×200
+        // 内容自适应，短通知窄条长通知顶满，宽度不齐）；超高滚动、自动换
+        // 行；不加阴影。2026-11-30 用户定夺：字体=面板字体、字号=面板设置
+        // 值-2（ui_size(UI_BASE-2.)）
         if !self.aux.ext_notices.is_empty() {
             // 右上槽锚点 (w, 0) → top 12 / right 12（同算法）；条间 6px（
             // pi-web notice-shelf-item marginBottom 6 parity），右对齐向下排
@@ -197,7 +198,7 @@ impl Chat {
                 shelf = shelf.child(
                     div()
                         .id(("ext-notice", n.id))
-                        .max_w(px(600.))
+                        .w(px(400.))
                         .max_h(px(200.))
                         .overflow_y_scroll()
                         .px(px(20.))
@@ -213,7 +214,7 @@ impl Chat {
                         .child(div().size(px(7.)).rounded_full().mt(px(4.)).bg(rgb(color)))
                         .child(
                             div()
-                                // min_w_0：文本 item 得被容器 max_w 约束收缩
+                                // min_w_0：文本 item 得被容器宽度约束收缩
                                 //（flex 默认 min-width:auto 顶在 min-content
                                 // 不折行，同 status toast 注释那条陷阱）
                                 .min_w_0()
