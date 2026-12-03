@@ -41,41 +41,6 @@ struct PoolKey {
     env_fp: u64,
 }
 
-/// 048-P2c 共车扩展单例规避：pi 的扩展 factory 按**路径**缓存在进程内
-/// （extensions/loader.js `extensionCache`，clearExtensionCache 只在
-/// resourceLoader.reload() 调——每车仅一次）。同车第二个会话再挂同一路径
-/// 直接命中缓存：factory 不再执行 = 监听器仍注册在第一个会话的 eventBus
-/// 上，新会话事件无人消费（真机实录：footer usage 全灭，pool-ev 零
-/// setStatus）。规避 = 车级「已挂清单」台账，同车后续会话从 params 里
-/// **剔除已挂过的路径**（每车第一个会话照常全挂）。pi 内置引擎（自动压缩
-/// 等）不在此列——它们每实例独立，不受 factory 缓存影响。
-fn drop_already_mounted(inner: &PoolInner, params: &mut serde_json::Value) -> Result<(), String> {
-    let Some(arr) = params.get_mut("extensions").and_then(|v| v.as_array_mut()) else {
-        return Ok(());
-    };
-    let mut ledger = inner.mounted_exts.lock().unwrap();
-    let before = arr.len();
-    arr.retain(|v| {
-        let keep = v
-            .as_str()
-            .map(|s| !ledger.iter().any(|m| m == s))
-            .unwrap_or(true);
-        if keep {
-            if let Some(s) = v.as_str() {
-                ledger.push(s.to_string());
-            }
-        }
-        keep
-    });
-    if arr.len() != before {
-        crate::client::ext_trace(&format!(
-            "multiplex pool 剔除已挂扩展 {} 项（共车 factory 缓存规避，048-P2c）",
-            before - arr.len()
-        ));
-    }
-    Ok(())
-}
-
 fn env_fingerprint() -> u64 {
     let mut pairs: Vec<(String, String)> = std::env::vars()
         .filter(|(k, _)| {
@@ -144,8 +109,6 @@ struct PoolInner {
     sessions: Mutex<HashMap<String, UnboundedSender<MultiplexEvent>>>,
     /// 无主事件丢弃计数（sid 不在表；zed 口径 warn 丢弃的 PF 版）
     dropped: AtomicU64,
-    /// 048-P2c 已挂扩展路径台账（车级；drop_already_mounted 读写）
-    mounted_exts: Mutex<Vec<String>>,
 }
 
 impl PoolInner {
@@ -345,7 +308,6 @@ pub fn pool_for(extensions: &[String], envs: &[(String, String)]) -> Result<Pool
                 cv: Condvar::new(),
                 sessions: Mutex::new(HashMap::new()),
                 dropped: AtomicU64::new(0),
-                mounted_exts: Mutex::new(Vec::new()),
             })
         })
         .clone();
@@ -383,11 +345,8 @@ impl PoolHandle {
                 return Err(e);
             }
         };
-        // 048-P2c：共车 factory 缓存规避——已挂过的扩展路径从本次 params 剔除
-        let mut params = params.clone();
-        drop_already_mounted(&self.inner, &mut params)?;
         // 两段提交兜底：注册成功但建会话失败 → 摘表不留半挂（dsh 口径）
-        if let Err(e) = session.session_new(sid, &params) {
+        if let Err(e) = session.session_new(sid, params) {
             self.inner.unregister(sid);
             return Err(e);
         }

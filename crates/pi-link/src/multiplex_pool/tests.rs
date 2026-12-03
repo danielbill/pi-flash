@@ -3,37 +3,6 @@
 
 use super::*;
 
-// ---- 048-P2c 共车 factory 缓存规避 ----
-
-#[test]
-fn drop_already_mounted_first_full_second_empty() {
-    let inner = PoolInner {
-        state: Mutex::new(PoolState::Idle),
-        cv: Condvar::new(),
-        sessions: Mutex::new(HashMap::new()),
-        dropped: AtomicU64::new(0),
-        mounted_exts: Mutex::new(Vec::new()),
-    };
-    let mut p1 = serde_json::json!({ "extensions": ["a", "b"] });
-    drop_already_mounted(&inner, &mut p1).unwrap();
-    assert_eq!(
-        p1["extensions"],
-        serde_json::json!(["a", "b"]),
-        "首车会话全挂"
-    );
-    let mut p2 = serde_json::json!({ "extensions": ["a", "b"] });
-    drop_already_mounted(&inner, &mut p2).unwrap();
-    assert_eq!(p2["extensions"], serde_json::json!([]), "同车次会话全剔除");
-    // 新路径仍挂（台账只记已挂过的）
-    let mut p3 = serde_json::json!({ "extensions": ["a", "c"] });
-    drop_already_mounted(&inner, &mut p3).unwrap();
-    assert_eq!(p3["extensions"], serde_json::json!(["c"]));
-    // 无 extensions 键：原样返回
-    let mut p4 = serde_json::json!({ "cwd": "x" });
-    drop_already_mounted(&inner, &mut p4).unwrap();
-    assert_eq!(p4["cwd"], serde_json::json!("x"));
-}
-
 // ---- PoolKey ----
 
 #[test]
@@ -61,7 +30,6 @@ fn register_rejects_duplicate_sid() {
         cv: Condvar::new(),
         sessions: Mutex::new(HashMap::new()),
         dropped: AtomicU64::new(0),
-        mounted_exts: Mutex::new(Vec::new()),
     };
     pool.register("s1").unwrap();
     assert!(pool.register("s1").is_err(), "同 sid 二次注册必须拒绝");
@@ -85,7 +53,6 @@ fn unregister_removes_target_only() {
         cv: Condvar::new(),
         sessions: Mutex::new(HashMap::new()),
         dropped: AtomicU64::new(0),
-        mounted_exts: Mutex::new(Vec::new()),
     };
     pool.register("s1").unwrap();
     pool.register("s2").unwrap();
@@ -110,7 +77,6 @@ fn demux_routes_by_sid_and_broadcasts_controlplane() {
         cv: Condvar::new(),
         sessions: Mutex::new(HashMap::new()),
         dropped: AtomicU64::new(0),
-        mounted_exts: Mutex::new(Vec::new()),
     });
     let mut rx1 = pool.register("a").unwrap();
     let mut rx2 = pool.register("b").unwrap();
@@ -168,7 +134,6 @@ fn failed_state_is_retryable() {
         cv: Condvar::new(),
         sessions: Mutex::new(HashMap::new()),
         dropped: AtomicU64::new(0),
-        mounted_exts: Mutex::new(Vec::new()),
     };
     assert!(!pool.is_ready_state());
     // ensure_ready 在 Failed 态重新占位 spawn——真 spawn 行为 live probe 覆盖，
