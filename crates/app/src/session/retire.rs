@@ -61,6 +61,26 @@ pub(crate) fn idle_cap_for(task_owned: bool) -> Duration {
 // 退役闸
 // ---------------------------------------------------------------------------
 
+/// 事件批次是否算「活动」（pump 据此重置空闲窗）。
+///
+/// **状态类扩展推送不算活动**（048-T5 真机实测）：usage / 配额类扩展每 ~60s
+/// 给**所有**会话（含停放会话）推一批 setStatus / setWidget，泵此前对任何批次
+/// 无条件 `touch()` → 停放会话 idle 被反复重置（实测 22.5→52.5→22.8→52.8…
+/// 永远过不了 60s 窗）→ 047 的空闲退役在该场景**全程失效**，任何存活 >60s
+/// 的会话永不退役。口径：只有「非状态类」事件才算活动；阻塞件（select /
+/// confirm / input / editor）照算——它要求用户应答，靠 `ext_queue` 保护窗
+/// （[`ext_queue_allows_retire`]）兜底，不靠持续 touch。
+/// 消费方 = `runtime/pump.rs`（每批一次）。
+pub(crate) fn batch_counts_as_activity(events: &[pi_link::protocol::Event]) -> bool {
+    events.iter().any(|e| !is_ext_status_push(e))
+}
+
+/// 周期性扩展状态推送：`setStatus` / `setWidget` / `setTitle` /
+/// `setEditorText` / `notify`（[`ExtUiMethod::is_blocking`] 为假即此族）。
+fn is_ext_status_push(ev: &pi_link::protocol::Event) -> bool {
+    matches!(ev, pi_link::protocol::Event::ExtensionUi(req) if !req.method.is_blocking())
+}
+
 /// 扩展阻塞件拦退役闸（自 session/runtime/mod.rs 迁入）：无保护窗内的未兑现
 /// 阻塞件即放行；fire-and-forget 从不拦（黄点事故口径）。消费方 = [`retire_due`]。
 pub(crate) fn ext_queue_allows_retire(q: &[ExtPending]) -> bool {
@@ -103,15 +123,31 @@ pub(crate) fn retire_due(
 // 泵（自 startup/pumps.rs 迁入：机制跟域走，启动只负责拉起）
 // ---------------------------------------------------------------------------
 
+/// 台架诊断开关（048-T5 定位「退役永不触发」用的三打点，保留为常规排查件）：
+/// `PI_FLASH_RETIRE_DEBUG=1` 时泵心跳 + 逐闸打点进 stderr，默认零开销。
+fn retire_debug() -> bool {
+    std::env::var("PI_FLASH_RETIRE_DEBUG").as_deref() == Ok("1")
+}
+
 /// 空闲退役泵：`TICK_SECS` 一跳，先收集后摘除（退役即 drop 实体，不在遍历
 /// 中动 map）。transcript（消息含工具结果全文、system_msgs 含整份系统提示词）
 /// 随实体释放，是长跑内存的大头；清单/psp 标记/tab 标题快照不动。
 pub(crate) fn spawn_idle_retire(cx: &mut gpui::Context<Chat>) {
+    if retire_debug() {
+        eprintln!("[retire-pump] spawn_idle_retire called");
+    }
     cx.spawn(async move |this, cx| {
+        if retire_debug() {
+            eprintln!("[retire-pump] async body entered");
+        }
         loop {
             cx.background_executor()
                 .timer(Duration::from_secs(TICK_SECS))
                 .await;
+            let dbg = retire_debug();
+            if dbg {
+                eprintln!("[retire-pump] tick");
+            }
             let ok = this
                 .update(cx, |chat, cx| {
                     let mut retire: Vec<String> = Vec::new();
@@ -135,7 +171,7 @@ pub(crate) fn spawn_idle_retire(cx: &mut gpui::Context<Chat>) {
                             let live_service =
                                 chat.has_live_service(key, cx) || chat.wake_exempt(key);
                             let r = rt.read(cx);
-                            retire_due(
+                            let due = retire_due(
                                 r.task_owned,
                                 tab_open,
                                 r.agent_running,
@@ -144,7 +180,24 @@ pub(crate) fn spawn_idle_retire(cx: &mut gpui::Context<Chat>) {
                                 r.last_activity.elapsed(),
                                 &r.ext_queue,
                                 r.subagents.running_count() > 0,
-                            )
+                            );
+                            // 台架诊断（048-T5）：PI_FLASH_RETIRE_DEBUG=1 时逐闸打点
+                            if dbg {
+                                let blocking = r.ext_queue.iter().any(|p| p.req.method.is_blocking());
+                                eprintln!(
+                                    "[retire-dbg] key={key} agent_running={} has_process={} live={} idle={:?} extq={} blocking={} sub={} task_owned={} tab={} due={due}",
+                                    r.agent_running,
+                                    r.agent.session.is_some(),
+                                    live_service,
+                                    r.last_activity.elapsed(),
+                                    r.ext_queue.len(),
+                                    blocking,
+                                    r.subagents.running_count(),
+                                    r.task_owned,
+                                    tab_open,
+                                );
+                            }
+                            due
                         };
                         if due {
                             retire.push(key.clone());

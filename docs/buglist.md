@@ -4,6 +4,19 @@
 > 与 `docs/agents/*.md`。`待复验` 条目 = 当前待跑的手工清单。2026-11-11 全文压缩：过程
 > 叙事与返工史删去，需要时查 git 历史。
 
+## 待复验（2026-12-03 修复）——空闲退役永不触发（扩展状态推送重置空闲窗）
+
+- 现象：048-T5 台架实测 a-mid 失焦 240s 不退役（窗 60s + tick 30s，应 ~90s 退）；
+  真机对应「切走的大批会话驻留不回收」，内存只涨不落。
+- 根因：usage/配额类扩展每 ~60s 给**所有**会话（含停放会话）推一批 setStatus；
+  `runtime/pump.rs` 对任何事件批无条件 `rt.touch()` → 停放会话 idle 被反复重置
+  （PI_FLASH_RETIRE_DEBUG 实测 22.5→52.5→22.8→52.8… 永远过不了 60s 窗）。
+  047 的退役机制在大池实例里**全程失效**，与共车无关。
+- 修法：活动判定收口 `session::retire::batch_counts_as_activity`——只有「非状态类」
+  批次才 touch；阻塞件（select/confirm/input/editor）照算（靠 P0-4 保护窗兜底）。
+  回归单测 `session/runtime/retire_touch_tests.rs`；诊断打点留 `PI_FLASH_RETIRE_DEBUG=1`。
+- 验证：`cargo test -p app`；真机复验 = `SLOW=1 bash test/048-共车内存/run.sh`（T5 段）。
+
 ## 待复验（2026-12-07 修复）——重启后子代理面板完成行全显几秒（ack 延迟冒充运行时长）
 
 - 现象（真机截图）：重启后打开会话，子代理面板历史行全显「完成 7s / 9s /

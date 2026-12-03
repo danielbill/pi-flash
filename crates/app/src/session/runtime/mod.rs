@@ -731,4 +731,6 @@ mod pending_model_tests;
 #[cfg(test)]
 mod pin_regression_tests;
 #[cfg(test)]
+mod retire_touch_tests;
+#[cfg(test)]
 mod turn_outcome_tests;

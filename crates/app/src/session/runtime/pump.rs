@@ -53,12 +53,17 @@ pub(super) async fn consume_runtime_events(
             batch.push(ev);
         }
         let t0 = std::time::Instant::now();
+        // 活动判定在批外算：状态类扩展推送（usage/配额每 ~60s 一批）不算活动，
+        // 不得重置空闲窗——否则 047 空闲退役在长跑实例里全程失效（048-T5 实测）。
+        let active = crate::session::retire::batch_counts_as_activity(&batch);
         let stale = this
             .update(cx, |rt, cx| {
                 if rt.agent.epoch != epoch {
                     return true;
                 }
-                rt.touch();
+                if active {
+                    rt.touch();
+                }
                 for event in batch {
                     rt.on_event(event, cx);
                 }
