@@ -22,8 +22,8 @@ export const UPDATED_MIN_INTERVAL_MS = 2000;
 /** settled 行超过此数就轮转（未终态行搬运到新文件头）。 */
 export const SETTLED_ROTATE_CAP = 200;
 
-/** `query_tasks` 单次最多回多少行（防模型一次拉爆上下文）。 */
-export const MAX_QUERY_ROWS = 50;
+/** `query_tasks` 单次最多回多少行（防模型一次拉爆上下文；只回最近 N 条）。 */
+export const MAX_QUERY_ROWS = 20;
 
 /** 前台慢命令统一阈值（25s）——一值管两道闸：sleep-guard 的 `sleep N` 拦截、
  *  bash 显式 timeout 钳制（`evaluateForegroundTimeout`），并与 run_async 的

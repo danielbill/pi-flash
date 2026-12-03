@@ -136,7 +136,7 @@ export function buildToolDefs(runner: TaskRunner): ToolDef[] {
 		name: "query_tasks",
 		label: "Query Tasks",
 		description:
-			"List background tasks started with run_async: status, elapsed, exit code, output size. In-memory snapshot, microsecond-cheap — but it is still polling if you call it in a loop; wait for the notification instead.",
+			"List background tasks started with run_async: status, elapsed, exit code, output size. Returns the 20 most recent tasks (cap). Pass running_only=1 to list only still-running tasks. In-memory snapshot, microsecond-cheap — but it is still polling if you call it in a loop; wait for the notification instead.",
 		promptSnippet: "List background tasks and their status",
 		parameters: {
 			type: "object",
@@ -145,6 +145,7 @@ export function buildToolDefs(runner: TaskRunner): ToolDef[] {
 					type: "string",
 					description: "Optional filter: running | completed | failed | cancelled | killed | stopped | lost",
 				},
+				running_only: { type: "number", description: "1 = return only tasks still running (default 0). Wins over status/includeTerminal." },
 				includeTerminal: { type: "boolean", description: "Include finished tasks (default true)." },
 				limit: { type: "number", description: `Max rows (default and cap: ${MAX_QUERY_ROWS}).` },
 			},
@@ -153,13 +154,15 @@ export function buildToolDefs(runner: TaskRunner): ToolDef[] {
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
 			runner.ensureSession(ctx ? sessionFileOf(ctx) : undefined);
 			const status = typeof params.status === "string" && params.status.trim() ? params.status.trim() : undefined;
-			const includeTerminal = params.includeTerminal !== false;
+			// running_only=1：只看活任务，压过 status/includeTerminal（模型不用记三个参数的优先级）。
+			const runningOnly = params.running_only === 1;
+			const includeTerminal = runningOnly ? false : params.includeTerminal !== false;
 			const limit = Math.min(
 				typeof params.limit === "number" && params.limit > 0 ? Math.floor(params.limit) : MAX_QUERY_ROWS,
 				MAX_QUERY_ROWS,
 			);
 			const rows = runner.query({
-				status: status as TaskSnapshot["status"] | undefined,
+				status: runningOnly ? "running" : status as TaskSnapshot["status"] | undefined,
 				includeTerminal,
 				limit,
 			});

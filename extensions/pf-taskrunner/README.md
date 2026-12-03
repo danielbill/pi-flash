@@ -8,7 +8,7 @@
 | 工具 | 语义 |
 |---|---|
 | `run_async(command, description?, timeoutMs?)` | spawn 后台任务，立即返回 `taskId` + 输出文件路径 |
-| `query_tasks(status?, includeTerminal?, limit?)` | registry 内存快照（状态/耗时/退出码/输出大小） |
+| `query_tasks(status?, running_only?, includeTerminal?, limit?)` | registry 内存快照（状态/耗时/退出码/输出大小）；`running_only=1` 只回 running；单次上限 20 行（最近优先） |
 | `stop_task(taskId)` | 先标 `stopped` 再杀整棵进程树 |
 
 没有 `wait_task`：等待是 runtime 的 promise，不是模型的时间片。给出 wait 工具，

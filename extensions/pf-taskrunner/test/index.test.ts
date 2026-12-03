@@ -251,3 +251,56 @@ test("重启后台账重放：历史任务可查询（命令来自 started 行�
 		cleanup();
 	}
 });
+
+test("query_tasks：running_only=1 只回 running；默认上限 20 行（最近优先）", async () => {
+	const { dir, cleanup } = makeTmpDir();
+	try {
+		const fake = mountFakePi();
+		const ctx = ctxOf(dir);
+		await fake.hooks.get("session_start")?.({ type: "session_start", reason: "startup" }, ctx);
+		const run = fake.tools.get("run_async");
+		assert.ok(run);
+
+		// 1 个活任务 + 21 个秒退任务：默认查询应只回最近 20 行，running_only 只回活的那条
+		const slow = (await run.execute("c", { command: nodeDelayedEcho("slow", 30_000) }, undefined, undefined, ctx)) as {
+			content: Array<{ text: string }>;
+		};
+		const runningId = /Started (task_\S+)/.exec(slow.content[0]?.text ?? "")?.[1];
+		assert.ok(runningId);
+
+		const quickIds: string[] = [];
+		for (let i = 0; i < 21; i++) {
+			const res = (await run.execute("c", { command: nodeEcho(`q${i}`) }, undefined, undefined, ctx)) as {
+				content: Array<{ text: string }>;
+			};
+			quickIds.push(/Started (task_\S+)/.exec(res.content[0]?.text ?? "")?.[1] ?? "");
+		}
+		// 等 21 个秒退任务全部结算（轮询台账 settled 行数，不猜时长）
+		const ledger = join(dir, "sess.tasks.jsonl");
+		await waitFor(() => (readFileSync(ledger, "utf8").match(/"settled"/g) ?? []).length >= 21, 15_000);
+
+		const all = (await fake.tools.get("query_tasks")?.execute("q", {}, undefined, undefined, ctx)) as {
+			content: Array<{ text: string }>;
+		};
+		// 1 行表头 + 最多 20 行任务
+		assert.equal(all.content.length, 21);
+		assert.match(all.content[0]?.text ?? "", /1 running \/ 21 finished/);
+		// 最近优先：最早的 q0 被截掉，最新的 q20 在
+		const allText = all.content.map((c) => c.text).join("\n");
+		assert.doesNotMatch(allText, new RegExp(quickIds[0]));
+		assert.match(allText, new RegExp(quickIds[20]));
+
+		const runningOnly = (await fake.tools.get("query_tasks")?.execute("q", { running_only: 1 }, undefined, undefined, ctx)) as {
+			content: Array<{ text: string }>;
+		};
+		assert.equal(runningOnly.content.length, 2); // 表头 + 唯一的 running 行
+		const roText = runningOnly.content.map((c) => c.text).join("\n");
+		assert.match(roText, new RegExp(`${runningId}\\s+running`));
+		assert.match(roText, /1 running \/ 21 finished/);
+
+		// 收尾（避免 30s 子进程留到测试结束后）
+		await fake.hooks.get("session_shutdown")?.({ type: "session_shutdown", reason: "quit" }, ctx);
+	} finally {
+		cleanup();
+	}
+});
