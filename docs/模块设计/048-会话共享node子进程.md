@@ -1,0 +1,178 @@
+# 048 - 会话共享 node 子进程
+
+> 上位：AGENTS.md 铁律「快是第一卖点」的内存面 + 047 内存削减的续篇。
+> 2026-12-03 用户拍板立项。本文是**设计文档**（未落地，分阶段施工）。
+
+## 0. 背景与实测依据
+
+### 0.1 问题：每会话一个 node 子进程，成本 O(N)
+
+PF 现状：每个会话 spawn 一个独立 node 进程跑 pi 引擎（挎斗模型，进程
+所有权在 `pi-link/src/client.rs`）。实测（node v24.21，--max-old-space-size
+=3072，真实历史会话样本，外部 Get-Process 同一把尺）：
+
+```
+单进程成本曲线（tmp/memexp2/multi_session_probe.mjs）：
+  裸 node                    53.7MB   ← V8 + node 运行时
+  + pi 模块图               128.2MB   ← 22MB dist bundle 展开成堆对象（+75）
+  + 会话1（5.7MB/721条）     174.0MB   ← 会话态（+46）
+  + 会话2（11.5MB/967条）    210.7MB   ←（+37）
+  + 会话3（51MB/1720条）     406.3MB   ← 大投影瞬时峰值；GC 后全开 254.7MB
+对照（独立进程，同三会话）：       391~414MB
+```
+
+成本模型：`N 会话 = N × (底价 ~128 + 会话态 ~40)`。底价是纯重复——
+每个进程都重新加载一模一样的 pi 代码。3 个常驻会话 ≈ 500MB；8 个翻看
+会话 ≈ 950MB。047 的失焦短窗退役只压「不活跃」的那部分，**活跃会话
+的 O(N) 底价是结构问题，调参救不了**。
+
+### 0.2 方案：会话共享 node 子进程
+
+```
+现在（一会话一进程）              改成（会话共享 node 子进程）
+┌PF 宿主─────────┐              ┌PF 宿主─────────────┐
+│ 会话A ─ node #1 │ ~110MB       │ 会话A ─┐            │
+│ 会话B ─ node #2 │ ~110MB       │ 会话B ─┼─ node ×1   │ 底价 128MB
+│ 会话C ─ node #3 │ ~110MB       │ 会话C ─┘ + N×40MB  │
+└────────────────┘              └────────────────────┘
+```
+
+引擎实例（AgentSession）一人一份、软件层互相隔离；共享的只是承载它们的
+node 进程：V8 + pi 模块图从付 N 次变付 1 次。预估 3 常驻会话 587 →
+~300MB，8 个翻看会话省 ~500MB（含宿主 108MB 口径）。
+
+### 0.3 可行性实验（已做）
+
+单进程内 `createAgentSession` × 3（真实历史会话，不同 cwd）并存无冲突，
+事件流各自独立，`dispose` 正常（脚本 `tmp/memexp2/multi_session_probe.mjs`
+可复跑）。RPC vs SDK 等价性已证伪差异（047 §附，±5-10MB）——共享进程
+在 SDK 形状上成立，收益直接适用于 PF。
+
+## 1. 为什么稳定跑生产不容易（前人踩坑清单）
+
+调研对象：**Zed**（`AgentConnectionStore`，本地 `D:\github\---zed---\zed`
+commit 4c902c9，crates/agent_ui/src/agent_connection_store.rs +
+crates/agent_servers/src/acp.rs）与 **deepseek-harness ACP 桥**
+（`packages/acp/acp/src/index.ts`）。两者都跑单进程多会话多生产负载。
+
+### 1.1 对抄清单（zed 生产级设计）
+
+| 机制 | zed 实现 | PF 落点 |
+|---|---|---|
+| 进程池 | 按 (项目, agent) 缓存连接，键**不是会话**；每 Project 一个 store | client 1:N：键 = vendor 形状 + 扩展清单指纹 |
+| 单飞建连 | `Shared<Task>` 合并并发请求 + `Connecting/Connected/Error` 状态机 | 并发开会话只 spawn 一个 node（ensure_spawned 升级） |
+| 会话路由 | `sessions: HashMap<SessionId, _>`；通知按 id 查表分发；**未知 session 只 warn 丢弃** | sessionId 信封 + 解复用（§2.2） |
+| 并发去重 | `pending_sessions` 去重并发 load；测试断言并发 load 只发 1 次 RPC | open 链同类去重 |
+| 引用计数关闭 | 最后一个 handle 释放才 `close_session`（有测试钉死） | 会话退役 = close 实例；进程级 retire 只在 N=0 时杀进程 |
+| 崩溃恢复 | 子进程退出 → **给所有会话广播 LoadError** → 显式重连 → 从存储重放恢复 | 整组断线广播 + tail 秒开/ensure_spawned 重连（现成） |
+| 退出排空 | 子进程退出排空上限 250ms | kill 前给排空窗，防尾事件丢 |
+| 资源回收 | 空闲线程 LRU 上限，淘汰 = close_session | 047 retire 语义平移（§3.4） |
+
+### 1.2 dsh 桥补充语义（细节防御）
+
+- **closed 标志 + 竞态防御**：连接关闭与 in-flight create/resume 竞争时
+  「关掉刚建的会话再报错」，不留悬挂实例（真实 stdio 会 race，两处注释）
+- **同 id 冒名拒绝**：路由表校验 agent 归属，防 session_id 冲突串流
+- **cwd 失配即弃**：resume 时 cwd 不一致直接 close 该会话，不带病运行
+- **建会话两段提交**：激活失败（flush 失败）先清理再抛；失败回滚不半挂
+- **取消隔离**：每会话独立 AbortSignal；**通知失败有界**：transport-only
+  失败 warn 降级，不炸桥
+- **桥无状态**：会话状态走持久化服务，桥死可整体重建
+
+### 1.3 zed 的两个「故意不抄」（PF 要补的）
+
+1. **无自动 respawn**：进程死了暴露错误让用户重连——避免 crash loop。
+   PF 补**有界退避重试**（同进程组：立即 1 次 → 2s 后 1 次 → 放弃挂
+   错误态，错误态可手动/切回触发重建），比 zed 多一步但不无限。
+2. **无超时、无真背压**（unbounded 队列，UI 节流兜底）。PF 桌面单用户
+   可接受；底线是**投影分页**（§2.5）防大投影互顶堆峰值。
+
+## 2. 设计
+
+### 2.1 多路复用入口（multiplex.mjs）
+
+pi 官方 CLI `--mode rpc` 一次只绑一个 `--session`——CLI 层限制而非引擎
+层限制。PF 自建入口脚本（vendored pi 形状内新资产，`assets/` 现有
+token_probe.mjs 同范式）：import SDK（createAgentSession/SessionManager），
+读 stdin JSONL，按信封 sessionId 路由；会话实例表 `Map<SessionId, AgentSession>`。
+
+### 2.2 协议：sessionId 信封（pi-link）
+
+现 typed 协议（`pi-link/src/protocol/`）外面包一层信封：
+
+```
+→ {"v":1,"sid":"<会话键>","cmd":{...现命令形状...}}
+← {"v":1,"sid":"<会话键>","ev":{...现事件形状...}}
+控制面（无 sid）：spawn 探活 / 会话新建请求 / 进程级错误广播
+```
+
+wire 陷阱与升级复核点沿用 `docs/agents/pi-rpc.md`，新增「信封层」节。
+**兼容策略**：入口脚本与 PF 同仓同版发布，不存在版本漂移；vendored pi
+升级只复核 SDK API 面（createAgentSession/SessionManager/事件流），复核点
+写进 pi-rpc.md。
+
+### 2.3 进程所有权 1:N（client.rs）
+
+- 键：vendor 形状 + 扩展清单指纹（不同扩展集不共车——隔离扩展故障域）
+- 引用计数：runtime attach +1 / retire·detach -1；N=0 才杀进程
+- spawn 单飞：并发 ensure_spawned 合并（Shared 状态机）
+- stdin/stdout 管线：现 JSONL 读写循环不变，多一层 sid 分发
+- 观察窗（044-0 只读子会话）不共车：驱动权归父 pi 进程，维持独立形状
+
+### 2.4 崩溃与恢复
+
+- 进程退出 → 广播该组全部会话「连接断开」事件 → 各会话泵进重连态
+- 有界退避：立即重试 1 次 → 2s 再 1 次 → 挂错误态（UI 提示，切回/发送
+  触发重建）；重连 = 新进程 + 逐会话 tail 秒开 + 未决发送链重投
+- **运行中会话崩溃即丢轮次**：与现状（单会话进程崩溃丢轮次）等价，不劣化；
+  消息全在磁盘 jsonl，重开不丢账
+
+### 2.5 投影分页（配套）
+
+大会话（51MB jsonl）get_messages 全量投影瞬时峰值 480MB，共车后互顶堆
+峰值。翻看场景只看尾部：入口脚本支持「尾部 N 条 / 按需向上翻页」两段式
+投影（物理尾窗 2MB 封顶已有，pi-link/src/sessions/read.rs 同口径）。
+P3 落地。
+
+### 2.6 CPU 隔离损失（接受 + 实测盯防）
+
+node 单线程：一个会话 CPU 密集工具短暂阻塞同车事件吞吐。pi agent 循环
+主要是 IO 等模型响应，工具侧大头（bash/文件读）也是子进程 IO；实测点：
+多会话并发流式时各会话首字延迟/吞吐（pif-ui 自动化链路出数字，进本文档）。
+
+## 3. 施工阶段
+
+| 阶段 | 内容 | 验收 |
+|---|---|---|
+| P1 | multiplex.mjs 入口 + 信封协议 + pi-link 解析层（typed bridge 扩展） | pi-link 测试：信封编解码/路由/未知 sid 丢弃 |
+| P2 | client 1:N 所有权 + 池键 + 单飞建连 + 会话 close 语义 | pif-ui：3 会话共 1 进程；任务管理器 WS 实测（目标：3 会话 ≤ 320MB 总量） |
+| P3 | 崩溃广播 + 有界重试 + 投影分页 + retire 语义平移 | 杀进程演练：整组恢复 ≤ tail 秒开×N；LRU/retire 单测 |
+| P4 | 全量切换 + 兼容旗标（dev-flags：共享车 on/off，出问题一键回退单进程形状） | 全量测试绿 + 真机 24h 灰度 |
+
+## 3.4 retire 语义平移（047 联动）
+
+retire.rs 判定逻辑不变（硬闸 + 双窗），动作变化：
+- 会话退役 = close 实例（进程留给同车其他会话）
+- 进程退役 = 该车 N=0（全部会话已退/超窗）时整进程杀
+- `agent_running` / `has_live_service` 硬闸按会话粒度照旧；
+  task 窗 30s 对任务会话的 close 粒度不变
+
+## 4. 风险与开放问题
+
+| 风险 | 缓解 |
+|---|---|
+| vendored pi 升级耦合 SDK 内部 API 面 | 复核点清单进 pi-rpc.md；入口脚本薄（只 import + 路由，不含逻辑） |
+| 一崩全崩 | 崩溃广播 + 有界重试 + tail 重放（§2.4）；dev-flags 一键回退单进程 |
+| CPU 互阻塞 | §2.6 实测盯防；必要时按 (项目, agent) 分车天然限域 |
+| 会话扩展集不同 | 池键含扩展清单指纹，不同集不共车（扩展故障域隔离） |
+| MCP/扩展单例假设 | 排查清单：P1 前审计全部 -e 扩展是否有进程级单例状态（端口/锁文件） |
+| 大投影峰值 | 投影分页（§2.5） |
+| stderr/日志混流 | 信封 sid 前缀 + 现有 PI_FLASH_RPC_LOG 线缆日志按 sid 分段 |
+
+## 5. 预期收益（验收数字）
+
+| 场景 | 现状 | 目标 |
+|---|---|---|
+| 3 常驻会话总内存 | ~500MB（侧车部分） | ~250MB |
+| 8 个翻看会话（已退役场景不变） | — | retire 语义不变，共车后翻看期峰值减半 |
+| spawn 次数 | 每会话 1 次 | 每车 1 次（同项目同扩展集） |
