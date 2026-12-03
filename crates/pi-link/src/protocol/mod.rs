@@ -17,9 +17,7 @@ mod wire;
 
 pub use blocks::{Block, ImageData, content_blocks};
 pub use command::Command;
-pub use envelope::{
-    ENVELOPE_VERSION, EnvelopeError, EnvelopeIn, EnvelopeOut, decode_line,
-};
+pub use envelope::{ENVELOPE_VERSION, EnvelopeError, EnvelopeIn, EnvelopeOut, decode_line};
 pub use events::{AssistantEvent, Event, ExtUiMethod, ExtensionUiRequest, SlashCommand, Usage};
 pub use session::{
     BashResult, CostInfo, ModelInfo, SessionEntry, SessionState, SessionStats, TreeNode,

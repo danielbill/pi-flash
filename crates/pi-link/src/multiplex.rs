@@ -105,21 +105,20 @@ pub fn spawn(cwd: &Path) -> Result<(MultiplexSession, UnboundedReceiver<Multiple
 
     let node: String = vendor::node_bin();
     let node_heap_mb = client_node_heap_mb();
-    let rpc_log: Option<Arc<Mutex<std::fs::File>>> =
-        std::env::var("PI_FLASH_RPC_LOG")
-            .ok()
-            .filter(|p| !p.is_empty())
-            .and_then(|p| {
-                if let Some(parent) = Path::new(&p).parent() {
-                    let _ = std::fs::create_dir_all(parent);
-                }
-                std::fs::OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open(&p)
-                    .ok()
-                    .map(|f| Arc::new(Mutex::new(f)))
-            });
+    let rpc_log: Option<Arc<Mutex<std::fs::File>>> = std::env::var("PI_FLASH_RPC_LOG")
+        .ok()
+        .filter(|p| !p.is_empty())
+        .and_then(|p| {
+            if let Some(parent) = Path::new(&p).parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&p)
+                .ok()
+                .map(|f| Arc::new(Mutex::new(f)))
+        });
     if let Some(log) = &rpc_log {
         let ts = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -142,7 +141,11 @@ pub fn spawn(cwd: &Path) -> Result<(MultiplexSession, UnboundedReceiver<Multiple
     cmd.arg(&script).arg(pi_dist);
     // 进程 cwd：会话 cwd 在 session_new params；这里落 "." 兜底空 cwd
     // （client.rs 同款：current_dir("") Windows os error 123）。
-    let cwd: &Path = if cwd.as_os_str().is_empty() { Path::new(".") } else { cwd };
+    let cwd: &Path = if cwd.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        cwd
+    };
     cmd.current_dir(cwd)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -254,7 +257,10 @@ pub fn spawn(cwd: &Path) -> Result<(MultiplexSession, UnboundedReceiver<Multiple
                                 continue;
                             }
                         }
-                        if event_tx.unbounded_send(MultiplexEvent::Envelope(env)).is_err() {
+                        if event_tx
+                            .unbounded_send(MultiplexEvent::Envelope(env))
+                            .is_err()
+                        {
                             break;
                         }
                     }
