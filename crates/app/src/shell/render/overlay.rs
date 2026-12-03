@@ -189,10 +189,15 @@ impl Chat {
                 .items_end()
                 .gap(px(6.));
             for n in &self.aux.ext_notices {
-                let color = match n.ty {
-                    1 => 0xfacc15,
-                    2 => 0xf87171,
-                    _ => 0x4ade80,
+                // 2026-12 用户令：type 色 + 状态 icon 同步 fn_bar 弹层三
+                // icon（成功青 NOTICE + circle-check / 失败红 t.danger +
+                // circle-x / 警示黄 WARN + circle-slash；警示条原同为 7px
+                // 点，同批统一成 icon 供否决）；边框随 type 色——成功边框
+                // 原硬编码绿 0x4ade80 换青，失败原 0xf87171 换主题 danger
+                let (color, icon_name) = match n.ty {
+                    1 => (crate::appearance::theme::WARN, "circle-slash"),
+                    2 => (t.danger, "circle-x"),
+                    _ => (crate::appearance::theme::NOTICE, "circle-check"),
                 };
                 let text: SharedString = n.message.clone().into();
                 shelf = shelf.child(
@@ -209,9 +214,15 @@ impl Chat {
                         .bg(rgb(t.bg_panel))
                         .font_family(crate::appearance::panel_font().family.clone())
                         .flex()
-                        .items_start()
+                        // 2026-12 用户令：状态标识垂直居中（原 items_start
+                        // + mt(4) 顶首行，多行时观感不佳）
+                        .items_center()
                         .gap_2()
-                        .child(div().size(px(7.)).rounded_full().mt(px(4.)).bg(rgb(color)))
+                        .child(crate::ui::icon(
+                            icon_name,
+                            crate::ui::tokens::icon::XS,
+                            color,
+                        ))
                         .child(
                             div()
                                 // min_w_0：文本 item 得被容器宽度约束收缩
