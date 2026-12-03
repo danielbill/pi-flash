@@ -67,6 +67,31 @@ impl Chat {
         cx.notify();
     }
 
+    /// 树根切换（switch_tree_root）：旧根的搜索结果与在途任务整体作废——
+    /// 结果块的相对路径挂到新根上会指错文件（打开/替换同错）。查询词与
+    /// 过滤器保留，再搜即新根结果；代际 +1 让在途批次整批丢弃。
+    pub(crate) fn search_invalidate_root(&mut self, cx: &mut Context<Self>) {
+        let ui = &mut self.ws.search;
+        ui.cancel.store(true, Ordering::Relaxed);
+        ui.pending = None;
+        ui.debounce = None;
+        ui.generation += 1;
+        ui.cancel = Arc::new(AtomicBool::new(false));
+        ui.blocks = Arc::new(Vec::new());
+        ui.collapsed = Arc::new(std::collections::HashSet::new());
+        ui.list.reset(0);
+        ui.files = 0;
+        ui.path_files = 0;
+        ui.matches = 0;
+        ui.scanned = 0;
+        ui.active = None;
+        ui.limit = false;
+        ui.error = None;
+        ui.notice = None;
+        ui.phase = Phase::Idle;
+        cx.notify();
+    }
+
     /// 懒建四个输入框（`TextInput::new` 不需要 Window，可在动作里建）。
     pub(super) fn ensure_search_inputs(&mut self, cx: &mut Context<Self>) {
         if self.ws.search.query.is_some() {
@@ -185,7 +210,10 @@ impl Chat {
             cx.notify();
             return;
         }
-        let Some(cwd) = self.ws.cwd.clone() else {
+        // 搜索域随**树根**走（2026-12-02 树根解绑漏网修复）：搜的是「文件
+        // 树看见的项目」tree_root，不是会话 cwd——新会话页 cwd 指向别的
+        // 项目时，结果必须与文件树同根，否则查 A 项目出 B 项目内容。
+        let Some(root) = self.ws.tree_root.clone() else {
             ui.phase = Phase::Idle;
             ui.error = Some(tr("search.no_project").to_string());
             cx.notify();
@@ -217,7 +245,7 @@ impl Chat {
         let cancel = ui.cancel.clone();
         let (tx, mut rx) = futures::channel::mpsc::unbounded::<SearchMsg>();
         cx.background_spawn(async move {
-            engine::run_search(cwd, query, opts, cancel, tx);
+            engine::run_search(root, query, opts, cancel, tx);
         })
         .detach();
 

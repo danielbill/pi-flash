@@ -57,7 +57,7 @@ pub(crate) enum Phase {
 /// 一个文件的结果块（Zed 一个 Multibuffer excerpt 组的等价物）。
 #[derive(Clone, Debug)]
 pub(crate) struct ResultBlock {
-    /// 相对 cwd 的 `/` 分隔路径
+    /// 相对搜索域根（tree_root）的 `/` 分隔路径
     pub(crate) rel: String,
     /// 文件名命中（该文件内容里没有命中，只有路径匹配）
     pub(crate) path_only: bool,

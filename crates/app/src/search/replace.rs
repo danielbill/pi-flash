@@ -48,7 +48,9 @@ impl Chat {
             return;
         };
         let q = q.with_replacement(replacement.clone());
-        let Some(cwd) = self.ws.cwd.clone() else {
+        // 待写文件按**树根**解析（与 search_start 同根；2026-12-02 树根
+        // 解绑漏网修复，见 search/actions.rs）
+        let Some(root) = self.ws.tree_root.clone() else {
             return;
         };
         // 待改文件：ReplaceAll = 每个内容命中文件；ReplaceNext = 活跃命中所在文件
@@ -92,7 +94,7 @@ impl Chat {
         let mut changed_hits = 0usize;
         let mut skipped_dirty = 0usize;
         for rel in &files {
-            let abs = cwd.join(rel);
+            let abs = root.join(rel);
             // 有未保存修改的文件不动（写盘会触发冲突横幅，改动归属不明）
             if self
                 .ws

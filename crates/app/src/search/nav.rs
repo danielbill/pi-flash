@@ -134,10 +134,12 @@ impl Chat {
         if let Some(o) = ordinal {
             self.ws.search.active = Some(o);
         }
-        let Some(cwd) = self.ws.cwd.clone() else {
+        // 结果相对路径按**树根**解析（与 search_start 同根；2026-12-02
+        // 树根解绑漏网修复，见 search/actions.rs）
+        let Some(root) = self.ws.tree_root.clone() else {
             return;
         };
-        let abs = cwd.join(&rel);
+        let abs = root.join(&rel);
         // 行跳转请求：文件 tab 渲染帧消费（view.rs 灌进编辑器光标）
         self.ws.pending_jump = Some((abs.clone(), line.max(1)));
         self.open_file_tab(abs, cx);

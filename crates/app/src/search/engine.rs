@@ -98,7 +98,7 @@ pub(crate) struct LineHit {
 /// 命中文件的完整结果：命中行 + 已按上下文合并好的摘录段。
 #[derive(Clone, Debug)]
 pub(crate) struct FileHit {
-    /// 相对 cwd 的 `/` 分隔路径
+    /// 相对搜索域根（tree_root）的 `/` 分隔路径
     pub(crate) rel: String,
     pub(crate) hits: Vec<LineHit>,
     /// 摘录段（每段 = 连续行 `(1-based 行号, 行文本)`）。相邻命中的上下文
@@ -120,7 +120,7 @@ pub(crate) enum SearchMsg {
     },
 }
 
-/// 候选路径（相对 cwd、`/` 分隔、已排序）。
+/// 候选路径（相对搜索域根 tree_root、`/` 分隔、已排序）。
 ///
 /// Zed 从 worktree 内存快照取（`Snapshot::files`）；PF 没有 worktree 层，
 /// 默认走 `git ls-files --cached --others --exclude-standard`（与 @ 检索、

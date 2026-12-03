@@ -351,6 +351,9 @@ impl Chat {
         self.ws.tree_selected = None;
         self.ws.tree_marked.clear();
         self.ws.commit_pick.clear();
+        // 搜索域同样随旧根作废：结果相对路径挂新根会指错文件（083 随
+        // 树根走，2026-12-02 解绑补漏）
+        self.search_invalidate_root(cx);
         // ⑤ git 面数据随树根换入（refresh_git 按 git_files_root 守卫清空），
         //    rebuild 先用空 git 数据同步展平新根（与 remount 同序，防残留）
         self.refresh_git(cx);
