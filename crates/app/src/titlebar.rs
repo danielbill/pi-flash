@@ -453,7 +453,9 @@ fn caption_button(
             .justify_center()
             .font_family(CAPTION_FONT)
             // §2：随界面字号缩放（原 text_sm 裸字号；默认档下与旧 14px 等值）
-            .text_size(crate::appearance::ui_size(11.))
+            // 2026-12-04 用户令：三个窗口控制钮图标统一 LG(18) 档——与 min/max
+            // 的 SVG 图标同尺寸，不再随界面字号缩放（图标档是固定 px）
+            .text_size(gpui::px(crate::ui::tokens::icon::LG))
             .text_color(rgb(t.text_muted))
             .cursor_pointer()
             .hover(move |s| s.bg(rgb(t.danger_hover)).text_color(rgb(0xffffff)))
@@ -471,7 +473,12 @@ fn caption_button(
         .cursor_pointer()
         .hover(|s| s.text_color(rgb(t.text)))
         .window_control_area(area)
-        .child(crate::ui::icon_hover(icon_name, 13., t.text_muted))
+        // 2026-12-04 用户令：min/max 图标 13. → icon::LG(18)，与关闭钮同档
+        .child(crate::ui::icon_hover(
+            icon_name,
+            crate::ui::tokens::icon::LG,
+            t.text_muted,
+        ))
         .into_any_element()
 }
 
