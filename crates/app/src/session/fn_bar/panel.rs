@@ -46,11 +46,11 @@ pub(crate) const PANEL_W: f32 = 600.;
 pub(crate) const MAX_H: f32 = 500.;
 /// 与 fn bar 下沿的间距（用户定稿 2px）
 pub(crate) const BAR_GAP: f32 = 2.;
-/// 行首状态列宽（2026-12 用户令：左侧状态栏独立成列 50px，行分隔线
-/// 外——线不从列下过；原 2026-11-30 定稿 15 装 7px 色点，2026-12 换
-/// lucide 圈 icon 后短扬 20，同日再令独立成列抬 50）。内容水平居中，
+/// 行首状态列宽（2026-12 用户令：左侧状态栏独立成列在行分隔线外——
+/// 线不从列下过；初令 50，同日复令改 40。原 2026-11-30 定稿 15 装
+/// 7px 色点，2026-12 换 lucide 圈 icon 中途短扬 20）。内容水平居中，
 /// 垂直居中由行 items_center 给
-pub(crate) const DOT_COL: f32 = 50.;
+pub(crate) const DOT_COL: f32 = 40.;
 /// 行尾操作钮列宽（2026-12 用户令：右侧操作栏独立成列 50px，行分隔线
 /// 外；原 2026-11-30 定稿 40 恒占位保文本列宽稳定——占位职责不变，仅
 /// 提宽 + 划出线外。仅运行中有钮）
@@ -401,7 +401,7 @@ mod tests {
         assert_eq!(PANEL_W, 600.);
         assert_eq!(MAX_H, 500.);
         assert_eq!(BAR_GAP, 2.);
-        assert_eq!(DOT_COL, 50.);
+        assert_eq!(DOT_COL, 40.);
         assert_eq!(STOP_COL, 50.);
         assert_eq!(ROW_LINE_GAP, 6.);
         assert_eq!(ROW_PAD_Y, 10.);
