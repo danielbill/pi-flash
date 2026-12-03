@@ -41,13 +41,7 @@ pub(crate) fn psp_view(
         .flex_col()
         .child(psp_ctrl_bar(chat, &weak, t));
     if !sess_min {
-        let mut body = div()
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .flex()
-            .flex_col()
-            .px(px(align::LIST_PX));
+        let mut body = div().flex_1().min_h_0().w_full().flex().flex_col();
         let mut rows: Vec<gpui::AnyElement> = Vec::new();
         // 避让位移（020 拖拽）的块归属：Project 行之后的一切行都属于该
         // 项目块（Session 自带下标；Empty/More 跟随最近的 Project 行），
@@ -140,8 +134,9 @@ pub(crate) fn psp_view(
         crate::perf_span("frame.psp.loop", __t_loop);
         crate::perf_span("frame.psp.badge", __t_badge - __badge_total);
         // psp 会话列表滚动 + 右缘滚动条。Scrollbar 挂在与滚动容器平级的
-        // relative 包裹上（贴 dock 右缘，不吃容器内 10px 留白）；ZED Regular
-        // 视觉：只有 thumb 无 track（track 色已在 sync_gpui_tokens 透明化）。
+        // relative 包裹上；留白已进滚动容器本体（包裹 = 整面板宽），滚动条
+        // right_0 贴 dock 右缘；ZED Regular 视觉：只有 thumb 无 track
+        //（track 色已在 sync_gpui_tokens 透明化）。
         body = body.child(
             div()
                 .id("psp-scroll-wrap")
@@ -206,7 +201,12 @@ pub(crate) fn psp_view(
                                 });
                             }
                         })
-                        // 水平留白由 col 外层统一（10px），此处不再叠加
+                        // 水平留白 LIST_PX 挂滚动容器本体（2026-12-03：会话行
+                        // 选中色条左右各外扩 4px；gpui 滚动遮罩 = 元素 bounds
+                        // 仅减 border 不减 padding（style.rs overflow_mask），
+                        // 留白挂外层时外扩部分落在遮罩外被裁，左右描边消失。
+                        // 挂本体后留白区在遮罩内，色条可安全外扩）
+                        .px(px(align::LIST_PX))
                         .flex()
                         .flex_col()
                         .children(rows),
@@ -218,7 +218,7 @@ pub(crate) fn psp_view(
                         .absolute()
                         .top(px(0.))
                         .bottom(px(0.))
-                        .right(px(-10.))
+                        .right_0()
                         .w(px(10.))
                         .child(crate::ui::psp_scrollbar::psp_scrollbar(
                             &chat.psp.psp_sb_state,
