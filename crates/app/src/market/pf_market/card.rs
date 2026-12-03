@@ -63,13 +63,14 @@ pub(super) fn card(
     // 算法加门，本版装不上的新版不出）→ 卡片出「更新」钮 + 版本号 ↑
     let updatable =
         installed && ledger_version_of(ledger, &e.name).is_some_and(|v| pf_updatable_entry(v, e));
-    // 单列（窄屏 / 两列太挤）：卡宽吃满行。双列：行内 `flex_1` 等分——行由
-    // render 侧分块、末排补等宽占位，所以两行逐卡同宽（grow 分块求等宽比
-    // flex_wrap 可靠：wrap 的余量是按行分的，末排卡少时会多分余量而变宽）。
+    // 卡宽：定宽等值。双列 card_w = (W − gap)/2，真值唯一落在 Metrics::card_w
+    // （design.rs），这里只取用——所有行逐卡同宽，不靠 grow 分余量（余量按行
+    // 分，末排卡少会变宽）；shrink_0 防挤压。单列（窄屏 / 两列挤过 400 下限，
+    // 同 [`single_col`]）直接吃满行。
     let width = if single_col(m) {
         gpui::div().w_full()
     } else {
-        gpui::div().flex_1().min_w_0()
+        gpui::div().w(px(m.card_w)).flex_shrink_0()
     };
 
     // ── 预览槽：72×72 顶部对齐 · 底色跟卡片（t.bg，不抢眼）· 无边框 ──
