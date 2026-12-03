@@ -458,6 +458,29 @@ impl SessionRuntime {
                 extra.push(ext.to_string_lossy().into_owned());
             }
             let params = spawn_params(&self.cwd, &extra, &envs);
+            // 048 P2b 验收排查：池化会话的扩展面/档位可见化（-e 清单短名），
+            // 「重启后 footer/工具面缺失」类问题第一现场就是这行。
+            {
+                let exts = params["extensions"]
+                    .as_array()
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|v| v.as_str())
+                            .map(|s| {
+                                std::path::Path::new(s)
+                                    .file_stem()
+                                    .map(|x| x.to_string_lossy().into_owned())
+                                    .unwrap_or_else(|| s.to_string())
+                            })
+                            .collect::<Vec<_>>()
+                            .join(",")
+                    })
+                    .unwrap_or_default();
+                pi_link::client::ext_trace(&format!(
+                    "[multiplex-pool] sid={} params: exts=[{}] noExt={} model={}",
+                    self.key, exts, params["noExtensions"], params["model"]
+                ));
+            }
             let ev = self.agent.spawn_pooled_with(&self.key, &params, &envs);
             if ev.is_some() {
                 // 验收可查：同一 pid 出现在多条日志里＝多会话共车（048 P2）。
