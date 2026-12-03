@@ -321,7 +321,8 @@ pub(crate) fn main_column(
             // DOM 序固定 pad→wrap→gutter（wrap 仍在 gutter 之前 = 摘要卡
             // 仍后绘制盖在会话内容上）；panel_right 靠 flex_row_reverse
             // 镜像成「gutter | wrap | pad」。两分支同形，故不分支。
-            host = host.child(nav_pad).child(wrap).child(gutter);
+            // 表达式收尾（无分号）：本块即外层 .child({...) 的实参
+            host.child(nav_pad).child(wrap).child(gutter)
         })
 }
 
