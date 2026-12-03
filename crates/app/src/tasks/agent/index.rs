@@ -444,7 +444,7 @@ mod tests {
 
     fn started_line(id: &str, pid: u32) -> String {
         format!(
-            r#"{{"type":"started","taskId":"{id}","seq":1,"command":"cargo build","pid":{pid},"startedAt":1}}"#
+            r#"{{"type":"started","taskId":"{id}","seq":1,"command":"cargo build","pid":{pid},"startedAt":4102444800000}}"#
         )
     }
 
@@ -467,7 +467,7 @@ mod tests {
 
     fn sub_started_line(id: &str, pid: u32) -> String {
         format!(
-            r#"{{"type":"started","taskId":"sub:{id}","seq":3,"carrier":"subagent","command":"","pid":{pid},"startedAt":2,"childId":"sub-1","childSessionFile":"/s/{id}","label":"调研","depth":1}}"#
+            r#"{{"type":"started","taskId":"sub:{id}","seq":3,"carrier":"subagent","command":"","pid":{pid},"startedAt":4102444800000,"childId":"sub-1","childSessionFile":"/s/{id}","label":"调研","depth":1}}"#
         )
     }
 

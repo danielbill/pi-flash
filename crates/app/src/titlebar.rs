@@ -175,8 +175,9 @@ pub(crate) fn topbar_l(
                 .items_center()
                 .gap(px(space::SP4))
                 .with_tip("psp.bg_tasks")
-                // 18 = 菜单三横同档光学对齐（2026-12 用户令：20 略大）
-                .child(icon("monitor-play", 18., t.accent))
+                // 16 = ICON_MD 档（规范「独立强调图标」用途；2026-12-03 用户令：
+                // LG 18 满框字形 vs 三横 20 细线字形，视觉仍大，降 MD）
+                .child(icon("monitor-play", 16., t.accent))
                 .child(
                     div()
                         .text_size(crate::appearance::ui_size(11.))
@@ -198,7 +199,7 @@ pub(crate) fn topbar_l(
                 .items_center()
                 .gap(px(space::SP4))
                 .with_tip("psp.subagents")
-                .child(icon("bot", 18., t.accent))
+                .child(icon("bot", 16., t.accent))
                 .child(
                     div()
                         .text_size(crate::appearance::ui_size(11.))
@@ -270,17 +271,16 @@ fn title_sep() -> impl gpui::IntoElement {
         .mx(px(4.))
 }
 
-/// 指示区组分隔线：视觉同 title_sep（1×18、border_alpha 0x8c），但左右
-/// 间距统一 SP4——左段「收放/菜单钮 ↔ 后台任务/子代理指示」的组边界
-/// 装饰（2026-12 用户令）。相邻间距链全程 SP4：钮→线 ml(SP4)、线→首指示
-/// mr(SP4)、指示间 ml(SP4)、icon↔数字 gap(SP4)，不叠距。
+/// 指示区组分隔线：视觉同 title_sep（1×18、border_alpha 0x8c）。左右
+/// padding = 20px（2026-12-03 用户定夺，非 SP 档）：钮盒自带内边距，
+/// SP4(8) 会出现视觉不均；指示间 ml(SP4)、icon↔数字 gap(SP4) 不变。
 fn indicator_sep() -> impl gpui::IntoElement {
     let t = T();
     div()
         .w(px(1.))
         .h(px(18.))
         .bg(gpui::rgba(crate::appearance::theme::border_alpha(t, 0x8c)))
-        .mx(px(space::SP4))
+        .mx(px(20.))
 }
 
 /// 040-1 三横菜单钮（仅 dev-flags `pi_ext_market` 开时渲染；锚点 =

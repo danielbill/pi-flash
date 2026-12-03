@@ -6,8 +6,9 @@
 //! 系统调用，且**不需要** PROCESS_VM_READ 之类敏感权限。
 //!
 //! 已知自限（照抄口径，别当 PID 所有权证明）：
-//! - PID 会被系统复用：判活只能回答「这个号现在有活进程」，不能证明它还是
-//!   那个 bash。任务短命（分钟级）+ 台账带 startedAt，实际碰撞概率可忽略；
+//! - PID 复用已用 [`pid_alive_since`] 收窄（2026-12-03 真机事故：遗留
+//!   running 行 pid=3488 被复用成 msedge，重启后 topbar 幽灵「后台任务 1」
+//!   ——单看存活不够，比对进程创建时间）；
 //! - Windows 上访问被拒（别的用户/受保护进程）返回 `false`——宁可把活任务
 //!   标成 lost，也好过永远显示「运行中」骗人；
 //! - 探活只用于**视图裁决**，绝不改写台账（扩展是台账唯一写者）。
@@ -42,6 +43,49 @@ pub fn pid_alive(pid: u32) -> bool {
     }
 }
 
+/// pid 是否存活且**进程创建时间不晚于 `started_at_ms`**——PID 复用防线：
+/// 台账行的宿主（pi 进程）创建必然早于任务落账（先启动后跑任务）；若该
+/// pid 现在指向的进程创建于落账之后，必是宿主死后系统把号复用给了新进程。
+/// 拿不到创建时间（权限/已死）按死算，口径同 [`pid_alive`]。
+pub fn pid_alive_since(pid: u32, started_at_ms: i64) -> bool {
+    if !pid_alive(pid) {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+        use windows_sys::Win32::Foundation::{CloseHandle, FILETIME};
+        use windows_sys::Win32::System::Threading::{GetProcessTimes, OpenProcess};
+        unsafe {
+            let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if handle == 0 {
+                return false;
+            }
+            let zero = || FILETIME {
+                dwLowDateTime: 0,
+                dwHighDateTime: 0,
+            };
+            let (mut creation, mut exit, mut kernel, mut user) = (zero(), zero(), zero(), zero());
+            let ok = GetProcessTimes(handle, &mut creation, &mut exit, &mut kernel, &mut user);
+            CloseHandle(handle);
+            if ok == 0 {
+                return false;
+            }
+            // FILETIME（100ns since 1601-01-01）→ unix ms
+            let ft_ms = |f: &FILETIME| {
+                (((f.dwHighDateTime as i64) << 32) | f.dwLowDateTime as i64) / 10_000
+                    - 11_644_473_600_000
+            };
+            ft_ms(&creation) <= started_at_ms
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = started_at_ms;
+        true
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -56,5 +100,17 @@ mod tests {
         assert!(!pid_alive(0));
         // 4_000_000 超出 Windows pid 常见范围（且远大于当前系统 pid 上限）
         assert!(!pid_alive(4_000_000));
+    }
+
+    #[test]
+    fn creation_time_gate_rules_out_reused_pid() {
+        let me = std::process::id();
+        // started_at=0（1970）：自身进程创建于测试运行时，必晚于落账时刻
+        // → 按复用判死（真机事故口径：msedge 复用 3488）
+        assert!(!pid_alive_since(me, 0));
+        // started_at=远未来：创建必早于落账 → 合法活行
+        assert!(pid_alive_since(me, 4_102_444_800_000));
+        // 死 pid 无论何判均死
+        assert!(!pid_alive_since(4_000_000, 4_102_444_800_000));
     }
 }

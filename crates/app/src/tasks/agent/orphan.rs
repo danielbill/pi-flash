@@ -17,7 +17,10 @@ pub(crate) fn apply(rows: &mut [AgentTaskRow]) -> usize {
         if !row.status.is_running() {
             continue;
         }
-        let alive = row.pid.map(pi_link::proc_alive::pid_alive).unwrap_or(false);
+        let alive = row
+            .pid
+            .map(|pid| pi_link::proc_alive::pid_alive_since(pid, row.started_at))
+            .unwrap_or(false);
         if !alive {
             row.status = AgentStatus::Lost;
             row.pid = None;
@@ -40,7 +43,7 @@ mod tests {
             description: None,
             status: AgentStatus::Running,
             pid,
-            started_at: 0,
+            started_at: 4_102_444_800_000, // 2100：活 pid = 合法活行（创建早于落账）
             ended_at: None,
             duration_ms: None,
             exit_code: None,
