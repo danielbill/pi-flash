@@ -550,6 +550,15 @@ pub fn spawn_pooled(
                             break; // app 泵已弃（会话关闭）：停止转发
                         }
                     }
+                    // 048-P2c ③ 探针：multiplex.mjs 发 ctrl=diag（扩展装载/ ui 调用点），
+                    // 控制面默认吞掉，这里顺手落 ext-ui.log。
+                    Ok(crate::multiplex::MultiplexEvent::Envelope(
+                        crate::protocol::EnvelopeIn::CtrlOther(v),
+                    )) => {
+                        if v.get("ctrl").and_then(|c| c.as_str()) == Some("diag") {
+                            ext_trace(&format!("pool-diag: {v}"));
+                        }
+                    }
                     Ok(crate::multiplex::MultiplexEvent::Envelope(_)) => {} // 控制面吞
                     Ok(crate::multiplex::MultiplexEvent::Exited { .. }) => break, // EOF
                     Err(futures::channel::mpsc::TryRecvError::Empty) => {

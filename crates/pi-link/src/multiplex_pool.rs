@@ -186,11 +186,27 @@ impl PoolInner {
                     match rx.try_recv() {
                         Ok(MultiplexEvent::Envelope(env)) => {
                             // sid 归属：Ev/SessionNewDone/SessionClosed 定向投递；
-                            // 无 sid 控制面（ready/pong/fatal）广播全部在册。
+                            // mux 侧 ctrl=diag 自带 sid（048-P2c ③ 诊断线）也定向，
+                            // 否则广播到同车每个会话（一辆车几条重复行）；
+                            // 其余无 sid 控制面（ready/pong/fatal）广播全部在册。
                             let sid = match &env {
                                 EnvelopeIn::Ev { sid, .. }
                                 | EnvelopeIn::SessionNewDone { sid, .. }
                                 | EnvelopeIn::SessionClosed { sid, .. } => sid.clone(),
+                                EnvelopeIn::CtrlOther(v) => {
+                                    match v.get("sid").and_then(|s| s.as_str()) {
+                                        Some(sid) => sid.to_string(),
+                                        None => {
+                                            let table = me.sessions.lock().unwrap();
+                                            for tx in table.values() {
+                                                let _ = tx.unbounded_send(
+                                                    MultiplexEvent::Envelope(env.clone()),
+                                                );
+                                            }
+                                            continue;
+                                        }
+                                    }
+                                }
                                 _ => {
                                     let table = me.sessions.lock().unwrap();
                                     for tx in table.values() {

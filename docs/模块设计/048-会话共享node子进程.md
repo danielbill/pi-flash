@@ -221,17 +221,23 @@ P2b 真机首跑修复（2026-12-03，commit `40134f35`）：重启后共车会�
   `disk_count=` 行。修法：该守卫只认**文件身份**（`r.file` 路径未变即认账），
   不认进程 epoch；重绑换文件由 `follow_session_file` 重置计数 + 旧路径守卫兜底。
   修后同会话 messages.count=1190（磁盘全文 45 轮换入）。
-- **③footer 完全无条目（usage/自动压缩都没有）——诊断中**。已知证据链：
-  (a) 真进程探针（tmp/p2c_footer_probe.mjs）单会话下 usage 刷出真值——通道/扩展/模型全通；
-  (b) 探针换**完整 15 项扩展清单**（复刻真机 params）仍然刷出（mcp + usage 双条）——扩展清单
-  不是变量；
-  (c) 真机 ext-ui.log：新实例窗口有 params 行但**零非阻塞 PARKED/route**（setStatus 信封一个
-  都没到 runtime），同窗一条 blocking 对话框事件**完整走通** mux→demux→adapter→pump→
-  runtime_link——管道至少部分是通的；
-  (d) demux 无主事件丢弃日志零触发——不存在 sid 不匹配被丢的事件。
-  剩余嫌疑：多会话共车内 pi-usage 内部状态机不发（对账/锁/全局单例），或事件在 demux 前丢失。
-  已加 pool-ev 诊断（spawn_pooled 适配线程首条事件 + ExtensionUi 到达即 ext_trace），下轮重启
-  直接看两行定位。
+- **③footer 完全无条目（usage/自动压缩都没有）——已定位并修复（同日第五轮）**。
+  真相：`multiplex.mjs` 的 `uiContext()` 返回**对象字面量**，其中 `setStatus` /
+  `notify` / `setWidget` / `setTitle` / `setEditorText` 是**普通方法**——扩展以
+  `ui.setStatus(...)` 调用时 `this` = ui 对象而不是 Controller，`emitEv(this.sid, …)`
+  取到 `sid=undefined` → JSON 序列化丢掉 `sid` 键 → 宿主 `decode_line` 判 `BadShape`
+  **静默丢弃**（只有 rpc_log 有痕迹，ext-ui.log 零行）→ footer 全空。而阻塞件
+  （select/confirm/input/editor）走 `createDialogPromise` **箭头函数**（`this` 词法 =
+  Controller）所以照常走通——这正是「blocking 对话框完整走通、fire-and-forget 全灭」
+  的分型原因，也解释了为何 demux 无主丢弃日志零触发（事件根本没解成信封）。
+  修法：`uiContext()` 顶部 `const ctl = this;`，对象内一切会话身份/挂起表走 `ctl`，
+  并改为 `const ui = {...}; return ui;`（`pasteToEditor` 走 `ui`）。
+  定位用的临时探针（保留轻量版）：mux 发 `ctrl=diag`（`ext-loader` 装载数/errors、
+  `ui-call` 前 3 次 ui.* 调用、`bind-ext-error`）→ demux 按信封 `sid` 定向投递 →
+  适配线程落 `ext-ui.log` 的 `pool-diag:` 行；加 `pool-ev: ui method=` 一行确认投递。
+  真机复现口径：**同构建同数据目录同会话，只切 `PI_FLASH_MULTIPLEX_POOL=0/1`**——
+  `=0` 底部有 `MCP: … | openrouter $… used`，`=1` 空白；修后 `=1` 同两行恢复，
+  日志出现 `pool-ev: ui method=SetStatus { status_key: "mcp" … }`。
 - **附：模型显示定案**。get_state 两次实测 glm-5.3-flash/zai + thinking=max = 文件真相
   （用户 04:34 点选的 GLM picker 是最后一次 model_change）——pi 恢复正确，症状②之模型
   面已愈，无需改码。

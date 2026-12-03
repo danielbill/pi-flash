@@ -28,6 +28,12 @@ fn script_carries_envelope_entrypoints() {
         "Model not found: ",
         "clearQueue",
         "pendingExtensionRequests",
+        // 048-P2c ③ 陷阱锚：uiContext 返回的对象字面量里普通方法被
+        // `ui.setStatus(...)` 调用时 this = ui 对象，必须锚到 `ctl`——回到
+        // `emitEv(this.sid, …)` 就是 sid=undefined → 信封按 BadShape 静默丢，
+        // setStatus/notify/setWidget 全灭（阻塞件走箭头函数所以照常）。
+        "const ctl = this;",
+        "emitEv(ctl.sid",
     ] {
         assert!(
             MULTIPLEX_SCRIPT.contains(needle),

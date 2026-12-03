@@ -133,6 +133,11 @@ const reportedDiagnosticKeys = new Set();
 const emit = (obj) => writeRawStdout(serializeJsonLine(obj));
 const emitEv = (sid, ev) => emit({ v: 1, sid, ev });
 const emitCtrl = (obj) => emit({ v: 1, ...obj });
+/** 诊断线（048-P2c ③：共车下 fire-and-forget UI 全灭）——走控制面
+ *  ctrl=diag，宿主适配线程转 ext-ui.log（stdout 协议面不混体面）。
+ *  轻量常驻：每会话 `ext-loader` 一行 + 前 3 次 `ui-call` + 绑定错误。 */
+const emitDiag = (sid, what, extra) =>
+  emitCtrl({ ctrl: "diag", sid, what, ...(extra ?? {}) });
 
 function reportDiagnostics(diagnostics) {
   // 去重后写 stderr（stdout 是协议面，绝不混入）。
@@ -238,6 +243,13 @@ class Controller {
       });
       // 每会话 services 就绪后按其设置刷新 dispatcher 空闲超时（main.js 同款）。
       configureHttpDispatcher(services.settingsManager.getHttpIdleTimeoutMs());
+      const extRes = services.resourceLoader.getExtensions();
+      this._extInfo = {
+        loaded: (extRes.extensions ?? []).length,
+        paths: (extRes.extensions ?? []).map((e) => String(e.path ?? e.name ?? "?")),
+        errors: (extRes.errors ?? []).map((e) => `${e.path}: ${e.error}`),
+      };
+      emitDiag(this.sid, "ext-loader", this._extInfo);
       reportDiagnostics([
         ...services.diagnostics,
         ...collectSettingsDiagnostics(settingsManager),
@@ -351,6 +363,8 @@ class Controller {
     const session = this.runtime.session;
     this.unsubscribe?.();
     this.unsubscribeBackpressure?.();
+    this._uiCalls ??= 0;
+
     this.unsubscribe = session.subscribe((event) => {
       emitEv(this.sid, toJsonEvent(event));
       if (event.type === "agent_settled") {
@@ -393,6 +407,11 @@ class Controller {
         setImmediate(() => this.checkShutdownRequested());
       },
       onError: (err) => {
+        emitDiag(this.sid, "bind-ext-error", {
+          path: String(err.extensionPath ?? ""),
+          event: String(err.event ?? ""),
+          error: String(err.error ?? ""),
+        });
         emitEv(this.sid, {
           type: "extension_error",
           extensionPath: err.extensionPath,
@@ -408,6 +427,20 @@ class Controller {
    *  fire-and-forget（notify/setStatus/setWidget/setTitle/set_editor_text）
    *  发出即忘。TUI 专属槽位照 rpc-mode 口径置空/降级。 */
   uiContext() {
+    // 共车陷阱（048-P2c ③）：对象字面量的普通方法（setStatus/notify/…）
+    // 被扩展以 `ui.setStatus(...)` 调用时 `this` = ui 对象而非 Controller；
+    // 旧代码 `emitEv(this.sid, …)` 取到 `sid=undefined` → JSON 丢掉该键 →
+    // 宿主 decode 按 BadShape 静默丢（只有 rpc_log 有痕迹），于是
+    // fire-and-forget 全灭、而阻塞件（箭头函数，this 词法=Controller）照常。
+    // 统一锚到 ctl，别再用 this 取会话身份。
+    const ctl = this;
+    // 048-P2c ③ 探针：只留前 3 次 ui.* 调用——「调了没发 / 根本没调」
+    // 一步分得开，又不会按会话刷屏（回归时先看这三行）。
+    const note = (m, k) => {
+      if ((ctl._uiCalls ?? 0) >= 3) return;
+      ctl._uiCalls = (ctl._uiCalls ?? 0) + 1;
+      emitDiag(ctl.sid, "ui-call", { method: m, key: k ?? null });
+    };
     const createDialogPromise = (opts, defaultValue, request, parseResponse) => {
       if (opts?.signal?.aborted) return Promise.resolve(defaultValue);
       const id = crypto.randomUUID();
@@ -429,17 +462,18 @@ class Controller {
             resolve(defaultValue);
           }, opts.timeout);
         }
-        this.pendingExtensionRequests.set(id, {
+        ctl.pendingExtensionRequests.set(id, {
           resolve: (response) => {
             cleanup();
             resolve(parseResponse(response));
           },
           reject,
         });
-        emitEv(this.sid, { type: "extension_ui_request", id, ...request });
+        note(`dialog:${request.method}`);
+        emitEv(ctl.sid, { type: "extension_ui_request", id, ...request });
       });
     };
-    return {
+    const ui = {
       select: (title, options, opts) =>
         createDialogPromise(
           opts,
@@ -462,7 +496,8 @@ class Controller {
           (r) => ("cancelled" in r && r.cancelled ? undefined : "value" in r ? r.value : undefined),
         ),
       notify(message, type) {
-        emitEv(this.sid, {
+        note("notify");
+        emitEv(ctl.sid, {
           type: "extension_ui_request",
           id: crypto.randomUUID(),
           method: "notify",
@@ -474,7 +509,8 @@ class Controller {
         return () => {};
       },
       setStatus(key, text) {
-        emitEv(this.sid, {
+        note("setStatus", key);
+        emitEv(ctl.sid, {
           type: "extension_ui_request",
           id: crypto.randomUUID(),
           method: "setStatus",
@@ -487,8 +523,9 @@ class Controller {
       setWorkingIndicator() {},
       setHiddenThinkingLabel() {},
       setWidget(key, content, options) {
+        note("setWidget", key);
         if (content === undefined || Array.isArray(content)) {
-          emitEv(this.sid, {
+          emitEv(ctl.sid, {
             type: "extension_ui_request",
             id: crypto.randomUUID(),
             method: "setWidget",
@@ -501,7 +538,8 @@ class Controller {
       setFooter() {},
       setHeader() {},
       setTitle(title) {
-        emitEv(this.sid, {
+        note("setTitle");
+        emitEv(ctl.sid, {
           type: "extension_ui_request",
           id: crypto.randomUUID(),
           method: "setTitle",
@@ -512,10 +550,10 @@ class Controller {
         return undefined;
       },
       pasteToEditor(text) {
-        this.setEditorText(text);
+        ui.setEditorText(text);
       },
       setEditorText(text) {
-        emitEv(this.sid, {
+        emitEv(ctl.sid, {
           type: "extension_ui_request",
           id: crypto.randomUUID(),
           method: "set_editor_text",
@@ -528,7 +566,7 @@ class Controller {
       async editor(title, prefill) {
         const id = crypto.randomUUID();
         return new Promise((resolve, reject) => {
-          this.pendingExtensionRequests.set(id, {
+          ctl.pendingExtensionRequests.set(id, {
             resolve: (response) => {
               if ("cancelled" in response && response.cancelled) {
                 resolve(undefined);
@@ -540,7 +578,7 @@ class Controller {
             },
             reject,
           });
-          emitEv(this.sid, { type: "extension_ui_request", id, method: "editor", title, prefill });
+          emitEv(ctl.sid, { type: "extension_ui_request", id, method: "editor", title, prefill });
         });
       },
       addAutocompleteProvider() {},
@@ -553,6 +591,7 @@ class Controller {
       },
       setToolsExpanded() {},
     };
+    return ui;
   }
 
   /** 扩展请求的收车检查（rpc-mode 同款）：只在「无在途命令 + idle」时
