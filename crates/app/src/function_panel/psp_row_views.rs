@@ -61,9 +61,19 @@ pub(crate) fn session_row_view(
         r.ext_queue.iter().any(|q| q.req.method.is_blocking())
             && crate::services::workspace::same_path(std::path::Path::new(&r.key), &info.path)
     });
-    // 后台任务运行中（095-1）：台账投影（bg.rs 缓存，渲染层查表零读盘）——
+    // 后台任务运行中（095-1）：台账投影（index.rs 缓存，渲染层查表零读盘）——
     // 轮歇（无转圈）但还有活，状态槽顶 monitor-play 标记
     let bg_tasks = chat.agent_tasks.index.count(&info.path) > 0;
+    // 子代理运行中（044-3）：runtime 内存账本（pi 事件流投影，零读盘），
+    // 同款扫池 + same_path；notify 靠 subagent_list_tick（rev 变化，
+    // 120ms 内）与 registry_refresh（subagents_running 求和变化，1s）
+    let subagent = chat.pool.runtimes.values().any(|rt| {
+        let r = rt.read(cx);
+        r.file
+            .as_deref()
+            .is_some_and(|f| crate::services::workspace::same_path(f, &info.path))
+            && r.subagents.running_count() > 0
+    });
     let title: SharedString = info
         .name
         .clone()
@@ -231,6 +241,7 @@ pub(crate) fn session_row_view(
                     running,
                     awaiting,
                     bg_tasks,
+                    subagent,
                     hovered,
                     pinned,
                     weak.clone(),

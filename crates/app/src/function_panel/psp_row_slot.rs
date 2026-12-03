@@ -19,14 +19,17 @@ use crate::ui::{icon, spark_spinner};
 /// ——状态槽那 15px 未悬停时要留给以后可能的槽位交互。
 ///
 /// 优先链（2026-12 用户定夺：活动态整体压过终态色点）：awaiting 橙 >
-/// 转圈 > 后台任务标记 > 红 > 黄 > 青。后台任务标记与转圈互斥由序天然
-/// 保证：轮在飞时转圈已表达「活着」，标记只在轮歇时顶上来。
+/// 转圈 > 后台任务标记 > 子代理标记 > 红 > 黄 > 青。转圈/后台任务/
+/// 子代理互斥由序天然保证：轮在飞时转圈已表达「活着」，轮歇时后台
+/// 任务顶上来；后台任务外延包含子代理（m00441：同时在跑只显后台
+/// 任务），子代理只在无后台任务而有派发在飞时顶上来。
 pub(crate) fn session_status_slot(
     chat: &Chat,
     path: &std::path::Path,
     running: bool,
     awaiting: bool,
     bg_tasks: bool,
+    subagent: bool,
     hovered: bool,
     pinned: bool,
     weak: gpui::WeakEntity<Chat>,
@@ -71,6 +74,20 @@ pub(crate) fn session_status_slot(
                             .justify_center()
                             .with_tip("psp.bg_tasks")
                             .child(icon("monitor-play", crate::ui::tokens::icon::SM, t.accent))
+                            .into_any_element()
+                    } else if subagent {
+                        // 子代理运行中（044-3）：内存账本（pi 事件流投影，
+                        // 零读盘）。图标 = fn bar【子代理】钮同款 bot；色
+                        // accent 同后台任务标记；tip 可点穿。与后台任务
+                        // 互斥由优先链保证（外延包含，见函数头）
+                        div()
+                            .id("subagent-mark")
+                            .size_full()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .with_tip("psp.subagents")
+                            .child(icon("bot", crate::ui::tokens::icon::SM, t.accent))
                             .into_any_element()
                     } else if chat.psp.turn_errors.contains(path) {
                         // 红 = 外部错误/崩溃（t.danger，§6 danger 系唯一表达）

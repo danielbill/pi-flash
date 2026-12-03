@@ -173,6 +173,30 @@ pub(crate) fn topbar_l(
                 ),
         );
     }
+    // 子代理总数指示（044-3，2026-12 用户令加，与后台任务分开两个指示）：
+    // bot + 运行数，全 PF 口径 = registry.subagents_running（池求和，诚
+    // 实口径：未打开/退役会话盲区留 T5 上游——决策 #21）。零 = 不渲染
+    // 不占位；非交互（tip 可点穿）；刷新 = registry_refresh 1s 求和变化
+    // 即 notify（registry.changed）
+    let subagents = chat.registry.subagents_running;
+    if subagents > 0 {
+        bar = bar.child(
+            div()
+                .id("topbar-subagents")
+                .ml(px(space::SP4))
+                .flex()
+                .items_center()
+                .gap(px(space::SP4))
+                .with_tip("psp.subagents")
+                .child(icon("bot", 20., t.accent))
+                .child(
+                    div()
+                        .text_size(crate::appearance::ui_size(11.))
+                        .text_color(rgb(t.accent))
+                        .child(subagents.to_string()),
+                ),
+        );
+    }
     if panel_right {
         // 尾部窗口控制钮（迁入本段 = 窗口右上角定位不变）：flex_1 拖拽
         // 填充隔开头部两钮，分隔线分组窗口钮区。

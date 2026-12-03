@@ -76,6 +76,9 @@ pub(crate) fn ext_queue_allows_retire(q: &[ExtPending]) -> bool {
 /// （任务页签关着的任务会话跳过——见模块头注释）。`task_tab_open` =
 /// 该会话有 [`crate::PanelTab::Task`] 页签开着（046-T）：任务窗只在页签
 /// 关闭后生效，开着按通用窗待遇（阻塞件保护窗同样恢复）。
+/// - `subagents_running`（2026-12）：有 Running 子代理硬门禁——后台派发
+/// 的子代理活着就绝不能退（否则 pi 侧车被杀 → 子代理陪葬 →
+/// subagent-completion 永不到 → 面板行幽灵 Running）。
 pub(crate) fn retire_due(
     task_owned: bool,
     task_tab_open: bool,
@@ -84,9 +87,10 @@ pub(crate) fn retire_due(
     live_service: bool,
     idle: Duration,
     ext_queue: &[ExtPending],
+    subagents_running: bool,
 ) -> bool {
     let fast = task_owned && !task_tab_open;
-    if agent_running || live_service || !has_process {
+    if agent_running || subagents_running || live_service || !has_process {
         return false;
     }
     if idle <= idle_cap_for(fast) {
@@ -139,6 +143,7 @@ pub(crate) fn spawn_idle_retire(cx: &mut gpui::Context<Chat>) {
                                 live_service,
                                 r.last_activity.elapsed(),
                                 &r.ext_queue,
+                                r.subagents.running_count() > 0,
                             )
                         };
                         if due {
@@ -196,11 +201,50 @@ mod tests {
     #[test]
     fn hard_gates_block_regardless_of_idle() {
         let long = Duration::from_secs(3600);
-        assert!(!retire_due(false, false, true, true, false, long, &[]));
-        assert!(!retire_due(false, false, false, true, true, long, &[]));
+        assert!(!retire_due(
+            false,
+            false,
+            true,
+            true,
+            false,
+            long,
+            &[],
+            false
+        ));
+        assert!(!retire_due(
+            false,
+            false,
+            false,
+            true,
+            true,
+            long,
+            &[],
+            false
+        ));
         // 无进程不退役：observer 观察窗永不 spawn，天然豁免——
         // 驻留期 = tab 打开期，释放靠 close_observer_tab。
-        assert!(!retire_due(false, false, false, false, false, long, &[]));
+        assert!(!retire_due(
+            false,
+            false,
+            false,
+            false,
+            false,
+            long,
+            &[],
+            false
+        ));
+        // 有 Running 子代理不退役（2026-12）：父会话空闲 ≠ 活干完了，
+        // 后台派发的子代理还挂在 pi 进程树下
+        assert!(!retire_due(
+            false,
+            false,
+            false,
+            true,
+            false,
+            long,
+            &[],
+            true
+        ));
     }
 
     #[test]
@@ -208,7 +252,16 @@ mod tests {
         let fresh = Duration::from_secs(59);
         let stale = Duration::from_secs(61);
         // 通用窗内不退
-        assert!(!retire_due(false, false, false, true, false, fresh, &[]));
+        assert!(!retire_due(
+            false,
+            false,
+            false,
+            true,
+            false,
+            fresh,
+            &[],
+            false
+        ));
         // 通用窗外 + 新鲜阻塞件拦（P0-4）
         assert!(!retire_due(
             false,
@@ -217,10 +270,20 @@ mod tests {
             true,
             false,
             stale,
-            &q(true, Duration::ZERO)
+            &q(true, Duration::ZERO),
+            false
         ));
         // 通用窗外 + 无阻塞件放行
-        assert!(retire_due(false, false, false, true, false, stale, &[]));
+        assert!(retire_due(
+            false,
+            false,
+            false,
+            true,
+            false,
+            stale,
+            &[],
+            false
+        ));
     }
 
     #[test]
@@ -233,7 +296,8 @@ mod tests {
             true,
             false,
             Duration::from_secs(29),
-            &[]
+            &[],
+            false
         ));
         // 任务窗外即退——新鲜阻塞件不拦（页签关着 = 无消费者，放弃是必然）
         assert!(retire_due(
@@ -243,7 +307,8 @@ mod tests {
             true,
             false,
             Duration::from_secs(31),
-            &q(true, Duration::ZERO)
+            &q(true, Duration::ZERO),
+            false
         ));
     }
 
@@ -252,7 +317,16 @@ mod tests {
         // 046-T：页签开着 = 有消费者，按通用窗待遇（阻塞件保护窗同步恢复）
         let fresh = Duration::from_secs(59);
         let stale = Duration::from_secs(61);
-        assert!(!retire_due(true, true, false, true, false, fresh, &[]));
+        assert!(!retire_due(
+            true,
+            true,
+            false,
+            true,
+            false,
+            fresh,
+            &[],
+            false
+        ));
         // 通用窗外 + 新鲜阻塞件拦（页签开着恢复保护窗）
         assert!(!retire_due(
             true,
@@ -261,9 +335,19 @@ mod tests {
             true,
             false,
             stale,
-            &q(true, Duration::ZERO)
+            &q(true, Duration::ZERO),
+            false
         ));
         // 通用窗外 + 无阻塞件放行
-        assert!(retire_due(true, true, false, true, false, stale, &[]));
+        assert!(retire_due(
+            true,
+            true,
+            false,
+            true,
+            false,
+            stale,
+            &[],
+            false
+        ));
     }
 }
