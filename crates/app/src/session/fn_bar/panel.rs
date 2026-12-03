@@ -5,7 +5,7 @@
 //! 本模块提供面板壳与通用行，领域模块只负责把各自账本映射成 [`PanelRow`]。
 //!
 //! 2026-11-30 用户定规（两条菜单统一样式）：
-//! - 宽 450、最高 500（超出滚动），列表 = 统一组件 [`crate::ui::vlist`]
+//! - 宽 600（2026-12 用户令，原 2026-11-30 定稿 450）、最高 500（超出滚动），列表 = 统一组件 [`crate::ui::vlist`]
 //!   （设置-模型-模型列表同款）；
 //! - 与 fn bar 下沿 2px、水平对按钮居中；
 //! - 行版式沿用模型列表观感（副行 10、行距 1.25、行间分隔线），但行高
@@ -16,6 +16,8 @@
 //! - 行三列（2026-11-30 用户定稿）：状态点列 [`DOT_COL`] 垂直居中 / 文本列
 //!   （标题 + 「状态 运行时长」正常灰）/ 停止钮列 [`STOP_COL`] 垂直居中
 //!   （仅运行中有钮）；色只画点，不上文字；
+//! - 行副行（2026-12 用户令）：运行时长左对齐、状态右对齐（与 2026-11-30
+//!   「状态定宽、时长随列」互换）；
 //! - 无内容时按钮 disable（开合判定在各自 `*_toggle`），菜单打不开。
 //!
 //! 纪律：面板只渲染领域状态里的缓存行，不自己读盘；刷新点在各自 mod.rs
@@ -35,8 +37,8 @@ use pf_context::domain::tasks::TaskStatus;
 /// （[`status_dot`]），**不上文字**（2026-11-30 用户令：颜色是画点的）。
 pub(crate) use crate::tasks::registry::status_color;
 
-/// 面板宽（用户定稿 2026-11-30：450，初版 400 同日修订）
-pub(crate) const PANEL_W: f32 = 450.;
+/// 面板宽（2026-12 用户令：600，原 2026-11-30 定稿 450）
+pub(crate) const PANEL_W: f32 = 600.;
 /// 列表最高 500（超出滚动）
 pub(crate) const MAX_H: f32 = 500.;
 /// 与 fn bar 下沿的间距（用户定稿 2px）
@@ -47,10 +49,6 @@ pub(crate) const DOT_COL: f32 = 15.;
 /// 行尾停止钮列宽（用户定稿 2026-11-30：40，恒占位保持文本列宽稳定，
 /// 仅运行中有钮）
 pub(crate) const STOP_COL: f32 = 40.;
-
-/// 副行状态文本定宽（2026-11-30 用户定稿：60，状态写完就换行位，
-/// 运行时长列随之左对齐成列）
-pub(crate) const STATUS_COL: f32 = 60.;
 
 /// 行高 = 标题行（面板设置字号原值 ×1.25）+ 副行（10 ×1.25）+ 两行间距
 /// ([`ROW_LINE_GAP`]) + 上下留白 ×2（[`ROW_PAD_Y`]）。2026-11-30 用户令
@@ -286,16 +284,10 @@ fn row(
         })
         .child(SharedString::from(r.title.clone()));
 
-    // 副行：状态 + 运行时长，文字一律正常灰（色已前置到点列）。状态定宽
-    // [`STATUS_COL`]，时长列随之对齐（2026-11-30 用户定稿）
-    let mut meta = div().flex().items_center().gap(px(space::SP2)).child(
-        div()
-            .w(px(STATUS_COL))
-            .text_size(meta_fs)
-            .line_height(gpui::relative(1.25))
-            .text_color(rgb(t.text_dim))
-            .child(SharedString::from(r.status_text.clone())),
-    );
+    // 副行：运行时长左对齐 + 状态右对齐（2026-12 用户令，与 2026-11-30
+    // 「状态定宽 [`STATUS_COL`]、时长随列」互换），文字一律正常灰（色已
+    // 前置到点列）；时长可能为空（子代理快照重建无起点），状态恒在
+    let mut meta = div().flex().items_center().w_full();
     if !r.duration.is_empty() {
         meta = meta.child(
             div()
@@ -305,6 +297,15 @@ fn row(
                 .child(SharedString::from(r.duration.clone())),
         );
     }
+    meta = meta.child(
+        // ml_auto 推到行尾 = 右对齐
+        div()
+            .ml_auto()
+            .text_size(meta_fs)
+            .line_height(gpui::relative(1.25))
+            .text_color(rgb(t.text_dim))
+            .child(SharedString::from(r.status_text.clone())),
+    );
 
     let mut row_el = div()
         .id(SharedString::from(format!("fn-bar-panel-row-{ix}")))
@@ -371,12 +372,11 @@ mod tests {
 
     #[test]
     fn menu_geometry_matches_the_spec() {
-        assert_eq!(PANEL_W, 450.);
+        assert_eq!(PANEL_W, 600.);
         assert_eq!(MAX_H, 500.);
         assert_eq!(BAR_GAP, 2.);
         assert_eq!(DOT_COL, 15.);
         assert_eq!(STOP_COL, 40.);
-        assert_eq!(STATUS_COL, 60.);
         assert_eq!(ROW_LINE_GAP, 6.);
         assert_eq!(ROW_PAD_Y, 10.);
     }
