@@ -41,10 +41,6 @@ pub(crate) struct Chat {
     pub(crate) registry: tasks::registry::TaskRegistry,
     /// 聚合刷新去抖（`bus_pump` 每跳调，内部 1s 自限）
     pub(crate) registry_last_tick: std::time::Instant,
-    /// 当前会话台账的 (len, mtime_ms) 签名：未变不重读
-    pub(crate) registry_ledger_sig: Option<(u64, i64)>,
-    /// 启动扫描晚到时强制发布一次（签名可能未变）
-    pub(crate) registry_force_next: bool,
     /// 事件总线与唤醒器（095-0-A）：后台事件 → 合批 → 三分支投递。
     /// 与 `tasks` 平级——它是基础设施，不是任何业务域的从属态。
     pub(crate) bus: session::pool::wake::WakeState,

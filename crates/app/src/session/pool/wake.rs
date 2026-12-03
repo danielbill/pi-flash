@@ -242,12 +242,6 @@ impl Chat {
             };
             n += 1;
             self.bus.stats.batches += 1;
-            // 095-1-T3：任务事件到达 → 重读当前会话台账（KB 级）。面板关着
-            // 也要刷，否则 fn bar 的运行数要等用户点开面板才出现。
-            if batch.events.iter().any(|e| e.kind.starts_with("task.")) {
-                self.agent_tasks_sync(cx);
-                cx.notify();
-            }
             self.wake_batch(batch, cx);
         }
         if n > 0 {
@@ -257,13 +251,11 @@ impl Chat {
         self.wake_gc();
         // 095-0-B：聚合视图自限 1s 刷新（046 runs / 运行中会话 / 子代理 / 台账）
         self.registry_refresh(cx);
-        // 任务面板：1s mtime 兜底 + 开着时刷 elapsed；子代理面板：账本
-        // 修订号变了就重建（两个按钮的运行数都不依赖用户点开）
+        // 任务视图（095-1 唯一投影）：psp 行标记 / topbar 总数 / 面板行 /
+        // 1s mtime 兜底 / 面板 elapsed，一拍全刷；子代理面板：账本修订号
+        // 变了就重建（两个按钮的运行数都不依赖用户点开）
         let now = crate::services::format::now_ms();
         self.agent_tasks_tick(now, cx);
-        // psp 会话行后台任务标记（095-1）：全列表投影，1s mtime 门控，
-        // 计数变化才 notify
-        self.bg_tasks_tick(now, cx);
         self.subagent_list_tick(now, cx);
     }
 
@@ -274,7 +266,7 @@ impl Chat {
         // 分派之前：settled（Wake）与 started/updated（View）都覆盖
         if batch.events.iter().any(|e| e.kind.starts_with("task.")) {
             if let Some(target) = batch.target.as_deref() {
-                self.bg_note_session(target);
+                self.agent_tasks_note_session(target);
             }
         }
         // gen fencing：拿「开始那一代」与当前分支代号比；过期批次只记账不投递。

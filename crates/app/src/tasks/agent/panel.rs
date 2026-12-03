@@ -69,7 +69,7 @@ pub(crate) fn overlay(
     let now = now_ms();
     let rows: Vec<PanelRow> = chat
         .agent_tasks
-        .rows
+        .rows()
         .iter()
         .map(|r| row(r, now, can_stop))
         .collect();

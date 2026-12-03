@@ -160,7 +160,7 @@ pub(super) fn dialogs_surface(chat: &Chat, cx: &Context<Chat>) -> Value {
                 "owner": at.owner.as_ref().map(|p| p.display().to_string()),
                 "running": at.running_count(),
                 "done": at.done_count(),
-                "rows": at.rows.iter().map(|r| json!({
+                "rows": at.rows().iter().map(|r| json!({
                     "task_id": r.task_id,
                     "status": r.status.as_str(),
                     "pid": r.pid,

@@ -67,7 +67,7 @@ impl AgentTaskRow {
 }
 
 /// 读台账 → 视图行（运行中在前、各自按时间倒序，历史裁到 [`HISTORY_LIMIT`]）。
-pub(crate) fn load(path: &Path) -> Vec<AgentTaskRow> {
+pub(super) fn load(path: &Path) -> Vec<AgentTaskRow> {
     let Some(text) = read_capped(path) else {
         return Vec::new();
     };
@@ -75,7 +75,7 @@ pub(crate) fn load(path: &Path) -> Vec<AgentTaskRow> {
 }
 
 /// 排序 + 裁剪（纯函数，单测直接喂行）。
-pub(crate) fn shape(mut rows: Vec<AgentTaskRow>) -> Vec<AgentTaskRow> {
+pub(super) fn shape(mut rows: Vec<AgentTaskRow>) -> Vec<AgentTaskRow> {
     rows.sort_by(|a, b| {
         b.status
             .is_running()
@@ -205,13 +205,8 @@ fn parse(text: &str) -> Vec<AgentTaskRow> {
     rows
 }
 
-/// 文件名是否任务台账（`*.tasks.jsonl`；跨会话扫描过滤用）。
-pub(crate) fn is_task_ledger(path: &Path) -> bool {
-    pi_link::paths::session_file_from_agent_task_ledger(path).is_some()
-}
-
 /// 只读文件尾 `max_bytes`（跨会话扫描：只找还在跑/刚结束的行）。
-pub(crate) fn load_tail(path: &Path, max_bytes: u64) -> Vec<AgentTaskRow> {
+pub(super) fn load_tail(path: &Path, max_bytes: u64) -> Vec<AgentTaskRow> {
     let Some(text) = read_tail(path, max_bytes) else {
         return Vec::new();
     };

@@ -151,7 +151,7 @@ pub(crate) fn session_fn_bar(
         .child({
             let slot = chat.agent_tasks.anchor.clone();
             let on = chat.agent_tasks.open;
-            let enabled = !chat.agent_tasks.rows.is_empty();
+            let enabled = !chat.agent_tasks.rows().is_empty();
             let running = chat.agent_tasks.running_count();
             let label: gpui::SharedString = if running > 0 {
                 format!("{} {running}", tr("agent_task.title")).into()

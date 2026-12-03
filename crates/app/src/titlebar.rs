@@ -152,7 +152,7 @@ pub(crate) fn topbar_l(
     // 全 PF 口径 = BgIndex 投影（psp 清单 + 观察集：046 task 会话、隐藏
     // 会话——启动扫描基线 + S7 task.* 事件增量）。零 = 不渲染不占位；
     // 非交互（tip 可点穿，不拦点击）；面板居右时也落在头部钮区尾部
-    let bg_running = chat.agent_tasks.bg.total_running();
+    let bg_running = chat.agent_tasks.index.total_running();
     if bg_running > 0 {
         bar = bar.child(
             div()

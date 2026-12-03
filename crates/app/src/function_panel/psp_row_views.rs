@@ -63,7 +63,7 @@ pub(crate) fn session_row_view(
     });
     // 后台任务运行中（095-1）：台账投影（bg.rs 缓存，渲染层查表零读盘）——
     // 轮歇（无转圈）但还有活，状态槽顶 monitor-play 标记
-    let bg_tasks = chat.agent_tasks.bg.count(&info.path) > 0;
+    let bg_tasks = chat.agent_tasks.index.count(&info.path) > 0;
     let title: SharedString = info
         .name
         .clone()

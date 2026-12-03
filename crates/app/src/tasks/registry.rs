@@ -17,17 +17,14 @@ use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
 
 use pf_context::domain::tasks::{TaskKind, TaskRun, TaskStatus};
 
-use super::agent::ledger::{self, AgentTaskRow};
+use super::agent::ledger::AgentTaskRow;
 use crate::session::runtime::ChildStatus;
 
 /// 历史行保留上限（运行中的行全留，终态只留最近这么多）。
 pub(crate) const HISTORY_LIMIT: usize = 50;
-/// 跨会话扫描单文件读尾上限：只要「还在跑 / 刚结束」的几行，不搬全史。
-const SCAN_TAIL_BYTES: u64 = 64 * 1024;
 
 /// 聚合行的来源（UI 分组 / 排障用）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,15 +67,12 @@ pub(crate) struct RegistryRow {
     pub detail: Option<String>,
 }
 
-/// 跨会话扫描结果的中转站：后台线程写一次，UI 泵取走。
-static SCAN: OnceLock<Mutex<Option<Vec<RegistryRow>>>> = OnceLock::new();
-
-fn scan_slot() -> &'static Mutex<Option<Vec<RegistryRow>>> {
-    SCAN.get_or_init(|| Mutex::new(None))
-}
-
 /// 启动一次后台扫描（服务端会话根 → 全部 `*.tasks.jsonl`）。
 /// 线程名固定 `pf-scan-tasks`；设备慢/目录大也不挡首帧（铁律）。
+///
+/// 扫描只产**会话清单**：把「哪些会话有台账」交给 `agent_tasks` 的唯一
+/// 投影（[`super::agent::index::stash_baseline`]）做观察圈基线——行数据
+/// 由投影统一读取，本模块不再持第二份。
 pub(crate) fn spawn_scan() {
     let Some(root) = pi_link::sessions::sessions_root() else {
         return;
@@ -87,24 +81,11 @@ pub(crate) fn spawn_scan() {
         .name("pf-scan-tasks".into())
         .spawn(move || {
             let t0 = std::time::Instant::now();
-            let (rows, sessions) = scan_ledgers_with_sessions(&root);
-            // 基线上交：topbar 后台任务总数的清单外观察集（bg.rs）
-            super::agent::bg::stash_baseline(sessions);
-            let n = rows.len();
-            if let Ok(mut slot) = scan_slot().lock() {
-                *slot = Some(rows);
-            }
+            let sessions = scan_task_ledger_sessions(&root);
+            super::agent::index::stash_baseline(sessions);
             crate::perf_span("tasks.registry_scan", t0);
-            if n > 0 {
-                pf_context::log("tasks", &format!("registry scan: {n} ledger row(s)"));
-            }
         })
         .ok();
-}
-
-/// 取走扫描结果（没到/已取过 = None）。
-pub(crate) fn take_scan() -> Option<Vec<RegistryRow>> {
-    scan_slot().lock().ok().and_then(|mut s| s.take())
 }
 
 /// 聚合状态（Chat 直属字段）。
@@ -112,8 +93,6 @@ pub(crate) fn take_scan() -> Option<Vec<RegistryRow>> {
 pub(crate) struct TaskRegistry {
     pub rows: Vec<RegistryRow>,
     pub running: usize,
-    /// 跨会话扫描行（启动时一次；取走后常驻，不反复扫盘）
-    pub scanned: Vec<RegistryRow>,
     /// 运行中的子代理数（T4 按钮/状态栏聚合的 O(1) 读点）
     pub subagents_running: u32,
     /// 上次发布时的状态签名（变迁检测）
@@ -295,21 +274,14 @@ pub(crate) fn status_color(status: TaskStatus, t: &crate::appearance::theme::The
     }
 }
 
-/// 扫会话根下所有 `*.tasks.jsonl`（跨会话历史/孤儿任务）。
+/// 扫会话根下所有 `*.tasks.jsonl`，返回对应会话文件路径（跨会话基线）。
 ///
-/// 每次只读文件尾 [`SCAN_TAIL_BYTES`]：目的是发现**还在跑 / 刚结束**的任务，
-/// 不是搬全部历史。调用方应在后台线程里跑（启动一次 + 新项目切换时）。
-pub(crate) fn scan_ledgers(root: &Path) -> Vec<RegistryRow> {
-    scan_ledgers_with_sessions(root).0
-}
-
-/// 同 [`scan_ledgers`]，但顺带返回见过的台账对应会话路径（topbar 后台
-/// 任务总数的观察集基线，bg.rs）。
-pub(crate) fn scan_ledgers_with_sessions(root: &Path) -> (Vec<RegistryRow>, Vec<PathBuf>) {
+/// 只要会话清单——台账行由 `agent_tasks` 的唯一投影统一读取（行数据不经
+/// 本模块）。调用方应在后台线程里跑（启动一次）。
+pub(crate) fn scan_task_ledger_sessions(root: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
-    let mut sessions = Vec::new();
     let Ok(dirs) = std::fs::read_dir(root) else {
-        return (out, sessions);
+        return out;
     };
     for dir in dirs.flatten() {
         let Ok(ft) = dir.file_type() else { continue };
@@ -320,19 +292,13 @@ pub(crate) fn scan_ledgers_with_sessions(root: &Path) -> (Vec<RegistryRow>, Vec<
             continue;
         };
         for f in files.flatten() {
-            let p = f.path();
-            if !super::agent::ledger::is_task_ledger(&p) {
+            let Some(s) = pi_link::paths::session_file_from_agent_task_ledger(&f.path()) else {
                 continue;
-            }
-            if let Some(s) = pi_link::paths::session_file_from_agent_task_ledger(&p) {
-                sessions.push(s);
-            }
-            for row in ledger::load_tail(&p, SCAN_TAIL_BYTES) {
-                out.push(from_agent_row(&row));
-            }
+            };
+            out.push(s);
         }
     }
-    (out, sessions)
+    out
 }
 
 // ---- Chat 接线 ----
@@ -347,11 +313,6 @@ impl crate::Chat {
             return;
         }
         self.registry_last_tick = std::time::Instant::now();
-
-        if let Some(rows) = take_scan() {
-            self.registry.scanned = rows;
-            self.registry_force_next = true;
-        }
 
         let mut inputs: Vec<RegistryRow> = Vec::new();
 
@@ -400,31 +361,16 @@ impl crate::Chat {
         }
         self.registry.subagents_running = subagents_running;
 
-        // 当前会话的 095-1 台账（文件未变不重读）
-        if let Some(path) = self.agent_tasks_session(cx) {
-            let ledger = pi_link::paths::agent_task_ledger_path(&path);
-            let sig = std::fs::metadata(&ledger).ok().map(|m| {
-                (
-                    m.len(),
-                    m.modified()
-                        .ok()
-                        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                        .map(|d| d.as_millis() as i64)
-                        .unwrap_or(0),
-                )
-            });
-            if sig != self.registry_ledger_sig {
-                self.registry_ledger_sig = sig;
-                for row in super::agent::ledger::load(&ledger) {
-                    inputs.push(from_agent_row(&row));
-                }
+        // 095-1 会话后台任务：从唯一投影派生（不读盘——index 自己的节拍
+        // 负责读；本模块只做跨源聚合）
+        for (session, rows) in self.agent_tasks.index.entries() {
+            let _ = session;
+            for row in rows {
+                inputs.push(from_agent_row(row));
             }
         }
 
-        inputs.extend(self.registry.scanned.iter().cloned());
-
-        let force = std::mem::take(&mut self.registry_force_next);
-        let changed = self.registry.refresh(inputs) || force;
+        let changed = self.registry.refresh(inputs);
         if changed {
             let running = self.registry.running;
             let done = self.registry.rows.len().saturating_sub(running);
@@ -569,7 +515,7 @@ mod tests {
     }
 
     #[test]
-    fn scan_reads_task_ledgers_only() {
+    fn scan_collects_session_paths_only() {
         let dir = std::env::temp_dir().join(format!(
             "pf-registry-scan-{}-{}",
             std::process::id(),
@@ -580,16 +526,17 @@ mod tests {
         ));
         let sub = dir.join("--proj--");
         std::fs::create_dir_all(&sub).unwrap();
+        std::fs::write(sub.join("s.jsonl"), "{}").unwrap();
         std::fs::write(
             sub.join("s.tasks.jsonl"),
-            "{\"ts\":1,\"seq\":1,\"type\":\"started\",\"taskId\":\"t1\",\"command\":\"sleep 1\",\"startedAt\":1000}\n\
-             {\"ts\":2,\"seq\":2,\"type\":\"settled\",\"taskId\":\"t1\",\"status\":\"completed\"}\n",
+            "{\"ts\":1,\"seq\":1,\"type\":\"started\",\"taskId\":\"t1\",\"command\":\"sleep 1\",\"startedAt\":1000}
+",
         )
         .unwrap();
-        std::fs::write(sub.join("s.jsonl"), "{}").unwrap();
-        let rows = scan_ledgers(&dir);
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].status, TaskStatus::Completed);
+        std::fs::write(sub.join("other.txt"), "x").unwrap();
+        let sessions = scan_task_ledger_sessions(&dir);
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0], sub.join("s.jsonl"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
