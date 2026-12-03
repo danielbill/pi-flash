@@ -110,7 +110,8 @@ pub(crate) fn psp_view(
                             .id(SharedString::from(format!("psp-more-{key}")))
                             .relative()
                             .top(px(shift))
-                            .pl(px(45.))
+                            .flex()
+                            .justify_center()
                             .py(px(5.5))
                             // placeholder 色 + 面板字号−1（2026-10-10 定夺）
                             .text_size(crate::appearance::ui_size(11.))
