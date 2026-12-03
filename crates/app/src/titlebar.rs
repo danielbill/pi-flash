@@ -180,7 +180,9 @@ pub(crate) fn topbar_l(
                 .child(icon("monitor-play", 16., t.accent))
                 .child(
                     div()
-                        .text_size(crate::appearance::ui_size(11.))
+                        // ui(10) = 面板字号−2（2026-12-03 用户令再降一档，
+                        // 原 ui(11) 与 icon 同高抢眼）
+                        .text_size(crate::appearance::ui_size(10.))
                         .text_color(rgb(t.accent))
                         .child(bg_running.to_string()),
                 ),
@@ -205,7 +207,7 @@ pub(crate) fn topbar_l(
                 .child(icon("bot", 16., t.accent))
                 .child(
                     div()
-                        .text_size(crate::appearance::ui_size(11.))
+                        .text_size(crate::appearance::ui_size(10.)) // 同左：面板字号−2
                         .text_color(rgb(t.accent))
                         .child(subagents.to_string()),
                 ),
