@@ -22,10 +22,11 @@ use crate::ui::WithTip;
 use crate::ui::icon;
 use crate::ui::tokens::{align, space};
 
-/// 指示区常显开关（内部变量，2026-12-04 用户令默认 1 = 一直显示）：
-/// true = 三口径（后台任务/子代理/自动任务）常驻，空闲（0）呈 disabled
-/// 色；false = 回落旧态（有活才渲染）。纯代码内开关，不做设置项。
-const INDICATORS_ALWAYS_ON: bool = true;
+/// 指示区常显开关（内部变量；2026-12-04 用户令初设 1，同日二改回
+/// 0 = 不一直显示——常显零态在 380 最窄下仍被压缩遮字，「只遮掉一个 0」
+/// 不美观）：true = 三口径常驻（空闲 0 呈 disabled 色）；false = 有活才
+/// 渲染（现役态）。纯代码内开关，不做设置项。
+const INDICATORS_ALWAYS_ON: bool = false;
 
 /// tab 拖拽载荷（zed `DraggedTab` 单 pane 版）：`ix` 供悬停插入侧判定
 /// （zed drag_over 的 `ix < dragged_tab.ix` 同式）；`key` 供 drop 落位
