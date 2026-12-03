@@ -27,22 +27,6 @@
 - 只查第一个顶层元素（`echo a; sleep 30` 放行）、`<25s` 放行、`cmd`/`legacy-shell`
   方言放行、后台不可用放行——自限与 zcode 一致，不做额外花样。
 
-## Stall 看门狗（6bxp/ctkv/1ut0 一鱼三吃）
-
-结算由 child exit 事件驱动：命令永不退出（管道里 grep 等 EOF、测试 exe 孤儿
-占管道）且 `timeoutMs` 未武装时，任务会无限 running 且**没有任何信号**。看门狗
-补的就是这个信号：`#tick` 每 2s 喂 `outputBytes`，**持续 `STALL_NOTIFY_MS`（5min）
-零增长 → 注入一条 advisory**，走 completion 同款渠道（toast 给人 + `task-stall`
-custom message 只给 agent，空闲 `triggerTurn`/流式 `steer`）。
-
-- **fire ≠ 挂死**：静默编译、管道块缓冲（grep/tail/sort）长一个样，文案必须
-  传达 informational，引导结束回合继续等或一次核验后 `stop_task`，严禁
-  echo 空转（1ut0 病根）；
-- 任何字节增长即重置窗口与退避；通知指数退避封顶（`backoff^5` = 160min）；
-- 终态即退役；重放恢复的 running 不看门（无 ticker，PF 探活管裁决）；
-- 窗口可用 env 覆盖：`PF_TASKRUNNER_STALL_MS` / `PF_TASKRUNNER_STALL_BACKOFF`
-  （运维调参 / 测试缩窗）；纯逻辑在 `stall.ts`，时间行为全部单测钉死。
-
 ## 落点（与 PF 侧同规则，两侧各自算、不传参）
 
 会话文件 `…/<主名>.jsonl` 旁：

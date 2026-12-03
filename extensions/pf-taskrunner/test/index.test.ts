@@ -195,38 +195,6 @@ test("流式中结算走 steer，不抢当前轮", async () => {
 	}
 });
 
-test("stall advisory 走 task-stall custom message：agent-only、无 entry，env 可缩窗（6bxp/ctkv/1ut0 兕底信号接线）", async () => {
-	const { dir, cleanup } = makeTmpDir();
-	try {
-		process.env.PF_TASKRUNNER_STALL_MS = "200";
-		const fake = mountFakePi();
-		const ctx = ctxOf(dir, true, fake);
-		await fake.hooks.get("session_start")?.({ type: "session_start", reason: "startup" }, ctx);
-		const run = fake.tools.get("run_async");
-		assert.ok(run);
-		const result = (await run.execute("call", { command: nodeDelayedEcho("slow", 20_000) }, undefined, undefined, ctx)) as {
-			content: Array<{ text: string }>;
-		};
-		const taskId = /Started (task_\S+)/.exec(result.content[0]?.text ?? "")?.[1];
-		assert.ok(taskId);
-
-		await waitFor(() => fake.messages.some((m) => m.message.customType === "task-stall"), 12_000, 50);
-		const stall = fake.messages.find((m) => m.message.customType === "task-stall");
-		assert.equal(stall?.message.display, false, "stall 与 completion 同款：不进 transcript");
-		assert.equal((stall?.message.details as { taskId: string }).taskId, taskId);
-		assert.match(String(stall?.message.content), /informational, not proof of a hang/);
-		assert.match(String(stall?.message.content), /end your turn and keep waiting/);
-		assert.deepEqual(stall?.options, { triggerTurn: true }, "空闲时唤醒 agent 轮（不许 echo 空转）");
-		assert.equal(fake.entries.length, 0, "stall 不落 entry：面板不投影运行中瞬时态");
-		assert.ok(fake.notices.some((n) => n.includes(taskId)), "人有 toast");
-
-		await fake.hooks.get("session_shutdown")?.({ type: "session_shutdown", reason: "quit" }, ctx);
-	} finally {
-		delete process.env.PF_TASKRUNNER_STALL_MS;
-		cleanup();
-	}
-});
-
 test("shutdown(reload) 不杀任务：后台可脱离 turn，不可脱离 session", async () => {
 	const { dir, cleanup } = makeTmpDir();
 	try {

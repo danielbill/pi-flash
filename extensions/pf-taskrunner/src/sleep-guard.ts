@@ -43,7 +43,6 @@ export interface SleepGuardVerdict {
 const ADVICE =
 	"To wait for a condition, call run_async with an until-loop (e.g. run_async(\"until <check>; do sleep 2; done\")); you are notified when it exits. " +
 	"To wait for a command you started, call run_async directly. " +
-	"While a background task runs, waiting means ending your turn — you are woken on exit; do not emit filler output to pass time. " +
 	"Do not chain shorter sleeps to work around this block.";
 
 export interface ForegroundTimeoutVerdict {

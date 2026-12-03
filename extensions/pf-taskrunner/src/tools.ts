@@ -91,18 +91,18 @@ export function buildToolDefs(runner: TaskRunner): ToolDef[] {
 		name: "run_async",
 		label: "Run Async",
 		description:
-			`Run a shell command in the background and return immediately. Use this for anything that takes longer than ${FOREGROUND_SLEEP_MIN_SECONDS} seconds or duration is uncertain (builds, test suites, dev servers, log tailing) and for waiting on a condition: \`run_async('until grep -q ready build.log; do sleep 2; done')\`. You are notified when the task exits. Output goes to a file (never into this conversation) — read that file with the read tool for progress and query_tasks for status; do not poll with short sleeps. Arm timeoutMs for build/test commands: the harness tree-kills the whole process group on timeout, while shell-level \`timeout\` or piping through grep/tail can orphan a test executable that still holds the output pipe — the task then never exits and never settles (a stall notice every few minutes is your only signal).`,
+			`Run a shell command in the background and return immediately. Use this for anything that takes longer than ${FOREGROUND_SLEEP_MIN_SECONDS} seconds or duration is uncertain (builds, test suites, dev servers, log tailing) and for waiting on a condition: \`run_async('until grep -q ready build.log; do sleep 2; done')\`. You are notified when the task exits. Output goes to a file (never into this conversation) — read that file with the read tool for progress and query_tasks for status; do not poll with short sleeps.`,
 		promptSnippet: "Start a long command in the background; you are notified when it exits",
 		promptGuidelines: [
 			`Tasks that take more than ${FOREGROUND_SLEEP_MIN_SECONDS} seconds or duration is uncertain (builds, test suites, waiting on conditions) always run asynchronously via run_async and never block the main conversation — that includes foreground sleeps ≥${FOREGROUND_SLEEP_MIN_SECONDS}s and sleep-poll loops: start it and end your turn, the completion notification wakes you.`,
-			"Do not check progress in a tight loop or immediately after starting a task; the exit notification is guaranteed, so query_tasks and reading the output file are for on-demand inspection only. While waiting, waiting means ending your turn — never emit filler output (echo, idle chatter) to pass time; a stall notice (no output growth for a few minutes) is informational, not proof of a hang: keep waiting unless one check proves it stuck.",
+			"Do not check progress in a tight loop or immediately after starting a task; the exit notification is guaranteed, so query_tasks and reading the output file are for on-demand inspection only.",
 		],
 		parameters: {
 			type: "object",
 			properties: {
 				command: { type: "string", description: "Shell command (bash syntax) to run in the background." },
 				description: { type: "string", description: "Short human label for the task list, e.g. \"cargo test -p pi-link\"." },
-				timeoutMs: { type: "number", description: "Optional hard limit; tree-kills the whole process tree and marks killed. Arm it for build/test commands — shell-level `timeout` is NOT equivalent (kills only the direct child, orphaning test exes that hold pipes)." },
+				timeoutMs: { type: "number", description: "Optional hard limit; the task is killed and marked killed when exceeded." },
 			},
 			required: ["command"],
 		},
@@ -124,11 +124,6 @@ export function buildToolDefs(runner: TaskRunner): ToolDef[] {
 					`Started ${snap.taskId} (pid ${snap.pid ?? "?"}, ${snap.shell}) — running in background.`,
 					`command: ${shortCommand(snap.command, 200)}`,
 					`output: ${snap.outputPath}`,
-					...(timeoutMs === undefined
-						? [
-								"No timeoutMs armed: if this command never exits it never settles (stall notices every few minutes are the only signal). Arm timeoutMs for build/test commands — the harness tree-kill is not equivalent to shell-level `timeout`.",
-						]
-						: []),
 					"You will be notified when it exits (status + duration) — failure and kill included, the wake cannot be missed. Do not check status now and do not sleep-poll: query_tasks and the output file are for on-demand inspection, not for reassurance.",
 				);
 			} catch (error) {

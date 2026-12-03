@@ -6,7 +6,6 @@ import { test } from "node:test";
 import { TaskRunner } from "../src/runner.ts";
 import { buildToolDefs, toolNames } from "../src/tools.ts";
 import { FOREGROUND_SLEEP_MIN_SECONDS } from "../src/constants.ts";
-import { isTerminalStatus } from "../src/types.ts";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { makeTmpDir, nodeDelayedEcho, nodeEcho, nodeFail, waitFor } from "./helpers.ts";
 
@@ -130,48 +129,9 @@ test("query_tasks 支持状态过滤与 limit 上限", async () => {
 		assert.ok(aId);
 		await waitFor(() => runner.get(aId)?.status === "completed");
 		const onlyRunning = await find("query_tasks").execute("c2", { status: "running" }, undefined, undefined, ctx);
-		assert.match(onlyRunning.content.map((c) => c.text).join("\n"), /No tasks match/);
+		assert.match(onlyRunning.content[0]?.text ?? "", /No tasks match/);
 		const capped = await find("query_tasks").execute("c3", { limit: 999 }, undefined, undefined, ctx);
-		assert.match(capped.content.map((c) => c.text).join("\n"), /snapshot only/);
-	} finally {
-		cleanup();
-	}
-});
-
-test("timeoutMs 武装与 stall 语义在文案里（6bxp/ctkv/1ut0 防线：引导与阈值同源）", () => {
-	const { find } = defsFor(makeTmpDir().dir);
-	const run = find("run_async");
-	assert.match(run.description, /tree-kills the whole process group/);
-	assert.match(run.description, /shell-level `timeout`/);
-	assert.match(run.description, /never exits and never settles/);
-	assert.match(run.description, /stall notice every few minutes/);
-	const timeoutDesc = String((run.parameters as { properties: { timeoutMs: { description: string } } }).properties.timeoutMs.description);
-	assert.match(timeoutDesc, /shell-level `timeout` is NOT equivalent/);
-	const guidelines = run.promptGuidelines ?? [];
-	assert.match(guidelines[1] ?? "", /waiting means ending your turn/);
-	assert.match(guidelines[1] ?? "", /never emit filler output/);
-	assert.match(guidelines[1] ?? "", /stall notice.*informational, not proof of a hang/);
-});
-
-test("未武装 timeoutMs 时结果里给动态提示；武装了就不说（决策点上的那句话）", async () => {
-	const { dir, cleanup } = makeTmpDir();
-	try {
-		const { runner, find, ctx } = defsFor(dir);
-		const idOf = (r: { content: Array<{ text: string }> }) =>
-			/Started (task_\S+)/.exec(r.content[0]?.text ?? "")?.[1];
-		const unarmed = await find("run_async").execute("c1", { command: nodeEcho("x") }, undefined, undefined, ctx);
-		assert.match(unarmed.content.map((c) => c.text).join("\n"), /No timeoutMs armed/);
-		const armed = await find("run_async").execute("c2", { command: nodeEcho("y"), timeoutMs: 60_000 }, undefined, undefined, ctx);
-		assert.doesNotMatch(armed.content.map((c) => c.text).join("\n"), /No timeoutMs armed/);
-		const id1 = idOf(unarmed);
-		const id2 = idOf(armed);
-		assert.ok(id1 && id2);
-		// 等两个任务终态再清临时目录（Windows 上句柄未释放时 rm 会留垃圾）
-		await waitFor(() => {
-			const a = runner.get(id1 as string)?.status;
-			const b = runner.get(id2 as string)?.status;
-			return (!!a && isTerminalStatus(a)) && (!!b && isTerminalStatus(b));
-		});
+		assert.match(capped.content[0]?.text ?? "", /snapshot only/);
 	} finally {
 		cleanup();
 	}
