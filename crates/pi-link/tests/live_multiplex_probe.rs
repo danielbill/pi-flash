@@ -120,26 +120,55 @@ fn probe_multiplex_two_sessions_one_process() {
     assert!(resp_a.is_some(), "get_state sess-a no success response");
     eprintln!("get_state sess-a ✓");
 
-    // 5. sess-b 建实例 + get_state：同进程第二会话路由正确
+    // 5. sess-b 建实例 + get_state：同进程第二会话路由正确。
+    //    048-P2c 竞态回归：session_new 后**不等 done 立即**发命令
+    //    （复刻 app open 路径 spawn 一返回就发 GetMessages 的时序），
+    //    修复前命中 mux 建会话窗（Controller.create 数秒）→ Unknown
+    //    session 错回执；修复后 mux 暂存、建完按序放行。
     session.session_new("sess-b", &params).unwrap();
-    let done_b = wait_for(
-        &mut rx,
-        deadline,
-        |env| matches!(env, EnvelopeIn::SessionNewDone { sid, ok: true, .. } if sid == "sess-b"),
-    );
-    assert!(done_b.is_some(), "session_new sess-b not done");
     let id_b = session.send_cmd("sess-b", &Command::GetState).unwrap();
-    let resp_b = wait_for(&mut rx, deadline, |env| match env {
-        EnvelopeIn::Ev { sid, event } => match event {
-            pi_link::protocol::Event::Response { id, success, .. } => {
-                sid == "sess-b" && id.as_str() == id_b && *success
+    let mut done_b = false;
+    let mut resp_b = false;
+    let build_deadline = Instant::now() + Duration::from_secs(120);
+    while (!done_b || !resp_b) && Instant::now() < build_deadline {
+        let env = match rx.try_next() {
+            Ok(Some(MultiplexEvent::Envelope(env))) => env,
+            Ok(Some(MultiplexEvent::Exited { code })) => {
+                eprintln!("  [exited] code={code:?}");
+                break;
             }
-            _ => false,
-        },
-        _ => false,
-    });
-    assert!(resp_b.is_some(), "get_state sess-b no success response");
-    eprintln!("session_new + get_state sess-b ✓（同进程双会话）");
+            Ok(None) => break,
+            Err(_) => {
+                std::thread::sleep(Duration::from_millis(50));
+                continue;
+            }
+        };
+        match env {
+            EnvelopeIn::SessionNewDone { sid, ok: true, .. } if sid == "sess-b" => {
+                done_b = true;
+            }
+            EnvelopeIn::Ev { sid, event } => match event {
+                pi_link::protocol::Event::Response { id, success, .. }
+                    if sid == "sess-b" && id.as_str() == id_b =>
+                {
+                    assert!(
+                        success,
+                        "race-fix broken: get_state right after session_new got error \
+                         (mux must defer commands while Controller.create is in flight)"
+                    );
+                    resp_b = true;
+                }
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+    assert!(done_b, "session_new sess-b not done");
+    assert!(
+        resp_b,
+        "get_state sess-b no success response (race window dropped it)"
+    );
+    eprintln!("session_new + 竞态窗内 get_state sess-b ✓（暂存放行）");
 
     // 6. 未知 sid：回 error response（zed 口径丢弃 + PF 需要回执配对的折中）
     let id_g = session.send_cmd("ghost", &Command::GetState).unwrap();

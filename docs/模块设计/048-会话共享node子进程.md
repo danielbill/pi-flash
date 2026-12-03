@@ -149,11 +149,12 @@ node 单线程：一个会话 CPU 密集工具短暂阻塞同车事件吞吐。p
 | P3 ✅ | 崩溃广播 + 有界重试 + 投影分页 + retire 语义平移 | 杀进程演练：整组恢复 ≤ tail 秒开×N；LRU/retire 单测 |
 | P4 ✅ | 全量切换 + 兼容旗标（dev-flags：共享车 on/off，出问题一键回退单进程形状） | 全量测试绿 + 真机 24h 灰度 |
 
-**施工状态（2026-12-03）**：P2／P2b／P3／P4 代码均落地，`cargo check -p app --all-targets` 绿，
+**施工状态（2026-12-03）**：P2／P2b／P2c／P3／P4 代码均落地，`cargo check -p app --all-targets` 绿，
 pi-link **335 lib 测试全绿 + 2 个真进程探针绿**（`probe_multiplex_two_sessions_one_process`、
-`probe_pool_three_sessions_one_process`，实测 5.4s，3 会话同 pid ＝ 单飞建连铁证）。
-**待用户侧验收**：① `PI_FLASH_MULTIPLEX_POOL=1` 或 dev-flags `"multiplex_pool": true` 开旗标后真机
-任务管理器对账（3 会话应共 1 个 node pid，目标 ≤ 320MB）；② 24h 灰度。
+`probe_pool_three_sessions_one_process`，实测 5.4s，3 会话同 pid ＝ 单飞建连铁证；P2c 后探针
+加竞态回归步）。**待用户侧验收**：① `PI_FLASH_MULTIPLEX_POOL=1` 或 dev-flags `"multiplex_pool": true`
+开旗标后真机任务管理器对账（3 会话应共 1 个 node pid，目标 ≤ 320MB）；② 24h 灰度；
+③ 重开后导航/内容区历史完整、footer usage/自动压缩条目恢复。
 **P3 投影分页降为 P3.5 可选**（与共车主目标正交；当前 retire 直接 respawn `--session` 复接，
 与单进程形状行为等价，分页只影响「整组重启后一次拉起 N 会话」的瞬时开销）。
 
@@ -175,6 +176,27 @@ P2b 真机首跑修复（2026-12-03，commit `40134f35`）：重启后共车会�
 **已知遗留**：`params.env` 在 mux 是进程级写入且不回收——`PF_SESSION_KEY`（当前无扩展消费方，无害）、
 `PF_SVC_CONFIG`（仅执行域会话挂 shim，读点在 factory 内、建会话串行，当前安全）；
 真 per-session env 化留后续（需扩展契约加会话上下文通道，或 mux 建会话前后快照/恢复 env）。
+
+### 3.3.1 分发竞态（P2c，2026-12-03，第二轮真机）
+
+重启后四症状（①导航历史空 ②内容区历史空 ③footer 扩展不挂 ④模型对不上）真因：**mux 分发竞态**。
+读者回调是 `void(async …)()` 逐行并发，而 `session_new` 要 `await Controller.create`（加载全部
+扩展 + 解析模型 + 开会话文件，数秒），期间 sid 只在 `pendingNew` 不在 `sessions` 表；app open
+路径 spawn 一返回就发 `GetMessages`/`GetState`（pool 层 `session_new` 又是 fire-and-forget）——
+这些命令全部命中 `sessions.get(sid)=undefined` 拿 `Unknown session` 错回执：
+- 消息投影永不落地 → 导航 `build_nav_summary` 遍历的 `self.messages` 只剩尾窗+新消息（①②；
+  pi 侧分支本身是全的——实测本会话活跃分支 1680 条目直溯文件头）；
+- `get_state` 空转 → footer 状态陈旧/空（③④的显性面）。
+
+修法（纯 mux 侧，不改协议、不改宿主）：
+- **生命周期串行链** `lifecycleChain`：session_new / session_close 逐个排队，避免 close 撞在建；
+- **建会话暂存队列** `deferredBySid`：目标 sid 在 `pendingNew` 期间的命令暂存，建完（成败都算，
+  `finally`）按到达序放行——失败路径命令拿诚实 Unknown session 回执，不再静默悬空；
+- 命令执行体抽 `dispatchSessionCommand`（原 handleCommand + 回执 + 背压语义单份化），
+  正常路径与暂存放行路径共用；其他会话的并发分毫不动。
+
+回归锚：`live_multiplex_probe` sess-b 步改为 session_new 后**不等 done 立即**发 get_state
+（复刻 open 路径时序），断言必须 success。
 
 ## 3.4 retire 语义平移（047 联动）
 

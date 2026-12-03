@@ -98,6 +98,34 @@ const agentDir = getAgentDir();
 const sessions = new Map();
 /** 建会话中的 sid（并发防御：同 sid 重复 session_new 拒绝）。 */
 const pendingNew = new Set();
+/** 建会话期间的来件暂存（048-P2c 分发竞态修复）：Controller.create 要
+ *  加载全部扩展+解析模型+开会话文件（数秒），期间 sid 不在 sessions 表——
+ *  读者回调是 void 脱手逐行并发，紧随 session_new 的宿主命令
+ *  （open 路径 spawn 一返回就发 GetMessages/GetState）会命中
+ *  `sessions.get(sid)=undefined` 拿到 Unknown session 错回执：消息投影
+ *  永远不落地（导航/内容区历史空白、get_state 空）。建完统一放行。
+ *  只暂存目标会话的命令，其余会话的并发不受影响。 */
+const deferredBySid = new Map();
+/** 生命周期互斥链：session_new / session_close 串行（避免 close 撞上
+ *  在建、重建窗口表状态交错；命令面仍并发）。 */
+let lifecycleChain = Promise.resolve();
+/** sid 建会话未完成 → 暂存此命令（建完由 drainDeferred 放行）。 */
+function deferWhileBuilding(sid, run) {
+  let q = deferredBySid.get(sid);
+  if (!q) {
+    q = [];
+    deferredBySid.set(sid, q);
+  }
+  q.push(run);
+}
+/** 建会话收场（成败都算）：按序放行暂存命令——失败时命令拿到
+ *  Unknown session 错回执（诚实语义），成功时正常执行。 */
+function drainDeferred(sid) {
+  const q = deferredBySid.get(sid);
+  if (!q) return;
+  deferredBySid.delete(sid);
+  for (const run of q) void (async () => run())();
+}
 /** 诊断去重键（AgentSessionRuntime.takeUnreportedDiagnostics 同款语义在
  *  进程级做一遍：同 type+message 的诊断只发一次 stderr）。 */
 const reportedDiagnosticKeys = new Set();
@@ -853,25 +881,8 @@ class Controller {
 // ══════════════════════════════════════════════════════════════════
 
 async function handleSessionNew(sid, params) {
-  if (sessions.has(sid)) {
-    emitCtrl({
-      ctrl: "session_new_done",
-      sid,
-      ok: false,
-      error: `session already exists: ${sid}`,
-    });
-    return;
-  }
-  if (pendingNew.has(sid)) {
-    emitCtrl({
-      ctrl: "session_new_done",
-      sid,
-      ok: false,
-      error: `session creation in flight: ${sid}`,
-    });
-    return;
-  }
-  pendingNew.add(sid);
+  // 048-P2c：占位（pendingNew.add）已由分发器同步完成，这里不再重查——
+  // 查了会在链式微任务里把自己拒掉（creation in flight）。
   try {
     const controller = await Controller.create(sid, params ?? {});
     // rebind 回调：fork/new/switch 后 AgentSessionRuntime 自动调。
@@ -892,6 +903,9 @@ async function handleSessionNew(sid, params) {
     });
   } finally {
     pendingNew.delete(sid);
+    // 048-P2c：无论成败，建会话期间的暂存命令都在这里放行——放在
+    // finally 保证失败路径也能给宿主诚实回执，不再静默悬空。
+    drainDeferred(sid);
   }
 }
 
@@ -932,6 +946,43 @@ async function shutdownAll(exitCode = 0) {
 }
 
 // ── stdin：信封分发 ──
+/** 单条会话命令执行（sessions 表在册才可调；建会话暂存路径也走这里）。
+ *  从分发循环抽出：P2c 的暂存放行需要复用同一套 handleCommand + 回执 +
+ *  背压语义，不能复制两份。 */
+async function dispatchSessionCommand(sid, parsed) {
+  const controller = sessions.get(sid);
+  if (!controller) {
+    emitEv(sid, {
+      id: parsed.cmd.id,
+      type: "response",
+      command: parsed.cmd.type ?? "unknown",
+      success: false,
+      error: `Unknown session: ${sid}`,
+    });
+    return;
+  }
+  if (parsed.cmd.type === "extension_ui_response") {
+    controller.resolveUiResponse(parsed.cmd);
+    return;
+  }
+  try {
+    const response = await controller.handleCommand(parsed.cmd);
+    if (response) {
+      emitEv(sid, response);
+      await waitForRawStdoutBackpressure();
+    }
+  } catch (e) {
+    emitEv(sid, {
+      id: parsed.cmd.id,
+      type: "response",
+      command: parsed.cmd.type,
+      success: false,
+      error: e instanceof Error ? e.message : String(e),
+    });
+    await waitForRawStdoutBackpressure();
+  }
+}
+
 attachJsonlLineReader(process.stdin, (line) => {
   void (async () => {
     let parsed;
@@ -952,14 +1003,69 @@ attachJsonlLineReader(process.stdin, (line) => {
     const { sid } = parsed;
     if (typeof sid === "string" && sid.length > 0) {
       if (parsed.ctrl === "session_new") {
-        await handleSessionNew(sid, parsed.params);
+        // 048-P2c：生命周期串行链 + 建会话暂存命令。占位必须**同步**做：
+        // handleSessionNew 挂在链上要等微任务，而宿主紧随 session_new 的
+        // 命令信封（open 路径 spawn 一返回就发 GetMessages/GetState）
+        // 同拍就到——不同步占位，暂存通道看不见它，照旧打 Unknown
+        // session（竞态回归步实测抓过）。
+        if (sessions.has(sid)) {
+          emitCtrl({
+            ctrl: "session_new_done",
+            sid,
+            ok: false,
+            error: `session already exists: ${sid}`,
+          });
+          return;
+        }
+        if (pendingNew.has(sid)) {
+          emitCtrl({
+            ctrl: "session_new_done",
+            sid,
+            ok: false,
+            error: `session creation in flight: ${sid}`,
+          });
+          return;
+        }
+        pendingNew.add(sid);
+        lifecycleChain = lifecycleChain
+          .then(() => handleSessionNew(sid, parsed.params))
+          .then(
+            () => {},
+            () => {},
+          );
         return;
       }
       if (parsed.ctrl === "session_close") {
-        await closeSession(sid);
+        lifecycleChain = lifecycleChain
+          .then(() => closeSession(sid))
+          .then(
+            () => {},
+            () => {},
+          );
         return;
       }
       if (parsed.cmd && typeof parsed.cmd === "object") {
+        // 048-P2c：建会话中（不在 sessions 表）→ 暂存而非回 Unknown
+        // session。建完由 drainDeferred 按到达序放行。
+        if (pendingNew.has(sid)) {
+          deferWhileBuilding(sid, () => {
+            void (async () => {
+              try {
+                await dispatchSessionCommand(sid, parsed);
+              } catch (e) {
+                emitEv(sid, {
+                  id: parsed.cmd.id,
+                  type: "response",
+                  command: parsed.cmd.type ?? "unknown",
+                  success: false,
+                  error: e instanceof Error ? e.message : String(e),
+                });
+              }
+              await waitForRawStdoutBackpressure();
+            })();
+          });
+          return;
+        }
         const controller = sessions.get(sid);
         if (!controller) {
           // 未知 sid 只回错不崩（zed：未知 session warn 丢弃——这里宿主
@@ -973,26 +1079,7 @@ attachJsonlLineReader(process.stdin, (line) => {
           });
           return;
         }
-        if (parsed.cmd.type === "extension_ui_response") {
-          controller.resolveUiResponse(parsed.cmd);
-          return;
-        }
-        try {
-          const response = await controller.handleCommand(parsed.cmd);
-          if (response) {
-            emitEv(sid, response);
-            await waitForRawStdoutBackpressure();
-          }
-        } catch (e) {
-          emitEv(sid, {
-            id: parsed.cmd.id,
-            type: "response",
-            command: parsed.cmd.type,
-            success: false,
-            error: e instanceof Error ? e.message : String(e),
-          });
-          await waitForRawStdoutBackpressure();
-        }
+        await dispatchSessionCommand(sid, parsed);
         return;
       }
       emitCtrl({ ctrl: "error", sid, error: "envelope requires cmd or session ctrl" });
