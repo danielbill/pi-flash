@@ -162,11 +162,13 @@ pub(crate) fn topbar_l(
                 .items_center()
                 .gap(px(space::SP4))
                 .with_tip("psp.bg_tasks")
-                .child(icon("monitor-play", crate::ui::tokens::icon::SM, t.accent))
+                // 20 = 菜单三横同档（040-1：细线图形升 20 光学对齐；
+                // monitor-play 同为细线，18 盒里小一圈）
+                .child(icon("monitor-play", 20., t.accent))
                 .child(
                     div()
                         .text_size(crate::appearance::ui_size(11.))
-                        .text_color(rgb(t.text))
+                        .text_color(rgb(t.accent))
                         .child(bg_running.to_string()),
                 ),
         );
