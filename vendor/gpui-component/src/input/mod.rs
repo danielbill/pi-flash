@@ -18,6 +18,7 @@ mod rope_ext;
 mod search;
 mod state;
 mod tab_map;
+pub use tab_map::pif_expanded_to_source;
 mod text_input;
 mod wrap_map;
 

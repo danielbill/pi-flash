@@ -4,6 +4,25 @@
 > 与 `docs/agents/*.md`。`待复验` 条目 = 当前待跑的手工清单。2026-11-11 全文压缩：过程
 > 叙事与返工史删去，需要时查 git 历史。
 
+## 已修复（2026-12-04）——输入框鼠标移动崩进程（tab 反算下溢，pi-flash-0q4q）
+
+- 现象：真机鼠标移入输入框即崩（行首为 tab 的行、指针落缩进左侧），
+  `pi-flash-dev/logs/crash-1796337777-8744`：`tab_map.rs:438 attempt to
+  subtract with overflow`；panic 在 Win32 window_procedure 内不可 unwind
+  → 进程 abort（双日志同一次）。
+- 根因：vendor gpui-component `TabExpansion::expanded_to_source` 段起点
+  `exp - count + 1` 因结合序先算 `exp - count`；tab 段贴行首
+  （run_before = exp+1）时 0-1 下溢。zed 原版 collapse_tabs 是流式 cursor
+  + 显式 Bias，减法全带守卫（先判 `expanded_bytes > column` 再减），无此
+  下溢面；查表移植时引入（state.rs 命中反算 `saturating_sub(indent)` 把
+  行内列打到 0 是触发入口，非根因）。
+- 修法：叶子函数改有界运算（`(exp+1).saturating_sub(run_before)`，恒
+  精确不饱和）+ off_in_seg/seg_len 恒等式重排，非崩场景逐位等价；段首
+  落 tab 起点 = zed Bias::Left 同款。三处调用点（state.rs
+  2437/2468/3146）全在叶子受益。
+- 验证：`cargo test -p app --test vendor_tab_map` 绿（事故签名全位置
+  扫 + 半分钉值 + 旧实现逐位对拍；测试缝 `pif_expanded_to_source`）。
+
 ## 待复验（2026-12-03 修复）——空闲退役永不触发（扩展状态推送重置空闲窗）
 
 - 现象：048-T5 台架实测 a-mid 失焦 240s 不退役（窗 60s + tick 30s，应 ~90s 退）；

@@ -434,21 +434,20 @@ impl TabExpansion {
         let exp = exp.min(self.map.len().saturating_sub(1));
         let src = self.map[exp];
         if self.is_tab[exp] {
-            // tab 段内相对位置过半 → 落 tab 之后（源 tab 字节 +1）
-            let seg_start = exp
-                - self.is_tab[..=exp]
-                    .iter()
-                    .rev()
-                    .take_while(|&&t| t)
-                    .count()
-                + 1;
-            let seg_len = self.is_tab[exp..]
-                .iter()
-                .take_while(|&&t| t)
-                .count()
-                + (exp - seg_start)
-                + 1;
-            if exp - seg_start >= seg_len / 2 {
+            // tab 段内相对位置过半 → 落 tab 之后（源 tab 字节 +1）。
+            // 运算全部有界（zed collapse_tabs 同款守卫式）：[..=exp] 只有
+            // exp+1 个元素 → run_before ≤ exp+1，`(exp+1).saturating_sub`
+            // 恒精确不饱和。旧式 `exp - count + 1` 因结合序先算
+            // `exp - count`，段贴行首（exp=0 且行首即 tab——鼠标落缩进
+            // 左侧经 state.rs saturating_sub(indent) 打到 0）时 0-1 下溢
+            // panic（pi-flash-0q4q，真机崩 crash-1796337777）。非崩场景
+            // 与旧式逐位等价（off_in_seg/seg_len 恒等式不变）。
+            let run_before = self.is_tab[..=exp].iter().rev().take_while(|&&t| t).count();
+            let run_after = self.is_tab[exp..].iter().take_while(|&&t| t).count();
+            let seg_start = (exp + 1).saturating_sub(run_before);
+            let off_in_seg = exp - seg_start;
+            let seg_len = run_after + off_in_seg + 1;
+            if off_in_seg >= seg_len / 2 {
                 return (src + 1).min(self.src_len());
             }
         }
@@ -458,6 +457,13 @@ impl TabExpansion {
     fn src_len(&self) -> usize {
         *self.map.last().unwrap_or(&0)
     }
+}
+
+/// PF 测试缝（pi-flash-0q4q）：vendor 测试目标因 workspace 排除跑不了
+/// （docs/agents/gpui.md），app 侧回归 `crates/app/tests/vendor_tab_map.rs`
+/// 经此构造 TabExpansion 反算。升级 vendor 重套本文件补丁时保留。
+pub fn pif_expanded_to_source(line: &str, tab_size: u32, max_exp: u32, exp: usize) -> usize {
+    TabExpansion::build(line, tab_size, max_exp).expanded_to_source(exp)
 }
 
 /// 把相对行源字节坐标的 runs 重排到展开坐标（shape 输入用）。
