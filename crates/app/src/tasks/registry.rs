@@ -110,6 +110,17 @@ impl TaskRegistry {
         self.rows = std::mem::take(&mut rows);
         changed
     }
+
+    /// 046 自动任务（Agent+脚本）运行数（2026-12-04 用户令：topbar 第三
+    /// 指示口径）。跨源聚合里只取本源——不与后台任务/子代理重复计数。
+    pub(crate) fn running_auto(&self) -> usize {
+        self.rows
+            .iter()
+            .filter(|r| {
+                r.status.is_running() && matches!(r.source, Source::AutoAgent | Source::AutoScript)
+            })
+            .count()
+    }
 }
 
 /// 排序 + 裁剪：运行中在前（按开始时间倒序），历史随后（同序），裁到

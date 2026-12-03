@@ -159,17 +159,33 @@ pub(crate) fn topbar_l(
         .agent_tasks
         .index
         .total_running_by(crate::tasks::agent::ledger::AgentCarrier::Subagent);
-    // 钮区（收放/菜单）与指示区（后台任务/子代理）的组分隔线（2026-12
+    // 046 自动任务指示（2026-12-04 用户令加第三项）：calendar-clock +
+    // 运行数，口径 = 跨源聚合里只取 AutoAgent/AutoScript 两源（
+    // `running_auto`，不与后台任务/子代理重复计数）。零 = 不渲染不占位。
+    let auto_tasks = chat.registry.running_auto();
+    // 钮区（收放/菜单）与指示区（后台任务/子代理/自动任务）的组分隔线（2026-12
     // 用户令：竖线区隔两区；四 icon 同列 padding 统一固定变量 SP4）。
     // 视觉同 title_sep（1×18、border_alpha 0x8c），仅指示可见时渲染，
     // 避免竖线尾悬空；左段间距链 = SP4 全程（见 indicator_sep）。
-    if bg_running > 0 || subagents > 0 {
+    if bg_running > 0 || subagents > 0 || auto_tasks > 0 {
         bar = bar.child(indicator_sep());
     }
+    // 可压缩指示组（2026-12-04 用户令）：竖线到段尾之间 = 压缩区——
+    // 面板居右满员（三指示双位数 + 窗口三钮）需 ~400 而 slp_w 最窄
+    // 360，装不下时本组整体收缩（flex_shrink 默认 1，min_w_0 破内容
+    // min 让收缩能发生），overflow_hidden 从右往左遮：自动任务排组尾
+    // 最先被遮，依次往前。组内各项 flex_shrink_0 保持原形——只裁不挤。
+    let mut inds = div()
+        .id("topbar-indicators")
+        .min_w_0()
+        .overflow_hidden()
+        .flex()
+        .items_center();
     if bg_running > 0 {
-        bar = bar.child(
+        inds = inds.child(
             div()
                 .id("topbar-bg-tasks")
+                .flex_shrink_0()
                 // ml 缺席：与竖线的间距由竖线 mr(SP4) 统一供给，全段不叠距
                 .flex()
                 .items_center()
@@ -194,9 +210,10 @@ pub(crate) fn topbar_l(
     // 跨会话、跨重启诚实，不再池求和。零 = 不渲染不占位；非交互（tip 可
     // 点穿）；刷新 = index 1s 节拍 + S7 task.* 事件即 notify
     if subagents > 0 {
-        bar = bar.child(
+        inds = inds.child(
             div()
                 .id("topbar-subagents")
+                .flex_shrink_0()
                 // 19 = 收放↔菜单钮的视觉间距（2026-11-26 实测：30px 盒内留白
                 // 合计 11px + 盒间 SP4；2026-12-03 用户令：数字↔bot 视觉等距，
                 // 裸 icon 无盒留白，故 ml 直接取视觉值，不再 SP4）
@@ -214,6 +231,29 @@ pub(crate) fn topbar_l(
                 ),
         );
     }
+    // 046 自动任务指示本体：排组尾——压缩区从右往左遮时**第一个被遮**
+    //（2026-12-04 用户令「太窄时后面的定时任务可以遮挡掉」）；余造型同
+    // 子代理（ml 19 视觉等距、16 icon、13px 数字写死）
+    if auto_tasks > 0 {
+        inds = inds.child(
+            div()
+                .id("topbar-auto-tasks")
+                .flex_shrink_0()
+                .ml(px(19.))
+                .flex()
+                .items_center()
+                .gap(px(space::SP4))
+                .with_tip("psp.auto_tasks")
+                .child(icon("calendar-clock", 16., t.accent))
+                .child(
+                    div()
+                        .text_size(gpui::px(13.)) // 同左：写死不随面板字号
+                        .text_color(rgb(t.accent))
+                        .child(auto_tasks.to_string()),
+                ),
+        );
+    }
+    bar = bar.child(inds);
     if panel_right {
         // 尾部窗口控制钮（迁入本段 = 窗口右上角定位不变）：flex_1 拖拽
         // 填充隔开头部两钮，分隔线分组窗口钮区。
