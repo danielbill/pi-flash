@@ -165,6 +165,17 @@ P2+P3+P4 交付明细（2026-12-03）：
 - **P3**：崩溃广播（池层 Exited 广播 + app 适配线程 EOF 等价）；有界退避（`Failed{err, failed_at}` 2s 窗内不重试 spawn）；retire 平移（`shutdown_process` → `session_close_pooled`：发 close dispose 会话实例，进程留同车其他会话；再激活走 spawn 分叉 --session 复接，与现状 retire→respawn 等价）。**投影分页降级 P3.5 可选**（与共车主目标正交，随验收实测再定）。
 - **P4**：dev-flags `multiplex_pool`（默认关=发版排除语义；`PI_FLASH_MULTIPLEX_POOL=1` / dev-flags.json 一键开；env 最高优先）；KNOWN 注册入启动日志 summary。24h 灰度 = 验收动作（用户侧）。
 
+P2b 真机首跑修复（2026-12-03，commit `40134f35`）：重启后共车会话 8 个全挂上同一 pid（17596，node 共 321MB），
+但 `agent` / `subagent_*` / `run_async` / `schedule_task` 工具面集体 not found。
+根因：subagents / pfctx_manager / taskrunner 三处 `-e` 挂载写在 `client::spawn` 的 argv 装配里，
+池化路径绕过了它——共车会话只吃到 tools_recipe 的显式扩展，宿主扩展全丢。
+修法：收口 `pi_link::client::host_mount_extensions(subagents, pfctx, taskrunner)` 为两条 spawn 路径
+唯一来源（solo 拼 argv、池化拼 `params.extensions`）；顺带补 `-ne` → `params.noExtensions` 映射
+（否则池化会话额外装载用户全局扩展与 npm 包，工具面偏离单进程形状）。
+**已知遗留**：`params.env` 在 mux 是进程级写入且不回收——`PF_SESSION_KEY`（当前无扩展消费方，无害）、
+`PF_SVC_CONFIG`（仅执行域会话挂 shim，读点在 factory 内、建会话串行，当前安全）；
+真 per-session env 化留后续（需扩展契约加会话上下文通道，或 mux 建会话前后快照/恢复 env）。
+
 ## 3.4 retire 语义平移（047 联动）
 
 retire.rs 判定逻辑不变（硬闸 + 双窗），动作变化：
