@@ -10,7 +10,7 @@ use gpui::{AnyElement, IntoElement, MouseButton, SharedString, px, rgb};
 
 use pi_link::pf_plugins::IndexEntry;
 
-use super::card::card;
+use super::card::{card, single_col};
 use super::pager::pager;
 use super::{Chat, MONO, PfTab, line, muted, spaced_label};
 use crate::appearance::theme::Theme;
@@ -85,7 +85,8 @@ fn all_body(
             crate::pf_plugin::status_bar_icon_path(p).map(|icon| (p.manifest.pkg.clone(), icon))
         })
         .collect();
-    let cols = if m.narrow { 1 } else { 2 };
+    // 列数：与卡宽同一谓词（见 card.rs `single_col`）
+    let cols = if single_col(m) { 1 } else { 2 };
     let weak_c = weak.clone();
     let m = *m;
 
@@ -129,6 +130,8 @@ fn all_body(
             row = row.child(empty_line(tr("market.pf.empty"), t));
             cards = cards.child(row);
         } else {
+            // 手工分块：每行 cols 张，末排补等宽占位——**行内 flex_1 等分**
+            // 才能两行逐卡同宽（flex_wrap 的余量按行分，末排会变宽）
             for chunk in entries.chunks(cols) {
                 let mut row = row_shell(&m);
                 for e in chunk {

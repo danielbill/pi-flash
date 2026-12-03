@@ -16,6 +16,18 @@ use crate::market::pi_native_market::design::Metrics;
 /// 长描述会画出卡外盖住 meta 行，超 50 字截断补 …。
 const DESC_MAX_CHARS: usize = 50;
 
+/// 两列布局下单卡宽下限（逻辑 px）：不足即整页转单列。取 400 = 兜底卡宽
+/// （~380）之上、常规窗宽能容双排之下的整数档。
+const CARD_MIN_W: f32 = 400.;
+
+/// 是否单列：窄屏（<768，与 pi 页同口径）或两列已挤到单卡不足 [`CARD_MIN_W`]。
+/// **卡宽（[`card`]）与行分块（`render::all_body` 的 `cols`）必须共用这个
+/// 谓词**——两处口径不一致就会出现「行按两列排、卡宽按一列算」的错位（2026-12
+/// 实测：末排卡宽与首排不一致的根因之一）。
+pub(super) fn single_col(m: &Metrics) -> bool {
+    m.narrow || m.card_w < CARD_MIN_W
+}
+
 /// 卡片作者行：**域与包名**，从 npm 全名派生（不写死发布人）。
 /// `@scope/name` → `scope · name`；
 /// 无 scope 的包名原样返回。
@@ -51,8 +63,10 @@ pub(super) fn card(
     // 算法加门，本版装不上的新版不出）→ 卡片出「更新」钮 + 版本号 ↑
     let updatable =
         installed && ledger_version_of(ledger, &e.name).is_some_and(|v| pf_updatable_entry(v, e));
-    // 窄屏（<768）：与 pi 页同口径转单列，卡宽吃满行
-    let width = if m.narrow {
+    // 单列（窄屏 / 两列太挤）：卡宽吃满行。双列：行内 `flex_1` 等分——行由
+    // render 侧分块、末排补等宽占位，所以两行逐卡同宽（grow 分块求等宽比
+    // flex_wrap 可靠：wrap 的余量是按行分的，末排卡少时会多分余量而变宽）。
+    let width = if single_col(m) {
         gpui::div().w_full()
     } else {
         gpui::div().flex_1().min_w_0()
