@@ -34,7 +34,7 @@ fn has_menu_trigger(s: &str) -> bool {
 ///
 /// `task_form` = 046 任务页【指令】嵌入态（2026-11-17 用户拍板「InputPanel
 /// 直接搬上来，只改高度/宽度、去发送钮」）：同一组件原样挂任务表单——
-/// 只换四样：统一菜单限高按视口钳（composer 在页中段，520 全高会顶出屏）、
+/// 只换四样：统一菜单限高按视口钳（composer 在页中段，全高会顶出屏）、
 /// 编辑区最小高 200、宽度不吃内容列宽封顶（随 60% 详情列走）、无发送钮；
 /// 菜单/操作栏/pill 全是会话区同一份。
 pub(crate) fn input_area(
@@ -324,6 +324,8 @@ pub(crate) fn input_area(
     // 又被列顶裁剪（用户实测）——按上一帧胶囊 bounds 测距：胶囊顶缘 −
     // 列顶净空(130 = topbar+页头+8缝) 即列内可用高，上限 700（2026-11-22
     // 用户令：再 +30）；未就绪退 500 兜底
+    // 2026-12-04 用户令：会话区统一菜单（+ 号钉住菜单 / `/` / `@` 共用壳）
+    // 限高 520 → 470（−50）
     let menu_max_h = if task_form {
         chat.tasks
             .page
@@ -333,7 +335,7 @@ pub(crate) fn input_area(
             .map(|b| (b.origin.y - px(85.)).min(px(700.)).max(px(160.)))
             .unwrap_or(px(500.))
     } else {
-        px(520.)
+        px(470.)
     };
     // 胶囊高度测量槽（导航刻度条 033 居中用）；先克隆引用再拼元素，
     // 避免 &chat.composer.composer_h 与下方 slash_menu_view(&mut chat) 借用冲突

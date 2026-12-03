@@ -587,7 +587,7 @@ pub(crate) fn slash_menu_view(
     chat: &Chat,
     weak: &gpui::WeakEntity<Chat>,
     t: &'static crate::appearance::theme::Theme,
-    // 壳限高（会话区 520；任务页嵌入态按视口钳——见 input_area）
+    // 壳限高（会话区 470；任务页嵌入态按视口钳——见 input_area）
     max_h: f32,
     cx: &gpui::App,
 ) -> gpui::AnyElement {
