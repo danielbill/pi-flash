@@ -22,6 +22,11 @@ use crate::ui::WithTip;
 use crate::ui::icon;
 use crate::ui::tokens::{align, space};
 
+/// 指示区常显开关（内部变量，2026-12-04 用户令默认 1 = 一直显示）：
+/// true = 三口径（后台任务/子代理/自动任务）常驻，空闲（0）呈 disabled
+/// 色；false = 回落旧态（有活才渲染）。纯代码内开关，不做设置项。
+const INDICATORS_ALWAYS_ON: bool = true;
+
 /// tab 拖拽载荷（zed `DraggedTab` 单 pane 版）：`ix` 供悬停插入侧判定
 /// （zed drag_over 的 `ix < dragged_tab.ix` 同式）；`key` 供 drop 落位
 /// （稳定键，防中途列表漂移错位，zed 用 item id 同语义）；其余 = 幽灵
@@ -150,7 +155,8 @@ pub(crate) fn topbar_l(
     }
     // 095-1 后台任务总数指示（2026-12 用户令加）：monitor-play + 运行数，
     // 全 PF 口径 = AgentTaskIndex 投影，载体 = shell（决策 #22：子代理另算）。
-    // 零 = 不渲染不占位；非交互（tip 可点穿，不拦点击）；面板居右时也落在头部钮区尾部
+    // 常显（INDICATORS_ALWAYS_ON）下零值也渲染（disabled 色 + 0）；非交互
+    // （tip 可点穿，不拦点击）；面板居右时也落在头部钮区尾部
     let bg_running = chat
         .agent_tasks
         .index
@@ -161,13 +167,13 @@ pub(crate) fn topbar_l(
         .total_running_by(crate::tasks::agent::ledger::AgentCarrier::Subagent);
     // 046 自动任务指示（2026-12-04 用户令加第三项）：calendar-clock +
     // 运行数，口径 = 跨源聚合里只取 AutoAgent/AutoScript 两源（
-    // `running_auto`，不与后台任务/子代理重复计数）。零 = 不渲染不占位。
+    // `running_auto`，不与后台任务/子代理重复计数）。零值常显 disabled。
     let auto_tasks = chat.registry.running_auto();
     // 钮区（收放/菜单）与指示区（后台任务/子代理/自动任务）的组分隔线（2026-12
     // 用户令：竖线区隔两区；四 icon 同列 padding 统一固定变量 SP4）。
-    // 视觉同 title_sep（1×18、border_alpha 0x8c），仅指示可见时渲染，
-    // 避免竖线尾悬空；左段间距链 = SP4 全程（见 indicator_sep）。
-    if bg_running > 0 || subagents > 0 || auto_tasks > 0 {
+    // 视觉同 title_sep（1×18、border_alpha 0x8c）；常显开 = 一直渲染，
+    // 否则有活才渲染、避免竖线尾悬空。
+    if INDICATORS_ALWAYS_ON || bg_running > 0 || subagents > 0 || auto_tasks > 0 {
         bar = bar.child(indicator_sep());
     }
     // 可压缩指示组（2026-12-04 用户令）：竖线到段尾之间 = 压缩区——
@@ -181,77 +187,35 @@ pub(crate) fn topbar_l(
         .overflow_hidden()
         .flex()
         .items_center();
-    if bg_running > 0 {
-        inds = inds.child(
-            div()
-                .id("topbar-bg-tasks")
-                .flex_shrink_0()
-                // ml 缺席：与竖线的间距由竖线 mr(SP4) 统一供给，全段不叠距
-                .flex()
-                .items_center()
-                .gap(px(space::SP4))
-                .with_tip("psp.bg_tasks")
-                // 16 = ICON_MD 档（规范「独立强调图标」用途；2026-12-03 用户令：
-                // LG 18 满框字形 vs 三横 20 细线字形，视觉仍大，降 MD）
-                .child(icon("monitor-play", 16., t.accent))
-                .child(
-                    div()
-                        // 13px 写死（2026-12-03 用户令）：不随面板字号联动——
-                        // 面板档 15→18 时 ui(10) 会从 13 放大到 16；参照 footer
-                        // ui(10) 在面板最小档 15 的渲染值（13px）定死
-                        .text_size(gpui::px(13.))
-                        .text_color(rgb(t.accent))
-                        .child(bg_running.to_string()),
-                ),
-        );
+    // 口径：bg = AgentTaskIndex shell 载体；子代理 = 同台账 subagent 载体
+    // （决策 #22，跨会话跨重启诚实）；auto = registry.running_auto()。
+    // 刷新 = index 1s 节拍 + S7 task.* 事件即 notify。
+    if INDICATORS_ALWAYS_ON || bg_running > 0 {
+        inds = inds.child(task_indicator(
+            "topbar-bg-tasks",
+            "monitor-play",
+            "psp.bg_tasks",
+            bg_running,
+            0., // 首项无 ml：与竖线的间距由竖线 mx 统一供给，全段不叠距
+        ));
     }
-    // 子代理总数指示（044-3，2026-12 用户令加，与后台任务分开两个指示）：
-    // bot + 运行数，全 PF 口径 = 同一张台账的 subagent 载体（决策 #22）——
-    // 跨会话、跨重启诚实，不再池求和。零 = 不渲染不占位；非交互（tip 可
-    // 点穿）；刷新 = index 1s 节拍 + S7 task.* 事件即 notify
-    if subagents > 0 {
-        inds = inds.child(
-            div()
-                .id("topbar-subagents")
-                .flex_shrink_0()
-                // 19 = 收放↔菜单钮的视觉间距（2026-11-26 实测：30px 盒内留白
-                // 合计 11px + 盒间 SP4；2026-12-03 用户令：数字↔bot 视觉等距，
-                // 裸 icon 无盒留白，故 ml 直接取视觉值，不再 SP4）
-                .ml(px(19.))
-                .flex()
-                .items_center()
-                .gap(px(space::SP4))
-                .with_tip("psp.subagents")
-                .child(icon("bot", 16., t.accent))
-                .child(
-                    div()
-                        .text_size(gpui::px(13.)) // 同左：写死不随面板字号
-                        .text_color(rgb(t.accent))
-                        .child(subagents.to_string()),
-                ),
-        );
+    if INDICATORS_ALWAYS_ON || subagents > 0 {
+        inds = inds.child(task_indicator(
+            "topbar-subagents",
+            "bot",
+            "psp.subagents",
+            subagents,
+            19., // 视觉间距 19（2026-11-26 实测定值，2026-12-03 延用）
+        ));
     }
-    // 046 自动任务指示本体：排组尾——压缩区从右往左遮时**第一个被遮**
-    //（2026-12-04 用户令「太窄时后面的定时任务可以遮挡掉」）；余造型同
-    // 子代理（ml 19 视觉等距、16 icon、13px 数字写死）
-    if auto_tasks > 0 {
-        inds = inds.child(
-            div()
-                .id("topbar-auto-tasks")
-                .flex_shrink_0()
-                .ml(px(19.))
-                .flex()
-                .items_center()
-                .gap(px(space::SP4))
-                .with_tip("psp.auto_tasks")
-                .child(icon("calendar-clock", 16., t.accent))
-                .child(
-                    div()
-                        .text_size(gpui::px(13.)) // 同左：写死不随面板字号
-                        .text_color(rgb(t.accent))
-                        .child(auto_tasks.to_string()),
-                ),
-        );
+    if INDICATORS_ALWAYS_ON || auto_tasks > 0 {
+        inds = inds.child(task_indicator(
+            "topbar-auto-tasks",
+            "calendar-clock",
+            "psp.auto_tasks",
+            auto_tasks,
+            19.,
+        ));
     }
     bar = bar.child(inds);
     if panel_right {
@@ -318,15 +282,48 @@ fn title_sep() -> impl gpui::IntoElement {
 }
 
 /// 指示区组分隔线：视觉同 title_sep（1×18、border_alpha 0x8c）。左右
-/// padding = 20px（2026-12-03 用户定夺，非 SP 档）：钮盒自带内边距，
-/// SP4(8) 会出现视觉不均；指示间 ml(SP4)、icon↔数字 gap(SP4) 不变。
+/// padding = 16px（2026-12-04 用户令由 20 收窄）：钮盒自带内边距，
+/// SP4(8) 会出现视觉不均；指示间 ml(19)、icon↔数字 gap(SP4) 不变。
 fn indicator_sep() -> impl gpui::IntoElement {
     let t = T();
     div()
         .w(px(1.))
         .h(px(18.))
         .bg(gpui::rgba(crate::appearance::theme::border_alpha(t, 0x8c)))
-        .mx(px(20.))
+        .mx(px(16.))
+}
+
+/// 单个任务指示（icon + 数）：有活 = accent；空闲 0 = disabled 态——调色
+/// 板无专名 disabled 色，取色阶最末 text_faint（toggle 的 disabled 配方
+/// text_dim+opacity0.4 视觉近似，这里纯色不叠层；2026-12-04 用户令
+/// 「无任务默认 disabled」）。造型统一：16 icon（ICON_MD 档，2026-12-03
+/// 用户令降档）+ 13px 数字写死（不随面板字号联动，同日用户令）；
+/// ml 由调用方给（首项 0 = 间距由竖线 mx 供给，不叠距）。
+fn task_indicator(
+    id: &'static str,
+    icon_name: &'static str,
+    tip: &'static str,
+    count: usize,
+    ml: f32,
+) -> gpui::Stateful<gpui::Div> {
+    let t = T();
+    let color = if count > 0 { t.accent } else { t.text_faint };
+    let mut d = div()
+        .id(id)
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .gap(px(space::SP4))
+        .with_tip(tip);
+    if ml > 0. {
+        d = d.ml(px(ml));
+    }
+    d.child(icon(icon_name, 16., color)).child(
+        div()
+            .text_size(gpui::px(13.))
+            .text_color(rgb(color))
+            .child(count.to_string()),
+    )
 }
 
 /// 040-1 三横菜单钮（仅 dev-flags `pi_ext_market` 开时渲染；锚点 =
