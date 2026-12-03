@@ -3,6 +3,7 @@
 
 use futures::channel::mpsc::UnboundedReceiver;
 use pi_link::protocol::Event;
+use std::path::Path;
 
 use super::*;
 
@@ -430,6 +431,22 @@ impl SessionRuntime {
         }
         // 本次进程实际携带的挂载源快照（存活判定用，见字段注释）
         self.spawned_mounts = spawned_mounts;
+        // 048 P2b：共车池路径（dev-flags `multiplex_pool`，默认关）。装配
+        // 逻辑共用（extra/envs 同源同序），出口分叉：params 化 mux 会话
+        // （3 会话共 1 进程）或 args 化单进程（现状）。池路径失败不静默
+        // 回退单进程——spawn 失败语义与现状一致（用户重试），避免"旗标
+        // 开了但悄悄走老路"的误导。
+        if pi_link::dev_flags::enabled("multiplex_pool") {
+            let params = spawn_params(&self.cwd, &extra, &envs);
+            let ev = self.agent.spawn_pooled_with(&self.key, &params, &envs);
+            if ev.is_some() {
+                pi_link::client::ext_trace(&format!(
+                    "[multiplex-pool] sid={} pooled spawn ok (epoch={})",
+                    self.key, self.agent.epoch
+                ));
+            }
+            return ev;
+        }
         self.agent.spawn_with(
             &self.cwd,
             &extra,
@@ -447,4 +464,88 @@ impl SessionRuntime {
             true,
         )
     }
+}
+
+/// 装配产物（args/envs）→ mux session_new params（048 P2b）。
+///
+/// 纯追加解析器：extra 是规整的 flag/value 交替序列（spawn 装配函数的
+/// push 语义保证），逐对读出；未知 flag 忽略（保守）。池键由
+/// `spawn_pooled` 内部从 params.extensions 读出参与，envs 白名单在
+/// pool_for 内过滤——本函数只做形状翻译。
+fn spawn_params(cwd: &Path, extra: &[String], envs: &[(String, String)]) -> serde_json::Value {
+    use serde_json::json;
+    let mut p = json!({ "cwd": cwd.to_string_lossy() });
+    let mut extensions: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < extra.len() {
+        let flag = extra[i].as_str();
+        let value = extra.get(i + 1);
+        match flag {
+            "--session" => {
+                if let Some(v) = value {
+                    p["sessionFile"] = json!(v);
+                }
+                i += 2;
+            }
+            "-e" => {
+                if let Some(v) = value {
+                    extensions.push(v.clone());
+                }
+                i += 2;
+            }
+            "--tools" => {
+                if let Some(v) = value {
+                    p["tools"] = json!(v.split(',').filter(|s| !s.is_empty()).collect::<Vec<_>>());
+                }
+                i += 2;
+            }
+            "--no-tools" => {
+                p["noTools"] = json!("all");
+                i += 1;
+            }
+            "--exclude-tools" => {
+                if let Some(v) = value {
+                    p["excludeTools"] =
+                        json!(v.split(',').filter(|s| !s.is_empty()).collect::<Vec<_>>());
+                }
+                i += 2;
+            }
+            "--mcp-config" => {
+                // pi 本体把未知长选项存 unknownFlags（mux 透传给
+                // createRuntime.extensionFlagValues；flag+value 交替数组）
+                if let Some(v) = value {
+                    p["unknownFlags"] = json!(["--mcp-config", v]);
+                }
+                i += 2;
+            }
+            "--model" => {
+                // pi CLI parity：provider/id 斜杠拆（mux L241-244 同口径）
+                if let Some(v) = value {
+                    let mut it = v.splitn(2, '/');
+                    if let (Some(provider), Some(id)) = (it.next(), it.next()) {
+                        p["provider"] = json!(provider);
+                        p["model"] = json!(id);
+                    }
+                }
+                i += 2;
+            }
+            "--thinking" => {
+                if let Some(v) = value {
+                    p["thinking"] = json!(v);
+                }
+                i += 2;
+            }
+            // tools_recipe 的 -ne / --extension-dir 等装配细节 flag：
+            // -ne 的语义由 extensions 非空承载（mux 侧 extensionFlagValues），
+            // 未知 flag 保守忽略
+            _ => i += 1,
+        }
+    }
+    if !extensions.is_empty() {
+        p["extensions"] = json!(extensions);
+    }
+    let env_obj: serde_json::Map<String, serde_json::Value> =
+        envs.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
+    p["env"] = serde_json::Value::Object(env_obj);
+    p
 }

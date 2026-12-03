@@ -69,58 +69,9 @@ function isSafeCommand(command: string): boolean {
 	return !DESTRUCTIVE_PATTERNS.some((p) => p.test(cmd));
 }
 
-// ---- 状态（单布尔，无工具快照）----
-
-let planEnabled = false;
-let pendingPlan: string | null = null;
-let pendingFeedback = "";
-let resolvePending: ((
-	verdict: "approved" | "rejected" | "feedback" | "aborted",
-) => void) | null = null;
-
-function broadcast(ctx: ExtensionContext): void {
-	try {
-		ctx.ui.setStatus(STATUS_KEY, JSON.stringify({ v: 1, enabled: planEnabled, pending: pendingPlan }));
-	} catch {
-		// 广播失败不阻断本地状态（PF 侧下次 session_start 广播会补齐）
-	}
-}
-
-function persist(ctx: ExtensionContext): void {
-	// 走 ctx.sessionManager 直写：命令 handler 里 pi.appendEntry 的 runtime
-	// action 未绑定会抛错（RPC 模式实测，探针 2026-11-08），ctx 上的
-	// sessionManager 是当前会话本体，语义等价（custom 条目 + data）。
-	ctx.sessionManager.appendCustomEntry(ENTRY_TYPE, { enabled: planEnabled });
-}
-
-/** present_plan 声明态跟随计划态（2026-11-09 用户裁决）。只在有差时调用
- * setActiveTools（它每调一次都重建系统提示词，无条件调用 = 每轮提示词
- * 缓存失效）。RPC 命令 handler 里实测可用（探针 probe-plan-tool-exposure
- * 2026-11-09；appendEntry 的 unbound 前科不适用于这对 API）。 */
-function syncToolExposure(pi: ExtensionAPI): void {
-	try {
-		const active = pi.getActiveTools();
-		const has = active.includes(PLAN_TOOL);
-		if (planEnabled && !has) {
-			pi.setActiveTools([...active, PLAN_TOOL]);
-		} else if (!planEnabled && has) {
-			pi.setActiveTools(active.filter((n) => n !== PLAN_TOOL));
-		}
-	} catch {
-		// 取/设失败退回「恒注册 + execute guard 兜底」——工具仍可用，
-		// 只是声明不随计划态收放。
-	}
-}
-
-function settle(
-	verdict: "approved" | "rejected" | "feedback" | "aborted",
-): void {
-	if (resolvePending) {
-		const res = resolvePending;
-		resolvePending = null;
-		res(verdict);
-	}
-}
+// ---- 状态（048 P2 已下沉：原模块顶层 let 会被共车进程的 jiti 模块
+// 缓存跨会话共享——A 会话开计划模式闸死全进程写入，见 §4 审计）——
+// 现住在 planModeExtension factory 闭包里，每会话一份。
 
 /** 否决走 Abort 后，transcript 里的中止错误结果在模型视角改写为用户
  * 裁决的明确反馈（否则下一轮模型看到的是 "This operation was aborted"）。
@@ -144,6 +95,59 @@ function rewriteAbortedPlanResult(m: AgentMessage): AgentMessage {
 }
 
 export default function planModeExtension(pi: ExtensionAPI): void {
+	// ---- 状态（048 P2 下沉进 factory 闭包：每 factory 调用一份，共车
+	// 进程里会话隔离——原模块顶层 let 是审计定的唯一真串源）----
+	let planEnabled = false;
+	let pendingPlan: string | null = null;
+	let pendingFeedback = "";
+	let resolvePending: ((
+		verdict: "approved" | "rejected" | "feedback" | "aborted",
+	) => void) | null = null;
+
+	function broadcast(ctx: ExtensionContext): void {
+		try {
+			ctx.ui.setStatus(STATUS_KEY, JSON.stringify({ v: 1, enabled: planEnabled, pending: pendingPlan }));
+		} catch {
+			// 广播失败不阻断本地状态（PF 侧下次 session_start 广播会补齐）
+		}
+	}
+
+	function persist(ctx: ExtensionContext): void {
+		// 走 ctx.sessionManager 直写：命令 handler 里 pi.appendEntry 的 runtime
+		// action 未绑定会抛错（RPC 模式实测，探针 2026-11-08），ctx 上的
+		// sessionManager 是当前会话本体，语义等价（custom 条目 + data）。
+		ctx.sessionManager.appendCustomEntry(ENTRY_TYPE, { enabled: planEnabled });
+	}
+
+	/** present_plan 声明态跟随计划态（2026-11-09 用户裁决）。只在有差时调用
+	 * setActiveTools（它每调一次都重建系统提示词，无条件调用 = 每轮提示词
+	 * 缓存失效）。RPC 命令 handler 里实测可用（探针 probe-plan-tool-exposure
+	 * 2026-11-09；appendEntry 的 unbound 前科不适用于这对 API）。 */
+	function syncToolExposure(pi: ExtensionAPI): void {
+		try {
+			const active = pi.getActiveTools();
+			const has = active.includes(PLAN_TOOL);
+			if (planEnabled && !has) {
+				pi.setActiveTools([...active, PLAN_TOOL]);
+			} else if (!planEnabled && has) {
+				pi.setActiveTools(active.filter((n) => n !== PLAN_TOOL));
+			}
+		} catch {
+			// 取/设失败退回「恒注册 + execute guard 兜底」——工具仍可用，
+			// 只是声明不随计划态收放。
+		}
+	}
+
+	function settle(
+		verdict: "approved" | "rejected" | "feedback" | "aborted",
+	): void {
+		if (resolvePending) {
+			const res = resolvePending;
+			resolvePending = null;
+			res(verdict);
+		}
+	}
+
 	// ---- 工具闸门（裁决 2/3/6）----
 	pi.on("tool_call", async (event) => {
 		if (!planEnabled) return;

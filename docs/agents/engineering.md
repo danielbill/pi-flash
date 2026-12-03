@@ -18,6 +18,31 @@
 - **git-bash 的 `grep -i -F --` 会 core dump**（GNU grep 3.0 / MSYS，SIGABRT，退出码 134）：`grep -qiF -- pat` / `grep -iF -- pat` 必崩（`-qF --`、`-qi`、`-q` 都正常）。脚本里做「路径子串包含」判断不要用 grep，用 bash `case "${line,,}" in *"${pat,,}"*)`——轮询里顺带省掉反复起进程的开销（`scripts/upd-e2e.sh` 实录）。
 - **改脚本/文档别把行尾换行吃了**：`edit` 的 oldText 带 `\n` 而 newText 不带，会把两行并成一行。`scripts/upd-e2e.sh` 里 `$PUI shot …` 那行曾被并进前一行 `… || bad …` 的尾部，而 `A && B || C && D` 的链式求值照样打印 ✓ ——**假绿**。测试脚本改完必须 `bash -n` + 真跑一遍数断言（本次就是靠「断言数 19/19 但 PNG 不在」才发现）。
 
+## 测试挂死排查：先怀疑测试自己，再看环境（2026-12-03 实锤）
+
+048 P2 期间一个 6 行测试（`failed_state_is_retryable`）被报「running over 60 seconds」，
+前后两小时被误判为 Defender 扫描 / cargo 抢锁 / 并行干扰。真实原因三条，全是可自查的：
+
+1. **std Mutex 自死锁**：测试持着 `state.lock()` 的 guard 又调 `is_ready_state()`
+   （内部再锁同一把**不可重入**的锁）→ 永久阻塞。写法错误在于**把 guard 活过了断言**。
+   规范：`assert!` 里不要出现会再取同一把锁的方法；需要断言时先 `drop(guard)`
+   或写回 `*pool.state.lock().unwrap() = …`（临时 guard 语句末即释放）。
+   生产代码同型隐患：`ensure_ready` 持 state 锁调 `start_demux`，而后者在
+   线程创建失败分支里又锁 state——已改为 `start_demux -> bool`，失败态由持锁方置。
+2. **`timeout` / 任务 kill 只杀 cargo，不杀测试 exe**：僵尸测试进程仍占着
+   `deps/pi_link-<hash>.exe` → 下一次 `link.exe` **LNK1104**（看起来像编译问题）；
+   同时它继承着管道写端，`shell → cargo` 的 pipeline **永不关闭**，后台任务于是
+   「永远不结束、永远不发完成通知」（实测 `timeout 300` 的任务跑到 658s 才收尾，
+   是我手动 `taskkill` 关的管道）。症状：0B 输出 + 任务卡死不退。
+   处置：`tasklist | grep -i pi_link` 杀残留 exe，再重跑。
+3. **长任务不要用 `| tail -N` / `| grep` 包裹**：管道**块缓冲**，cargo 不退出就
+   0 字节输出，被杀即 0B、无从判断「编译未完成」还是「测试挂」。要么直出（`2>&1`
+   落文件），要么先 `cargo build --tests` 单独编译、再跑测试，把「编译吃超时」
+   和「测试挂」两件事分开。
+
+口诀：**先把测试进程杀净、单跑该测试（精确路径 `mod::tests::fn -- --exact`）、
+拿干净输出；别在「测试体看起来无阻塞」的直觉上往环境上推。**
+
 ## target/ 磁盘占用（实测 26G 膨胀的教训）
 
 - **deps/ 与 incremental/ 会无限囤积**：同一 crate 按指纹（feature/参数不同即换 hash）囤好几份副本，cargo 只偶尔清旧的。长期开发后 `target/debug` 膨胀到 26G（deps 15G + incremental 7.4G），大头是陈旧指纹而非当前构建。定期 `cargo clean`（或直接删这两个子目录）即可，全部可再生，无损源码。

@@ -189,3 +189,99 @@ fn probe_multiplex_two_sessions_one_process() {
     }
     eprintln!("ALL PROBE STEPS PASSED");
 }
+
+/// 048 P2 验收探针：MultiplexPool 3 会话共 1 进程（单飞建连 + demux 路由
+/// + 关实例进程存活）。WS 实测在任务管理器人工对账（验收表 3 会话 ≤ 320MB）。
+#[test]
+#[ignore]
+fn probe_pool_three_sessions_one_process() {
+    use std::sync::Arc;
+    use std::thread;
+    let pool = Arc::new(pi_link::multiplex_pool::pool_for(&[], &[]).expect("pool_for"));
+    let tmp = std::env::temp_dir().join("pf-multiplex-pool-probe");
+    std::fs::create_dir_all(&tmp).unwrap();
+    let params = serde_json::json!({ "cwd": tmp.to_string_lossy(), "noExtensions": true });
+
+    // 1. 并发三会话建连（单飞验证：ready pid 三方一致）
+    let mut rxs = Vec::new();
+    let mut handles = Vec::new();
+    for sid in ["p-a", "p-b", "p-c"] {
+        let pool = pool.clone();
+        let params = params.clone();
+        let sid = sid.to_string();
+        handles.push(thread::spawn(move || {
+            let rx = pool.session_new(&sid, &params).expect("pool session_new");
+            (sid, rx)
+        }));
+    }
+    let deadline = Instant::now() + Duration::from_secs(90);
+    for h in handles {
+        let (sid, mut rx) = h.join().unwrap();
+        let done = wait_for(
+            &mut rx,
+            deadline,
+            |env| matches!(env, EnvelopeIn::SessionNewDone { sid: s, ok: true, .. } if s == &sid),
+        );
+        assert!(done.is_some(), "pool session_new {sid} not done");
+        rxs.push((sid, rx));
+    }
+    eprintln!("pool: 3 sessions concurrent session_new ✓（单飞合并 spawn）");
+
+    // 2. ping 探活 + ready pid 一致性（同一进程铁证之一）
+    pool.ping().expect("pool ping");
+    eprintln!(
+        "pool ping ✓（3 会话共 1 进程，session_count={}）",
+        pool.session_count()
+    );
+
+    // 3. 每会话 get_state 成功（demux 路由正确 + 关实例后进程存活）
+    for (sid, rx) in rxs.iter_mut() {
+        let id = pool
+            .send_cmd(sid, &Command::GetState)
+            .expect("pool send_cmd");
+        let resp = wait_for(rx, deadline, |env| match env {
+            EnvelopeIn::Ev { sid: s, event } => match event {
+                pi_link::protocol::Event::Response { id: i, success, .. } => {
+                    s == sid && i.as_str() == id && *success
+                }
+                _ => false,
+            },
+            _ => false,
+        });
+        assert!(resp.is_some(), "pool get_state {sid} no success response");
+    }
+    eprintln!("pool get_state ×3 ✓（demux 按 sid 路由正确）");
+
+    // 4. 关 p-a：进程存活（p-b get_state 仍成功）
+    pool.session_close("p-a").expect("pool session_close");
+    let closed = {
+        let (_, rx) = rxs.iter_mut().find(|(s, _)| s == "p-a").unwrap();
+        wait_for(
+            rx,
+            deadline,
+            |env| matches!(env, EnvelopeIn::SessionClosed { sid: s, ok: true, .. } if s == "p-a"),
+        )
+    };
+    assert!(closed.is_some(), "p-a close not ok");
+    let id_b = pool
+        .send_cmd("p-b", &Command::GetState)
+        .expect("p-b send after close p-a");
+    let resp_b = {
+        let (_, rx) = rxs.iter_mut().find(|(s, _)| s == "p-b").unwrap();
+        wait_for(rx, deadline, |env| match env {
+            EnvelopeIn::Ev { sid: s, event } => match event {
+                pi_link::protocol::Event::Response { id: i, success, .. } => {
+                    s == "p-b" && i.as_str() == id_b && *success
+                }
+                _ => false,
+            },
+            _ => false,
+        })
+    };
+    assert!(resp_b.is_some(), "p-b dead after closing p-a（不该发生）");
+    eprintln!("pool session_close p-a ✓（进程存活，p-b 不受影响）");
+
+    // 5. 清理：整池 shutdown（验收 WS 在任务管理器人工对账）
+    pool.shutdown();
+    eprintln!("ALL POOL PROBE STEPS PASSED（3 会话共 1 进程）");
+}

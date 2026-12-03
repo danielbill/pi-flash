@@ -511,6 +511,19 @@ impl SessionRuntime {
 
     /// Kill the process but keep everything else (idle retire / soft drop).
     pub(crate) fn shutdown_process(&mut self) {
+        // 048 P3 retire 平移：共车会话退役 = dispose 会话实例（进程留给
+        // 同车其他会话；N=0 不杀进程）。Solo 路径 session=None 的 Drop kill
+        // 语义不变；再激活走 spawn 分叉重建（--session 复接恢复上下文，
+        // 与现状 retire→respawn 等价）。close 是 fire-and-forget：表摘除
+        // 由 demux SessionClosed 回执驱动；紧随的 respawn 同 sid 建连在
+        // 池层幂等重建里等表摘除。
+        if pi_link::dev_flags::enabled("multiplex_pool")
+            && let Some(s) = self.agent.session.take()
+        {
+            if let Err(e) = s.session_close_pooled() {
+                pi_link::client::ext_trace(&format!("[multiplex-pool] retire close sid err: {e}"));
+            }
+        }
         self.agent.session = None;
         self.spawned_mounts.clear();
         // 进程即刻不在：跑动标志就地复位。pump 退出事件可能永不到达（渠道

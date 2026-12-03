@@ -145,7 +145,7 @@ delete（删除）：按 id 删除任务（连带运行历史，不可恢复）�
           body.weekdays = params.weekdays;
         }
         if (body.kind === undefined) body.kind = "agent";
-        if (body.kind === "agent" && body.project === undefined) body.project = process.cwd();
+        if (body.kind === "agent" && body.project === undefined) body.project = ctx.cwd;
       } else if (params.action === "update" || params.action === "delete") {
         if (params.id === undefined) {
           return {

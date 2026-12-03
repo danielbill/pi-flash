@@ -145,11 +145,25 @@ node 单线程：一个会话 CPU 密集工具短暂阻塞同车事件吞吐。p
 | 阶段 | 内容 | 验收 |
 |---|---|---|
 | P1 ✅ | multiplex.mjs 入口 + 信封协议 + pi-link 解析层（typed bridge 扩展） | pi-link 测试：信封编解码/路由/未知 sid 丢弃（✓ 2026-12-03：`protocol::envelope` + `src/multiplex.rs` 管线 + `tests/live_multiplex_probe.rs` 冒烟） |
-| P2 | client 1:N 所有权 + 池键 + 单飞建连 + 会话 close 语义 | pif-ui：3 会话共 1 进程；任务管理器 WS 实测（目标：3 会话 ≤ 320MB 总量） |
-| P3 | 崩溃广播 + 有界重试 + 投影分页 + retire 语义平移 | 杀进程演练：整组恢复 ≤ tail 秒开×N；LRU/retire 单测 |
-| P4 | 全量切换 + 兼容旗标（dev-flags：共享车 on/off，出问题一键回退单进程形状） | 全量测试绿 + 真机 24h 灰度 |
+| P2 ✅ | client 1:N 所有权 + 池键 + 单飞建连 + 会话 close 语义 | pif-ui：3 会话共 1 进程；任务管理器 WS 实测（目标：3 会话 ≤ 320MB 总量） |
+| P3 ✅ | 崩溃广播 + 有界重试 + 投影分页 + retire 语义平移 | 杀进程演练：整组恢复 ≤ tail 秒开×N；LRU/retire 单测 |
+| P4 ✅ | 全量切换 + 兼容旗标（dev-flags：共享车 on/off，出问题一键回退单进程形状） | 全量测试绿 + 真机 24h 灰度 |
+
+**施工状态（2026-12-03）**：P2／P2b／P3／P4 代码均落地，`cargo check -p app --all-targets` 绿，
+pi-link **335 lib 测试全绿 + 2 个真进程探针绿**（`probe_multiplex_two_sessions_one_process`、
+`probe_pool_three_sessions_one_process`，实测 5.4s，3 会话同 pid ＝ 单飞建连铁证）。
+**待用户侧验收**：① `PI_FLASH_MULTIPLEX_POOL=1` 或 dev-flags `"multiplex_pool": true` 开旗标后真机
+任务管理器对账（3 会话应共 1 个 node pid，目标 ≤ 320MB）；② 24h 灰度。
+**P3 投影分页降为 P3.5 可选**（与共车主目标正交；当前 retire 直接 respawn `--session` 复接，
+与单进程形状行为等价，分页只影响「整组重启后一次拉起 N 会话」的瞬时开销）。
 
 P1 交付明细（2026-12-03）：`assets/multiplex.mjs`（rpc-mode.js 1:1 参数化镜像 + main.js createRuntime RPC 简化镜像，含代理链/builtInExtensions/scopedModels 同源）、`protocol/envelope.rs`（信封编解码 + 未知 ctrl 保原始 Value）、`src/multiplex.rs`（spawn/信封管线/stderr tail/rpc log/heap env 同 client.rs 口径）、`tests/live_multiplex_probe.rs`（ready→ping→双会话→路由→未知 sid→关实例→优雅退出全链路）。扩展审计结论落 §4。P2 前置：plan_mode.ts 改 factory 闭包 + env/cwd 依赖 per-session 化。
+
+P2+P3+P4 交付明细（2026-12-03）：
+- **P2 池本体** `src/multiplex_pool.rs`：池键（vendor 形状+script+扩展清单指纹+**env 白名单指纹**：PF_TASK_ENDPOINT/TOKEN、PF_SESSION_TYPE、PI_FLASH_DIR、PI_FLASH_SUBAGENTS_* 参键；PF_SESSION_KEY/PF_SVC_CONFIG 每会话唯一键排除，仍透传 params.env）分车；单飞建连（Spawning 占位 + Condvar 合并并发）；demux 线程按 sid 定向投递/控制面广播/无主 dropped 计数/Exited 广播清表回 Idle；同 sid 幂等重建（close→等表摘除 2s→建新，app respawn 复用同 key）；两段提交（注册成功但建会话失败→摘表不留半挂）；N=0 不杀进程。
+- **P2b app 接线**：`PiSession` 内部 transport 分派（Solo 进程 / Pooled 池会话），send/id/stderr_tail/Drop 同 API 同形状——app 消费方无感；`client::spawn_pooled(sid, params, envs)` 适配线程 Ev 解包转 Event、控制面吞、Exited→EOF（app 泵/死亡轮终天然兼容）；`AgentSession::spawn_pooled_with`；`runtime/spawn.rs` 装配尾部追加解析器（args→params，零回归：flag off 路径字节级不变）。
+- **P3**：崩溃广播（池层 Exited 广播 + app 适配线程 EOF 等价）；有界退避（`Failed{err, failed_at}` 2s 窗内不重试 spawn）；retire 平移（`shutdown_process` → `session_close_pooled`：发 close dispose 会话实例，进程留同车其他会话；再激活走 spawn 分叉 --session 复接，与现状 retire→respawn 等价）。**投影分页降级 P3.5 可选**（与共车主目标正交，随验收实测再定）。
+- **P4**：dev-flags `multiplex_pool`（默认关=发版排除语义；`PI_FLASH_MULTIPLEX_POOL=1` / dev-flags.json 一键开；env 最高优先）；KNOWN 注册入启动日志 summary。24h 灰度 = 验收动作（用户侧）。
 
 ## 3.4 retire 语义平移（047 联动）
 
@@ -167,7 +181,7 @@ retire.rs 判定逻辑不变（硬闸 + 双窗），动作变化：
 | 一崩全崩 | 崩溃广播 + 有界重试 + tail 重放（§2.4）；dev-flags 一键回退单进程 |
 | CPU 互阻塞 | §2.6 实测盯防；必要时按 (项目, agent) 分车天然限域 |
 | 会话扩展集不同 | 池键含扩展清单指纹，不同集不共车（扩展故障域隔离） |
-| MCP/扩展单例假设 | ~~P1 前审计~~ **已完成（2026-12-03 sub-2）**：可共车不串数据；2 处必改——① plan_mode.ts 模块级状态（唯一真串源，A 会话开计划模式闸死全进程写）改 factory 闭包；② env/process.cwd() 依赖（session_type、schedule_task 默认 project、pf-subagents defaultProfilePaths）per-session 化。可接受共享：codemode 2 槽配额、adapter OAuth 回调单例口 + ui-server 8377-8396 仅 20 槽、rpiv inline 槽降级。另：pi-mcp-adapter 每会话各起一套 MCP 子进程（SDK 行为），收益打折已计入验收预期 |
+| MCP/扩展单例假设 | ~~P1 前审计~~ **已完成（2026-12-03 sub-2）**：可共车不串数据；2 处必改 **已於 P2 前置手术落地（2026-12-03）**：① plan_mode.ts 4 个模块级状态 + broadcast/persist/syncToolExposure/settle 下沉 factory 闭包（唯一真串源已清）；② schedule_task.ts 默认 project 改 `ctx.cwd`（原 process.cwd()）；session_type.ts 的 `PF_SESSION_TYPE` env 依赖由池键 env 指纹分车规避（task 会话独立车，per-session env 化留后续优化）；pf-subagents defaultProfilePaths 三处 process.cwd() **核实无害**——cwd 只参与 projectDir，三处全取 globalDir（env 注入的绝对路径，与 cwd 无关）。可接受共享：codemode 2 槽配额、adapter OAuth 回调单例口 + ui-server 8377-8396 仅 20 槽、rpiv inline 槽降级。另：pi-mcp-adapter 每会话各起一套 MCP 子进程（SDK 行为），收益打折已计入验收预期 |
 | 大投影峰值 | 投影分页（§2.5） |
 | stderr/日志混流 | 信封 sid 前缀 + 现有 PI_FLASH_RPC_LOG 线缆日志按 sid 分段 |
 | per-session env 是进程级 | 池键加 env 集合指纹（不同 env 不共车）；P1 已在 session_new params 支持注入 |

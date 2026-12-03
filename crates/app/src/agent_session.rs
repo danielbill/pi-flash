@@ -63,4 +63,28 @@ impl AgentSession {
             }
         }
     }
+
+    /// 共车池路径 spawn（048 P2b）：装配产物以 mux session_new 形状建会话
+    /// （MultiplexPool 单飞 + demux 路由），返回的 rx 与单进程同形状。
+    /// `sid` = 会话台账键；同 sid 重入由池层幂等重建（先关旧实例再建新）。
+    /// 失败回落 None（调用方视同 spawn 失败）。
+    pub(crate) fn spawn_pooled_with(
+        &mut self,
+        sid: &str,
+        params: &serde_json::Value,
+        envs: &[(String, String)],
+    ) -> Option<UnboundedReceiver<Event>> {
+        self.epoch += 1;
+        match pi_link::client::spawn_pooled(sid, params, envs) {
+            Ok((s, ev)) => {
+                self.session = Some(s);
+                Some(ev)
+            }
+            Err(e) => {
+                eprintln!("[multiplex-pool] spawn sid={sid}: {e}");
+                self.session = None;
+                None
+            }
+        }
+    }
 }

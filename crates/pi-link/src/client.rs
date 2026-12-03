@@ -61,12 +61,22 @@ pub fn ext_trace(msg: &str) {
 }
 
 pub struct PiSession {
-    /// 进程句柄挂在共享锁后：exit-waiter 线程跨线程 reap 退出码
-    ///（std 无法在别的线程 `wait()`），Drop 时 `take()` 接管击杀
-    child: Arc<Mutex<Option<Child>>>,
-    cmd_tx: mpsc::Sender<String>,
+    transport: SessionTransport,
     seq: AtomicU64,
-    stderr_tail: Arc<Mutex<Vec<u8>>>,
+}
+
+/// 会话传输层（048 P2b）：单会话独占进程（历史形状）或共车池会话。
+/// 对消费方（app 泵/send 链）同 API 同形状；stderr_tail/pid 语义一致。
+enum SessionTransport {
+    Solo {
+        child: Arc<Mutex<Option<Child>>>,
+        cmd_tx: mpsc::Sender<String>,
+        stderr_tail: Arc<Mutex<Vec<u8>>>,
+    },
+    Pooled {
+        pool: crate::multiplex_pool::PoolHandle,
+        sid: String,
+    },
 }
 
 /// PI_FLASH_NODE_HEAP_MB 口径（047-P2-1）：None = 未设或非法（回落
@@ -397,10 +407,12 @@ pub fn spawn(
 
     Ok((
         PiSession {
-            child: child_shared,
-            cmd_tx,
+            transport: SessionTransport::Solo {
+                child: child_shared,
+                cmd_tx,
+                stderr_tail,
+            },
             seq: AtomicU64::new(0),
-            stderr_tail,
         },
         event_rx,
     ))
@@ -409,33 +421,130 @@ pub fn spawn(
 impl PiSession {
     /// Send a command; returns the correlation id used for its response.
     pub fn send(&self, command: &Command) -> Result<String, String> {
-        let id = format!("cmd-{}", self.seq.fetch_add(1, Ordering::Relaxed));
-        let record = command.to_record(&id);
-        self.cmd_tx
-            .send(record.to_string())
-            .map_err(|_| "pi stdin closed".to_string())?;
-        Ok(id)
+        match &self.transport {
+            SessionTransport::Solo { cmd_tx, .. } => {
+                let id = format!("cmd-{}", self.seq.fetch_add(1, Ordering::Relaxed));
+                let record = command.to_record(&id);
+                cmd_tx
+                    .send(record.to_string())
+                    .map_err(|_| "pi stdin closed".to_string())?;
+                Ok(id)
+            }
+            SessionTransport::Pooled { pool, sid } => pool.send_cmd(sid, command),
+        }
     }
 
     pub fn id(&self) -> Option<u32> {
-        self.child.lock().unwrap().as_ref().map(Child::id)
+        match &self.transport {
+            SessionTransport::Solo { child, .. } => child.lock().unwrap().as_ref().map(Child::id),
+            SessionTransport::Pooled { pool, .. } => pool.pid(),
+        }
     }
 
     /// stderr 尾部（崩溃原因：node OOM / unhandled rejection / 扩展 fatal
-    /// 只出现在这里）。进程死亡轮终时由 app 侧留痕。
+    /// 只出现在这里）。进程死亡轮终时由 app 侧留痕。共车路径 = 池进程级
+    /// 尾部（同车会话共享同一段）。
     pub fn stderr_tail(&self) -> String {
-        let buf = self.stderr_tail.lock().unwrap();
-        String::from_utf8_lossy(&buf).into_owned()
+        match &self.transport {
+            SessionTransport::Solo { stderr_tail, .. } => {
+                let buf = stderr_tail.lock().unwrap();
+                String::from_utf8_lossy(&buf).into_owned()
+            }
+            SessionTransport::Pooled { pool, .. } => pool.stderr_tail(),
+        }
     }
+
+    /// 池会话退役（048 P3 retire 平移）：发 session_close 让 mux dispose
+    /// 会话实例（进程留给同车其他会话，N=0 不杀）。Solo 路径 no-op——
+    /// 进程生命周期归 Drop（kill）。
+    pub fn session_close_pooled(&self) -> Result<(), String> {
+        match &self.transport {
+            SessionTransport::Solo { .. } => Ok(()),
+            SessionTransport::Pooled { pool, sid } => pool.session_close(sid),
+        }
+    }
+}
+
+/// 共车路径 spawn（048 P2b）：在 MultiplexPool 上建会话，返回与 [`spawn`]
+/// 同形状的 `(PiSession, Event rx)`，app 消费方无感切换。
+///
+/// `params` 形状同 mux 信封 session_new（cwd 必填；extensions/tools/
+/// excludeTools/model/thinking/env…）；扩展清单从 `params.extensions` 读出
+/// 参与池键。控制面（Ready/Pong/SessionNewDone/SessionClosed/Crashed）在
+/// 适配线程吞掉；`Exited` → 掉落 tx = app 泵看到 EOF——与单会话进程退出
+/// 同形状，死亡轮终/重绑逻辑天然兼容（P3 崩溃重连语义在池内做）。
+pub fn spawn_pooled(
+    sid: &str,
+    params: &serde_json::Value,
+    envs: &[(String, String)],
+) -> Result<(PiSession, UnboundedReceiver<Event>), String> {
+    let extensions: Vec<String> = params
+        .get("extensions")
+        .and_then(|v| v.as_array())
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| x.as_str().map(String::from))
+                .collect()
+        })
+        .unwrap_or_default();
+    let pool = crate::multiplex_pool::pool_for(&extensions, envs)?;
+    let mut mux_rx = pool.session_new(sid, params)?;
+    let session = PiSession {
+        transport: SessionTransport::Pooled {
+            pool,
+            sid: sid.to_string(),
+        },
+        seq: AtomicU64::new(0),
+    };
+    let (event_tx, event_rx) = unbounded::<Event>();
+    thread::Builder::new()
+        .name("pi-mux-adapter".into())
+        .spawn(move || {
+            // 陷阱实录（048 P1）：futures-channel 的 try_recv 返回
+            // Result<T, TryRecvError>（无 Option 包装），轮询 50ms。
+            loop {
+                // app 侧 rx 已弃（会话关/退役）：立即退场，不等下一条事件——
+                // 无事件时 unbounded_send 永远不执行，会让本线程 50ms 空转常驻。
+                if event_tx.is_closed() {
+                    break;
+                }
+                match mux_rx.try_recv() {
+                    Ok(crate::multiplex::MultiplexEvent::Envelope(
+                        crate::protocol::EnvelopeIn::Ev { event, .. },
+                    )) => {
+                        if event_tx.unbounded_send(event).is_err() {
+                            break; // app 泵已弃（会话关闭）：停止转发
+                        }
+                    }
+                    Ok(crate::multiplex::MultiplexEvent::Envelope(_)) => {} // 控制面吞
+                    Ok(crate::multiplex::MultiplexEvent::Exited { .. }) => break, // EOF
+                    Err(futures::channel::mpsc::TryRecvError::Empty) => {
+                        std::thread::sleep(Duration::from_millis(50));
+                    }
+                    Err(futures::channel::mpsc::TryRecvError::Closed) => break,
+                }
+            }
+        })
+        .map_err(|e| format!("spawn mux adapter thread: {e}"))?;
+    Ok((session, event_rx))
 }
 
 impl Drop for PiSession {
     fn drop(&mut self) {
-        // take() 先把 child 从 waiter 手里拿走（它见 None 即退出）；然后
-        // closing stdin requests orderly shutdown; kill is the hard fallback
-        if let Some(mut child) = self.child.lock().unwrap().take() {
-            let _ = child.kill();
-            let _ = child.wait();
+        match &mut self.transport {
+            SessionTransport::Solo { child, .. } => {
+                // take() 先把 child 从 waiter 手里拿走（它见 None 即退出）；
+                // closing stdin requests orderly shutdown; kill is the hard
+                // fallback
+                if let Some(mut child) = child.lock().unwrap().take() {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                }
+            }
+            // 共车会话：进程归池（同车其他会话在用），Drop 不碰进程；
+            // 主动退役走 retire 的 session_close（P3 平移），异常 Drop 留
+            // 实例在册 → 下次同 sid session_new 走幂等重建。
+            SessionTransport::Pooled { .. } => {}
         }
     }
 }

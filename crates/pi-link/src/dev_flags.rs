@@ -25,6 +25,7 @@ pub const KNOWN: &[&str] = &[
     "auto_tasks",
     "taskrunner",
     "session_auto_clean",
+    "multiplex_pool",
 ];
 
 /// 键默认值（044-0 拍板 subagents 默认开——发布包子代理可见；046 任务管理
