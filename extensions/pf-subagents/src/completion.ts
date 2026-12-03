@@ -33,6 +33,9 @@ const SESSION_HINT_CHARS = 128 * 1024;
 export interface CompletionMessage {
 	/** Short UI toast text (host notification strip). */
 	toast: string;
+	/** Toast severity（pi `ui.notify` 级别）：完成=info，中止/超轮=warning，错误=error。
+	 * 2026-12 用户报：失败子代理也弹 info，PF 渲成成功框（青 check）提示出错。 */
+	level: "info" | "warning" | "error";
 	/** Message body delivered to the parent session. */
 	content: string;
 	/** Structured payload for host renderers. */
@@ -43,6 +46,19 @@ function title(result: SubagentResult): string {
 	return result.stopReason === "completed"
 		? "子代理完成"
 		: `子代理结束（${result.errorCode ?? result.stopReason}）`;
+}
+
+/** toast 级别跟 stopReason 走：error=error；aborted（用户停）/max_turns（没跑完）
+ *  =warning；completed=info。 */
+function notifyLevel(result: SubagentResult): CompletionMessage["level"] {
+	switch (result.stopReason) {
+		case "completed":
+			return "info";
+		case "error":
+			return "error";
+		default:
+			return "warning";
+	}
 }
 
 function clip(text: string, max: number): string {
@@ -173,6 +189,7 @@ export function composeCompletion(result: SubagentResult): CompletionMessage {
 
 	return {
 		toast: `${title(result)} ${result.childId}: ${clip(result.text, TOAST_CHARS)}`,
+		level: notifyLevel(result),
 		content: parts.join("\n"),
 		details,
 	};

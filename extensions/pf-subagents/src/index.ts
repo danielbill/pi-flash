@@ -859,9 +859,9 @@ export default function piSubagents(pi: ExtensionAPI): void {
 		manager.registry.register(spawnProvider(ctx));
 		manager.registry.register(forkProvider(ctx));
 
-		notifyParent = (message: string) => {
+		notifyParent = (message, level = "info") => {
 			try {
-				void ctx.ui.notify(message, "info");
+				void ctx.ui.notify(message, level);
 			} catch {
 				// Notifications are best-effort (headless/JSON modes have no UI).
 			}

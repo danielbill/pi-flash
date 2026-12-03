@@ -6,7 +6,7 @@ import { test } from "node:test";
 import pfTaskrunner from "../src/index.ts";
 import { resetShellCache } from "../src/shell.ts";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { makeTmpDir, nodeDelayedEcho, nodeEcho, waitFor } from "./helpers.ts";
+import { makeTmpDir, nodeDelayedEcho, nodeEcho, nodeFail, waitFor } from "./helpers.ts";
 
 interface FakePi {
 	tools: Map<string, { name: string; description: string; execute: (...args: unknown[]) => Promise<unknown> }>;
@@ -14,6 +14,7 @@ interface FakePi {
 	messages: Array<{ message: Record<string, unknown>; options?: Record<string, unknown> }>;
 	entries: Array<{ type: string; data: unknown }>;
 	notices: string[];
+	noticeLevels: string[];
 	commands: Map<string, { description: string }>;
 }
 
@@ -24,6 +25,7 @@ function mountFakePi(): FakePi {
 		messages: [],
 		entries: [],
 		notices: [],
+		noticeLevels: [],
 		commands: new Map(),
 	};
 	const pi = {
@@ -53,7 +55,12 @@ function ctxOf(dir: string, idle = true, fake?: FakePi): ExtensionContext {
 		cwd: dir,
 		sessionManager: { sessionFile: join(dir, "sess.jsonl") },
 		isIdle: () => idle,
-		ui: { notify: (message: string) => fake?.notices.push(message) },
+		ui: {
+			notify: (message: string, level?: string) => {
+				fake?.notices.push(message);
+				fake?.noticeLevels.push(level ?? "info");
+			},
+		},
 	} as unknown as ExtensionContext;
 }
 
@@ -178,7 +185,7 @@ test("结算发 task-completion custom message：display:false、appendEntry + t
 	}
 });
 
-test("toast 主标签 = description（任务列表同款），不露裸 UUID；缺省才退回 taskId", async () => {
+test("toast 主标签 = description（任务列表同款），级别跟终态走：完成 info / 失败 error", async () => {
 	const { dir, cleanup } = makeTmpDir();
 	try {
 		const fake = mountFakePi();
@@ -199,11 +206,28 @@ test("toast 主标签 = description（任务列表同款），不露裸 UUID；�
 		assert.match(toast, /后台任务完成/);
 		assert.match(toast, /回归测试任务/);
 		assert.doesNotMatch(toast, /task_/);
+		// 完成任务 = info 级别（PF 青色成功框）
+		assert.equal(fake.noticeLevels[0], "info");
+
+		// 失败任务：title 带停因 + error 级别（PF 红色 danger 框——2026-12 用户报：
+		// 失败也弹成功框）
+		await run.execute(
+			"call",
+			{ command: nodeFail("boom"), description: "失败回归任务" },
+			undefined,
+			undefined,
+			ctx,
+		);
+		await waitFor(() => fake.notices.length === 2);
+		const failedToast = fake.notices[1] ?? "";
+		assert.match(failedToast, /后台任务结束（failed）/);
+		assert.match(failedToast, /失败回归任务/);
+		assert.equal(fake.noticeLevels[1], "error");
 
 		// 不带 description：退回 taskId（向后兼容）
 		await run.execute("call", { command: nodeEcho("done") }, undefined, undefined, ctx);
-		await waitFor(() => fake.notices.length === 2);
-		assert.match(fake.notices[1] ?? "", /task_[0-9a-f-]{8,}/);
+		await waitFor(() => fake.notices.length === 3);
+		assert.match(fake.notices[2] ?? "", /task_[0-9a-f-]{8,}/);
 	} finally {
 		cleanup();
 	}

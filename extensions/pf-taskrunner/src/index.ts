@@ -24,7 +24,7 @@ import { TaskRunner } from "./runner.ts";
 import { isPosixShell, resolveShell } from "./shell.ts";
 import { evaluateForegroundSleep, evaluateForegroundTimeout } from "./sleep-guard.ts";
 import { buildToolDefs } from "./tools.ts";
-import type { TaskSnapshot } from "./types.ts";
+import type { TaskSnapshot, TaskStatus } from "./types.ts";
 
 const TASK_COMPLETION_TYPE = "task-completion";
 const TASK_SETTLED_ENTRY = "task-settled";
@@ -54,6 +54,20 @@ function completionToast(snap: TaskSnapshot): string {
 	const label = clip(snap.description?.trim() ? snap.description : snap.taskId, TOAST_LABEL_CHARS);
 	const dur = snap.durationMs === undefined ? "" : ` · ${(snap.durationMs / 1000).toFixed(1)}s`;
 	return `${title} ${label}${dur}`;
+}
+
+/** toast 级别跟终态走：完成=info；failed/lost=error；用户中断/杀停=warning。
+ * 2026-12 用户报：失败任务也传 info，PF 弹成功框（青 check）提示出错内容。 */
+function notifyLevel(status: TaskStatus): "info" | "warning" | "error" {
+	switch (status) {
+		case "completed":
+			return "info";
+		case "failed":
+			case "lost":
+			return "error";
+		default:
+			return "warning";
+	}
 }
 
 function completionContent(snap: TaskSnapshot): string {
@@ -154,7 +168,7 @@ export default function pfTaskrunner(pi: ExtensionAPI): void {
 				// entry 只是加速面板；台账仍是事实源
 			}
 			try {
-				ctx.ui.notify(completionToast(snap), "info");
+				ctx.ui.notify(completionToast(snap), notifyLevel(snap.status));
 			} catch {
 				// toast 失败不影响 agent 通知
 			}

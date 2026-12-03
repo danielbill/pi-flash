@@ -42,6 +42,14 @@ describe("composeCompletion", () => {
 		assert.equal(msg.content.includes("已截断"), false);
 	});
 
+	// toast 级别跟终态走（2026-12 用户报：失败也弹 info 青色成功框）
+	it("maps stopReason to toast severity", () => {
+		assert.equal(composeCompletion(result({})).level, "info");
+		assert.equal(composeCompletion(result({ stopReason: "error", errorCode: "OOM" })).level, "error");
+		assert.equal(composeCompletion(result({ stopReason: "aborted" })).level, "warning");
+		assert.equal(composeCompletion(result({ stopReason: "max_turns" })).level, "warning");
+	});
+
 	it("names the child session when the report is huge", () => {
 		const huge = "b".repeat(128 * 1024 + 1);
 		const msg = composeCompletion(result({ text: huge, session_file: "/sessions/sub-3.jsonl" }));
