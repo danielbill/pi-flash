@@ -164,9 +164,8 @@ pub(crate) fn topbar_l(
                 .items_center()
                 .gap(px(space::SP4))
                 .with_tip("psp.bg_tasks")
-                // 20 = 菜单三横同档（040-1：细线图形升 20 光学对齐；
-                // monitor-play 同为细线，18 盒里小一圈）
-                .child(icon("monitor-play", 20., t.accent))
+                // 18 = 菜单三横同档光学对齐（2026-12 用户令：20 略大）
+                .child(icon("monitor-play", 18., t.accent))
                 .child(
                     div()
                         .text_size(crate::appearance::ui_size(11.))
@@ -192,7 +191,7 @@ pub(crate) fn topbar_l(
                 .items_center()
                 .gap(px(space::SP4))
                 .with_tip("psp.subagents")
-                .child(icon("bot", 20., t.accent))
+                .child(icon("bot", 18., t.accent))
                 .child(
                     div()
                         .text_size(crate::appearance::ui_size(11.))

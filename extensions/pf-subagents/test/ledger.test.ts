@@ -169,6 +169,9 @@ describe("manager 台账钩子（三条退出路径全收敛）", () => {
 				],
 			);
 			assert.equal(rows[0]?.label, "调研");
+			// pid = 宿主 pi 进程：PF 孤儿探针靠它探活（无 pid = 秒标 Lost）
+			assert.equal(typeof rows[0]?.pid, "number");
+			assert.equal((rows[0]?.pid as number) > 0, true);
 			assert.equal(rows[1]?.stopReason, "completed");
 		} finally {
 			cleanup();

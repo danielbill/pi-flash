@@ -203,6 +203,8 @@ export class SubagentManager {
 			record.admissionOpen = true;
 			// 台账 started（决策 #22）：accept 成功才算真开工；此后任何退出路径
 			//（#settle / 启动失败 / 关停）都会落 settled，running 不会永续。
+			// pid = 宿主 pi 进程：子代理活在宿主进程里（本地后端），PF 孤儿探针
+			// 靠它探活——没有 pid 的行会被视为已死、秒标 Lost（topbar 永不亮的真因）。
 			this.#ledger?.started({
 				childId,
 				sessionFile: record.handle?.session_file(),
@@ -210,6 +212,7 @@ export class SubagentManager {
 				profile: request.profile,
 				depth: request.depth,
 				model: request.model,
+				pid: process.pid,
 			});
 			record.descriptor = { ...record.descriptor, phase: "active", updatedAt: this.#now().toISOString() };
 			// Live stats stay in memory only (pi-flash-9eck)：descriptor 不再
