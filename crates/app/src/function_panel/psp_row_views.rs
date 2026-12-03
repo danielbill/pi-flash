@@ -188,7 +188,8 @@ pub(crate) fn session_row_view(
                         .right(px(-4.))
                         .top(px(1.))
                         .bottom(px(1.))
-                        .rounded(px(8.))
+                        // 圆角 4（2026-12-03 用户定夺；行体仍 8）
+                        .rounded(px(4.))
                         // 选中 = 薄纱底 + 1px accent 描边（描边挂在绝对定位
                         // 色条上，不动行体布局）；悬停只有薄纱底
                         .when(is_active, |d| {

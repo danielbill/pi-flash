@@ -237,7 +237,7 @@ pub(crate) fn pending_row_view(
                         .right(px(-4.))
                         .top(px(1.))
                         .bottom(px(1.))
-                        .rounded(px(8.))
+                        .rounded(px(4.)) // 圆角 4 同 session 行（2026-12-03）
                         .when(is_active, |d| d.bg(row_sel))
                         .when(!is_active, |d| d.group_hover("psrow", |s| s.bg(row_sel))),
                 )
