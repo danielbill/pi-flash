@@ -440,9 +440,17 @@ impl SessionRuntime {
             let params = spawn_params(&self.cwd, &extra, &envs);
             let ev = self.agent.spawn_pooled_with(&self.key, &params, &envs);
             if ev.is_some() {
+                // 验收可查：同一 pid 出现在多条日志里＝多会话共车（048 P2）。
+                let pid = self
+                    .agent
+                    .session
+                    .as_ref()
+                    .and_then(|s| s.id())
+                    .map(|p| p.to_string())
+                    .unwrap_or_else(|| "?".into());
                 pi_link::client::ext_trace(&format!(
-                    "[multiplex-pool] sid={} pooled spawn ok (epoch={})",
-                    self.key, self.agent.epoch
+                    "[multiplex-pool] sid={} pooled spawn ok pid={} epoch={}",
+                    self.key, pid, self.agent.epoch
                 ));
             }
             return ev;
