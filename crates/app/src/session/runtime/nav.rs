@@ -153,7 +153,6 @@ impl SessionRuntime {
     /// 后台 leaf 修复对账（对抗失败无副作用——显示维持 RPC 权威投影）。
     pub(crate) fn load_disk_msg_count(&mut self, cx: &mut Context<Self>) {
         let Some(f) = self.file.clone() else { return };
-        let epoch = self.agent.epoch;
         let f_count = f.clone();
         cx.spawn(async move |this, cx| {
             let n = cx
@@ -161,15 +160,20 @@ impl SessionRuntime {
                 .spawn(async move { pi_link::sessions::count_message_entries(&f_count) as usize })
                 .await;
             let _ = this.update(cx, |r, cx| {
-                if r.agent.epoch != epoch || r.file.as_deref() != Some(f.as_path()) {
-                    return; // 重启/重绑在飞期间已换身份，旧文件的计数作废
+                // 守卫只认文件身份，**不认进程 epoch**（2026-12-03 真机
+                // 复现）：计数是文件属性，open 时排的这份通常要几十 ms，
+                // 而 pi 进程 spawn（epoch+=1）常在几 ms 内就发生——拿 epoch
+                // 当闸门等于把每次打开的第一份计数静默丢掉（return 在日志
+                // 之前，连痕迹都没有），disk_msg_count 恒 0 → `short` 恒
+                // false → 计数晚到补偿也不触发 → 压缩过的会话内容区永远
+                // 只到压缩点（048-P2c「磁盘链换入未发生」的真因）。
+                if r.file.as_deref() != Some(f.as_path()) {
+                    return; // 重绑到别的文件：旧文件的计数作废
                 }
                 r.disk_msg_count = n;
                 eprintln!(
-                    "[leaf-repair] disk_count={} epoch_ok={} last_rpc={:?}",
-                    n,
-                    r.agent.epoch == epoch,
-                    r.last_rpc_msg_count
+                    "[leaf-repair] disk_count={} last_rpc={:?}",
+                    n, r.last_rpc_msg_count
                 );
                 if let Some(rpc_len) = r.last_rpc_msg_count {
                     if n > rpc_len && !r.agent_running {

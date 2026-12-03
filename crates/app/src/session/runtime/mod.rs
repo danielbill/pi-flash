@@ -725,6 +725,8 @@ mod ext_source_registered_tests;
 #[cfg(test)]
 mod ext_status_ttl_tests;
 #[cfg(test)]
+mod leaf_repair_tests;
+#[cfg(test)]
 mod pending_model_tests;
 #[cfg(test)]
 mod pin_regression_tests;

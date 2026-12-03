@@ -210,6 +210,17 @@ P2b 真机首跑修复（2026-12-03，commit `40134f35`）：重启后共车会�
   能工作纯因工具占比低两口径接近。修法：换入判断改用投影后 `proj_len`（同转换器同口
   径），触发条件（needle 原始计数）不变；`spawn_leaf_repair` 加参，两调用点传
   `messages.len()`。另加 `[leaf-repair]` 三处诊断日志（计数落地/修复落地/触发点）。
+  **第四轮（同日）真机复现：单位修对后依旧不换入——真正断在触发环。**
+  `load_disk_msg_count` 后台计数回灌时先过 `agent.epoch` 守卫（mismatch 直接
+  return，日志在 return 之后，连痕迹都没有）：计数是**文件属性**、要几十 ms，而
+  pi 进程 spawn（`epoch += 1`）常在几 ms 内就发生，打开时排的那份计数每次都被
+  当「陈旧」丢掉 → `disk_msg_count` 恒 0 → `short` 恒 false、计数晚到补偿也不
+  触发 → 内容区永远停在压缩点。实测（本仓 2026-12-03，7.7MB/45 轮会话拷贝、
+  隔离实例 pif-ui）：修前打开后 messages.count=635（压缩后投影）、
+  `[leaf-repair] get_messages rpc=1246 disk_count=0 short=false` 后无任何
+  `disk_count=` 行。修法：该守卫只认**文件身份**（`r.file` 路径未变即认账），
+  不认进程 epoch；重绑换文件由 `follow_session_file` 重置计数 + 旧路径守卫兜底。
+  修后同会话 messages.count=1190（磁盘全文 45 轮换入）。
 - **③footer 完全无条目（usage/自动压缩都没有）——诊断中**。已知证据链：
   (a) 真进程探针（tmp/p2c_footer_probe.mjs）单会话下 usage 刷出真值——通道/扩展/模型全通；
   (b) 探针换**完整 15 项扩展清单**（复刻真机 params）仍然刷出（mcp + usage 双条）——扩展清单
