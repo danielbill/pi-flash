@@ -30,3 +30,7 @@ export const MAX_QUERY_ROWS = 20;
  *  description/guideline 同源。教训同 zcode（095-1 §4.5）：拦截阈值与模型
  *  引导必须读同一个常量，否则模型看到的和实际被拦的会漂移。 */
 export const FOREGROUND_SLEEP_MIN_SECONDS = 25;
+
+/** run_async 未传 timeoutMs 时的默认硬上限：任务必然结算、退出通知必然到达
+ *  （pi-flash-6bxp：永不退出的命令此前会无限 running 且零信号）。 */
+export const DEFAULT_TIMEOUT_MS = 10 * 60_000;

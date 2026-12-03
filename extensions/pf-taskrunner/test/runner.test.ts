@@ -91,6 +91,41 @@ test("timeoutMs 到点 → killed（先结算再 kill，杀死意图写进状态
 	}
 });
 
+test("未传 timeoutMs → 默认硬上限兜底（pi-flash-6bxp：任务必然结算）", async () => {
+	const { dir, cleanup } = makeTmpDir();
+	try {
+		const runner = new TaskRunner({ defaultTimeoutMs: 400 });
+		runner.ensureSession(join(dir, "sess.jsonl"));
+		const snap = runner.start({ command: nodeDelayedEcho("late", 30_000), cwd: dir });
+		assert.equal(snap.status, "running");
+		await waitFor(() => {
+			const now = runner.get(snap.taskId);
+			return !!now && isTerminalStatus(now.status);
+		}, 10_000);
+		const done = runner.get(snap.taskId);
+		assert.equal(done?.status, "killed", "显式传 150ms 的用例证明机制；这里证明未传时走默认值");
+		assert.equal(done?.notified, true, "超时结算同样走通知链");
+	} finally {
+		cleanup();
+	}
+});
+
+test("显式 timeoutMs 优先于默认值（传大值不被默认覆盖）", async () => {
+	const { dir, cleanup } = makeTmpDir();
+	try {
+		const runner = new TaskRunner({ defaultTimeoutMs: 100 });
+		runner.ensureSession(join(dir, "sess.jsonl"));
+		const snap = runner.start({ command: nodeEcho("quick"), cwd: dir, timeoutMs: 60_000 });
+		await waitFor(() => {
+			const now = runner.get(snap.taskId);
+			return !!now && isTerminalStatus(now.status);
+		}, 10_000);
+		assert.equal(runner.get(snap.taskId)?.status, "completed", "默认值 100ms 没有杀掉它——显式值优先");
+	} finally {
+		cleanup();
+	}
+});
+
 test("stopAll 杀掉所有运行中任务（正常退出档：退出全杀）", async () => {
 	const { dir, cleanup } = makeTmpDir();
 	try {

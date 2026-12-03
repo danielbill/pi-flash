@@ -49,6 +49,8 @@ test("引导与拦截同源：description/guideline 读同一个阈值常量，�
 	assert.match(guidelines[0] ?? "", /completion notification wakes you/);
 	assert.match(guidelines[1] ?? "", /immediately after starting a task/);
 	assert.match(guidelines[1] ?? "", /the exit notification is guaranteed/);
+	const timeoutDesc = String((run.parameters as { properties: { timeoutMs: { description: string } } }).properties.timeoutMs.description);
+	assert.match(timeoutDesc, /Omitted: 10-minute default/);
 });
 
 test("run_async → query_tasks 全链路；输出落文件由自带 read 工具读（真实子进程）", async () => {
@@ -63,6 +65,8 @@ test("run_async → query_tasks 全链路；输出落文件由自带 read 工具
 		assert.match(started, /You will be notified when it exits/);
 		assert.match(started, /the wake cannot be missed/);
 		assert.match(started, /not for reassurance/);
+		// 默认超时兜底（pi-flash-6bxp）：返回必须带「多久后超时杀任务并通知」——未传传默认值
+		assert.match(started, /timeout: 10 min \(default\) — the task is killed and its exit notification is delivered/);
 		// 焦虑回归钉：返回文案不再邀请模型立刻查状态（曾写 "query_tasks for status"）
 		assert.doesNotMatch(started, /query_tasks for status/);
 		const outputPath = /output: (.+)/.exec(started)?.[1]?.trim();
@@ -129,9 +133,9 @@ test("query_tasks 支持状态过滤与 limit 上限", async () => {
 		assert.ok(aId);
 		await waitFor(() => runner.get(aId)?.status === "completed");
 		const onlyRunning = await find("query_tasks").execute("c2", { status: "running" }, undefined, undefined, ctx);
-		assert.match(onlyRunning.content[0]?.text ?? "", /No tasks match/);
+		assert.match(onlyRunning.content.map((c) => c.text).join("\n"), /No tasks match/);
 		const capped = await find("query_tasks").execute("c3", { limit: 999 }, undefined, undefined, ctx);
-		assert.match(capped.content[0]?.text ?? "", /snapshot only/);
+		assert.match(capped.content.map((c) => c.text).join("\n"), /snapshot only/);
 	} finally {
 		cleanup();
 	}

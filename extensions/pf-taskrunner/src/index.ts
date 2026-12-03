@@ -19,6 +19,7 @@
 
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
+import { DEFAULT_TIMEOUT_MS } from "./constants.ts";
 import { TaskRunner } from "./runner.ts";
 import { isPosixShell, resolveShell } from "./shell.ts";
 import { evaluateForegroundSleep, evaluateForegroundTimeout } from "./sleep-guard.ts";
@@ -58,7 +59,7 @@ function sessionFileOf(ctx: ExtensionContext): string | undefined {
 
 export default function pfTaskrunner(pi: ExtensionAPI): void {
 	let notifySettled: ((snap: TaskSnapshot) => void) | null = null;
-	const runner = new TaskRunner({ onSettled: (snap) => notifySettled?.(snap) });
+	const runner = new TaskRunner({ onSettled: (snap) => notifySettled?.(snap), defaultTimeoutMs: DEFAULT_TIMEOUT_MS });
 
 	for (const def of buildToolDefs(runner)) {
 		pi.registerTool({

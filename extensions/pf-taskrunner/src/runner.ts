@@ -45,11 +45,20 @@ export class TaskRunner {
 	#tickers = new Map<string, NodeJS.Timeout>();
 	#timeouts = new Map<string, NodeJS.Timeout>();
 	#onSettled?: (snap: TaskSnapshot) => void;
+	#defaultTimeoutMs: number | null;
 
 	/** 测试注入（构造期禁副作用：pi 扩展顶层不能写盘）。 */
-	constructor(options: { ledger?: TaskLedger; onSettled?: (snap: TaskSnapshot) => void } = {}) {
+	constructor(
+		options: {
+			ledger?: TaskLedger;
+			onSettled?: (snap: TaskSnapshot) => void;
+			/** 未传 timeoutMs 时的默认硬上限（生产传 DEFAULT_TIMEOUT_MS；测试注入小值）。 */
+			defaultTimeoutMs?: number;
+		} = {},
+	) {
 		this.#ledger = options.ledger ?? null;
 		this.#onSettled = options.onSettled;
+		this.#defaultTimeoutMs = options.defaultTimeoutMs ?? null;
 	}
 
 	get sessionFile(): string | null {
@@ -118,7 +127,7 @@ export class TaskRunner {
 		ticker.unref?.();
 		this.#tickers.set(taskId, ticker);
 
-		const timeoutMs = options.timeoutMs;
+		const timeoutMs = options.timeoutMs ?? this.#defaultTimeoutMs ?? undefined;
 		if (timeoutMs !== undefined && timeoutMs > 0) {
 			const timer = setTimeout(() => {
 				this.#intents.set(taskId, "timeout");

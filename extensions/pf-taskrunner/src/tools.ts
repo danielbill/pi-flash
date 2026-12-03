@@ -13,7 +13,7 @@
 
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 
-import { FOREGROUND_SLEEP_MIN_SECONDS, MAX_QUERY_ROWS } from "./constants.ts";
+import { DEFAULT_TIMEOUT_MS, FOREGROUND_SLEEP_MIN_SECONDS, MAX_QUERY_ROWS } from "./constants.ts";
 import type { TaskRunner } from "./runner.ts";
 import { isTerminalStatus, type TaskSnapshot } from "./types.ts";
 
@@ -102,7 +102,7 @@ export function buildToolDefs(runner: TaskRunner): ToolDef[] {
 			properties: {
 				command: { type: "string", description: "Shell command (bash syntax) to run in the background." },
 				description: { type: "string", description: "Short human label for the task list, e.g. \"cargo test -p pi-link\"." },
-				timeoutMs: { type: "number", description: "Optional hard limit; the task is killed and marked killed when exceeded." },
+				timeoutMs: { type: "number", description: `Optional hard limit; the task is killed and marked killed when exceeded. Omitted: ${DEFAULT_TIMEOUT_MS / 60_000}-minute default.` },
 			},
 			required: ["command"],
 		},
@@ -124,6 +124,7 @@ export function buildToolDefs(runner: TaskRunner): ToolDef[] {
 					`Started ${snap.taskId} (pid ${snap.pid ?? "?"}, ${snap.shell}) — running in background.`,
 					`command: ${shortCommand(snap.command, 200)}`,
 					`output: ${snap.outputPath}`,
+					`timeout: ${timeoutMs === undefined ? `${DEFAULT_TIMEOUT_MS / 60_000} min (default)` : fmtDuration(timeoutMs)} — the task is killed and its exit notification is delivered when this fires.`,
 					"You will be notified when it exits (status + duration) — failure and kill included, the wake cannot be missed. Do not check status now and do not sleep-poll: query_tasks and the output file are for on-demand inspection, not for reassurance.",
 				);
 			} catch (error) {
