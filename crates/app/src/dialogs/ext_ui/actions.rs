@@ -139,14 +139,9 @@ impl Chat {
                             r.arm_status_expiry(cx); // 到点唤醒排程（只排未来到期）
                         });
                     }
-                    _ => {
-                        // 048-P2c：空文本改为「保留末次真实文本」（心跳语义，
-                        // 不刷新呈现时限）。实测上游刷新竞态会误清：pi-usage
-                        // 对 session_tree 的处理器拿到无 model 的 ctx →
-                        // clearStatus → 真 usage 值 ~20s 后消失（probe
-                        // tmp/p2c_footer_probe.mjs 复现）。摘除语义仅剩「从未
-                        // 有过」= 无操作；TTL 开启时照常过期兜底。
-                    }
+                    _ => self
+                        .rt()
+                        .update(cx, |r, _| r.ext_status.retain(|(k, _, _)| *k != status_key)),
                 }
                 cx.notify();
             }

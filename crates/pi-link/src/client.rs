@@ -521,6 +521,7 @@ pub fn spawn_pooled(
         .spawn(move || {
             // 陷阱实录（048 P1）：futures-channel 的 try_recv 返回
             // Result<T, TryRecvError>（无 Option 包装），轮询 50ms。
+            let mut first_ev = true;
             loop {
                 // app 侧 rx 已弃（会话关/退役）：立即退场，不等下一条事件——
                 // 无事件时 unbounded_send 永远不执行，会让本线程 50ms 空转常驻。
@@ -531,6 +532,20 @@ pub fn spawn_pooled(
                     Ok(crate::multiplex::MultiplexEvent::Envelope(
                         crate::protocol::EnvelopeIn::Ev { event, .. },
                     )) => {
+                        // 048-P2c 诊断：footer 真机 setStatus 全灭（ext-ui.log
+                        // 新实例窗口零 PARKED/route），两行定位断点——首条事件
+                        // 到达 = 适配线程在收；ExtensionUi 到达 = 扩展在发。
+                        // 两行都没有 = 事件没出 mux/池 demux。
+                        if first_ev {
+                            first_ev = false;
+                            ext_trace(&format!(
+                                "pool-ev: first event {:?}",
+                                std::mem::discriminant(&event)
+                            ));
+                        }
+                        if let crate::protocol::Event::ExtensionUi(req) = &event {
+                            ext_trace(&format!("pool-ev: ui method={:?}", req.method));
+                        }
                         if event_tx.unbounded_send(event).is_err() {
                             break; // app 泵已弃（会话关闭）：停止转发
                         }

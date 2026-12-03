@@ -210,11 +210,17 @@ P2b 真机首跑修复（2026-12-03，commit `40134f35`）：重启后共车会�
   能工作纯因工具占比低两口径接近。修法：换入判断改用投影后 `proj_len`（同转换器同口
   径），触发条件（needle 原始计数）不变；`spawn_leaf_repair` 加参，两调用点传
   `messages.len()`。另加 `[leaf-repair]` 三处诊断日志（计数落地/修复落地/触发点）。
-- **③footer usage ~20s 后消失 = 上游刷新竞态误清**。真进程探针（tmp/p2c_footer_probe.mjs
-  `--real`）复现：session_start 刷出真值（`zai 95% ↻ 4h3m`），~20s 后被清空——pi-usage
-  对 pi `session_tree` 事件（恢复压缩分支时的导航事件）的处理器拿到无 model 的 ctx →
-  `clearStatus`。solo 同样存在，活跃使用时 turn_start 每 60s 重发所以没人看见。修法
-  （PF 侧）：SetStatus 空文本改「保留末次真实文本」（心跳语义）；TTL 开启时照常过期兜底。
+- **③footer 完全无条目（usage/自动压缩都没有）——诊断中**。已知证据链：
+  (a) 真进程探针（tmp/p2c_footer_probe.mjs）单会话下 usage 刷出真值——通道/扩展/模型全通；
+  (b) 探针换**完整 15 项扩展清单**（复刻真机 params）仍然刷出（mcp + usage 双条）——扩展清单
+  不是变量；
+  (c) 真机 ext-ui.log：新实例窗口有 params 行但**零非阻塞 PARKED/route**（setStatus 信封一个
+  都没到 runtime），同窗一条 blocking 对话框事件**完整走通** mux→demux→adapter→pump→
+  runtime_link——管道至少部分是通的；
+  (d) demux 无主事件丢弃日志零触发——不存在 sid 不匹配被丢的事件。
+  剩余嫌疑：多会话共车内 pi-usage 内部状态机不发（对账/锁/全局单例），或事件在 demux 前丢失。
+  已加 pool-ev 诊断（spawn_pooled 适配线程首条事件 + ExtensionUi 到达即 ext_trace），下轮重启
+  直接看两行定位。
 - **附：模型显示定案**。get_state 两次实测 glm-5.3-flash/zai + thinking=max = 文件真相
   （用户 04:34 点选的 GLM picker 是最后一次 model_change）——pi 恢复正确，症状②之模型
   面已愈，无需改码。
