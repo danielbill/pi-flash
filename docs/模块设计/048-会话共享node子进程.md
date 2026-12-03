@@ -144,10 +144,12 @@ node 单线程：一个会话 CPU 密集工具短暂阻塞同车事件吞吐。p
 
 | 阶段 | 内容 | 验收 |
 |---|---|---|
-| P1 | multiplex.mjs 入口 + 信封协议 + pi-link 解析层（typed bridge 扩展） | pi-link 测试：信封编解码/路由/未知 sid 丢弃 |
+| P1 ✅ | multiplex.mjs 入口 + 信封协议 + pi-link 解析层（typed bridge 扩展） | pi-link 测试：信封编解码/路由/未知 sid 丢弃（✓ 2026-12-03：`protocol::envelope` + `src/multiplex.rs` 管线 + `tests/live_multiplex_probe.rs` 冒烟） |
 | P2 | client 1:N 所有权 + 池键 + 单飞建连 + 会话 close 语义 | pif-ui：3 会话共 1 进程；任务管理器 WS 实测（目标：3 会话 ≤ 320MB 总量） |
 | P3 | 崩溃广播 + 有界重试 + 投影分页 + retire 语义平移 | 杀进程演练：整组恢复 ≤ tail 秒开×N；LRU/retire 单测 |
 | P4 | 全量切换 + 兼容旗标（dev-flags：共享车 on/off，出问题一键回退单进程形状） | 全量测试绿 + 真机 24h 灰度 |
+
+P1 交付明细（2026-12-03）：`assets/multiplex.mjs`（rpc-mode.js 1:1 参数化镜像 + main.js createRuntime RPC 简化镜像，含代理链/builtInExtensions/scopedModels 同源）、`protocol/envelope.rs`（信封编解码 + 未知 ctrl 保原始 Value）、`src/multiplex.rs`（spawn/信封管线/stderr tail/rpc log/heap env 同 client.rs 口径）、`tests/live_multiplex_probe.rs`（ready→ping→双会话→路由→未知 sid→关实例→优雅退出全链路）。扩展审计结论落 §4。P2 前置：plan_mode.ts 改 factory 闭包 + env/cwd 依赖 per-session 化。
 
 ## 3.4 retire 语义平移（047 联动）
 
@@ -165,9 +167,10 @@ retire.rs 判定逻辑不变（硬闸 + 双窗），动作变化：
 | 一崩全崩 | 崩溃广播 + 有界重试 + tail 重放（§2.4）；dev-flags 一键回退单进程 |
 | CPU 互阻塞 | §2.6 实测盯防；必要时按 (项目, agent) 分车天然限域 |
 | 会话扩展集不同 | 池键含扩展清单指纹，不同集不共车（扩展故障域隔离） |
-| MCP/扩展单例假设 | 排查清单：P1 前审计全部 -e 扩展是否有进程级单例状态（端口/锁文件） |
+| MCP/扩展单例假设 | ~~P1 前审计~~ **已完成（2026-12-03 sub-2）**：可共车不串数据；2 处必改——① plan_mode.ts 模块级状态（唯一真串源，A 会话开计划模式闸死全进程写）改 factory 闭包；② env/process.cwd() 依赖（session_type、schedule_task 默认 project、pf-subagents defaultProfilePaths）per-session 化。可接受共享：codemode 2 槽配额、adapter OAuth 回调单例口 + ui-server 8377-8396 仅 20 槽、rpiv inline 槽降级。另：pi-mcp-adapter 每会话各起一套 MCP 子进程（SDK 行为），收益打折已计入验收预期 |
 | 大投影峰值 | 投影分页（§2.5） |
 | stderr/日志混流 | 信封 sid 前缀 + 现有 PI_FLASH_RPC_LOG 线缆日志按 sid 分段 |
+| per-session env 是进程级 | 池键加 env 集合指纹（不同 env 不共车）；P1 已在 session_new params 支持注入 |
 
 ## 5. 预期收益（验收数字）
 

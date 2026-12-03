@@ -28,6 +28,7 @@ pub mod model_price;
 pub mod model_ref;
 pub mod model_test;
 pub mod models_json;
+pub mod multiplex;
 pub mod paths;
 pub mod pf_plugins;
 pub mod pfctx_manager;

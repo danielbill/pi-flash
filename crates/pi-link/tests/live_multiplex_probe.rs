@@ -1,0 +1,191 @@
+//! Live multiplex probe (machine-dependent, guarded)：spawn 共车进程，
+//! 走完 ready → ping → 双会话建实例 → 命令路由 → 未知 sid 防御 → 关实例
+//! → 优雅退出的全链路。048 P1 验收探针，跑法：
+//!   cargo test -p pi-link --test live_multiplex_probe -- --ignored --nocapture
+//!
+//! ⚠ 陷阱实录（048 P1 定位 2h）：等待端**禁用** `block_on(select_biased!{
+//! rx.next(), Delay })` 形态——同进程 A/B 对照确认该形态会以某种方式令
+//! 子进程 stdout 写端提前关闭（node 活着、stderr 正常、ready 永远收不
+//! 到、reader 假 EOF），换成 `try_next()` + `thread::sleep` 轮询即全绿。
+//!机理未明（疑 futures-timer Windows 实现与管道句柄的交互），后继改动
+//! 本文件等待逻辑时若复发，先退回轮询形态。
+
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use futures::StreamExt as _;
+
+use pi_link::multiplex::{MultiplexEvent, spawn};
+use pi_link::protocol::{Command, EnvelopeIn};
+
+/// 从接收端等一个满足谓词的事件（带超时；其余事件打印留痕）。
+/// 必须用 try_next 轮询——见文件头陷阱实录。
+fn wait_for(
+    rx: &mut futures::channel::mpsc::UnboundedReceiver<MultiplexEvent>,
+    deadline: Instant,
+    mut pred: impl FnMut(&EnvelopeIn) -> bool,
+) -> Option<EnvelopeIn> {
+    while Instant::now() < deadline {
+        match rx.try_next() {
+            Ok(Some(MultiplexEvent::Envelope(env))) => {
+                if pred(&env) {
+                    return Some(env);
+                }
+                eprintln!("  [ev] {env:?}");
+            }
+            Ok(Some(MultiplexEvent::Exited { code })) => {
+                eprintln!("  [exited] code={code:?}");
+                return None;
+            }
+            Ok(None) => return None,
+            Err(_) => {}
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    None
+}
+
+/// 收尾等待（同轮询形态）。
+fn wait_exit_or_close(
+    rx: &mut futures::channel::mpsc::UnboundedReceiver<MultiplexEvent>,
+    secs: u64,
+) -> Option<MultiplexEvent> {
+    let deadline = Instant::now() + Duration::from_secs(secs);
+    while Instant::now() < deadline {
+        match rx.try_next() {
+            Ok(Some(ev)) => return Some(ev),
+            Ok(None) => return None,
+            Err(_) => {}
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    None
+}
+
+#[test]
+#[ignore]
+fn probe_multiplex_two_sessions_one_process() {
+    let cwd = std::env::current_dir().unwrap();
+    let (session, mut rx) = spawn(&cwd).expect("spawn multiplex");
+    eprintln!("spawned multiplex pid={}", session.id().unwrap_or(0));
+    let deadline = Instant::now() + Duration::from_secs(90);
+
+    // 1. ready
+    let ready = wait_for(&mut rx, deadline, |env| {
+        matches!(env, EnvelopeIn::Ready { .. })
+    });
+    if ready.is_none() {
+        eprintln!("STDERR TAIL:\n{}", session.stderr_tail());
+        panic!("no ready envelope");
+    }
+    eprintln!("ready ✓");
+
+    // 2. ping → pong（同 id 回读）
+    let ping_id = session.ping().unwrap();
+    let pong = wait_for(
+        &mut rx,
+        deadline,
+        |env| matches!(env, EnvelopeIn::Pong { id: Some(id) } if *id == ping_id),
+    );
+    assert!(pong.is_some(), "no pong");
+    eprintln!("ping/pong ✓");
+
+    // 3. 双会话建实例（cwd=临时目录，-ne 裸跑）
+    let tmp = std::env::temp_dir().join("pf-multiplex-probe");
+    std::fs::create_dir_all(&tmp).unwrap();
+    let params = serde_json::json!({ "cwd": tmp.to_string_lossy(), "noExtensions": true });
+    session.session_new("sess-a", &params).unwrap();
+    let done_a = wait_for(
+        &mut rx,
+        deadline,
+        |env| matches!(env, EnvelopeIn::SessionNewDone { sid, ok: true, .. } if sid == "sess-a"),
+    );
+    assert!(
+        done_a.is_some(),
+        "session_new sess-a not done: check stderr tail"
+    );
+    eprintln!("session_new sess-a ✓");
+
+    // 4. sess-a 上 get_state → response success（信封内层 = 单会话 wire 形状）
+    let id_a = session.send_cmd("sess-a", &Command::GetState).unwrap();
+    let resp_a = wait_for(&mut rx, deadline, |env| match env {
+        EnvelopeIn::Ev { sid, event } => match event {
+            pi_link::protocol::Event::Response { id, success, .. } => {
+                sid == "sess-a" && id.as_str() == id_a && *success
+            }
+            _ => false,
+        },
+        _ => false,
+    });
+    assert!(resp_a.is_some(), "get_state sess-a no success response");
+    eprintln!("get_state sess-a ✓");
+
+    // 5. sess-b 建实例 + get_state：同进程第二会话路由正确
+    session.session_new("sess-b", &params).unwrap();
+    let done_b = wait_for(
+        &mut rx,
+        deadline,
+        |env| matches!(env, EnvelopeIn::SessionNewDone { sid, ok: true, .. } if sid == "sess-b"),
+    );
+    assert!(done_b.is_some(), "session_new sess-b not done");
+    let id_b = session.send_cmd("sess-b", &Command::GetState).unwrap();
+    let resp_b = wait_for(&mut rx, deadline, |env| match env {
+        EnvelopeIn::Ev { sid, event } => match event {
+            pi_link::protocol::Event::Response { id, success, .. } => {
+                sid == "sess-b" && id.as_str() == id_b && *success
+            }
+            _ => false,
+        },
+        _ => false,
+    });
+    assert!(resp_b.is_some(), "get_state sess-b no success response");
+    eprintln!("session_new + get_state sess-b ✓（同进程双会话）");
+
+    // 6. 未知 sid：回 error response（zed 口径丢弃 + PF 需要回执配对的折中）
+    let id_g = session.send_cmd("ghost", &Command::GetState).unwrap();
+    let ghost = wait_for(&mut rx, deadline, |env| match env {
+        EnvelopeIn::Ev { sid, event } => match event {
+            pi_link::protocol::Event::Response {
+                id, success, error, ..
+            } => sid == "ghost" && id.as_str() == id_g && !success && error.is_some(),
+            _ => false,
+        },
+        _ => false,
+    });
+    assert!(ghost.is_some(), "unknown sid no error response");
+    eprintln!("unknown sid 防御 ✓");
+
+    // 7. 关 sess-a（进程应存活：sess-b 还在）
+    session.session_close("sess-a").unwrap();
+    let closed = wait_for(
+        &mut rx,
+        deadline,
+        |env| matches!(env, EnvelopeIn::SessionClosed { sid, ok: true, .. } if sid == "sess-a"),
+    );
+    assert!(closed.is_some(), "session_close sess-a not ok");
+    // 关后再发：未知 sid 错误（实例已不在）
+    let id_a2 = session.send_cmd("sess-a", &Command::GetState).unwrap();
+    let gone = wait_for(&mut rx, deadline, |env| match env {
+        EnvelopeIn::Ev { sid, event } => match event {
+            pi_link::protocol::Event::Response { id, success, .. } => {
+                sid == "sess-a" && id.as_str() == id_a2 && !success
+            }
+            _ => false,
+        },
+        _ => false,
+    });
+    assert!(gone.is_some(), "closed session still answering");
+    eprintln!("session_close ✓（进程存活、实例移除）");
+
+    // 8. 优雅退出：shutdown → stdin EOF → 通道关（Exited 或通道关闭）
+    session.shutdown().unwrap();
+    match wait_exit_or_close(&mut rx, 20) {
+        Some(MultiplexEvent::Exited { code }) => {
+            assert_eq!(code, Some(0), "graceful shutdown exit code");
+            eprintln!("shutdown → exited(0) ✓");
+        }
+        Some(MultiplexEvent::Envelope(env)) => panic!("envelope after shutdown: {env:?}"),
+        None => eprintln!("shutdown → channel closed ✓"),
+    }
+    eprintln!("ALL PROBE STEPS PASSED");
+}

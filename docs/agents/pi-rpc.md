@@ -143,6 +143,45 @@
 - pi-ai 新增 `Usage.imageOutput`/`cost.imageOutput`（图片输出 token 单独计价）、`compat.supportsReasoningReplay`、`ImagesOptions.aspectRatio/size`、`pi-image` API；PF 价格走自己 `model_price.rs`（只读 `cost.input/output`），不受影响。模型目录（只读透传）：Cloudflare Workers AI / AI Gateway 默认 `@cf/zai-org/glm-5.3`；ant-ling 默认 `Ling-3.1-flash`（`thinkingFormat:"ant-ling"` 保留为 `"deepseek"` 弃用别名）；`qwen4-max-preview` → `qwen4-max`；Radius 图片/分类器上架。
 - Windows 利好：控制台 Ctrl+Break 现在走正常 shutdown、不再把 shell 卡在备用屏幕（#12133）；叠加 1.6.1 的 SIGHUP 修复，PF 停进程路径更稳。Copilot Claude 5.x / GPT-6 prompt 缓存在切思考档/工具变化时保留；`!!` 输出不再计入上下文估算（early compaction 减少）；Bedrock Kimi K3.1 / GLM 5.3 的 thinking 档位修复。兄弟包 pi-ai/pi-agent-core/pi-codemode/pi-mcp/pi-tui 锁步 1.7.0。
 
+## 共享 node 子进程（048 P1，2026-12-03 起）
+
+PF 多会话共车入口 `crates/pi-link/assets/multiplex.mjs`（信封协议见
+`crates/pi-link/src/protocol/envelope.rs`；spawn/管线见 `src/multiplex.rs`）。
+它是 vendored pi 两份文件的 **1:1 参数化镜像**，vendor 升级时必 diff：
+
+1. **`dist/modes/rpc/rpc-mode.js`** —— handleCommand 全 case / extension UI
+   context / bindExtensions / prompt preflight（`handled` disposition）/ 退出
+   语义。multiplex.mjs 的 `Controller` 类是其镜像（output→按 sid 信封，
+   session→`controller.runtime.session`）。复核点：case 增删（对账
+   `Command::kind()` 全集）、extension_ui_request 方法集、`"Model not
+   found: "` 锡串（app 侧 stale_model 兕底依赖）、preflightResult 形状。
+   pi-link 单测 `script_carries_envelope_entrypoints` 钉住关键锚串。
+2. **`dist/main.js` createRuntime 工厂（~L545-790）** —— services + session
+   组装。镜像段：bootstrap 代理链（applyHttpProxySettings/configure
+   HttpDispatcher，丢了设置页代理失效）、projectTrusted 非 RPC 交互口径、
+   resourceLoaderOptions（extensionFactories=[builtInExtensions] 不传则
+   内置扩展 codemode 等全哑）、scopedModels 同源（set_model 快照域）。
+3. 镜像行为语义：EOF（stdin end）= 优雅收车；SIGTERM/SIGHUP 首个优雅退
+   重复强杀；扩展 ctx.shutdown() 降级为「关本会话」（共车不整体退）。
+
+已知的进程级共享（共车可接受，不串数据）：codemode worker 池 2 槽配额、
+pi-mcp-adapter OAuth 回调单例端口与 ui-server 20 端口池、rpiv inline 槽
+降级。**plan_mode.ts 有模块级状态（唯一真串源），P2 前必改进 factory
+闭包**；session_type/schedule_task/pf-subagents 的 env 与 process.cwd()
+依赖需 per-session 化（审计结论见 048 §4）。
+
+### ⚠ spawn 侧陷阱：禁用 block_on(select_biased+Delay) 等待形态
+
+048 P1 定位 2h 的实录：`live_multiplex_probe` 用
+`block_on(select_biased!{ rx.next(), futures_timer::Delay })` 等待 ready
+时，子进程 stdout 写端会以未知机理提前关闭（node 活着、stderr 正常、
+退出钩子不触发、reader 假 EOF）——同函数内 A/B 对照：同管线裸 spawn 活、
+spawn+select 必死；等待端换 `try_next()` + `thread::sleep(100ms)` 轮询
+即全绿。已排除 argv/cwd/env/CREATE_NO_WINDOW/rpc_log/线程结构/futures
+channel 等全部表面差异（bisect 到字面量仍死）。机理未明（疑
+futures-timer Windows 实现与管道句柄交互）。**后继在本仓等待 pi 侧车
+事件时一律轮询形态，勿引入 block_on+select**；若复发，先退回轮询。
+
 ## transcript 重放
 
 - 系统提示词与工具声明在 transcript 的 `role:"system"` 消息里（content 追加 + sections 补丁 + toolsAdded/Removed），重放对齐 pi-ai `utils/transcript.js`。

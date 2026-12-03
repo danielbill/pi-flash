@@ -26,8 +26,8 @@ const STDERR_TAIL_CAP: usize = 16 * 1024;
 /// 运行占用不变，只在 pi 失控时把 OOM 限制在侧车进程内（stderr 尾 16KB
 /// 留痕 + ensure_spawned 重启兜底），宿主不陪葬。node 缺省按机器总内存
 /// 放宽（大内存 Windows 机器可到 4GB+），这里收口到 3GB——pi RPC 常态
-/// 远低于此。
-const DEFAULT_NODE_HEAP_MB: u64 = 3072;
+/// 远低于此。（pub(crate)：multiplex.rs 共车进程同值，048 P1。）
+pub(crate) const DEFAULT_NODE_HEAP_MB: u64 = 3072;
 
 /// reader 线程按白名单丢弃的无消费者 WireEvent 计数（047-内存削减 P1-2）
 static DROPPED_WIRE: AtomicU64 = AtomicU64::new(0);
@@ -77,7 +77,8 @@ fn parse_heap_mb(raw: Option<&str>) -> Option<u64> {
 }
 
 /// spawn 时读一次堆上限 env（PI_FLASH_PI_STDERR 同口径：env 只读一次）。
-fn node_heap_mb_from_env() -> Option<u64> {
+/// （multiplex.rs 同口径复用，048 P1。）
+pub(crate) fn node_heap_mb_from_env() -> Option<u64> {
     parse_heap_mb(std::env::var("PI_FLASH_NODE_HEAP_MB").ok().as_deref())
 }
 

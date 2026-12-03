@@ -1,0 +1,72 @@
+//! 048 P1：multiplex 管线单测（真进程冒烟在 tests/live_multiplex_probe.rs，
+//! `#[ignore]`——机器依赖，按 live_*_probe 先例手动跑）。
+
+use serde_json::json;
+
+use crate::{
+    multiplex::{MULTIPLEX_SCRIPT, multiplex_script_path},
+    protocol::{Command, EnvelopeOut},
+};
+
+/// 入口脚本资产非空且语法结构在（信封分发入口与控制面分支都在源里——
+/// 防手滑把脚本改坏而单测全绿）。
+#[test]
+fn script_carries_envelope_entrypoints() {
+    for needle in [
+        "session_new",
+        "session_close",
+        "session_new_done",
+        "session_closed",
+        "\"pong\"",
+        "takeOverStdout",
+        "handleCommand",
+        "extension_ui_response",
+        "extension_ui_request",
+        // 镜像关键陷阱锚（升级时这些串消失 = rpc-mode 行为漂移，先查 pi-rpc.md）
+        "preflightResult",
+        "streamingBehavior",
+        "Model not found: ",
+        "clearQueue",
+        "pendingExtensionRequests",
+    ] {
+        assert!(
+            MULTIPLEX_SCRIPT.contains(needle),
+            "multiplex.mjs lost `{needle}` — check docs/agents/pi-rpc.md 镜像复核清单"
+        );
+    }
+}
+
+/// 三段式解析：env 覆盖 → dev assets → 嵌入落盘。dev 仓内必命中 dev
+/// assets 分支（CARGO_MANIFEST_DIR/assets/multiplex.mjs 在）。
+#[test]
+fn script_path_resolves_to_dev_assets() {
+    let p = multiplex_script_path().unwrap();
+    let dev = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("assets")
+        .join("multiplex.mjs");
+    assert_eq!(p, dev);
+    assert!(p.is_file());
+}
+
+/// EnvelopeOut 各变体编码成单行 JSON 且不含裸换行。
+#[test]
+fn envelope_out_encodes_single_lines() {
+    let outs = [
+        EnvelopeOut::Cmd {
+            sid: "s1".into(),
+            record: Command::GetState.to_record("cmd-1"),
+        },
+        EnvelopeOut::SessionNew {
+            sid: "s1".into(),
+            params: json!({ "cwd": "D:\\tmp", "noExtensions": true }),
+        },
+        EnvelopeOut::SessionClose { sid: "s2".into() },
+        EnvelopeOut::Ping { id: "p1".into() },
+        EnvelopeOut::Shutdown,
+    ];
+    for out in outs {
+        let line = out.encode();
+        assert!(!line.contains('\n'));
+        serde_json::from_str::<serde_json::Value>(&line).expect("valid json");
+    }
+}
