@@ -198,6 +198,27 @@ P2b 真机首跑修复（2026-12-03，commit `40134f35`）：重启后共车会�
 回归锚：`live_multiplex_probe` sess-b 步改为 session_new 后**不等 done 立即**发 get_state
 （复刻 open 路径时序），断言必须 success。
 
+#### 3.3.2 第三轮真机遗留二症（2026-12-03）
+
+竞态修复后：①④愈（工具面板全对——sys_fold 权威源就是 get_messages，修复前只剩 live
+流式 toolsAdded 增量，内置工具只在会话最初的 system 消息里）；②③残留，根因与竞态无关：
+
+- **②内容区更早历史缺失 = leaf-repair 长度竞赛单位错配**。pi get_messages 返回压缩后
+  有效视图（实测 n=888，含 410 条独立 toolResult + 1 compactionSummary）；PF 换入判断
+  拿这个**原始数**与 `msgs_from_tail(read_leaf_messages())` 的**合并链**比——后者把
+  toolResult 合并进前一条不增 len（实测 473）。`473 > 888` 永假 → 修复永不换入。老会话
+  能工作纯因工具占比低两口径接近。修法：换入判断改用投影后 `proj_len`（同转换器同口
+  径），触发条件（needle 原始计数）不变；`spawn_leaf_repair` 加参，两调用点传
+  `messages.len()`。另加 `[leaf-repair]` 三处诊断日志（计数落地/修复落地/触发点）。
+- **③footer usage ~20s 后消失 = 上游刷新竞态误清**。真进程探针（tmp/p2c_footer_probe.mjs
+  `--real`）复现：session_start 刷出真值（`zai 95% ↻ 4h3m`），~20s 后被清空——pi-usage
+  对 pi `session_tree` 事件（恢复压缩分支时的导航事件）的处理器拿到无 model 的 ctx →
+  `clearStatus`。solo 同样存在，活跃使用时 turn_start 每 60s 重发所以没人看见。修法
+  （PF 侧）：SetStatus 空文本改「保留末次真实文本」（心跳语义）；TTL 开启时照常过期兜底。
+- **附：模型显示定案**。get_state 两次实测 glm-5.3-flash/zai + thinking=max = 文件真相
+  （用户 04:34 点选的 GLM picker 是最后一次 model_change）——pi 恢复正确，症状②之模型
+  面已愈，无需改码。
+
 ## 3.4 retire 语义平移（047 联动）
 
 retire.rs 判定逻辑不变（硬闸 + 双窗），动作变化：

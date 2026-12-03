@@ -165,9 +165,15 @@ impl SessionRuntime {
                     return; // 重启/重绑在飞期间已换身份，旧文件的计数作废
                 }
                 r.disk_msg_count = n;
+                eprintln!(
+                    "[leaf-repair] disk_count={} epoch_ok={} last_rpc={:?}",
+                    n,
+                    r.agent.epoch == epoch,
+                    r.last_rpc_msg_count
+                );
                 if let Some(rpc_len) = r.last_rpc_msg_count {
                     if n > rpc_len && !r.agent_running {
-                        r.spawn_leaf_repair(rpc_len, None, cx);
+                        r.spawn_leaf_repair(rpc_len, r.messages.len(), None, cx);
                     }
                 }
             });
@@ -181,9 +187,17 @@ impl SessionRuntime {
     /// None = 计数晚到补偿，投影早已上屏）。回灌守卫同
     /// check_external_append；读的这段时间有新快照到达
     /// （last_rpc_msg_count 变了）也作废，避免陈旧投影回退。
+    ///
+    /// 048-P2c 口径修正：换入判断改用 `proj_len`（rpc 投影后的 PF Msg
+    /// 数）。原版拿 `rpc_len`（pi 原始条数，含每条独立 toolResult）与
+    /// 磁盘转换后的合并链比——msgs_from_tail 把 toolResult 合并进前一
+    /// 条不增 len，工具重会话磁盘链水远比不过原始数（实测 473 vs 888，
+    /// 修复对压缩会话永不换入）。触发条件（needle 原始计数）不受影响，
+    /// 两边都是原始口径。
     pub(crate) fn spawn_leaf_repair(
         &mut self,
         rpc_len: usize,
+        proj_len: usize,
         fallback: Option<Vec<serde_json::Value>>,
         cx: &mut Context<Self>,
     ) {
@@ -199,10 +213,17 @@ impl SessionRuntime {
                 if r.agent.epoch != epoch || r.file.as_deref() != Some(f.as_path()) {
                     return;
                 }
+                eprintln!(
+                    "[leaf-repair] landed disk={} proj={} running={} rpc_match={}",
+                    disk.len(),
+                    proj_len,
+                    r.agent_running,
+                    r.last_rpc_msg_count == Some(rpc_len)
+                );
                 if r.agent_running || r.last_rpc_msg_count != Some(rpc_len) {
                     return; // 会话动了 / 已有更新的快照：陈旧对账作废
                 }
-                if disk.len() > rpc_len {
+                if disk.len() > proj_len {
                     r.messages = disk;
                     r.pending_echoes.clear();
                     // entry-id mapping stays the RPC/get_entries view

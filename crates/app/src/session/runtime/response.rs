@@ -316,10 +316,18 @@ impl SessionRuntime {
                 // 再等一轮全文件重读才看到内容）；后台磁盘链更长才整表换入，
                 // 落败无需动作——权威投影已在屏上。
                 let short = rpc_msgs.len() < self.disk_msg_count && self.file.is_some();
+                // 048-P2c 追踪：真机上磁盘链换入未发生，三条日志定位断在哪环
+                eprintln!(
+                    "[leaf-repair] get_messages rpc={} disk_count={} file={} short={}",
+                    rpc_msgs.len(),
+                    self.disk_msg_count,
+                    self.file.is_some(),
+                    short
+                );
                 let rpc_len = rpc_msgs.len();
                 self.project_rpc_messages(rpc_msgs, cx);
                 if short {
-                    self.spawn_leaf_repair(rpc_len, None, cx);
+                    self.spawn_leaf_repair(rpc_len, self.messages.len(), None, cx);
                 }
             } else {
                 // 快照缺 data：没有可投影的内容，加载页放行（真空会话语义，
