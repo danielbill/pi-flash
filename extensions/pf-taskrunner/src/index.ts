@@ -29,6 +29,13 @@ import type { TaskSnapshot } from "./types.ts";
 const TASK_COMPLETION_TYPE = "task-completion";
 const TASK_SETTLED_ENTRY = "task-settled";
 
+/** toast 主标签软裁剪：toast 固定 500px 可换行，这里只防超长描述失控。 */
+const TOAST_LABEL_CHARS = 80;
+
+function clip(text: string, max: number): string {
+	return text.length > max ? `${text.slice(0, max)}…` : text;
+}
+
 function completionDetails(snap: TaskSnapshot) {
 	return {
 		taskId: snap.taskId,
@@ -42,8 +49,11 @@ function completionDetails(snap: TaskSnapshot) {
 /** toast 标题照搬 pf-subagents `title()`：完成一个词，其余带停因。 */
 function completionToast(snap: TaskSnapshot): string {
 	const title = snap.status === "completed" ? "后台任务完成" : `后台任务结束（${snap.status}）`;
+	// 主标签 = description（任务列表同款人类可读名），没传才退回 taskId——
+	// 2026-12 用户报：toast 显示裸 UUID 与列表（description）不一致。
+	const label = clip(snap.description?.trim() ? snap.description : snap.taskId, TOAST_LABEL_CHARS);
 	const dur = snap.durationMs === undefined ? "" : ` · ${(snap.durationMs / 1000).toFixed(1)}s`;
-	return `${title} ${snap.taskId}${dur}`;
+	return `${title} ${label}${dur}`;
 }
 
 function completionContent(snap: TaskSnapshot): string {

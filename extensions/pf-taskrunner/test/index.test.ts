@@ -178,6 +178,37 @@ test("结算发 task-completion custom message：display:false、appendEntry + t
 	}
 });
 
+test("toast 主标签 = description（任务列表同款），不露裸 UUID；缺省才退回 taskId", async () => {
+	const { dir, cleanup } = makeTmpDir();
+	try {
+		const fake = mountFakePi();
+		const ctx = ctxOf(dir, true, fake);
+		await fake.hooks.get("session_start")?.({ type: "session_start", reason: "startup" }, ctx);
+		const run = fake.tools.get("run_async");
+		assert.ok(run);
+		// 带 description：toast 用 description，不出现 taskId
+		await run.execute(
+			"call",
+			{ command: nodeEcho("done"), description: "回归测试任务" },
+			undefined,
+			undefined,
+			ctx,
+		);
+		await waitFor(() => fake.notices.length === 1);
+		const toast = fake.notices[0] ?? "";
+		assert.match(toast, /后台任务完成/);
+		assert.match(toast, /回归测试任务/);
+		assert.doesNotMatch(toast, /task_/);
+
+		// 不带 description：退回 taskId（向后兼容）
+		await run.execute("call", { command: nodeEcho("done") }, undefined, undefined, ctx);
+		await waitFor(() => fake.notices.length === 2);
+		assert.match(fake.notices[1] ?? "", /task_[0-9a-f-]{8,}/);
+	} finally {
+		cleanup();
+	}
+});
+
 test("流式中结算走 steer，不抢当前轮", async () => {
 	const { dir, cleanup } = makeTmpDir();
 	try {
