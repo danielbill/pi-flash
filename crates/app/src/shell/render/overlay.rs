@@ -216,8 +216,10 @@ impl Chat {
                         .flex()
                         // 2026-12 用户令：状态标识垂直居中（原 items_start
                         // + mt(4) 顶首行，多行时观感不佳）
+                        // 2026-12 用户令：icon 左右留白对称——gap 与容器
+                        // padding 同 20（原 gap_2=8，icon 右侧贴字显偏右）
                         .items_center()
-                        .gap_2()
+                        .gap(px(20.))
                         .child(crate::ui::icon(
                             icon_name,
                             crate::ui::tokens::icon::XS,
