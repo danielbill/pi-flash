@@ -194,7 +194,10 @@ pub(crate) fn topbar_l(
         bar = bar.child(
             div()
                 .id("topbar-subagents")
-                .ml(px(space::SP4))
+                // 19 = 收放↔菜单钮的视觉间距（2026-11-26 实测：30px 盒内留白
+                // 合计 11px + 盒间 SP4；2026-12-03 用户令：数字↔bot 视觉等距，
+                // 裸 icon 无盒留白，故 ml 直接取视觉值，不再 SP4）
+                .ml(px(19.))
                 .flex()
                 .items_center()
                 .gap(px(space::SP4))
