@@ -282,9 +282,10 @@ test("query_tasks：running_only=1 只回 running；默认上限 20 行（最近
 		const all = (await fake.tools.get("query_tasks")?.execute("q", {}, undefined, undefined, ctx)) as {
 			content: Array<{ text: string }>;
 		};
-		// 1 行表头 + 最多 20 行任务
-		assert.equal(all.content.length, 21);
-		assert.match(all.content[0]?.text ?? "", /1 running \/ 21 finished/);
+		// 首行反轮询提醒 + 1 行表头 + 最多 20 行任务
+		assert.equal(all.content.length, 22);
+		assert.match(all.content[0]?.text ?? "", /Do not poll with this tool/);
+		assert.match(all.content[1]?.text ?? "", /1 running \/ 21 finished/);
 		// 最近优先：最早的 q0 被截掉，最新的 q20 在
 		const allText = all.content.map((c) => c.text).join("\n");
 		assert.doesNotMatch(allText, new RegExp(quickIds[0]));
@@ -293,7 +294,7 @@ test("query_tasks：running_only=1 只回 running；默认上限 20 行（最近
 		const runningOnly = (await fake.tools.get("query_tasks")?.execute("q", { running_only: 1 }, undefined, undefined, ctx)) as {
 			content: Array<{ text: string }>;
 		};
-		assert.equal(runningOnly.content.length, 2); // 表头 + 唯一的 running 行
+		assert.equal(runningOnly.content.length, 3); // 反轮询提醒 + 表头 + 唯一的 running 行
 		const roText = runningOnly.content.map((c) => c.text).join("\n");
 		assert.match(roText, new RegExp(`${runningId}\\s+running`));
 		assert.match(roText, /1 running \/ 21 finished/);

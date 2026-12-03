@@ -168,8 +168,13 @@ export function buildToolDefs(runner: TaskRunner): ToolDef[] {
 			});
 			const running = runner.registry.runningCount();
 			const terminal = runner.registry.size - running;
-			if (rows.length === 0) return ok(`No tasks match. (${running} running / ${terminal} finished)`);
+			if (rows.length === 0)
+				return ok(
+					"Do not poll with this tool: every task exit is pushed to you automatically — query only for on-demand status checks.",
+					`No tasks match. (${running} running / ${terminal} finished)`,
+				);
 			return ok(
+				"Do not poll with this tool: every task exit is pushed to you automatically — query only for on-demand status checks.",
 				`${running} running / ${terminal} finished — snapshot only, not a polling API.`,
 				...rows.map((snap) => describeTask(snap)),
 			);
