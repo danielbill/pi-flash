@@ -13,11 +13,11 @@
 //!   UI_BASE`] 轨零点，不再取 fn bar 栏的 -1 档）、两行间距 =
 //!   [`ROW_LINE_GAP`]（可调，默认 6）、上下留白 = [`ROW_PAD_Y`]（可调，
 //!   默认 10）——调参数行高自动长，不再折算模型列表公式；
-//! - 行三列（2026-11-30 用户定稿）：状态列 [`DOT_COL`] 垂直居中 / 文本列
-//!   （标题 + 「状态 运行时长」正常灰）/ 停止钮列 [`STOP_COL`] 垂直居中
-//!   （仅运行中有钮）；状态列 2026-12 用户令：7px 色点换 lucide 圈形三
-//!   icon（同色：青 circle-check 成功 / 红 circle-x 失败 / 黄 circle-slash
-//!   异常），icon 也上色、色不上文字；
+//! - 行三列（2026-11-30 用户定稿，2026-12 用户令修订）：左状态列
+//!   [`DOT_COL`] 50 / 中文本列（标题 + 「状态 运行时长」正常灰）/ 右
+//!   操作列 [`STOP_COL`] 50，两列独立成列在行分隔线外；状态列 lucide
+//!   圈形三 icon 同色（青 circle-check 成功 / 红 circle-x 失败 / 黄
+//!   circle-slash 异常），icon 也上色、色不上文字；
 //! - 行副行（2026-12 用户令）：运行时长左对齐、状态右对齐（与 2026-11-30
 //!   「状态定宽、时长随列」互换）；
 //! - 无内容时按钮 disable（开合判定在各自 `*_toggle`），菜单打不开。
@@ -46,13 +46,15 @@ pub(crate) const PANEL_W: f32 = 600.;
 pub(crate) const MAX_H: f32 = 500.;
 /// 与 fn bar 下沿的间距（用户定稿 2px）
 pub(crate) const BAR_GAP: f32 = 2.;
-/// 行首状态列宽（原 2026-11-30 定稿 15 装 7px 色点；2026-12 用户令改
-/// 装 lucide 圈 icon 后抬到 20：MD 16px + 两侧余量，内容水平居中，
-/// 垂直居中由行 items_center 给）
-pub(crate) const DOT_COL: f32 = 20.;
-/// 行尾停止钮列宽（用户定稿 2026-11-30：40，恒占位保持文本列宽稳定，
-/// 仅运行中有钮）
-pub(crate) const STOP_COL: f32 = 40.;
+/// 行首状态列宽（2026-12 用户令：左侧状态栏独立成列 50px，行分隔线
+/// 外——线不从列下过；原 2026-11-30 定稿 15 装 7px 色点，2026-12 换
+/// lucide 圈 icon 后短扬 20，同日再令独立成列抬 50）。内容水平居中，
+/// 垂直居中由行 items_center 给
+pub(crate) const DOT_COL: f32 = 50.;
+/// 行尾操作钮列宽（2026-12 用户令：右侧操作栏独立成列 50px，行分隔线
+/// 外；原 2026-11-30 定稿 40 恒占位保文本列宽稳定——占位职责不变，仅
+/// 提宽 + 划出线外。仅运行中有钮）
+pub(crate) const STOP_COL: f32 = 50.;
 
 /// 行高 = 标题行（面板设置字号原值 ×1.25）+ 副行（10 ×1.25）+ 两行间距
 /// ([`ROW_LINE_GAP`]) + 上下留白 ×2（[`ROW_PAD_Y`]）。2026-11-30 用户令
@@ -335,10 +337,14 @@ fn row(
         .flex()
         .items_center()
         .gap(px(space::SP4))
-        // 行分隔线 = 左右各 12 内缩（与模型列表同：线从停止钮列上方过，钮
-        // 仍在行线里——2026-11-30 用户令：停止钮要和状态点一样在行线内）
+        // 行分隔线 = 只走中段文本列（2026-12 用户令：左状态列 / 右操作列
+        // 独立成列在线外；原 2026-11-30「线从停止钮列上方过、钮在线内」
+        // 作废）。内缩 = 行外距 SP6 + 列宽，由常量推导不裸写
         .when(ix > 0, |d| {
-            d.child(crate::ui::kit::list_row_divider(12., 12.))
+            d.child(crate::ui::kit::list_row_divider(
+                space::SP6 + DOT_COL,
+                space::SP6 + STOP_COL,
+            ))
         })
         // 列一：状态 icon（列内水平居中，行 items_center 垂直居中）；
         // 运行中不画（2026-11-30 用户令），列仍占位保对齐。2026-12 用户令：
@@ -395,8 +401,8 @@ mod tests {
         assert_eq!(PANEL_W, 600.);
         assert_eq!(MAX_H, 500.);
         assert_eq!(BAR_GAP, 2.);
-        assert_eq!(DOT_COL, 20.);
-        assert_eq!(STOP_COL, 40.);
+        assert_eq!(DOT_COL, 50.);
+        assert_eq!(STOP_COL, 50.);
         assert_eq!(ROW_LINE_GAP, 6.);
         assert_eq!(ROW_PAD_Y, 10.);
     }
