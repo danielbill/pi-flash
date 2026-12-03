@@ -165,12 +165,12 @@ impl SessionRuntime {
                     return; // 重启/重绑在飞期间已换身份，旧文件的计数作废
                 }
                 r.disk_msg_count = n;
-                eprintln!(
+                pi_link::client::ext_trace(&format!(
                     "[leaf-repair] disk_count={} epoch_ok={} last_rpc={:?}",
                     n,
                     r.agent.epoch == epoch,
                     r.last_rpc_msg_count
-                );
+                ));
                 if let Some(rpc_len) = r.last_rpc_msg_count {
                     if n > rpc_len && !r.agent_running {
                         r.spawn_leaf_repair(rpc_len, r.messages.len(), None, cx);
@@ -213,13 +213,13 @@ impl SessionRuntime {
                 if r.agent.epoch != epoch || r.file.as_deref() != Some(f.as_path()) {
                     return;
                 }
-                eprintln!(
+                pi_link::client::ext_trace(&format!(
                     "[leaf-repair] landed disk={} proj={} running={} rpc_match={}",
                     disk.len(),
                     proj_len,
                     r.agent_running,
                     r.last_rpc_msg_count == Some(rpc_len)
-                );
+                ));
                 if r.agent_running || r.last_rpc_msg_count != Some(rpc_len) {
                     return; // 会话动了 / 已有更新的快照：陈旧对账作废
                 }

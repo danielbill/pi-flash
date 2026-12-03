@@ -317,13 +317,13 @@ impl SessionRuntime {
                 // 落败无需动作——权威投影已在屏上。
                 let short = rpc_msgs.len() < self.disk_msg_count && self.file.is_some();
                 // 048-P2c 追踪：真机上磁盘链换入未发生，三条日志定位断在哪环
-                eprintln!(
+                pi_link::client::ext_trace(&format!(
                     "[leaf-repair] get_messages rpc={} disk_count={} file={} short={}",
                     rpc_msgs.len(),
                     self.disk_msg_count,
                     self.file.is_some(),
                     short
-                );
+                ));
                 let rpc_len = rpc_msgs.len();
                 self.project_rpc_messages(rpc_msgs, cx);
                 if short {
