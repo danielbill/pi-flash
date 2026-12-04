@@ -113,7 +113,8 @@ pub(crate) const HEIGHT: f32 = 40.;
 
 /// 窗口控制钮盒（ZCode icon-md `size-7` 同款 28×28 方芯片，hover 圆角
 /// radius::CTRL；旧 42×40 OS 全高惯例 2026-12-04 用户令按 ZCode 改）。
-const WC_BTN: f32 = 28.;
+/// pub(crate)：overlay::close_btn 同几何（2026-12 用户令弹窗 × 同标准）。
+pub(crate) const WC_BTN: f32 = 28.;
 
 /// 左段（015 功能面板侧）：默认（面板居左）= 收放钮贴左 + 拖拽填充；
 /// 面板居右时本段是窗口右缘段，窗口控制钮（min/max/close）迁入此段

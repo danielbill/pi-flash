@@ -106,96 +106,89 @@ pub(crate) fn render_task_command(
         command.to_string().into()
     };
     let weak_close = weak.clone();
-    let panel = div()
-        // 宽 600 定宽；高随内容、max 封顶（内容少则弹窗收缩，多则正文滚动）
-        .w(px(TASK_CMD_W))
-        .max_h(px(TASK_CMD_MAX))
-        .bg(rgb(t.bg_panel))
-        .border_1()
-        .border_color(rgb(t.border))
-        .rounded(px(crate::ui::tokens::radius::MODAL))
-        .p_4()
-        .flex()
-        .flex_col()
-        .gap_2()
-        .shadow_lg()
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .min_w_0()
-                        // 与 fn_bar 对齐：族钉面板字体、字号取 FN_BAR 令牌、icon 取 MD 档
-                        .font_family(crate::appearance::panel_font().family.clone())
-                        .child(icon_hover(
-                            "monitor-play",
-                            crate::ui::tokens::icon::MD,
-                            t.accent,
-                        ))
-                        .child(
-                            div()
-                                .text_size(crate::appearance::ui_size(
-                                    crate::ui::tokens::font::FN_BAR,
-                                ))
-                                .text_color(rgb(t.text_muted))
-                                .child(tr("agent_task.command_title")),
-                        )
-                        .child(
-                            div()
-                                .text_size(crate::appearance::ui_size(
-                                    crate::ui::tokens::font::FN_BAR,
-                                ))
-                                .font_family(crate::editor::markdown::MONO_FAMILY)
-                                .text_color(rgb(t.text_dim))
-                                .child(SharedString::from(task_id.to_string())),
-                        ),
-                )
-                // 关闭钮 = overlay::close_btn（规则 5 标准件，盒 24/icon 14，
-                // 2026-12 用户令替换原手提 px_2 + 13px ×——偏小且视觉离角
-                // 过远）；-mr 10：把 24 盒的光学中心从内容缘 16+12=28px
-                // 拉近到 ~18px，对齐常规弹窗贴角感（对齐补偿，非留白）
-                .child(div().mr(px(-10.)).child(crate::ui::overlay::close_btn(
-                    "task-command-close",
-                    t,
+    let panel =
+        div()
+            // 宽 600 定宽；高随内容、max 封顶（内容少则弹窗收缩，多则正文滚动）
+            .w(px(TASK_CMD_W))
+            .max_h(px(TASK_CMD_MAX))
+            // relative：关闭钮绝对定位（2026-12 用户令：上/右 padding = 10）
+            .relative()
+            .bg(rgb(t.bg_panel))
+            .border_1()
+            .border_color(rgb(t.border))
+            .rounded(px(crate::ui::tokens::radius::MODAL))
+            .p_4()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .shadow_lg()
+            // 标题行（关闭钮不在行内：绝对定位面板右上，上/右 10，见下）
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .min_w_0()
+                    // 与 fn_bar 对齐：族钉面板字体、字号取 FN_BAR 令牌、icon 取 MD 档
+                    .font_family(crate::appearance::panel_font().family.clone())
+                    .child(icon_hover(
+                        "monitor-play",
+                        crate::ui::tokens::icon::MD,
+                        t.accent,
+                    ))
+                    .child(
+                        div()
+                            .text_size(crate::appearance::ui_size(crate::ui::tokens::font::FN_BAR))
+                            .text_color(rgb(t.text_muted))
+                            .child(tr("agent_task.command_title")),
+                    )
+                    .child(
+                        div()
+                            .text_size(crate::appearance::ui_size(crate::ui::tokens::font::FN_BAR))
+                            .font_family(crate::editor::markdown::MONO_FAMILY)
+                            .text_color(rgb(t.text_dim))
+                            .child(SharedString::from(task_id.to_string())),
+                    ),
+            )
+            // 2026-12 用户令：× 用标题栏窗口控制钮同款标准件（close_btn 28 盒
+            // /LG 18 icon，中性 hover 不加红），钉 top/right 10
+            .child(div().absolute().top(px(10.)).right(px(10.)).child(
+                crate::ui::overlay::close_btn("task-command-close", t, {
+                    let weak_close = weak_close.clone();
                     move |_, cx| {
                         let _ = weak_close.update(cx, |c, cx| {
                             c.dlg.dialog = None;
                             cx.notify();
                         });
-                    },
-                ))),
-        )
-        .child(
-            // 滚动区 + 常显滚动条（provider_picker 同款：relative 壳挂兄弟滚动条；
-            // 正文 pr 留白避开滚动条）
-            div()
-                .flex_1()
-                .min_h_0()
-                .relative()
-                .child(
-                    div()
-                        .id("task-command-body")
-                        .flex_1()
-                        .min_h_0()
-                        .h_full()
-                        .overflow_y_scroll()
-                        .track_scroll(scroll)
-                        .p_2()
-                        .pr(px(10.))
-                        .rounded(px(crate::ui::tokens::radius::CTRL))
-                        .bg(rgb(t.bg))
-                        .font_family(crate::editor::markdown::MONO_FAMILY)
-                        .text_size(crate::appearance::ui_size(11.))
-                        .text_color(rgb(t.text))
-                        .child(body),
-                )
-                .child(crate::ui::psp_scrollbar::menu_scrollbar(scroll)),
-        );
+                    }
+                }),
+            ))
+            .child(
+                // 滚动区 + 常显滚动条（provider_picker 同款：relative 壳挂兄弟滚动条；
+                // 正文 pr 留白避开滚动条）
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .relative()
+                    .child(
+                        div()
+                            .id("task-command-body")
+                            .flex_1()
+                            .min_h_0()
+                            .h_full()
+                            .overflow_y_scroll()
+                            .track_scroll(scroll)
+                            .p_2()
+                            .pr(px(10.))
+                            .rounded(px(crate::ui::tokens::radius::CTRL))
+                            .bg(rgb(t.bg))
+                            .font_family(crate::editor::markdown::MONO_FAMILY)
+                            .text_size(crate::appearance::ui_size(11.))
+                            .text_color(rgb(t.text))
+                            .child(body),
+                    )
+                    .child(crate::ui::psp_scrollbar::menu_scrollbar(scroll)),
+            );
     dialog_shell(chat, weak, panel)
 }
 
@@ -361,7 +354,8 @@ fn render_image_preview(
         .p_2()
         .shadow_lg()
         .child(crate::session::messages::fitted_image(image.clone(), 1040., 680.).rounded(px(6.)))
-        .child(div().absolute().top(px(6.)).right(px(6.)).child(close));
+        // 2026-12 用户令：× 钉右上 top/right = 10（与任务命令弹窗同令）
+        .child(div().absolute().top(px(10.)).right(px(10.)).child(close));
     dialog_shell(chat, weak, panel)
 }
 

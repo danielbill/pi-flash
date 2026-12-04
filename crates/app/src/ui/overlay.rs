@@ -145,9 +145,9 @@ pub fn confirm(
         .into_any_element()
 }
 
-/// 规则 5：× 关闭钮（24×24 圆角，hover 变亮）。2026-12 用户令：盒 22
-/// → 24、图标 12 → 14（弹窗右上 × 偏小，与截图浏览/任务命令弹窗反馈
-/// 同批）；大卡关闭钮 30×30/13 另有规范，见 §10.1。
+/// 规则 5：× 关闭钮。2026-12 用户令：几何同标题栏窗口控制钮标准
+/// （28×28、r CTRL(6)、icon LG 18，见 titlebar.rs WC_BTN），但 hover
+/// 不加红——中性 bg_hover + 提亮，供各弹窗右上角用。
 pub fn close_btn(
     id: impl Into<ElementId>,
     t: &Theme,
@@ -155,16 +155,20 @@ pub fn close_btn(
 ) -> gpui::AnyElement {
     div()
         .id(id.into())
-        .size(px(24.))
+        .size(px(crate::titlebar::WC_BTN))
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(6.))
+        .rounded(px(crate::ui::tokens::radius::CTRL))
         .text_color(rgb(t.text_muted))
         .cursor_pointer()
         .hover(|s| s.bg(rgb(t.bg_hover)).text_color(rgb(t.text)))
         .on_mouse_down(MouseButton::Left, move |_, w, cx| dismiss(w, cx))
-        .child(crate::ui::icon_hover("x", 14., t.text_muted))
+        .child(crate::ui::icon_hover(
+            "x",
+            crate::ui::tokens::icon::LG,
+            t.text_muted,
+        ))
         .into_any_element()
 }
 /// 大卡片窗框 —— **设置弹窗的原始窗体**（0.7×0.98、chrome 36px 顶条 + ×、
