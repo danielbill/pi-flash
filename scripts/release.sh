@@ -181,6 +181,14 @@ if [[ -d dist/pi-flash/vendor/pi/tmp ]]; then
   rm -rf dist/pi-flash/vendor/pi/tmp
   echo "    已从包内剥离 vendor/pi/tmp（本地下载缓存，勿随包）"
 fi
+# 同理 vendor/pi/tmp-repro*.mjs（gitignore 的本地复现脚本；0.9.0 实录：三个脚本随包进了
+# vendor/pi/）。体积守卫拦不住这种十 KB 级的异物，而 pi-core 要跨版本逐字节不变才谈得上
+# 复用——本地草稿一个都不能带。源侧不动，只在包内剥。
+for f in dist/pi-flash/vendor/pi/tmp-repro*.mjs; do
+  [[ -f "$f" ]] || continue
+  rm -f "$f"
+  echo "    已从包内剥离 ${f#dist/}（本地复现脚本，勿随包）"
+done
 
 # 045 / 001-4 / 090-6：随包扩展分发（清单事实源与双向清点在 step 0.5，构建前已过）。
 # 清点已在 step 0.5 构建前双向过掉，此处直接分发。
