@@ -191,6 +191,18 @@ for f in dist/pi-flash/vendor/pi/tmp-repro*.mjs; do
   rm -f "$f"
   echo "    已从包内剥离 ${f#dist/}（本地复现脚本，勿随包）"
 done
+# npm 原子安装的暂存目录 `.<包名>-<6~10 位随机>`（与目标包目录同级）：npm ci 跑到一半时
+# 被这里的 cp -r 撞上就会随包（0.9.0 实录：@earendil-works 下七个空壳目录）。只有
+# 空壳、永不是真包，而 pi-core 要跨版本逐字节不变才谈得上复用——按名剥掉。
+while IFS= read -r d; do
+  case "$(dirname "$d")" in
+    */node_modules|*/node_modules/@*) ;;
+    *) continue ;;
+  esac
+  [[ "$(basename "$d")" =~ ^\.[^.]+-[A-Za-z0-9]{6,10}$ ]] || continue
+  rm -rf "$d"
+  echo "    已从包内剥离 ${d#dist/}（npm 安装暂存残留）"
+done < <(find dist/pi-flash/vendor/pi/node_modules -mindepth 1 -type d -name '.*-*')
 
 # 045 / 001-4 / 090-6：随包扩展分发（清单事实源与双向清点在 step 0.5，构建前已过）。
 # 清点已在 step 0.5 构建前双向过掉，此处直接分发。
