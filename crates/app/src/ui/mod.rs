@@ -209,10 +209,22 @@ pub fn provider_icon(id: &str, size: f32, color: u32) -> gpui::AnyElement {
 /// paint 期按 `hitbox.is_hovered` 选 `Transformation`（translate ∘ scale，
 /// paint 期矩阵）。零状态，每帧自校正。
 pub fn icon_hover(name: &'static str, size: f32, color: u32) -> gpui::AnyElement {
+    icon_hover_hc(name, size, color, None)
+}
+
+/// 带 hover 变色的 icon_hover：悬停时图标色切 `hover_color`（None = 恒色）。
+/// titlebar 关闭钮（红底白 ×，v54 语义）用；普通可交互图标钮走 [`icon_hover`]。
+pub fn icon_hover_hc(
+    name: &'static str,
+    size: f32,
+    color: u32,
+    hover_color: Option<u32>,
+) -> gpui::AnyElement {
     HoverIcon {
         path: SharedString::from(format!("icons/{name}.svg")),
         size,
         color,
+        hover_color,
         id: SharedString::from(format!("ih-{name}-{size}")),
     }
     .into_any()
@@ -222,6 +234,7 @@ struct HoverIcon {
     path: SharedString,
     size: f32,
     color: u32,
+    hover_color: Option<u32>,
     id: SharedString,
 }
 
@@ -325,7 +338,14 @@ impl gpui::Element for HoverIcon {
             bounds,
             self.path.clone(),
             matrix,
-            gpui::rgb(self.color).into(),
+            // 悬停变色（icon_hover_hc）：与 lift/scale 同一 hitbox 判定，
+            // 离开悬停自动回 base 色
+            gpui::rgb(if hovered {
+                self.hover_color.unwrap_or(self.color)
+            } else {
+                self.color
+            })
+            .into(),
             _cx,
         );
     }

@@ -236,6 +236,10 @@ assets! {
     "icons/minus.svg",
     "icons/square.svg",
     "icons/restore.svg",
+    // 2026-12-04 用户令：窗口控制四图标换 ZCode 同款（lucide 1.5 线宽体系，
+    // 源出 ZCode packages/ui windowIcons.ts；min/max/restore 原地换内容，
+    // close 因 x.svg 多处共用另立 win-close）
+    "icons/win-close.svg",
     // 046-T2 任务行尾停止钮（实心方块，与输入栏停止钮同视觉；square.svg
     // 是细描边轮廓且被 titlebar 窗口控件复用，不可改）
     "icons/stop.svg",

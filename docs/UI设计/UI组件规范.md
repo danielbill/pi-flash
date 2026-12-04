@@ -161,7 +161,7 @@
 | IB_MD（默认） | 28 | 16 | 行操作钮、弹窗关闭 × |
 | IB_LG | 32 | 18 | topbar、psp 标题行操作 |
 
-特例：窗口控制钮 42×40 无圆角（OS 惯例）；composer 发送/停止 36×36 正圆（圆角 18，运行中收成 9）；大卡关闭钮 30×30 红底 hover（破坏性区域语义）；topbar/statusbar 高 40（chrome 层，两条等高；两条 bar 上沿均不画 border_t，激活 tab 上沿不画线只留左右分隔）；**bar 内 tab 高 = bar 高 −4**（topbar tab 底缘 mb(−1) 融入下方内容区，statusbar 激活卡顶缘贴 dock 连体）。
+特例：窗口控制钮 28×28、hover 芯片圆角 CTRL(6)、组内 gap 2（ZCode 桌面端同款节奏，2026-12-04 用户令替旧 42×40 OS 全高无圆角例；图标仍走 LG 18）；composer 发送/停止 36×36 正圆（圆角 18，运行中收成 9）；大卡关闭钮 30×30 红底 hover（破坏性区域语义）；topbar/statusbar 高 40（chrome 层，两条等高；两条 bar 上沿均不画 border_t，激活 tab 上沿不画线只留左右分隔）；**bar 内 tab 高 = bar 高 −4**（topbar tab 底缘 mb(−1) 融入下方内容区，statusbar 激活卡顶缘贴 dock 连体）。
 
 - 行尾动作钮（列表行 hover 显影的图标钮）唯一画法 = `ui/kit/button.rs::icon_btn`：IB_SM 22 槽 + 内图标 MD 16 + 圆角 INLINE + hover `bg_hover`（任务行/子代理行等列表行统一入口；IB_SM=14 的表档留给 tab 关闭等窄行件）。槽位 token：`tokens::ib::{SM,MD,LG}`。
 

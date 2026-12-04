@@ -20,7 +20,7 @@ use crate::appearance::theme::theme as T;
 use crate::i18n::tr;
 use crate::ui::WithTip;
 use crate::ui::icon;
-use crate::ui::tokens::{align, space};
+use crate::ui::tokens::{align, radius, space};
 
 /// 指示区常显开关（内部变量；2026-12-04 用户令初设 1，同日二改回
 /// 0 = 不一直显示——常显零态在 380 最窄下仍被压缩遮字，「只遮掉一个 0」
@@ -108,8 +108,9 @@ fn drag_icon(drag: &TabDrag, size: f32, color: u32) -> Option<gpui::AnyElement> 
 /// topbar 高（两段同高 40；窗口控制钮高度跟随；与 statusbar 等高）。
 pub(crate) const HEIGHT: f32 = 40.;
 
-/// Caption-button glyph font (Win11; MDL2 covers Win10).
-pub const CAPTION_FONT: &str = "Segoe Fluent Icons";
+/// 窗口控制钮盒（ZCode icon-md `size-7` 同款 28×28 方芯片，hover 圆角
+/// radius::CTRL；旧 42×40 OS 全高惯例 2026-12-04 用户令按 ZCode 改）。
+const WC_BTN: f32 = 28.;
 
 /// 左段（015 功能面板侧）：默认（面板居左）= 收放钮贴左 + 拖拽填充；
 /// 面板居右时本段是窗口右缘段，窗口控制钮（min/max/close）迁入此段
@@ -231,17 +232,7 @@ pub(crate) fn topbar_l(
                     .window_control_area(WindowControlArea::Drag),
             )
             .child(title_sep())
-            .child(caption_button(WindowControlArea::Min, "minus", t))
-            .child(caption_button(
-                WindowControlArea::Max,
-                if window.is_maximized() {
-                    "restore"
-                } else {
-                    "square"
-                },
-                t,
-            ))
-            .child(caption_button(WindowControlArea::Close, "\u{E8BB}", t));
+            .child(caption_controls(window, t));
         return bar;
     }
     bar
@@ -352,7 +343,6 @@ pub(crate) fn topbar_r(
     cx: &mut gpui::Context<Chat>,
 ) -> impl gpui::IntoElement {
     let t = T();
-    let maximized = window.is_maximized();
     let panel_right = chat.layout.panel_right;
 
     let mut bar = div()
@@ -404,13 +394,7 @@ pub(crate) fn topbar_r(
                     tr("titlebar.expand_sidebar"),
                     cx,
                 ))
-                .child(caption_button(WindowControlArea::Min, "minus", t))
-                .child(caption_button(
-                    WindowControlArea::Max,
-                    if maximized { "restore" } else { "square" },
-                    t,
-                ))
-                .child(caption_button(WindowControlArea::Close, "\u{E8BB}", t));
+                .child(caption_controls(window, &t));
         }
         // 居右 + 展开：标签栏吃满本段，无后挂控件；窗口拖拽区在面板段
         // topbar_l 的填充（原 flex_1 拖拽填充与标签栏平分一行，已拆）
@@ -429,16 +413,7 @@ pub(crate) fn topbar_r(
 
     // 016 右段：仅窗口控制钮（设置下放 018 状态栏、+ 删除）
     // v55: min/max switch to SVG icons via HoverIcon; close keeps red-bg exemption
-    for (area, icon_name) in [
-        (WindowControlArea::Min, "minus"),
-        (
-            WindowControlArea::Max,
-            if maximized { "restore" } else { "square" },
-        ),
-    ] {
-        bar = bar.child(caption_button(area, icon_name, &t));
-    }
-    bar.child(caption_button(WindowControlArea::Close, "\u{E8BB}", &t))
+    bar.child(caption_controls(window, &t))
 }
 
 /// 30×30 图标钮（topbar 通用；hover chrome-hover）。钮盒/图标走 align 令牌。
@@ -476,40 +451,64 @@ fn icon_btn_sized(
         .child(crate::ui::icon_hover(icon_name, icon_size, t.text_muted))
 }
 
+/// 窗口控制钮组（min/max/close 三钮一组）：容器 gap SP1(2) = ZCode
+/// `gap-0.5` 同款节奏；28 盒 − 18 图标 + 2 = 图标视觉空隙 12px
+/// （ZCode 16px 图标为 14px）。三处调用点（topbar_l 居右迁移段 /
+/// topbar_r 收起态 / topbar_r 常态）共用，保证节奏一致。
+fn caption_controls(
+    window: &Window,
+    t: &crate::appearance::theme::Theme,
+) -> impl gpui::IntoElement {
+    let maximized = window.is_maximized();
+    div()
+        .flex()
+        .items_center()
+        .gap(px(space::SP1))
+        .child(caption_button(WindowControlArea::Min, "minus", t))
+        .child(caption_button(
+            WindowControlArea::Max,
+            if maximized { "restore" } else { "square" },
+            t,
+        ))
+        .child(caption_button(WindowControlArea::Close, "win-close", t))
+}
+
 fn caption_button(
     area: WindowControlArea,
     icon_name: &'static str,
     t: &crate::appearance::theme::Theme,
 ) -> impl gpui::IntoElement {
-    // 关闭钮豁免：红底白字（v54 语义，glyph 渲染）；min/max 走 HoverIcon
+    // 关闭钮豁免：红底白字（v54 语义，SVG 渲染）；min/max 走 HoverIcon
     // 统一动效（无底色，图标自身上抬+放大，v55 全局规格）
     if area == WindowControlArea::Close {
         return div()
             .id(SharedString::from(format!("wb-{}", area as u8)))
-            .w(px(42.))
-            .h(px(HEIGHT))
+            .size(px(WC_BTN))
             .flex()
             .items_center()
             .justify_center()
-            .font_family(CAPTION_FONT)
-            // §2：随界面字号缩放（原 text_sm 裸字号；默认档下与旧 14px 等值）
-            // 2026-12-04 用户令：三个窗口控制钮图标统一 LG(18) 档——与 min/max
-            // 的 SVG 图标同尺寸，不再随界面字号缩放（图标档是固定 px）
-            .text_size(gpui::px(crate::ui::tokens::icon::LG))
-            .text_color(rgb(t.text_muted))
+            .rounded(px(radius::CTRL))
             .cursor_pointer()
-            .hover(move |s| s.bg(rgb(t.danger_hover)).text_color(rgb(0xffffff)))
+            .hover(move |s| s.bg(rgb(t.danger_hover)))
             .window_control_area(area)
-            .child(SharedString::from("\u{E8BB}"))
+            // 2026-12-04 用户令：窗口控制四图标换 ZCode 同款（lucide 1.5 线宽
+            // 体系）——close 从 Segoe 字形切 SVG（x.svg 多处共用不动，另立
+            // win-close）；hover 红底白 × 语义不变，经 icon_hover_hc 落
+            .child(crate::ui::icon_hover_hc(
+                "win-close",
+                crate::ui::tokens::icon::LG,
+                t.text_muted,
+                Some(0xffffff),
+            ))
             .into_any_element();
     }
     div()
         .id(SharedString::from(format!("wb-{}", area as u8)))
-        .w(px(42.))
-        .h(px(HEIGHT))
+        .size(px(WC_BTN))
         .flex()
         .items_center()
         .justify_center()
+        .rounded(px(radius::CTRL))
         .cursor_pointer()
         .hover(|s| s.text_color(rgb(t.text)))
         .window_control_area(area)
