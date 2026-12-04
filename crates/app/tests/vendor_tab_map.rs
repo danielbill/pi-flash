@@ -1,149 +1,194 @@
-//! vendor gpui-component `TabExpansion::expanded_to_source` 行首 tab 下溢
-//! 修复（pi-flash-0q4q，2026-12-04）的回归测试。vendor 测试目标因
-//! workspace 排除（dev-dependencies 无法解析）跑不了，按惯例放 app 侧
-//! （同 vendor_highlight_diff.rs）。
+//! vendor gpui-component tab 点击反算链（`TabSnapshot::tab_point_to_fold_point`，
+//! zed collapse_tabs 移植）的回归测试。vendor 测试目标因 workspace 排除
+//! （dev-dependencies 无法解析）跑不了，按惯例放 app 侧（同
+//! vendor_highlight_diff.rs）。测试缝 `pif_tab_point_to_fold_point`。
 //!
-//! 事故（真机 crash-1796337777-8744）：鼠标移入输入框，行首为 tab 的行、
-//! 指针落缩进左侧——state.rs 命中反算 `saturating_sub(indent)` 把行内列
-//! 打到 0，落进行首 tab 段；`expanded_to_source` 段起点旧式
-//! `exp - count + 1` 因结合序先算 `exp - count`，run_before = exp+1 时
-//! 0-1 下溢 panic。panic 在 Win32 window_procedure 内不可 unwind，进程
-//! 直接 abort。
-//! 修复：叶子函数改有界运算（`(exp+1).saturating_sub(run_before)`），
-//! 非崩场景与旧实现逐位等价；段首行为对齐 zed collapse_tabs 的
-//! Bias::Left（落 tab 起点）。测试缝 `pif_expanded_to_source`。
+//! 事故（pi-flash-0q4q，真机 crash-1796337777-8744）：鼠标移入输入框、
+//! 行首为 tab 且指针落缩进左侧即崩——旧鼠标路径是移植发明的行级表反算
+//! （显示列 −indent +seg_start → `TabExpansion::expanded_to_source` 过半
+//! 落右），段起点 `exp - count + 1` 因结合序先算 `exp - count`，tab 段贴
+//! 行首（run_before = exp+1）时 0-1 下溢 panic；panic 在 Win32
+//! window_procedure 内不可 unwind，进程直接 abort。
+//! 修法 = 彻底移植（zed 语义）：三处鼠标路径收口进链
+//! `display_point_to_fold_point`（tab 反算 = zed collapse_tabs 带 bias，
+//! Bias::Left 落 tab 起点 = zed DisplayPoint::to_point 同款），发明反算
+//! 全删。本文件把 zed 参考实现（expected_collapse_tabs 原样拷贝）当参照
+//! 与链叶子逐位对拍，钉死「点击反算不再有自造路径」。
 
-use gpui_component::input::pif_expanded_to_source;
+use gpui_component::input::{Bias, pif_tab_point_to_fold_point};
 
 /// zed MAX_EXPANSION_COLUMN（vendor tab_map.rs 同名常量同值）。
 const MAX_EXP: u32 = 256;
 
-struct RefExpansion {
-    map: Vec<usize>,
-    is_tab: Vec<bool>,
+/// zed expected_collapse_tabs 原样对照（vendor tab_map.rs tests 同款拷贝）。
+fn expected_collapse(
+    line: &str,
+    column: u32,
+    bias: Bias,
+    tab_size: u32,
+    max_exp: u32,
+) -> (u32, u32, u32) {
+    let tab_size = tab_size.max(1);
+    let mut expanded_bytes = 0u32;
+    let mut expanded_chars = 0u32;
+    let mut collapsed_bytes = 0u32;
+    for c in line.chars() {
+        if expanded_bytes >= column {
+            break;
+        }
+        if collapsed_bytes >= max_exp {
+            break;
+        }
+
+        if c == '\t' {
+            let tab_len = tab_size - expanded_chars % tab_size;
+            expanded_chars += tab_len;
+            expanded_bytes += tab_len;
+            if expanded_bytes > column {
+                expanded_chars -= expanded_bytes - column;
+                return match bias {
+                    Bias::Left => (collapsed_bytes, expanded_chars, expanded_bytes - column),
+                    Bias::Right => (collapsed_bytes + 1, expanded_chars, 0),
+                };
+            }
+        } else {
+            expanded_chars += 1;
+            expanded_bytes += c.len_utf8() as u32;
+        }
+
+        if expanded_bytes > column && matches!(bias, Bias::Left) {
+            expanded_chars -= 1;
+            break;
+        }
+
+        collapsed_bytes += c.len_utf8() as u32;
+    }
+
+    (
+        collapsed_bytes + column.saturating_sub(expanded_bytes),
+        expanded_chars,
+        0,
+    )
 }
 
-/// 改动前旧实现逐行照抄（build 的 map/is_tab 部分 + expanded_to_source），
-/// 非崩输入对拍参照（vendor_highlight_diff 模式）。行首即 tab 的输入旧
-/// 实现必下溢（事故集），不在对拍范围。
-fn ref_build(line: &str, tab_size: u32, max_exp: u32) -> RefExpansion {
+/// 全行展开后的显示字节长（收尾 sweep 边界用）。
+fn expanded_len(line: &str, tab_size: u32, max_exp: u32) -> u32 {
     let tab_size = tab_size.max(1);
-    let mut map = Vec::with_capacity(line.len() + 1);
-    let mut is_tab = Vec::with_capacity(line.len() + 1);
-    let mut col = 0u32;
-    let mut collapsed = 0usize;
+    let mut expanded_bytes = 0u32;
+    let mut expanded_chars = 0u32;
+    let mut collapsed_bytes = 0u32;
     for c in line.chars() {
-        let src_len = c.len_utf8();
         if c == '\t' {
-            let tab_len = if (collapsed as u32) < max_exp {
-                tab_size - col % tab_size
+            let tab_len = if collapsed_bytes < max_exp {
+                tab_size - expanded_chars % tab_size
             } else {
                 1
             };
-            for _ in 0..tab_len {
-                map.push(collapsed);
-                is_tab.push(true);
-            }
-            col += tab_len;
+            expanded_bytes += tab_len;
+            expanded_chars += tab_len;
         } else {
-            for _ in 0..src_len {
-                map.push(collapsed);
-                is_tab.push(false);
-            }
-            col += 1;
+            expanded_bytes += c.len_utf8() as u32;
+            expanded_chars += 1;
         }
-        collapsed += src_len;
+        collapsed_bytes += c.len_utf8() as u32;
     }
-    map.push(collapsed);
-    is_tab.push(false);
-    RefExpansion { map, is_tab }
+    expanded_bytes
 }
 
-fn ref_expanded_to_source(exp: &RefExpansion, mut ix: usize) -> usize {
-    ix = ix.min(exp.map.len().saturating_sub(1));
-    let src = exp.map[ix];
-    if exp.is_tab[ix] {
-        let seg_start = ix - exp.is_tab[..=ix].iter().rev().take_while(|&&t| t).count() + 1;
-        let seg_len = exp.is_tab[ix..].iter().take_while(|&&t| t).count() + (ix - seg_start) + 1;
-        if ix - seg_start >= seg_len / 2 {
-            return (src + 1).min(*exp.map.last().unwrap_or(&0));
-        }
-    }
-    src
-}
-
-/// 事故签名：行首 tab 行、展开位置全扫（含段首 exp=0 与越尾钳取）——
-/// 修复前段内前半位置 0-1 下溢 panic；修复后全位置有值，且段首恒落
-/// 源 0（tab 起点，zed Bias::Left 同款）。
+/// zed 参考实现逐位对拍：链叶子（点击反算唯一路径）× 双 bias × 全列扫，
+/// 覆盖行首 tab / 行中 tab / 多字节中文 / 纯 ASCII / 无 tab。
 #[test]
-fn leading_tab_all_positions_safe_and_seg_start_lands_on_tab() {
-    let lines = ["\tA", "\tAB", "\t\tX", "\t中文\tB", "\t\t\t"];
-    for line in lines {
-        for tab_size in [1u32, 2, 3, 4, 8] {
-            for exp in 0..=line.len() + 1 {
-                let src = pif_expanded_to_source(line, tab_size, MAX_EXP, exp);
-                assert!(
-                    src <= line.len(),
-                    "line {line:?} tab {tab_size} exp {exp} → 越界 {src}"
-                );
-            }
-            assert_eq!(
-                pif_expanded_to_source(line, tab_size, MAX_EXP, 0),
-                0,
-                "line {line:?} tab {tab_size}：段首必须落 tab 起点（源 0）"
-            );
-        }
-    }
-}
-
-/// 半分语义钉值："\tAB"（tab_size=4）展开 map=[0,0,0,0,1,2,3]、
-/// is_tab=[T,T,T,T,F,F,F]。off_in_seg ≥ seg_len/2（恒等式
-/// run_after+off+1）落 tab 之后（src+1），否则落 tab 起点。
-#[test]
-fn half_split_pinned_expectations() {
-    let cases = [
-        (0usize, 0usize), // 段首（Left）
-        (1, 0),           // 4 空格第 2 格，未过半（Left）
-        (2, 1),           // 第 3 格，过半（Right）
-        (3, 1),           // 第 4 格（Right；修复前此处 3-4 下溢）
-        (4, 1),           // 非段（A）→ map[4]
-        (5, 2),           // 非段（B）→ map[5]
-        (6, 3),           // 哨兵 → 行尾
-        (7, 3),           // 越尾钳到哨兵
-    ];
-    for (exp, want) in cases {
-        assert_eq!(
-            pif_expanded_to_source("\tAB", 4, MAX_EXP, exp),
-            want,
-            "exp {exp}"
-        );
-    }
-}
-
-/// 非崩输入与旧实现逐位对拍：修复只补下溢面，不动任何旧有定义的位置。
-/// 覆盖行首非 tab / 多字节中文 / 行尾 tab / max_exp 守卫（tab 收 1 格）。
-#[test]
-fn no_drift_vs_old_on_non_crash_inputs() {
+fn chain_leaf_matches_zed_reference() {
     let lines = [
+        "A\tBC\tDEF\tG",
         "A\tB",
-        "AB\tCD\tEF",
+        "\tA",
+        "\tAB",
+        "\t\tX",
+        "\t中文\tB",
         "中文\t缩进\t再缩进",
         "no tabs at all",
         "A\t",
-        "abcdefg\tX",
+        "\t\t\t",
     ];
     for line in lines {
         for tab_size in [1u32, 2, 3, 4, 8] {
-            for max_exp in [1u32, 4, 256] {
-                let reference = ref_build(line, tab_size, max_exp);
-                for exp in 0..=line.len() + 1 {
+            let end = expanded_len(line, tab_size, MAX_EXP);
+            for col in 0..=end + 1 {
+                for bias in [Bias::Left, Bias::Right] {
+                    let (row, fold_col) = pif_tab_point_to_fold_point(line, tab_size, col, bias);
+                    let expected = expected_collapse(line, col, bias, tab_size, MAX_EXP);
                     assert_eq!(
-                        pif_expanded_to_source(line, tab_size, max_exp, exp),
-                        ref_expanded_to_source(&reference, exp),
-                        "line {line:?} tab {tab_size} max_exp {max_exp} exp {exp}"
+                        row, 0,
+                        "line {line:?} tab {tab_size} col {col}：单行 row 恒 0"
+                    );
+                    assert_eq!(
+                        fold_col, expected.0,
+                        "line {line:?} tab {tab_size} col {col} bias {bias:?}"
                     );
                 }
             }
         }
+    }
+}
+
+/// 事故签名：行首 tab 行、指针落缩进左侧（显示列 0..tab 宽）——旧发明反
+/// 算在段内贴行首位置 0-1 下溢崩进程；链版全位置有值，且 Bias::Left 恒
+/// 落 tab 起点（源 0，zed to_point 同款）。
+#[test]
+fn leading_tab_click_lands_on_tab_start() {
+    let lines = ["\tA", "\tAB", "\t\tX", "\t中文\tB", "\t\t\t"];
+    for line in lines {
+        for tab_size in [1u32, 2, 3, 4, 8] {
+            let first_tab_w = expanded_len("\t", tab_size, MAX_EXP);
+            for col in 0..first_tab_w {
+                let (row, fold_col) = pif_tab_point_to_fold_point(line, tab_size, col, Bias::Left);
+                assert_eq!(row, 0);
+                assert_eq!(
+                    fold_col, 0,
+                    "line {line:?} tab {tab_size} col {col}：首 tab 段必须落 tab 起点（源 0）"
+                );
+            }
+            let end = expanded_len(line, tab_size, MAX_EXP);
+            for col in 0..=end + 2 {
+                let (row, fold_col) = pif_tab_point_to_fold_point(line, tab_size, col, Bias::Left);
+                assert_eq!(row, 0);
+                // 越界列：zed 尾部公式给「行尾+余量」虚拟位（可超行长，真实
+                // 鼠标路径上游已钳列）；安全上界 = 显示列自身。
+                assert!(
+                    fold_col <= col,
+                    "line {line:?} tab {tab_size} col {col} → 越界 {fold_col}"
+                );
+            }
+        }
+    }
+}
+
+/// 点击语义钉值（zed to_point = 恒 Bias::Left）：tab 空白内任意列落 tab
+/// 起点。旧行为变更点——"A\tB"（tab 4）显示列 1..5 是 tab 空白，旧发明
+/// 「过半落右」在列 2..4 落 tab 之后（源 2），对齐后恒落 tab 起点（源 1）。
+#[test]
+fn click_bias_left_pinned_no_half_split() {
+    // "A\tB"：tab 起始于列 1，下一制表位列 4 → tab 展开 3 空格，显示
+    // "A   B"（A=0，空格 1..4，B=4）；tab 占源字节 1..2
+    let left_cases = [
+        (0u32, 0u32), // 'A'（源字节 0）
+        (1, 1),       // tab 空白 → tab 起点
+        (2, 1),       // tab 空白（旧：过半落右 → 2）
+        (3, 1),       // tab 空白（旧：落右 → 2）
+        (4, 2),       // 'B'（源字节 2）
+        (5, 4),       // 越界虚拟位（zed 尾部公式：行尾 2+余量）
+        (6, 5),
+    ];
+    for (col, want) in left_cases {
+        let (row, fold_col) = pif_tab_point_to_fold_point("A\tB", 4, col, Bias::Left);
+        assert_eq!(row, 0);
+        assert_eq!(fold_col, want, "col {col}");
+    }
+    // Right bias（调用方自选场景）：tab 空白内（列 1..4 含 'B' 前沿）落
+    // tab 之后（源字节 2）
+    for col in 1u32..=4 {
+        let (_, fold_col) = pif_tab_point_to_fold_point("A\tB", 4, col, Bias::Right);
+        assert_eq!(fold_col, 2, "Right col {col}");
     }
 }

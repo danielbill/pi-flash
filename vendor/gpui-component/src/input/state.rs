@@ -26,7 +26,7 @@ use super::{
     decorations::{DecorationProvider, Decorations},
     element::TextElement,
     fold_map::{
-        FoldBufferExt, FoldMap, FoldOffset, FoldSnapshot, InlaySnapshot,
+        FoldBufferExt, FoldMap, FoldPoint, FoldSnapshot, InlaySnapshot,
         Point as FoldSpacePoint,
     },
     line_layout::LineLayout,
@@ -296,14 +296,8 @@ pub(super) struct DisplayRowData {
     pub(super) buffer_row: u32,
     /// 是否缓冲行首段（行号显示位）。
     pub(super) is_row_start: bool,
-    /// 续行缩进（显示字节）。
-    pub(super) indent: u32,
-    /// 段区间（tab 展开字节，行内；deco 态 = vis 字节）。
-    pub(super) seg_start: u32,
     /// 结构行首在 fold 空间的字节（deco 态 = 0）。
     pub(super) row_start_fold: usize,
-    /// 行内展开映射（deco 态 = None——vis 字节即显示字节）。
-    pub(super) exp: Option<Rc<super::tab_map::TabExpansion>>,
     /// shape 输入文本（indent + 段）。
     pub(super) text: SharedString,
     /// shape 输入 runs（显示字节空间）。
@@ -938,6 +932,30 @@ impl InputState {
         (wp.row(), wp.column() as usize)
     }
 
+    /// 显示点 → fold 点。tab 反算 = zed collapse_tabs 移植（dqjd S1，
+    /// 带 bias 守卫）；点击消费用 `Bias::Left`——tab 空白内恒落 tab 起点
+    /// （zed DisplayPoint::to_point 同款）。行级表反算（−indent +seg_start
+    /// → expanded_to_source 过半落右）是移植发明，行首 tab 段 0-1 下溢崩
+    /// 进程（pi-flash-0q4q，真机崩 crash-1796337777），已删——三处鼠标
+    /// 点换算（index_for_mouse_position/fold_pos_for_mouse/utf16 命中）
+    /// 与光标移动统一走本链。
+    pub(super) fn display_point_to_fold_point(
+        &self,
+        layout: &LastLayout,
+        row: u32,
+        col: usize,
+        bias: Bias,
+    ) -> FoldPoint {
+        // dqjd S3：统一 wrap 链（deco 折叠已进链）
+        let _ = layout;
+        let wrap = self.wrap_map.snapshot();
+        // 列钳到本显示行长（越列越行会被 find 落进后续变换）
+        let col = col.min(wrap.line_len(row) as usize);
+        let tp = wrap.to_tab_point(WrapPoint::new(row, col as u32));
+        let (fp, _, _) = wrap.tab_snapshot.tab_point_to_fold_point(tp, bias);
+        fp
+    }
+
     /// 显示点 → buffer offset。
     pub(super) fn display_point_to_offset(
         &self,
@@ -946,13 +964,8 @@ impl InputState {
         col: usize,
         bias: Bias,
     ) -> usize {
-        // dqjd S3：统一 wrap 链（deco 折叠已进链）
-        let _ = layout;
+        let fp = self.display_point_to_fold_point(layout, row, col, bias);
         let wrap = self.wrap_map.snapshot();
-        // 列钳到本显示行长（越列越行会被 find 落进后续变换）
-        let col = col.min(wrap.line_len(row) as usize);
-        let tp = wrap.to_tab_point(WrapPoint::new(row, col as u32));
-        let (fp, _, _) = wrap.tab_snapshot.tab_point_to_fold_point(tp, bias);
         let fold_off = fp.to_offset(&wrap.tab_snapshot.fold_snapshot);
         wrap.tab_snapshot
             .fold_snapshot
@@ -2421,26 +2434,22 @@ impl InputState {
         }
         let ix = ((rel_y / line_height).floor() as usize)
             .min(last_layout.rows.len().saturating_sub(1));
-        let Some(row_data) = last_layout.rows.get(ix) else {
+        if last_layout.rows.get(ix).is_none() {
             return self.text.len();
-        };
+        }
         let Some(line_layout) = last_layout.lines.get(ix) else {
             return self.text.len();
         };
         let pos = inner_position - point(px(0.), last_layout.visible_top + ix as f32 * line_height);
         let d = line_layout.closest_index_for_x(pos.x);
 
-        // 显示字节 → 源字节（fold 行内 local；deco 折叠已进链同路径）
-        let src = if let Some(exp) = &row_data.exp {
-            // 段内显示字节 → 展开字节（续行先去缩进）
-            let in_seg = (d as u32).saturating_sub(row_data.indent) + row_data.seg_start;
-            exp.expanded_to_source(in_seg as usize)
-        } else {
-            d
-        };
-        // 链：fold 行内 local → fold offset → buffer（占位符内 → crease 起点）
-        self.fold_snapshot
-            .fold_offset_to_buffer(FoldOffset(row_data.row_start_fold + src))
+        // zed point_for_position → DisplayPoint::to_point 同构：显示列直接
+        // 进链（wrap→tab→fold；tab 反算 = zed collapse_tabs，Bias::Left 落
+        // tab 起点）。行级表反算（−indent +seg_start → expanded_to_source
+        // 过半落右）是移植发明，行首 tab 段 0-1 下溢崩进程（pi-flash-0q4q
+        // 真机 crash-1796337777），已删——点击/移动与光标统一走链。
+        let abs_row = (last_layout.visible_range.start + ix) as u32;
+        self.display_point_to_offset(last_layout, abs_row, d, Bias::Left)
             .min(self.text.len())
     }
 
@@ -2459,17 +2468,15 @@ impl InputState {
         }
         let ix = ((rel_y / line_height).floor() as usize)
             .min(last_layout.rows.len().saturating_sub(1));
-        let row_data = last_layout.rows.get(ix)?;
+        last_layout.rows.get(ix)?;
         let line_layout = last_layout.lines.get(ix)?;
         let pos = inner_position - point(px(0.), last_layout.visible_top + ix as f32 * line_height);
         let d = line_layout.closest_index_for_x(pos.x);
-        let v_src = if let Some(exp) = &row_data.exp {
-            let in_seg = (d as u32).saturating_sub(row_data.indent) + row_data.seg_start;
-            exp.expanded_to_source(in_seg as usize)
-        } else {
-            d
-        };
-        Some((row_data.tab_row as usize, v_src))
+        // 同 index_for_mouse_position：链换算（Bias::Left），返回 fold 结构
+        // 行 + 行内字节（折叠占位符命中判定消费）
+        let abs_row = (last_layout.visible_range.start + ix) as u32;
+        let fp = self.display_point_to_fold_point(last_layout, abs_row, d, Bias::Left);
+        Some((fp.row() as usize, fp.column() as usize))
     }
 
     /// pi-flash patch（折叠）：鼠标位置的显示行 → 缓冲行（gutter 判定用）。
@@ -3136,19 +3143,14 @@ impl EntityInputHandler for InputState {
         }
         let ix = ((rel_y / line_height).floor() as usize)
             .min(last_layout.rows.len().saturating_sub(1));
-        let row_data = last_layout.rows.get(ix)?;
+        last_layout.rows.get(ix)?;
         let line_layout = last_layout.lines.get(ix)?;
         let rel = gpui::point(px(0.), last_layout.visible_top + ix as f32 * line_height);
         let pos = line_point - rel;
         let d = line_layout.index_for_position(pos, line_height)?;
-        let offset = if let Some(exp) = &row_data.exp {
-            let in_seg = (d as u32).saturating_sub(row_data.indent) + row_data.seg_start;
-            let src = exp.expanded_to_source(in_seg as usize);
-            self.fold_snapshot
-                .fold_offset_to_buffer(FoldOffset(row_data.row_start_fold + src))
-        } else {
-            d
-        };
+        // 同 index_for_mouse_position：链换算（Bias::Left）
+        let abs_row = (last_layout.visible_range.start + ix) as u32;
+        let offset = self.display_point_to_offset(last_layout, abs_row, d, Bias::Left);
         Some(self.offset_to_utf16(offset.min(self.text.len())))
     }
 }

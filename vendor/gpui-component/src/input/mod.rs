@@ -18,7 +18,8 @@ mod rope_ext;
 mod search;
 mod state;
 mod tab_map;
-pub use tab_map::pif_expanded_to_source;
+pub use sum_tree::Bias;
+pub use tab_map::pif_tab_point_to_fold_point;
 mod text_input;
 mod wrap_map;
 

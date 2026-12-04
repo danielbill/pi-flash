@@ -14,8 +14,8 @@
 //!   **expanded char col** 对制表位、守卫按 **collapsed byte < 列上限**、
 //!   tab→fold 带 bias：Left 贴 tab 字节、Right 越过 tab）。随机对拍测试
 //!   随文件底部一并移植。
-//! - [`TabExpansion`]：渲染层行展开（展开文本 + 展开字节→fold 字节映射 +
-//!   is_tab 位图），shape 前展开、runs 重排、光标/命中行内换算共用；展开
+//! - [`TabExpansion`]：渲染层行展开（展开文本 + 展开字节→fold 字节映射
+//!   表），shape 前展开、runs 重排共用；展开
 //!   数学与点换算同一套（守卫 collapsed byte < MAX_EXPANSION_COLUMN）。
 //!
 //! zed 语义要点（expand/collapse 参考实现逐行对照）：
@@ -365,8 +365,7 @@ pub(crate) fn collapse_tabs(
 /// 一行的 tab 展开结果：展开文本 + 展开字节 → fold 字节映射表。
 ///
 /// `map[i]` = 展开文本第 **i 字节**对应的行内源字节（多字节字符与 tab 段
-/// 均为多对一）；`is_tab[i]` = 该展开字节是否为 tab 展开的空格。
-/// `map[text.len()]` = 源行长度（哨兵）。
+/// 均为多对一）；`map[text.len()]` = 源行长度（哨兵）。
 ///
 /// 展开守卫与点换算同源：tab 的 **collapsed 字节 < max_exp** 才展开到
 /// 制表位，否则渲染 1 空格（zed TabChunks `input_column < max_expansion_
@@ -374,7 +373,6 @@ pub(crate) fn collapse_tabs(
 pub(crate) struct TabExpansion {
     pub(crate) text: String,
     pub(crate) map: Vec<usize>,
-    pub(crate) is_tab: Vec<bool>,
 }
 
 impl TabExpansion {
@@ -383,7 +381,6 @@ impl TabExpansion {
         let tab_size = tab_size.max(1);
         let mut text = String::with_capacity(line.len());
         let mut map = Vec::with_capacity(line.len() + 1);
-        let mut is_tab = Vec::with_capacity(line.len() + 1);
         let mut col = 0u32; // 展开字符列
         let mut collapsed = 0usize; // 行内源字节
         for c in line.chars() {
@@ -397,14 +394,12 @@ impl TabExpansion {
                 };
                 for _ in 0..tab_len {
                     map.push(collapsed);
-                    is_tab.push(true);
                     text.push(' ');
                 }
                 col += tab_len;
             } else {
                 for _ in 0..src_len {
                     map.push(collapsed);
-                    is_tab.push(false);
                 }
                 text.push(c);
                 col += 1;
@@ -412,8 +407,7 @@ impl TabExpansion {
             collapsed += src_len;
         }
         map.push(collapsed);
-        is_tab.push(false);
-        Self { text, map, is_tab }
+        Self { text, map }
     }
 
     /// 行内源字节 → 展开文本字节（源字节落在其对应展开段起点）。
@@ -426,44 +420,21 @@ impl TabExpansion {
             .position(|&s| s >= src)
             .unwrap_or(self.map.len().saturating_sub(1))
     }
-
-    /// 展开文本字节 → 行内源字节（点击反算）。tab 段内按位置二分：前半落
-    /// tab 字节（Left），后半落 tab 之后（Right）——zed collapse_tabs 的
-    /// bias 语义近似。多字节字符内恒落字符起点。
-    pub(crate) fn expanded_to_source(&self, exp: usize) -> usize {
-        let exp = exp.min(self.map.len().saturating_sub(1));
-        let src = self.map[exp];
-        if self.is_tab[exp] {
-            // tab 段内相对位置过半 → 落 tab 之后（源 tab 字节 +1）。
-            // 运算全部有界（zed collapse_tabs 同款守卫式）：[..=exp] 只有
-            // exp+1 个元素 → run_before ≤ exp+1，`(exp+1).saturating_sub`
-            // 恒精确不饱和。旧式 `exp - count + 1` 因结合序先算
-            // `exp - count`，段贴行首（exp=0 且行首即 tab——鼠标落缩进
-            // 左侧经 state.rs saturating_sub(indent) 打到 0）时 0-1 下溢
-            // panic（pi-flash-0q4q，真机崩 crash-1796337777）。非崩场景
-            // 与旧式逐位等价（off_in_seg/seg_len 恒等式不变）。
-            let run_before = self.is_tab[..=exp].iter().rev().take_while(|&&t| t).count();
-            let run_after = self.is_tab[exp..].iter().take_while(|&&t| t).count();
-            let seg_start = (exp + 1).saturating_sub(run_before);
-            let off_in_seg = exp - seg_start;
-            let seg_len = run_after + off_in_seg + 1;
-            if off_in_seg >= seg_len / 2 {
-                return (src + 1).min(self.src_len());
-            }
-        }
-        src
-    }
-
-    fn src_len(&self) -> usize {
-        *self.map.last().unwrap_or(&0)
-    }
 }
 
 /// PF 测试缝（pi-flash-0q4q）：vendor 测试目标因 workspace 排除跑不了
 /// （docs/agents/gpui.md），app 侧回归 `crates/app/tests/vendor_tab_map.rs`
-/// 经此构造 TabExpansion 反算。升级 vendor 重套本文件补丁时保留。
-pub fn pif_expanded_to_source(line: &str, tab_size: u32, max_exp: u32, exp: usize) -> usize {
-    TabExpansion::build(line, tab_size, max_exp).expanded_to_source(exp)
+/// 经此直达点击反算链叶子 [`TabSnapshot::tab_point_to_fold_point`]（zed
+/// collapse_tabs 移植）。升级 vendor 重套本文件补丁时保留。
+pub fn pif_tab_point_to_fold_point(line: &str, tab_size: u32, col: u32, bias: Bias) -> (u32, u32) {
+    use crate::input::fold_map::{FoldMap, InlaySnapshot};
+    let (_, snapshot) = FoldMap::new(InlaySnapshot {
+        buffer: ropey::Rope::from(line),
+        version: 0,
+    });
+    let tab = TabSnapshot::new(snapshot, std::num::NonZeroU32::new(tab_size.max(1)).unwrap());
+    let (fp, _, _) = tab.tab_point_to_fold_point(TabPoint::new(0, col), bias);
+    (fp.row(), fp.column())
 }
 
 /// 把相对行源字节坐标的 runs 重排到展开坐标（shape 输入用）。

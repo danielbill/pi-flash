@@ -11,7 +11,7 @@ use smallvec::SmallVec;
 
 use crate::{
     input::{
-        blink_cursor::CURSOR_WIDTH, line_layout::LineLayout, tab_map::TabExpansion, RopeExt as _,
+        blink_cursor::CURSOR_WIDTH, line_layout::LineLayout, RopeExt as _,
     },
     ActiveTheme as _, Colorize, Root,
 };
@@ -857,10 +857,7 @@ impl Element for TextElement {
                     tab_row: 0,
                     buffer_row: 0,
                     is_row_start: true,
-                    indent: 0,
-                    seg_start: 0,
                     row_start_fold: 0,
-                    exp: None,
                     text: mask_text.clone().into(),
                     runs: vec![TextRun {
                         len: mask_len,
@@ -886,10 +883,7 @@ impl Element for TextElement {
                     tab_row: ix as u32,
                     buffer_row: ix as u32,
                     is_row_start: true,
-                    indent: 0,
-                    seg_start: 0,
                     row_start_fold: 0,
-                    exp: None,
                     text: (*line).to_string().into(),
                     runs: vec![TextRun {
                         len: line.len(),
@@ -908,16 +902,16 @@ impl Element for TextElement {
             // 占位符 Transform，样式源分歧收进 row_source_runs）：fold 行渲染
             // 数据缓存构建（tab 展开 + 样式 runs 每 fold 行一次，段切片共享）
             let deco = decorations.as_ref().map(|d| &**d);
-            let mut fold_cache: Option<(u32, Rc<TabExpansion>, Rc<str>, Vec<TextRun>)> = None;
+            let mut fold_cache: Option<(u32, Rc<str>, Vec<TextRun>)> = None;
             for wrap_row in start..end {
                 let info = wrap.row_info(wrap_row);
                 let cache_hit = fold_cache
                     .as_ref()
-                    .map(|(r, _, _, _)| *r == info.tab_row)
+                    .map(|(r, _, _)| *r == info.tab_row)
                     .unwrap_or(false);
                 if !cache_hit {
-                    let exp = Rc::new(state.tab_snapshot.expand_row(info.tab_row));
-                    let expanded_text: Rc<str> = Rc::from(exp.text.as_str());
+                    let expanded_text: Rc<str> =
+                        Rc::from(state.tab_snapshot.expand_row(info.tab_row).text.as_str());
                     let runs = self.row_source_runs(
                         state,
                         info.tab_row,
@@ -927,9 +921,9 @@ impl Element for TextElement {
                         deco,
                         cx,
                     );
-                    fold_cache = Some((info.tab_row, exp, expanded_text, runs));
+                    fold_cache = Some((info.tab_row, expanded_text, runs));
                 }
-                let (_, exp, expanded_text, expanded_runs) = fold_cache.as_ref().unwrap();
+                let (_, expanded_text, expanded_runs) = fold_cache.as_ref().unwrap();
 
                 let seg_start = (info.seg_start as usize).min(expanded_text.len());
                 let seg_end = (info.seg_end as usize).min(expanded_text.len());
@@ -968,10 +962,7 @@ impl Element for TextElement {
                     tab_row: info.tab_row,
                     buffer_row,
                     is_row_start: info.is_row_start,
-                    indent: info.indent,
-                    seg_start: info.seg_start,
                     row_start_fold,
-                    exp: Some(exp.clone()),
                     text: text.into(),
                     runs,
                 });

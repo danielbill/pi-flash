@@ -7,21 +7,23 @@
 ## 已修复（2026-12-04）——输入框鼠标移动崩进程（tab 反算下溢，pi-flash-0q4q）
 
 - 现象：真机鼠标移入输入框即崩（行首为 tab 的行、指针落缩进左侧），
-  `pi-flash-dev/logs/crash-1796337777-8744`：`tab_map.rs:438 attempt to
-  subtract with overflow`；panic 在 Win32 window_procedure 内不可 unwind
-  → 进程 abort（双日志同一次）。
-- 根因：vendor gpui-component `TabExpansion::expanded_to_source` 段起点
-  `exp - count + 1` 因结合序先算 `exp - count`；tab 段贴行首
-  （run_before = exp+1）时 0-1 下溢。zed 原版 collapse_tabs 是流式 cursor
-  + 显式 Bias，减法全带守卫（先判 `expanded_bytes > column` 再减），无此
-  下溢面；查表移植时引入（state.rs 命中反算 `saturating_sub(indent)` 把
-  行内列打到 0 是触发入口，非根因）。
-- 修法：叶子函数改有界运算（`(exp+1).saturating_sub(run_before)`，恒
-  精确不饱和）+ off_in_seg/seg_len 恒等式重排，非崩场景逐位等价；段首
-  落 tab 起点 = zed Bias::Left 同款。三处调用点（state.rs
-  2437/2468/3146）全在叶子受益。
-- 验证：`cargo test -p app --test vendor_tab_map` 绿（事故签名全位置
-  扫 + 半分钉值 + 旧实现逐位对拍；测试缝 `pif_expanded_to_source`）。
+  `pi-flash-dev/logs/crash-1796337777-8744`：`attempt to subtract with
+  overflow`；panic 在 Win32 window_procedure 内不可 unwind → 进程 abort。
+- 根因：鼠标路径是移植发明的行级表反算（显示列 −indent +seg_start →
+  `TabExpansion::expanded_to_source` 过半落右），段起点 `exp - count + 1`
+  因结合序先算 `exp - count`，tab 段贴行首（−indent 打到 0）时 0-1 下溢。
+  zed 无此路径：点击走链（显示列 → collapse_tabs 带守卫，Bias::Left），
+  发明反算 + 发明减 indent + 发明过半落右三层全是偏差来源。
+- 修法（彻底移植）：三处鼠标点换算（state.rs index_for_mouse_position /
+  fold_pos_for_mouse / utf16 命中）收口进 dqjd S1 移植的链叶子
+  `tab_point_to_fold_point`（新 `display_point_to_fold_point`，
+  `display_point_to_offset` 委托）；`expanded_to_source` + 过半落右启发
+  式删除（map/is_tab 渲染层保留）；点击 = Bias::Left 落 tab 起点（zed
+  to_point 同款）。首版修复曾只补守卫（有界运算逐位等价），后按「所有
+  bug 源自不直接移植」收敛为拆发明路径。
+- 验证：`cargo test -p app --test vendor_tab_map` 绿（zed 参考实现
+  expected_collapse 双 bias 逐位对拍 + 事故签名扫 + Left 语义钉值；测试
+  缝 `pif_tab_point_to_fold_point`）。
 
 ## 待复验（2026-12-03 修复）——空闲退役永不触发（扩展状态推送重置空闲窗）
 
