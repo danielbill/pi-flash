@@ -15,7 +15,7 @@ use provider_picker::render_provider_picker;
 
 use std::path::PathBuf;
 
-use gpui::{App, Div, MouseButton, SharedString, div, px, rgb};
+use gpui::{App, Div, SharedString, div, px, rgb};
 
 use crate::Chat;
 use crate::Dialog;
@@ -155,21 +155,20 @@ pub(crate) fn render_task_command(
                                 .child(SharedString::from(task_id.to_string())),
                         ),
                 )
-                .child(
-                    div()
-                        .id("task-command-close")
-                        .px_2()
-                        .cursor_pointer()
-                        .text_color(rgb(t.text_muted))
-                        .hover(|s| s.text_color(rgb(t.text)))
-                        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                            let _ = weak_close.update(cx, |c, cx| {
-                                c.dlg.dialog = None;
-                                cx.notify();
-                            });
-                        })
-                        .child(icon_hover("x", 13., t.text_muted)),
-                ),
+                // 关闭钮 = overlay::close_btn（规则 5 标准件，盒 24/icon 14，
+                // 2026-12 用户令替换原手提 px_2 + 13px ×——偏小且视觉离角
+                // 过远）；-mr 10：把 24 盒的光学中心从内容缘 16+12=28px
+                // 拉近到 ~18px，对齐常规弹窗贴角感（对齐补偿，非留白）
+                .child(div().mr(px(-10.)).child(crate::ui::overlay::close_btn(
+                    "task-command-close",
+                    t,
+                    move |_, cx| {
+                        let _ = weak_close.update(cx, |c, cx| {
+                            c.dlg.dialog = None;
+                            cx.notify();
+                        });
+                    },
+                ))),
         )
         .child(
             // 滚动区 + 常显滚动条（provider_picker 同款：relative 壳挂兄弟滚动条；
