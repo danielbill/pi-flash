@@ -65,6 +65,10 @@
 - **门禁命令禁接 `| tail`（0.6.1 实录）**：管道后退出码是 `tail` 的，前段测试红了链式 `&&` 照样往下走；汇总行还可能正好被截掉（`cargo test -p pi-link | tail -5` 只剩 doctest 的 `0 passed`）。门禁一律全量输出落 `tmp/` 日志、逐项回显 `exit=$?`，再对日志查 `test result:` / `FAILED`。
 - **开发缓存落位纪律（target-check 事故根因）**：在 extensions/* 里跑 cargo 检查/构建时，`CARGO_TARGET_DIR` 指到 `tmp/<名字>-target`（仓库根 tmp/），**勿把 target-check / target 留在扩展目录里**——release.sh `cp -r` 随包盲拷，0.5.0 曾把 4.3GB 缓存打进包（90MB→1.4GB）。step 0.5 预清理 + dist 侧剥离是兜底，根因在落位。
 
+- **bsdtar 的 zip 产物不是字节确定的**（2026-12-05，080-模块化载荷更新 T1 实测）：zip 本地头的 UT 扩展域带 atime，同一棵树重压出的 zip 就差字节（实测差 1 字节）。任何「内容没变 ⇒ 产物哈希没变」的推断都不成立——模块化载荷的未变判定与缓存键都走树哈希（manifest 的 `tree`），zip 的 sha256 只用来钉「发出去的那一份」。想复现：同一文件 `sha256sum`（读一次）前后各压一次，比对本地头偏移 62 附近。
+- **新文件的首次打开要等杀软（~20ms/文件），1.9 万文件串行读 = 3.5 分钟**（T1 实测：模块拆包首压「哈希」211s、同树重跑 4.5s，进程 CPU 几乎不涨；NVMe + 16GB 内存，不是盘慢）。发版日 `dist/pi-flash` 永远是刚拷出来的冷树，批量读文件的步骤必须并发——`scripts/module_pack.mjs` 的 `hashTreeParallel` 开 16 个 worker 各同步读一段，冷树 33s 内对完两棵 1.9 万文件的树。看到「首跑慢、重跑快、CPU 低」先想这个，不是代码慢。
+- **ship 的资产校验必须拦在推 tag 之前**：tag 一推 publish-npm 就发薄壳、用户就能更新到半截 release。`ship.sh` 的 preflight（模块 zip 对 manifest / SHA256SUMS 对账 / 被引用的旧 release 资产在位）排在发版提交之前，任何一项不过即非零退出。被引用的旧资产用 `gh api` 取 release 资产表核对（在位 + 字节数），不走直连 HEAD——本机 github 间歇不通会把「网络不通」误判成 404。
+
 ## 发版 agent 行为守则（0.5.0 检讨固化）
 
 - **禁直接执行打包产物**：pi-flash.exe 无 `--help`，任何参数都启动 GUI——占住 shell、锁住 exe、还可能触真实数据目录。诊断启动问题只允许走烟测链路或查文件锁。

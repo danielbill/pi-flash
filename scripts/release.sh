@@ -9,6 +9,8 @@
 # 组装 dist/pi-flash（exe + pif-secret.exe + node.exe + vendor/pi 裁非宿主
 # esbuild + 启动说明）
 # → 包内烟测 → 更新 CHANGELOG.md / CHANGELOG_EN.md → 压缩 dist/pi-flash-<版本>-win32-x64.zip
+# → 模块拆包 + manifest.json（同一棵组装树切 app/node/pi-core/exts 四模块 zip，
+# 080-模块化载荷更新 §9）
 # → 生成 SHA256SUMS 与 <资产>.sha256（npm 薄壳下载校验用，080-软件分发 §4）。
 #
 # 结束后跑 scripts/ship.sh <版本> <说明文件> 收尾（发版提交 → tag 推送触发
@@ -154,7 +156,7 @@ grep -aq "cGYtb2ZmaWNpYWx8" target/release/pi-flash.exe \
 echo "    宿主证明已烙入 exe（自检通过）"
 
 echo "==> 3/8 组装 dist/pi-flash"
-rm -rf dist/pi-flash "dist/$ZIP_NAME" "dist/${ZIP_NAME}.sha256" dist/SHA256SUMS "dist/MANUAL-OK-${VERSION}"  # 标记随产物清：重打包即重验（RELEASE.md §3.2）
+rm -rf dist/pi-flash "dist/$ZIP_NAME" "dist/${ZIP_NAME}.sha256" dist/SHA256SUMS dist/manifest.json "dist/MANUAL-OK-${VERSION}"  # 标记随产物清：重打包即重验（RELEASE.md §3.2）
 mkdir -p dist/pi-flash/vendor
 cp target/release/pi-flash.exe dist/pi-flash/
 # 042-1：pif-secret.exe 必须与 pi-flash.exe 同目录随包分发——auth.json 标记条
@@ -467,42 +469,35 @@ echo "    压缩完成（$ZIP_TOOL，$((SECONDS - ZIP_T0))s）"
 node "$ROOT/scripts/zip_name_check.mjs" "dist/$ZIP_NAME"
 
 # 体积硬守卫（0.5.0 实录：target-check 4.3GB 随包撑到 1.4GB，靠人眼在第 8 步才
-# 发现——正常包 ≈90MB，守卫必须机器化）：绝对上限 250MB；能取到上一版资产体积
-# （gh api，owner/repo 从 origin 解析）则动态比 1.8×；离线/gh 失效只降级跳过
-# 动态对比，不阻塞打包。
+# 发现——正常包 ≈90MB，守卫必须机器化）：整包绝对上限 250MB，模块拆包前先拦一道，
+# 异物不必再花几十秒去切模块。Σ(整包 + 模块 zip + manifest) 上限、app zip 对上一版的
+# 动态比（1.8×）挪进了模块拆包（080-模块化载荷更新 §9.4）；离线 / gh 失效只降级
+# 跳过动态对比，不阻塞打包。
 CUR_MB=$(( $(stat -c%s "dist/$ZIP_NAME") / 1024 / 1024 ))
 [[ "$CUR_MB" -le 250 ]] || {
   echo "✗ 包体积 ${CUR_MB}MB 超绝对上限 250MB（正常 ≈90MB）——打包现场混入异物，清完重跑"; exit 1;
 }
-REPO_SLUG=$(git remote get-url origin 2>/dev/null | sed -E 's#.*[:/]([^/]+/[^/.]+?)(\.git)?$#\1#')
-PREV_TAG=$(git tag --sort=-v:refname 2>/dev/null | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1)
-if [[ -n "$REPO_SLUG" && -n "$PREV_TAG" && "$PREV_TAG" != "v$VERSION" ]]; then
-  PREV_BYTES=$(gh api "repos/$REPO_SLUG/releases/tags/$PREV_TAG" --jq \
-    ".assets[] | select(.name==\"pi-flash-${PREV_TAG#v}-win32-x64.zip\") | .size" 2>/dev/null || true)
-  if [[ -n "$PREV_BYTES" && "$PREV_BYTES" -gt 0 ]]; then
-    PREV_MB=$(( PREV_BYTES / 1024 / 1024 ))
-    LIMIT_MB=$(( PREV_MB * 18 / 10 + 1 ))
-    if [[ "$CUR_MB" -gt "$LIMIT_MB" ]]; then
-      echo "✗ 包体积 ${CUR_MB}MB > 上一版（$PREV_TAG）${PREV_MB}MB × 1.8 = ${LIMIT_MB}MB——打包现场混入异物，清完重跑"; exit 1;
-    fi
-    echo "    体积 ${CUR_MB}MB / 上一版 ${PREV_MB}MB，正常"
-  else
-    echo "    ⚠ 取不到上一版资产体积（离线或 gh 失效），跳过动态对比（绝对上限已过）"
-  fi
-else
-  echo "    ⚠ 无上一版语义化 tag 可比，跳过动态对比（绝对上限已过）"
-fi
+
+# 模块拆包 + manifest.json（080-模块化载荷更新 §9）：整包照常发（迁移期），另把同一棵
+# 组装树切成 app / node / pi-core / exts 四个模块 zip——从树里直接切、逐文件 CRC 对账，
+# 发出去的字节 = 烟测过的字节。未变模块靠内容寻址缓存免重压、靠 manifest 跨 release
+# 引用免重传；node/pi-core 漂移守卫（组件版本没变、字节变了 = 硬失败）也在这里。
+# 实现与参数说明见 scripts/module_pack.mjs 文件头。
+node "$ROOT/scripts/module_pack.mjs" pack --version "$VERSION" --node-version "$("$NODE_BIN" --version)"
 
 echo "==> 7/8 生成校验和（SHA256SUMS + 资产 sidecar，供 npm 薄壳下载校验）"
-(cd dist && sha256sum "$ZIP_NAME" | tee "${ZIP_NAME}.sha256" > SHA256SUMS)
+# SHA256SUMS = 整包 + manifest.json + 本版上传的模块 zip；未变模块经 manifest 引用上版、
+# 不在本 release 资产里，不列。整包 sidecar 照旧。
+node "$ROOT/scripts/module_pack.mjs" sums --version "$VERSION"
 
 echo "==> 8/8 完成"
-ls -lh "dist/$ZIP_NAME" "dist/${ZIP_NAME}.sha256" dist/SHA256SUMS
+ls -lh "dist/$ZIP_NAME" "dist/${ZIP_NAME}.sha256" dist/SHA256SUMS dist/manifest.json
 cat <<EOF
 
 后续：
   1) 人工验收（RELEASE.md §3.2，所有者执行）：解压 dist/${ZIP_NAME} 到任意目录跑包内 exe，
      通过后  touch dist/MANUAL-OK-${VERSION}
+     （模块 zip 与整包切自同一棵组装树、已逐文件 CRC 对账，验收对象仍是整包，不另设一道）
   2) 一条命令收尾（缺上述标记拒发；等价手动序列见 RELEASE.md §3.3）：
      scripts/ship.sh ${VERSION} "${NOTES_FILE}"
 npm 薄壳无需手动发——publish-npm.yml 随 tag 推送自动 OIDC 发布（RELEASE.md §4）。
