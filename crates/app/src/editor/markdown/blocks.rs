@@ -364,9 +364,12 @@ pub(crate) fn render_block(
                     )
                     .into_any_element(),
                 // 无序列表：画 0.45em 实心圆（Chrome list-style disc 尺寸），
-                // 首行行盒内垂直居中——"•" 字形在 14px 下只有 ~4px 且偏细
+                // 首行行盒内垂直居中——"•" 字形在 14px 下只有 ~4px 且偏细；
+                // 直径封顶 6px：会话 14px 档即 6px（用户拍板的观感锚点），
+                // 预览字号更大（文件字体+1）不再带着圆点等比放大（Obsidian
+                // 圆点同为定值不随字号），预览/会话观感一致
                 None if marker == "•" => {
-                    let dot = (0.45 * spec.size).round();
+                    let dot = ((0.45 * spec.size).round()).min(6.);
                     let first_line = 1.7 * spec.size;
                     slot.child(
                         div()
