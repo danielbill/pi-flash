@@ -172,7 +172,10 @@ pub fn render_doc_item(
     base_dir: Option<&std::path::Path>,
 ) -> AnyElement {
     let mut spec = crate::appearance::file_font();
-    spec.size = (spec.size * 1.15).round();
+    // 预览 = 源码字号 +1（用户拍板）：保持「预览比源码略大一档」的阅读感，
+    // 但不再隐式乘 1.15（与文件字体设置值脱钩且双份放大，15px 档被放
+    // 大到 17px，用户反馈预览字号偏大）
+    spec.size += 1.;
     set_md_spec(spec);
     set_doc_mode(true);
     *IMG_BASE.lock().unwrap_or_else(|e| e.into_inner()) = base_dir.map(|p| p.to_path_buf());
