@@ -313,7 +313,9 @@ pub(crate) fn render_block(
                 .flex()
                 .items_start()
                 .justify_end() // marker 靠槽右缘：句点列准，数字向左延展
-                .pr(px(4.)) // marker 右边到文字的视觉间隙（浏览器 outside marker）
+                // marker 右边到文字的视觉间隙：0.5em 随字号缩放（原固定 4px
+                // 圆点几乎贴字，尤其中文满宽字形，用户反馈太近）
+                .pr(px((spec.size * 0.5).max(6.)))
                 // 字体大小设置.md「list mark = 设置值」；绝对差换算下
                 // 不随外层标题字号复利放大
                 .text_size(px(spec.size))
