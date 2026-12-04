@@ -79,6 +79,20 @@ impl Chat {
         cx.notify();
     }
 
+    /// 审批卡上屏唯一收口（pi-flash-tahr）：三路到达共用——活跃首到 /
+    /// 活跃换卡（后到计划取代前者：同一时刻仅一个挂起裁决，前一份已随
+    /// 工具结果落账）/ 切回重水合（switch_to 对 plan_pending 的兑现）。
+    /// 置全局槽 + 意见框清稿 + placeholder 重取（i18n 切换随新计划
+    /// 生效；ask 卡同款防残留）。
+    pub(crate) fn plan_card_open(&mut self, plan: String, cx: &mut Context<Self>) {
+        self.dlg.plan.approval = Some(plan);
+        self.dlg.plan.feedback.update(cx, |ti, cx| {
+            ti.set_placeholder(Some(crate::i18n::tr("plan.feedback_ph").into()));
+            ti.set_value(String::new(), cx);
+        });
+        cx.notify();
+    }
+
     /// Enter = 确认焦点所在组件（2026-11-22 重设计）：意见框打字态让位
     /// （on_submit 自理，卡级监听器再确认 = 双发，ask 卡同款教训）；焦点
     /// 在否决钮 = 否决，其余（批准钮/dialog_focus 悬空）= 默认批准。

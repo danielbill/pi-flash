@@ -179,22 +179,25 @@ impl Chat {
                     }
                 }
                 SessionEvent::PlanPresent { plan } => {
-                    // 031-1 P3：present_plan 到达 → 开审批弹窗。同一时刻仅一
-                    // 份挂起裁决（弹窗开着时后来的丢弃）；后台会话不弹（切
-                    // 回时若裁决仍挂起，模型侧 present_plan 还挂着，但 PF 不
-                    // 重放工具事件——用户切回可在输入框直接发话，裁决走
-                    // /plan-approve 命令仍可完成。P4 待验收项）。
+                    // 031-1 P3：present_plan 到达（pi-flash-tahr 三分，替换
+                    // 旧「弹窗开着丢弃 + 后台静默丢弃且永不重放」——
+                    // 2026-12-04 真机「计划卡住没发出来」根因即后者）：
+                    // 活跃 → 开卡（卡在屏则换内容：同一时刻仅一个挂起
+                    // 裁决，前一份已随工具结果落账）；非活跃 → 存 runtime
+                    // 挂起（plan_pending）+ 未读点 + toast 召回，切回由
+                    // switch_to 重水合——对齐 ext_queue 后台姿态。
                     // 在屏时切走另经 switch_to 浮层寄存换手（
                     // session::runtime::SessionOverlay）收进出场 runtime，
-                    // 切回自动复位——与后台到达的丢弃路径互补。
-                    if is_active && chat.dlg.plan.approval.is_none() {
-                        chat.dlg.plan.approval = Some(plan.clone());
-                        // 意见框清稿 + placeholder 重取（i18n 切换随新计划
-                        // 生效；ask 卡同款防残留）
-                        chat.dlg.plan.feedback.update(cx, |ti, cx| {
-                            ti.set_placeholder(Some(crate::i18n::tr("plan.feedback_ph").into()));
-                            ti.set_value(String::new(), cx);
-                        });
+                    // 切回自动复位——与后台到达的挂起路径互补。
+                    if is_active {
+                        chat.plan_card_open(plan.clone(), cx);
+                    } else {
+                        rt.update(cx, |r, _| r.plan_pending = Some(plan.clone()));
+                        if let Some(f) = rt.read(cx).file.clone() {
+                            chat.psp.unread.insert(f);
+                        }
+                        let label = Self::session_label_of(chat, &rt.read(cx).key);
+                        chat.set_status(format!("后台会话「{label}」有计划待裁决"), cx);
                         cx.notify();
                     }
                 }
@@ -399,6 +402,17 @@ impl Chat {
                 self.aux.ask = Some(card);
             }
             self.ext_overlay_restore(&mut o, cx);
+        }
+        // ── 计划审批卡后台挂起重水合（pi-flash-tahr）─────────────
+        // 非活跃期间到达的 present_plan 在此兑现（ext 浮层复位同位点，
+        // 且已在 active_key 切换之后）：全局槽空 = 直接上屏；槽被占
+        // （在屏浮层复位优先；双挂起理论不可达，防呆）则放弃——挂起体
+        // 已 take 不回填（工具终局另有 ToolExecutionEnd 清账，不存在
+        // 悬挂旧账）。
+        if let Some(plan) = rt.update(cx, |r, _| r.plan_pending.take()) {
+            if self.dlg.plan.approval.is_none() {
+                self.plan_card_open(plan, cx);
+            }
         }
         // tab 姿态（044-0 验收②；046-T 三态）：普通会话 = 主会话指针跟进 +
         // 标题快照刷新 + 自由区全灭（chat 前台高亮归固定段）；observer 观察

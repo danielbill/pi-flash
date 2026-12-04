@@ -317,6 +317,12 @@ impl SessionRuntime {
                 result,
                 ..
             } => {
+                // 031 计划审批卡后台挂起随工具终局清（pi-flash-tahr）：
+                // 裁决（approve/reject/feedback）与流产（abort）都以工具
+                // 结果落地——挂起体不再可信，留着会被切回重水合成幽灵卡
+                if tool_name == crate::mode::PRESENT_PLAN_TOOL {
+                    self.plan_pending = None;
+                }
                 let turn = self.current_turn();
                 let details = result.as_ref().and_then(|r| r.get("details"));
                 if self.subagents.finish(

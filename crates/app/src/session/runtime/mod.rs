@@ -339,7 +339,10 @@ pub(crate) struct SessionRuntime {
     /// 031-1 计划模式（扩展是唯一事实源，这里只是 setStatus("pf-plan") 广播
     /// 的投影）：agent 是否处于计划态。工具集不做任何切换（裁决 2）。
     pub plan_enabled: bool,
-    /// 031-1：挂起审批的计划正文（present_plan 广播 pending 字段携带）。
+    /// 031-1：挂起审批的计划正文（present_plan 广播 pending 字段携带；
+    /// pi-flash-tahr 起非活跃到达时消费点也直写同值——广播时序不保证
+    /// 先于 ToolExecutionStart，切回重水合要在位）。switch_to 兑现后
+    /// take 清；ToolExecutionEnd 兜底清（裁决/流产都以工具结果落地）。
     pub plan_pending: Option<String>,
     /// 031-1 裁决 7 防哑弹：/plan 类扩展命令的在途回执（id, 乐观翻转前的
     /// 值）——disposition 非 handled（-e 装载失败，pi 把命令当普通消息发
