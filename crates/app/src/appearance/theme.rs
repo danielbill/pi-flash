@@ -119,6 +119,15 @@ pub fn danger_wash(t: &Theme) -> u32 {
     (t.danger_hover << 8) | 0x1f
 }
 
+/// 窗口控制关闭钮 hover 红（2026-12-04 用户令对齐 ZCode）：**中性红，不走
+/// 各主题染色 danger_hover**——该钮语义是 Windows caption 关闭惯例，色值
+/// 直译 ZCode styles.css 的 `--color-destructive`（dark = Tailwind red-500
+/// 0xef4444 / light = red-600 0xdc2626）。仅 caption 关闭钮用；主题内其它
+/// 危险色仍走 danger_hover/danger_alpha/danger_wash。
+pub fn wc_danger_hover(t: &Theme) -> u32 {
+    if t.dark { 0xef4444 } else { 0xdc2626 }
+}
+
 /// `[data-theme="mist"]` — the default pi-web look.
 pub const MIST: Theme = Theme {
     dark: false,

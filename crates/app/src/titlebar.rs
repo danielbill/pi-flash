@@ -498,7 +498,9 @@ fn caption_button(
             .justify_center()
             .rounded(px(radius::CTRL))
             .cursor_pointer()
-            .hover(move |s| s.bg(rgb(t.danger_hover)))
+            // hover 红 = ZCode destructive 中性红（dark red-500/light
+            // red-600），不走主题染色 danger_hover——2026-12-04 用户令
+            .hover(move |s| s.bg(rgb(crate::appearance::theme::wc_danger_hover(t))))
             .window_control_area(area)
             // 2026-12-04 用户令：窗口控制四图标换 ZCode 同款（lucide 1.5 线宽
             // 体系）——close 从 Segoe 字形切 SVG（x.svg 多处共用不动，另立
