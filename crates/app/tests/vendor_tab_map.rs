@@ -177,18 +177,20 @@ fn click_bias_left_pinned_no_half_split() {
         (2, 1),       // tab 空白（旧：过半落右 → 2）
         (3, 1),       // tab 空白（旧：落右 → 2）
         (4, 2),       // 'B'（源字节 2）
-        (5, 4),       // 越界虚拟位（zed 尾部公式：行尾 2+余量）
-        (6, 5),
+        (5, 3),       // 越界虚拟位：zed 尾部公式 = 折叠行尾 3 + 超出显示宽余量（col5 恰在宽端 → 3）
+        (6, 4),
     ];
     for (col, want) in left_cases {
         let (row, fold_col) = pif_tab_point_to_fold_point("A\tB", 4, col, Bias::Left);
         assert_eq!(row, 0);
         assert_eq!(fold_col, want, "col {col}");
     }
-    // Right bias（调用方自选场景）：tab 空白内（列 1..4 含 'B' 前沿）落
-    // tab 之后（源字节 2）
-    for col in 1u32..=4 {
+    // Right bias（调用方自选场景）：tab 空白内（列 2..4）落 tab 之后（源
+    // 字节 2）；列 1 = tab 起点恰为前字符边界，右偏仍落前字符处源 1——zed
+    // 参考/产线两版循环均在前字符处解析（expanded_bytes >= column 先断），
+    // 不过 tab，实测对拍一致
+    for (col, want) in [(1u32, 1u32), (2, 2), (3, 2), (4, 2)] {
         let (_, fold_col) = pif_tab_point_to_fold_point("A\tB", 4, col, Bias::Right);
-        assert_eq!(fold_col, 2, "Right col {col}");
+        assert_eq!(fold_col, want, "Right col {col}");
     }
 }
