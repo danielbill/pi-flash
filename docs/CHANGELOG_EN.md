@@ -2,6 +2,55 @@
 
 All notable changes to released versions live here; see `docs/CHANGELOG规范.md` for the format.
 
+## [0.9.0] - 2026-12-04
+
+Highlights of this release:
+1. Shared node child process across sessions (multiplex pool): all sessions share one node process (enabled by default) — new sessions skip the cold start and multi-session memory drops significantly; host extensions are re-attached automatically after restart, so agent/subagent/run_async tools stay intact.
+2. Git commit domain merged into the file tree: the Git panel is retired; tick changed files and commit inside the "changes only" view, with a list/directory-tree dual mode (Zed-style visuals: status icons, indent guides, single-chain directory collapsing, three-state directory checkboxes).
+3. Redesigned plan approval dialog: feedback goes straight back to the agent for a same-turn replan (/plan-feedback); fully keyboard accessible (Enter to confirm, Tab cycles the three controls).
+4. Topbar task indicators: background tasks / subagents / scheduled task runs at a glance, auto-collapsing from the right when space runs out.
+5. Fixed the mouse-hover crash on lines starting with a tab (real-machine incident pi-flash-0q4q): mouse-point mapping in the input box now fully ports the zed pipeline, and clicks land at the tab start.
+6. Memory & retirement: the lost-focus retire window shrinks 600s→60s, plus a fix for extension status pushes resetting the idle window so historical sessions never retired.
+7. File tree and project search follow the tree root: the file tree's view root is decoupled from the session cwd, so browsing elsewhere no longer changes the session's working directory.
+
+### Install & Update
+
+```bash
+npm install -g pi-flash@latest   # same command for first install and updates
+pi-flash
+```
+
+Requires Node.js ≥ 22.19. Alternatively, download the portable zip, unzip and double-click `pi-flash.exe`. Windows x64 only.
+
+### New
+- Shared node child process across sessions (048 multiplex pool): pi's node sidecar moves from "one process per session" to a shared pool — new sessions reuse a warmed-up process with no cold start, and multi-session memory drops significantly; enabled by default with a compatibility flag to fall back to dedicated processes; host extensions (agent/subagent/run_async tool surface) are re-attached automatically after restart, with companion fixes for dispatch races during session creation, footer extension status going dark, and disk-count backfill landing in the same batch. (0757cf07, a89ac6ef, d150c346, 40134f35, 08c13b17, 21dcd9ff, 470af6a1)
+- "Changes only" commit domain in the file tree (038 series): the Git panel is retired and committing moves into the file tree — a header toggle enters the changes-only view with multi-select checkboxes over changed files and a persistent commit section at the bottom; the commit section mirrors Zed's message input (bordered chrome wrapping a 4-line input with the commit button inside; Shift+Enter for newline, Enter to commit); commit guard: stale staged entries are reset before committing and only the ticked set is staged, so a commit always equals exactly the ticked set. (ddec876f, e352993c, 5115e492, 429d3d65, 4f536d24)
+- List/Tree dual mode for the change list (038-4): defaults to an aggregated directory tree (pure in-memory, no disk reads) in Zed style — GitStatusIcon status icons, in-row indent guides, single-chain directories collapsed to one row, deleted files in red, three-state directory checkboxes (✓/−/empty, clicking selects or clears the whole subtree), and auto-expanding collapsed chains on first entry; a header button toggles list/tree, with expansion habits persisted across refreshes. (21a6d3d2, 3dc22a04, 2f05b474, ee12b396, a83a2f4a)
+- Redesigned plan approval dialog (031-1): yellow badge + large-title header and a three-row feedback box — feedback goes back to the agent via `/plan-feedback` for a same-turn replan; keycap hints + equal-width dual buttons in the footer; keyboard model: Enter confirms the focused control, Tab cycles feedback/approve/reject, focus defaults to the feedback box. (e93888a5, 06f87bf6, 8c7137eb)
+- Topbar task indicators (095-1): background task total (monitor-play + n, full-PF scope), subagent run count, and scheduled task runs (calendar-clock + count) laid out in order with vertical-divider groups; when width runs out they collapse from the right (tail group first); shown only while tasks run, no zero-state footprint. (bcd64d75, 951906ab, 605f8e30, 57b2d027, cb7aa0f8)
+- File tree view root decoupled from session cwd (021): the file tree gains an independent view root (tree_root) — switching or drifting the tree root no longer changes the session's working directory (previously the tree moved cwd with it, so browsing elsewhere polluted the session baseline); the file-tree action bar title and project search follow the tree root too. (9db8a19e, 357d9b6a, ae3d7da1)
+- Session-row task markers (095-1/044-3): the session row's status slot shows the corresponding icon when background tasks (resting but with running ledger rows) or subagents are active; subagents and background tasks are now accounted in the same per-session ledger. (0e8488f2, 5fe555f9, 951906ab)
+
+### Bug fixes
+- Mouse-hover crash on lines starting with a tab (pi-flash-0q4q, real-machine): moving the mouse into the input box with the pointer left of a tab-indented line's start crashed the process — the panic inside the Win32 window procedure cannot unwind, so the process aborted. Root cause: a port-invented "row-level table reverse-mapping" path (display column − indent, past-half falls right) underflowed 0−1 when a tab run sat at line start; the fix fully ports the zed pipeline — all three mouse-point conversions funnel into the ported chain's leaf, clicks land at the tab start via Bias::Left, and the invented path is dismantled entirely (the first fix, which only added bounded-arithmetic guards, was discarded and redone). (3d1682c8, 814030a9)
+- Idle retirement never fired: extension status pushes also reset the idle window, so long-lived session sidecars never retired; activity detection now only counts non-status events. (71264d79)
+- Subagent panel showing fake durations on all completed rows after restart: the dispatch ack delay (a few seconds) was replayed as run duration, so after restart every row showed "completed" with identical durations; duration_ms joined the merge key set with source-consistent conversion across load/settle/stream channels, so the panel and tool-card headers show real durations. (914f6b17)
+- PID-reuse ghost in task liveness probes: after the OS reused a PID, old tasks were misjudged as still running (orphan probes mislabeled Lost, indicators stuck on); liveness now also compares process creation time. (b0e0039d)
+- Background task / subagent toast severity now follows the final state: failures and stops no longer pop a success box; settlement toasts show the task description instead of a bare UUID. (eeddf86e, b74693c0)
+- Enter crash in the git commit box: a double-borrow reading the input inside the submit callback stack (third real hit of this known gpui trap); git_commit_staged now takes the message as a parameter, clearing is deferred via App::defer, and the button/automation paths each read before passing. (2807b478)
+- Shift+Enter falsely sending in non-submitting multi-line boxes: after the Shift+Enter key binding was added, composer multi-line boxes went through on_submit_secondary and sent accidentally; Shift+Enter in non-submitting multi-line boxes is now a plain newline (commit box / feedback box / rename card semantics unchanged). (1178875e, 9a6eb733)
+- `run_async` output chunks glued together: PF rendering merged multiple text blocks into one paragraph (background.command case); returns are now a single block with \n\n line breaks, and the timeout line copy is trimmed. (3d7dff6c)
+- Inconsistent marketplace card widths: wrapping leftover space was distributed per row, making a short last row render wider cards — reverted to the 0.8.2 deterministic chunking plus fixed card width, with grow distributing remainder per row. (1348986e, 60b46802)
+- Session content column centering symmetry: an equally-wide transparent placeholder now balances the divergence-scale side, so the content column no longer shifts depending on the scale bar's presence. (69d8f821)
+
+### Improvements
+- Idle retirement saves more memory: the lost-focus window shrinks 600s→60s — each browsed historical session previously cost ~110MB of resident process (measured: ~50MB node baseline + ~75MB pi module graph); it is now reclaimed one minute after losing focus; subagent-derived sessions are hard-gated against retirement. (f74eeecf, 5fe555f9)
+- Redesigned background tasks function-bar popup (034): status and action columns are independent (the divider runs only under the text column); status dots switch to three-color lucide ring icons (cyan ✓ / red ✗ / yellow ⊘, canceled gray); the stop button uses lucide's outline square; panel width 450→600, with row durations left-aligned and statuses right-aligned on the subtitle line. (a991ee6b, 2dbfde7e, efb7bf80, 99136f61, 7a6f5cf3)
+- Zed-style window controls: minimize/maximize/close/full-screen icons switch to ZCode-matching SVGs in 28×28 boxes with Zed spacing rhythm; the max frame's box-to-box ratio is topped up for visual weight. (c3bd9a52, 7ca70d70)
+- Session list (psp) polish: selection bar corner radius 8→4, 4px outward padding on both sides, horizontal whitespace moved inside the scroll container (the color bar is no longer clipped by the scroll mask); the "show more" row is horizontally centered. (aba06cff, e8f622bc, 9081e388, 0ab64e3e)
+- `run_async`/`query_tasks` guidance: run_async without timeoutMs now defaults to a 10-minute floor so tasks always settle; query_tasks caps at 20 rows (was 50), gains a running_only parameter, and its first line discourages re-polling. (9ebc9684, cdf62597, 576fa7eb)
+- Background task completion notice bar: fixed width 500, cyan NOTICE border for success, status marker switched to three-color ring icons vertically centered, symmetric side padding. (db4632d9, 380bcb76, 5d970c4c, 7442c8d1)
+- A batch of UI rhythm tuning: function panel minimum width 380→390; "+" popup menu height capped at 470; topbar indicator digits decoupled from the panel font-size tier; indicator spacing unified to 16 across the whole section. (0f956445, 2c2f076d, e90fa39d, 5a12abe5)
 ## [0.8.2] - 2026-12-02
 
 Highlights of this release:
