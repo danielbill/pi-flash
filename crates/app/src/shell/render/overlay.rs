@@ -220,9 +220,12 @@ impl Chat {
                         // padding 同 20（原 gap_2=8，icon 右侧贴字显偏右）
                         .items_center()
                         .gap(px(20.))
+                        // 尺寸 MD 16：与任务/子代理列表状态列同档（2026-12
+                        // 用户令两侧对齐——列表侧原 XS 12 已升 MD，toast 侧
+                        // 漏改致 icon 明显偏小）
                         .child(crate::ui::icon(
                             icon_name,
-                            crate::ui::tokens::icon::XS,
+                            crate::ui::tokens::icon::MD,
                             color,
                         ))
                         .child(
