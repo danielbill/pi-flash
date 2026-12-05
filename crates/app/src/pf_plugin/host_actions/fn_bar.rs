@@ -246,7 +246,8 @@ pub(crate) fn fn_bar_plugin_elements(
                 .justify_center()
                 .w(px(32.))
                 .h(px(32.))
-                .mr(px(20.)) // 按钮右侧留 20px（不压缩 icon，用户定夺）
+                // 钮间距与右缘尾锚移交 fn_bar 组容器（session/fn_bar/mod.rs
+                // gap20+mr11，2026-12 对称改造）；本文件只管钮盒本身
                 .rounded(px(6.))
                 .cursor_pointer()
                 .hover(move |s| s.bg(rgb(t.bg_hover)));

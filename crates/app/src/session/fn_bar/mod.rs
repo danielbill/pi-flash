@@ -188,9 +188,21 @@ pub(crate) fn session_fn_bar(
                 .into_any_element()
         }))
         // 插件功能栏注册槽（契约 v3 fn_bar）：**功能栏右侧**（002，弹性占位
-        // 把插件 icon 推到右端；注册序从右到左），点击回环 command（env 带会话键）
+        // 把插件 icon 推到右端；注册序从右到左），点击回环 command（env 带会话键）。
+        // 组包一层：组内 gap(20) = 原「按钮右侧留 20px」节奏（不压缩 icon，
+        // 用户定夺 2026-10-28，从钮上 mr 迁来）；组尾 mr(11) + 栏 pr(8) = 19px
+        // 盒距——盒内 24px svg 内缩 4 → icon 墨迹距栏右缘 23 = 栏首项目名
+        // pl(23)，左右视觉对称（2026-12 用户令：右侧无论换哪颗插件 icon，
+        // 都从这一方位起画，锚点与插件无关）
         .child(div().flex_1())
-        .children(crate::pf_plugin::fn_bar_plugin_elements(chat, cx))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(20.))
+                .mr(px(11.))
+                .children(crate::pf_plugin::fn_bar_plugin_elements(chat, cx)),
+        )
         // 整条 bounds（canvas 每帧写）：【子代理】/【任务】弹层顶缘 = 栏下沿
         // + 2px（2026-11-30 用户定规；按钮锚点只管水平居中）
         .child(crate::PillBtns::tracker(&chat.dlg.fn_bar_rect))
