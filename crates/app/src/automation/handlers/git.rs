@@ -38,8 +38,9 @@ pub(super) fn dispatch(
             chat.ws
                 .git_commit_input
                 .update(cx, |ti, cx| ti.set_value(msg.to_string(), cx));
-            chat.git_commit_staged(msg, cx);
-            Ok(json!({"ok": chat.ws.git_error.is_none(), "error": chat.ws.git_error}))
+            // ok = commit 是否成功（push 是提交后的异步后续，失败走 toast）
+            let committed = chat.git_commit_staged(msg, cx);
+            Ok(json!({"ok": committed, "error": chat.ws.git_error}))
         }
         method::GIT_PUSH => {
             chat.git_push_branch(cx);

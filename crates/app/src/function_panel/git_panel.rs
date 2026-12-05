@@ -18,6 +18,9 @@ use crate::*;
 // ---------------------------------------------------------------------------
 
 impl Chat {
+    /// 后台 push 当前分支全部已提交内容（网络活不占帧路径）。失败除了
+    /// 错误条保留 git 原始 stderr 外，另发固定口径 toast（提交&推送钮的
+    /// 失败反馈）。
     pub(crate) fn git_push_branch(&mut self, cx: &mut Context<Self>) {
         self.ws.git_error = Some(tr("git.pushing").to_string());
         cx.notify();
@@ -33,7 +36,14 @@ impl Chat {
                 .background_spawn(async move { git::git_push(&root) })
                 .await;
             let _ = this.update(cx, |chat, cx| {
-                chat.ws.git_error = r.err().or_else(|| Some(tr("git.pushed").to_string()));
+                match r {
+                    Ok(_) => chat.ws.git_error = Some(tr("git.pushed").to_string()),
+                    Err(e) => {
+                        // 错误条留原始 stderr 供排查；toast 发固定口径文案
+                        chat.ws.git_error = Some(e);
+                        chat.set_status(tr("git.push_failed").to_string(), cx);
+                    }
+                }
                 // 推完重刷变更面（错误条短暂显示推送结果）
                 chat.refresh_git(cx);
                 cx.notify();
@@ -42,16 +52,19 @@ impl Chat {
         .detach();
     }
 
-    pub(crate) fn git_commit_staged(&mut self, msg: &str, cx: &mut Context<Self>) {
+    /// 提交&推送（2026-12-29 定稿）：先 commit 本次勾选集，成功后自动
+    /// push 当前分支全部已提交内容（见 git_push_branch）。返回 commit
+    /// 是否成功（automation GIT_COMMIT 按此报 ok；push 是异步后续，不计入）。
+    pub(crate) fn git_commit_staged(&mut self, msg: &str, cx: &mut Context<Self>) -> bool {
         // 提交随树根走（2026-12-02 解绑），理由同 git_push_branch
         let Some(root) = self.ws.tree_root.clone() else {
-            return;
+            return false;
         };
         // msg 由调用方传入（gpui.md:183 双租约范式第三次）：Enter 回调路径
         // 此刻仍在 TextInput 自己的 on_submit 栈内，这里 read 它 = 崩溃
         //（crash-1796195833 实测：勾选+录信息+回车即崩）
         if self.ws.commit_pick.is_empty() || msg.trim().is_empty() {
-            return;
+            return false;
         }
         let msg = msg.trim().to_string();
         let mut paths: Vec<PathBuf> = self.ws.commit_pick.iter().cloned().collect();
@@ -62,14 +75,14 @@ impl Chat {
         if let Err(e) = git::git_reset_all(&root) {
             self.ws.git_error = Some(e);
             cx.notify();
-            return;
+            return false;
         }
         if let Err(e) = git::git_stage_many(&root, &paths) {
             self.ws.git_error = Some(e);
             cx.notify();
-            return;
+            return false;
         }
-        match git::git_commit(&root, &msg) {
+        let ok = match git::git_commit(&root, &msg) {
             Ok(()) => {
                 self.ws.git_error = None;
                 // 清空输入框必须 defer：Enter 路径同步 update 自己同样双租
@@ -80,10 +93,18 @@ impl Chat {
                 // 已入库文件从勾选集清除（列表随之变短）
                 self.ws.commit_pick.clear();
                 self.refresh_git(cx);
+                // 提交即推：commit 落库后后台 push 所有已提交内容，失败
+                // 由 git_push_branch toast 提示
+                self.git_push_branch(cx);
+                true
             }
-            Err(e) => self.ws.git_error = Some(e),
-        }
+            Err(e) => {
+                self.ws.git_error = Some(e);
+                false
+            }
+        };
         cx.notify();
+        ok
     }
 
     /// 冻结的主体——后台跑完换入，数据晚 ~150ms 无感。请求序号 + 树根
@@ -166,8 +187,8 @@ impl Chat {
 // ---------------------------------------------------------------------------
 
 /// 底部提交区（Zed message 录入区同构，038-3）：一个描边圆角框出 chrome
-/// （聚焦换 accent 边框），内装 flat 输入框（4 行，Enter = 提交，构建见
-/// boot）+ 框内底部右对齐提交钮（尾缀 = 已勾选数，0 勾选时只显示「提交」）。
+/// （聚焦换 accent 边框），内装 flat 输入框（4 行，Enter = 提交&推送，
+/// 构建见 boot）+ 框内底部右对齐提交&推送钮（定宽 80，2026-12-29 定稿）。
 pub(crate) fn commit_section(
     chat: &mut Chat,
     window: &mut gpui::Window,
@@ -175,7 +196,6 @@ pub(crate) fn commit_section(
     t: &'static Theme,
 ) -> gpui::AnyElement {
     use crate::ui::tokens::{radius, space};
-    let pick_n = chat.ws.commit_pick.len();
     // 聚焦态直读（plan 意见框 2026-11-22 验收口径）：gpui 的 in_focus 钩子
     // 方向是「本元素在焦点元素祖先链上」，框容器是内件祖先永不命中——改
     // 渲染期直读内件焦点句柄换色；window.focus() 变化自带 refresh，每帧跟手
@@ -217,6 +237,10 @@ pub(crate) fn commit_section(
                     )
                     // 文本字号 = 面板字号 - 1（Md 默认 ui_size(12) 覆盖到 10）
                     .text_size(crate::appearance::ui_size(10.))
+                    // 定宽 80px（提交&推送定稿）；Md 默认左右 12px 内距会
+                    // 挤压 5 字标签，收窄到 SP3(6) 保证不折行
+                    .w(px(80.))
+                    .px(px(space::SP3))
                     .ml_auto()
                     .flex()
                     .items_center()
@@ -229,8 +253,7 @@ pub(crate) fn commit_section(
                             this.git_commit_staged(&msg, cx);
                         }),
                     )
-                    .child(SharedString::from(tr("git.commit")))
-                    .children((pick_n > 0).then(|| SharedString::from(format!("({pick_n})")))),
+                    .child(SharedString::from(tr("git.commit"))),
                 ),
         )
         .into_any_element()

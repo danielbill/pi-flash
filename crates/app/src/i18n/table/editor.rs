@@ -4,7 +4,7 @@
 /// (key, zh-CN, zh-TW, en)
 #[rustfmt::skip]
 pub(super) const TABLE: &[(&str, &str, &str, &str)] = &[
-    ("git.commit", "提交", "提交", "Commit"),
+    ("git.commit", "提交&推送", "提交&推送", "Commit & Push"),
     // 023 fileView（标签栏 + 菜单 / 导航栏 / 冲突横幅 / 确认弹窗）
     ("file_view.pick_in_tree", "在左侧文件树中选择一个文件", "在左側檔案樹中選擇一個檔案", "Pick a file in the tree on the left"),
     ("file_view.open_file", "打开文件…", "開啟檔案…", "Open file…"),
@@ -88,6 +88,7 @@ pub(super) const TABLE: &[(&str, &str, &str, &str)] = &[
     ("file_tree.search", "搜索文件", "搜尋檔案", "Search files"),
     ("file_view.image_read_failed", "图片读取失败", "", ""),
     ("git.pushed", "推送完成", "推送完成", "Pushed"),
+    ("git.push_failed", "推送失败，请稍后重试", "推送失敗，請稍後重試", "Push failed, please try again later"),
     ("git.pushing", "推送中…", "推送中…", "Pushing…"),
     ("file_tree.no_files", "暂无文件", "暫無檔案", "No files"),
 ];
