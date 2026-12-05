@@ -14,10 +14,21 @@
 //   ⑩ 081 应用内更新：payload-<版本>/ 新载荷目录 → 启动时选它跑
 //   ⑪ 载荷比薄壳新（应用内更新先行）→ 不降级、不重复下载
 //   ⑫ 版本预取：壳滞后于 GitHub latest → 载荷直接装 latest（080）
+//   ⑬ 组件式首装：manifest + 四模块 → 载荷树 = 四模块并集（080-模块化载荷更新）
+//   ⑭ 更新只下变更模块，未变模块复用本地（零请求）
+//   ⑮ 复用源失配：本地文件被删 / 字节数不符 → 该模块降级重下
+//   ⑯ 复用清单越界：本地清单混进别的模块的路径 → 视同失配，降级重下
+//   ⑰ 复用源取版本最高者：081 落的 payload-<版本>/ 可直接复用
+//   ⑱ 整包回落：manifest format 不识别 → 走整包    ⑲ 模块资产 404 → 回落整包
+//   ⑳ manifest 解析 / 复用前校验的纯函数门禁（不联网）
+//   ㉑ 模块化通道任一步失败（sha 不符 / 下载失败 / 解压失败 / 空包 / 复用失配重下失败）→ 回落整包
+//   ㉒ keep-alive 竞态回归：两次请求之间的同步阻塞超过服务端空闲超时
 //
 // 夹具：把 node 可执行文件冒充 pi-flash.exe（spawn 语义与真 exe 等价），
 // 载荷 zip 复刻 release.sh 的 Compress-Archive 包装目录布局（根为 pi-flash/）。
-// 仅支持 win32-x64 开发机（fixture 布局按 win32 设计）。
+// ⑬ 起的组件式夹具另用系统 bsdtar 从组装树切模块 zip（条目 = 载荷根、带目录条目、
+// 中文名 EFS/UTF-8，与 release.sh 同一条命令）；①-⑫ 的夹具刻意不供 manifest.json，
+// 逐例覆盖 404 回落整包。仅支持 win32-x64 开发机（fixture 布局按 win32 设计）。
 
 const { spawn, spawnSync } = require("child_process");
 const http = require("http");
@@ -83,9 +94,17 @@ function sha256File(file) {
 }
 
 // --- 本地“GitHub Releases”静态站 ---------------------------------------------
-function startServer(root, port) {
+// log 传数组则按到达顺序记请求路径（含 404）——⑬ 起据此断言「下了什么、没下什么」。
+// 故障注入：路径含「.500.」的资产回 500（㉑ 的模块下载失败用例）。
+function startServer(root, port, log) {
   const server = http.createServer((req, res) => {
-    const file = path.join(root, decodeURIComponent(req.url.split("?")[0]));
+    const rel = decodeURIComponent(req.url.split("?")[0]);
+    if (log) log.push(rel);
+    if (rel.includes(".500.")) {
+      res.statusCode = 500;
+      return res.end("boom");
+    }
+    const file = path.join(root, rel);
     fs.readFile(file, (err, data) => {
       if (err) {
         res.statusCode = 404;
@@ -147,6 +166,151 @@ function launcherOf(prefix) {
 function markerOf(dir) {
   return fs.readFileSync(path.join(dir, "marker.txt"), "utf8");
 }
+function fetcherOf(prefix) {
+  return path.join(prefix, "node_modules", "pi-flash", "bin", "fetch-payload.js");
+}
+// 载荷目录里的载荷文件清单：剔除两枚戳本身（戳不是载荷内容）
+const isStamp = (rel) => rel === ".payload-version" || rel === ".payload-modules.json";
+const payloadFiles = (dir) => listFiles(dir).filter(([rel]) => !isStamp(rel));
+function modulesOf(dir) {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(dir, ".payload-modules.json"), "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+// --- 组件式夹具（080-模块化载荷更新 §3/§4）--------------------------------------
+// 组装树按发版侧归属切四份（规则同 scripts/module_pack.mjs）：node = node.exe、
+// pi-core = vendor/pi/**、exts = extensions/**，其余归 app（含混合目录 vendor/ 下不属于
+// pi-core 的散件）。未变模块不重压：manifest 条目原样沿用上版（tag 指回首发它的 release，
+// §9.3）——bsdtar 同一棵树重压出的 zip 字节就不同，重压模拟不出「未变」。
+const TAR = path.join(process.env.SystemRoot, "System32", "tar.exe");
+const MOD_NAMES = ["app", "node", "pi-core", "exts"];
+// 压缩根 =「子树整棵只属本模块」的最浅路径（§9.1）：vendor/ 是混合目录，app 只切到散件
+const MOD_ROOTS = {
+  app: ["pi-flash.exe", "pif-secret.exe", "启动说明.txt", "CHANGELOG.md", "marker.txt", "vendor/extra.txt"],
+  node: ["node.exe"],
+  "pi-core": ["vendor/pi"],
+  exts: ["extensions"],
+};
+const MOD_V1 = "9.9.3"; // 组件式首装
+const MOD_V2 = "9.9.4"; // 只换 app（⑭ 更新复用）
+const MOD_V3 = "9.9.5"; // 只换 app（⑮ 复用源失配）
+const MOD_V4 = "9.9.6"; // 只换 app（⑯ 复用清单越界）
+const MOD_V5 = "9.9.7"; // 只换 app（⑰ 复用源取 payload-<版本>/）
+const MOD_V6 = "9.9.8"; // manifest format 2 + 整包（⑱）
+const MOD_V7 = "9.9.9"; // node 条目指向已清掉的旧 release + 整包（⑲）
+// ㉑ 模块化通道任一步失败 → 回落整包：四版各坏一处，整包照发
+const MOD_V8 = "9.9.10"; // app 条目 sha256 写错
+const MOD_V9 = "9.9.11"; // node 资产服务端 500
+const MOD_V10 = "9.9.12"; // pi-core 资产哈希对得上、但不是 zip（解压必败）
+const MOD_V11 = "9.9.13"; // 本地 node.exe 被改 + node 条目指向已清掉的旧 release
+const MOD_V12 = "9.9.14"; // pi-core 资产是合法的空 zip（哈希对得上，解压出零个文件）
+// 冒充 081 应用内更新落的目录版本：须 < 壳版本 9.9.1，补齐才会被触发
+const FAKE_081 = "9.9.0";
+
+function tarZip(zip, cwdDir, entries) {
+  const r = spawnSync(
+    TAR,
+    ["-a", "--options", "zip:hdrcharset=UTF-8", "-cf", zip, "-C", cwdDir, ...entries],
+    { encoding: "utf8", windowsHide: true },
+  );
+  if (r.status !== 0) fatal(`夹具压缩失败 ${path.basename(zip)}：${r.stderr}`);
+}
+
+// 一版的组装树（含 pi-flash/ 包装目录）。pi-flash.exe 用假字节：本组只验下载 / 组装 / 戳，
+// 不启动载荷（启动透传见 ②）。node / pi-core / exts 的文件跨版本逐字节相同——未变模块的前提。
+function buildModuleTree(version) {
+  const fixRoot = path.join(WORK, `fix-mod-${version}`);
+  const tree = path.join(fixRoot, "pi-flash");
+  const write = (rel, data) => {
+    fs.mkdirSync(path.dirname(path.join(tree, rel)), { recursive: true });
+    fs.writeFileSync(path.join(tree, rel), data);
+  };
+  write("pi-flash.exe", `MZ-pi-flash ${version}\n`);
+  write("pif-secret.exe", `pif-secret ${version}\n`);
+  write("启动说明.txt", `pi-flash v${version} — 启动说明\n`);
+  write("CHANGELOG.md", `# ${version}\n`);
+  write("marker.txt", `payload-v${version}\n`);
+  write("vendor/extra.txt", "vendor 散件，归 app\n");
+  write("node.exe", `MZ-node 22.19.0\n${"0123456789abcdef".repeat(512)}`);
+  write("vendor/pi/VERSION", "1.7.0\n");
+  write("vendor/pi/package.json", '{ "name": "pi", "version": "1.7.0" }\n');
+  write(
+    "vendor/pi/node_modules/@earendil-works/pi-coding-agent/package.json",
+    '{ "name": "@earendil-works/pi-coding-agent" }\n',
+  );
+  write("vendor/pi/node_modules/@earendil-works/pi-coding-agent/dist/index.js", "export {};\n");
+  write("extensions/pf-subagents/index.mjs", "export default {};\n");
+  write("extensions/pf-subagents/.pi-plugin/plugin.json", '{ "name": "pf-subagents" }\n');
+  return { fixRoot, tree };
+}
+
+// 出一版的组件式资产：changed 模块现压（tag = 本版），其余沿用 prev 的条目；整包每版照发
+// （迁移期，含 sidecar + SHA256SUMS）。patch 供回落用例改写 manifest。tree 是发版侧内容键，
+// 客户端不消费，填占位值。
+function buildModuleRelease(siteDir, version, { changed = MOD_NAMES, prev, patch } = {}) {
+  const { fixRoot, tree } = buildModuleTree(version);
+  const verDir = path.join(siteDir, `v${version}`);
+  fs.mkdirSync(verDir, { recursive: true });
+  const versions = { app: version, node: "22.19.0", "pi-core": "1.7.0", exts: version };
+  const modules = MOD_NAMES.map((name) => {
+    // 沿用 = 值拷贝：真实 manifest 每版是独立文件，patch 上版条目不能串到别的版本
+    if (!changed.includes(name)) return { ...prev.find((m) => m.name === name) };
+    const asset = `${name}-${versions[name]}-win32-x64.zip`;
+    tarZip(path.join(verDir, asset), tree, MOD_ROOTS[name]);
+    const zipPath = path.join(verDir, asset);
+    return {
+      name,
+      version: versions[name],
+      tag: `v${version}`,
+      asset,
+      sha256: sha256File(zipPath),
+      bytes: fs.statSync(zipPath).size,
+      tree: "f".repeat(64),
+    };
+  });
+  const full = `pi-flash-${version}-win32-x64.zip`;
+  tarZip(path.join(verDir, full), fixRoot, ["pi-flash"]); // 整包根带包装目录
+  const hash = sha256File(path.join(verDir, full));
+  fs.writeFileSync(path.join(verDir, `${full}.sha256`), `${hash}  ${full}\n`);
+  fs.writeFileSync(path.join(verDir, "SHA256SUMS"), `${hash}  ${full}\n`);
+  const manifest = { format: 1, version, modules };
+  if (patch) patch(manifest);
+  fs.writeFileSync(path.join(verDir, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
+  return { manifest, tree };
+}
+
+// 期望值一律由测试侧独立算出（不复用 lib.js 的实现）：文件清单、按归属拆分、逐文件摘要
+function listFiles(dir) {
+  const out = [];
+  const walk = (abs, rel) => {
+    for (const entry of fs.readdirSync(abs, { withFileTypes: true })) {
+      const childRel = rel ? `${rel}/${entry.name}` : entry.name;
+      const childAbs = path.join(abs, entry.name);
+      if (entry.isDirectory()) walk(childAbs, childRel);
+      else out.push([childRel, fs.statSync(childAbs).size]);
+    }
+  };
+  walk(dir, "");
+  return out.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+}
+function moduleOf(rel) {
+  if (rel === "node.exe") return "node";
+  if (rel.startsWith("vendor/pi/")) return "pi-core";
+  if (rel.startsWith("extensions/")) return "exts";
+  return "app";
+}
+const filterModule = (digest, name) =>
+  new Map([...digest].filter(([rel]) => moduleOf(rel) === name));
+function treeDigest(dir, files = listFiles(dir)) {
+  return new Map(files.map(([rel]) => [rel, sha256File(path.join(dir, ...rel.split("/")))]));
+}
+const sameList = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const sameDigest = (a, b) => a.size === b.size && [...a].every(([rel, hash]) => b.get(rel) === hash);
+const modOf = (rel, name) => rel.manifest.modules.find((m) => m.name === name);
+const filesOf = (rel, name) => listFiles(rel.tree).filter(([p]) => moduleOf(p) === name);
 
 // --- 主流程 -------------------------------------------------------------------
 async function main() {
@@ -324,9 +488,488 @@ async function main() {
       .includes(`payload-v${TEST_NEW}`),
   );
 
+  // --- 组件式（080-模块化载荷更新 §7）---
+  console.log(`\n⑬ 组件式首装：manifest + 四模块 → 载荷树 = 四模块并集`);
+  const modSite = path.join(WORK, "site-mod");
+  const modLog = [];
+  const modSrv = await startServer(modSite, PORT + 3, modLog);
+  const modEnv = {
+    PI_FLASH_MIRROR: `http://127.0.0.1:${PORT + 3}`,
+    PI_FLASH_RELEASES_API: apiBase,
+  };
+  // 版本预取夹具逐版改写（⑫ 已跑完）：每个用例把 latest 指到自己的目标版本
+  const setLatest = (version) =>
+    fs.writeFileSync(
+      path.join(apiSite, "releases", "latest"),
+      JSON.stringify({ tag_name: `v${version}` }),
+    );
+  // 模块下载地址按条目的 tag（字节所属 release），不按本次要装的版本
+  const req = (m) => `/v${m.tag.slice(1)}/${m.asset}`;
+  // 逐版推进：每版只换 app，node / pi-core / exts 沿用上一版条目
+  const nextRelease = (version, prev, extra = {}) =>
+    buildModuleRelease(modSite, version, { changed: ["app"], prev: prev.manifest.modules, ...extra });
+  const rel1 = buildModuleRelease(modSite, MOD_V1);
+  const rel2 = nextRelease(MOD_V2, rel1);
+  const rel3 = nextRelease(MOD_V3, rel2);
+  const rel4 = nextRelease(MOD_V4, rel3);
+  const rel5 = nextRelease(MOD_V5, rel4);
+  const rel6 = nextRelease(MOD_V6, rel5, {
+    changed: [],
+    patch: (m) => {
+      m.format = 2;
+    },
+  });
+  const rel7 = nextRelease(MOD_V7, rel5, {
+    // 被引用的旧 release 已被清：站上没有 v9.8.0
+    patch: (m) => {
+      m.modules.find((x) => x.name === "node").tag = "v9.8.0";
+    },
+  });
+  const entryOf = (m, name) => m.modules.find((x) => x.name === name);
+  const rel8 = nextRelease(MOD_V8, rel5, {
+    patch: (m) => {
+      entryOf(m, "app").sha256 = "0".repeat(64);
+    },
+  });
+  const rel9 = nextRelease(MOD_V9, rel5, {
+    patch: (m) => {
+      const asset = "node-22.19.0-win32-x64.500.zip";
+      fs.writeFileSync(path.join(modSite, `v${MOD_V9}`, asset), "boom");
+      Object.assign(entryOf(m, "node"), { tag: `v${MOD_V9}`, asset });
+    },
+  });
+  const rel10 = nextRelease(MOD_V10, rel5, {
+    changed: ["app", "pi-core"],
+    patch: (m) => {
+      const file = path.join(modSite, `v${MOD_V10}`, "pi-core-1.7.0-win32-x64.zip");
+      fs.writeFileSync(file, "不是 zip：解压必败\n");
+      Object.assign(entryOf(m, "pi-core"), { sha256: sha256File(file), bytes: fs.statSync(file).size });
+    },
+  });
+  const rel11 = nextRelease(MOD_V11, rel5, {
+    patch: (m) => {
+      entryOf(m, "node").tag = "v9.8.0";
+    },
+  });
+  const rel12 = nextRelease(MOD_V12, rel5, {
+    changed: ["app", "pi-core"],
+    patch: (m) => {
+      // 只有 EOCD 的合法空 zip：bsdtar 退出 0、解压出零个文件
+      const file = path.join(modSite, `v${MOD_V12}`, "pi-core-1.7.0-win32-x64.zip");
+      fs.writeFileSync(file, Buffer.from("504b05060000000000000000000000000000", "hex"));
+      Object.assign(entryOf(m, "pi-core"), { sha256: sha256File(file), bytes: fs.statSync(file).size });
+    },
+  });
+
+  setLatest(MOD_V1);
+  const prefix7 = path.join(WORK, "prefix7");
+  const pay7 = payloadDirOf(prefix7);
+  r = await npm(["install", "-g", "--prefix", prefix7, tgz], modEnv);
+  check("安装成功", r.status === 0, (r.stderr || "").slice(-400));
+  check(`版本戳 = ${MOD_V1}`, stampOf(prefix7) === MOD_V1, `实际 ${stampOf(prefix7)}`);
+  check(
+    "载荷树 = 四模块并集（路径 + 字节数）",
+    sameList(payloadFiles(pay7), listFiles(rel1.tree)),
+    JSON.stringify(payloadFiles(pay7)),
+  );
+  check("载荷树逐文件字节一致", sameDigest(treeDigest(pay7, payloadFiles(pay7)), treeDigest(rel1.tree)));
+  let stamp = modulesOf(pay7);
+  check(
+    "模块戳：四模块键同序、sha256 = manifest、files = 组装树按归属的文件清单",
+    !!stamp &&
+      JSON.stringify(Object.keys(stamp)) === JSON.stringify(MOD_NAMES) &&
+      rel1.manifest.modules.every(
+        (m) => stamp[m.name].sha256 === m.sha256 && sameList(stamp[m.name].files, filesOf(rel1, m.name)),
+      ),
+  );
+  check(
+    "请求序列 = manifest + 四模块，整包零请求",
+    modLog.join("\n") === [`/v${MOD_V1}/manifest.json`, ...rel1.manifest.modules.map(req)].join("\n"),
+    modLog.join(" "),
+  );
+
+  console.log(`\n⑭ 更新只下变更：${MOD_V2} 只换 app，node/pi-core/exts 复用本地（零请求）`);
+  // 更新入口 = 包目录持久的补齐（npm rebuild / 首启自愈）：版本戳写旧触发 ensure。实测 npm
+  // 换版是整目录替换包目录（旧包退役成 node_modules/.pi-flash-*，postinstall 跑完即删），
+  // 那条路上新包目录里本就没有旧载荷——复用只发生在包目录持久的补齐路径上。
+  const before = treeDigest(pay7, payloadFiles(pay7));
+  fs.writeFileSync(path.join(pay7, ".payload-version"), `${FAKE_081}\n`);
+  setLatest(MOD_V2);
+  modLog.length = 0;
+  r = await nodeRun(fetcherOf(prefix7), [], modEnv);
+  check("补齐成功", r.status === 0, (r.stderr || "").slice(-400));
+  check(`版本戳 = ${MOD_V2}`, stampOf(prefix7) === MOD_V2, `实际 ${stampOf(prefix7)}`);
+  check(
+    "请求序列 = manifest + app：未变模块与整包零请求",
+    modLog.join("\n") === [`/v${MOD_V2}/manifest.json`, req(modOf(rel2, "app"))].join("\n"),
+    modLog.join(" "),
+  );
+  const after = treeDigest(pay7, payloadFiles(pay7));
+  check(
+    "未变模块逐文件字节不变",
+    MOD_NAMES.filter((name) => name !== "app").every((name) =>
+      sameDigest(filterModule(before, name), filterModule(after, name)),
+    ),
+  );
+  check("app 已换新", fs.readFileSync(path.join(pay7, "marker.txt"), "utf8") === `payload-v${MOD_V2}\n`);
+  check("载荷树 = 四模块并集", sameList(payloadFiles(pay7), listFiles(rel2.tree)));
+  stamp = modulesOf(pay7);
+  check(
+    "模块戳已更新：app = 新哈希 + 新清单，其余沿用",
+    !!stamp &&
+      rel2.manifest.modules.every(
+        (m) => stamp[m.name].sha256 === m.sha256 && sameList(stamp[m.name].files, filesOf(rel2, m.name)),
+      ),
+  );
+  check(
+    "日志逐模块标明复用",
+    ["node", "pi-core", "exts"].every((name) => r.stderr.includes(`复用本地 ${name}（`)),
+    (r.stderr || "").split(/\r?\n/).filter((line) => /复用|下载|不符/.test(line)).join(" | "),
+  );
+
+  console.log(`\n⑮ 复用源失配：未变模块的本地文件被删 / 字节数不符 → 该模块降级重下`);
+  fs.rmSync(path.join(pay7, "vendor", "pi", "package.json")); // pi-core：缺文件
+  fs.appendFileSync(path.join(pay7, "extensions", "pf-subagents", "index.mjs"), "// 本地被改\n"); // exts：字节数不符
+  const nodeHash = sha256File(path.join(pay7, "node.exe")); // node：原样 → 仍复用
+  fs.writeFileSync(path.join(pay7, ".payload-version"), `${FAKE_081}\n`);
+  setLatest(MOD_V3);
+  modLog.length = 0;
+  r = await nodeRun(fetcherOf(prefix7), [], modEnv);
+  check("补齐成功", r.status === 0, (r.stderr || "").slice(-400));
+  check(
+    "请求序列 = manifest + app + pi-core + exts（后两者取自旧 tag），node 零请求",
+    modLog.join("\n") ===
+      [`/v${MOD_V3}/manifest.json`, ...["app", "pi-core", "exts"].map((name) => req(modOf(rel3, name)))].join("\n"),
+    modLog.join(" "),
+  );
+  check("node 未重下且字节不变", sha256File(path.join(pay7, "node.exe")) === nodeHash);
+  check(
+    "失配模块已还原：载荷树 = 四模块并集",
+    sameList(payloadFiles(pay7), listFiles(rel3.tree)) &&
+      sameDigest(treeDigest(pay7, payloadFiles(pay7)), treeDigest(rel3.tree)),
+  );
+  check(
+    "日志说明降级原因（哪个模块、哪个文件）",
+    /本地 pi-core 与模块戳不符（vendor\/pi\/package\.json 不存在）/.test(r.stderr) &&
+      /本地 exts 与模块戳不符（.*字节数/.test(r.stderr) &&
+      r.stderr.includes("复用本地 node（"),
+    (r.stderr || "").split(/\r?\n/).filter((line) => /复用|不符/.test(line)).join(" | "),
+  );
+
+  console.log(`\n⑯ 复用清单越界：未变模块的本地清单混进别的模块的路径 → 视同失配，降级重下`);
+  // 篡改本地模块戳：往 node 的 files 里塞一条 app 的路径（字节数做对，好越过「存在 + 字节数」
+  // 那道校验）。不拦的话 app 先落位的新 CHANGELOG.md 会被 node 复用时拿旧文件盖掉。
+  const tampered = modulesOf(pay7);
+  tampered.node.files.push(["CHANGELOG.md", fs.statSync(path.join(pay7, "CHANGELOG.md")).size]);
+  fs.writeFileSync(path.join(pay7, ".payload-modules.json"), JSON.stringify(tampered));
+  fs.writeFileSync(path.join(pay7, ".payload-version"), `${FAKE_081}\n`);
+  setLatest(MOD_V4);
+  modLog.length = 0;
+  r = await nodeRun(fetcherOf(prefix7), [], modEnv);
+  check("补齐成功", r.status === 0, (r.stderr || "").slice(-400));
+  check(
+    "请求序列 = manifest + app + node（pi-core / exts 仍复用）",
+    modLog.join("\n") ===
+      [`/v${MOD_V4}/manifest.json`, ...["app", "node"].map((name) => req(modOf(rel4, name)))].join("\n"),
+    modLog.join(" "),
+  );
+  check(
+    "载荷树 = 四模块并集：新版 CHANGELOG.md 没被旧文件盖掉",
+    sameList(payloadFiles(pay7), listFiles(rel4.tree)) &&
+      sameDigest(treeDigest(pay7, payloadFiles(pay7)), treeDigest(rel4.tree)),
+  );
+  check(
+    "日志点明路径重叠，模块戳已重写（node 清单回到只有 node.exe）",
+    r.stderr.includes("本地 node 与模块戳不符（CHANGELOG.md 与其他模块路径重叠），重新下载") &&
+      sameList(modulesOf(pay7).node.files, [
+        ["node.exe", fs.statSync(path.join(pay7, "node.exe")).size],
+      ]),
+  );
+
+  console.log(`\n⑰ 复用源取版本最高者：081 落的 payload-<版本>/ 可直接复用`);
+  // 冒充 081 应用内更新：当前载荷整目录复制成 payload-<版本>/（版本戳 + 模块戳同格式）；
+  // 稳定 payload/ 弄成半截（删版本戳 + 删 node.exe）——node.exe 只剩 payload-<版本>/ 里有，
+  // 复用源若选错（选了 payload/）node 就会被重下，请求序列会暴露。
+  const byExe = path.join(prefix7, "node_modules", "pi-flash", `payload-${FAKE_081}`);
+  fs.cpSync(pay7, byExe, { recursive: true });
+  fs.writeFileSync(path.join(byExe, ".payload-version"), `${FAKE_081}\n`);
+  const byExeStamp = fs.readFileSync(path.join(byExe, ".payload-modules.json"));
+  fs.rmSync(path.join(pay7, ".payload-version"));
+  fs.rmSync(path.join(pay7, "node.exe"));
+  setLatest(MOD_V5);
+  modLog.length = 0;
+  r = await nodeRun(fetcherOf(prefix7), [], modEnv);
+  check("补齐成功", r.status === 0, (r.stderr || "").slice(-400));
+  check(
+    `请求序列 = manifest + app：三个未变模块全部复用自 payload-${FAKE_081}/`,
+    modLog.join("\n") === [`/v${MOD_V5}/manifest.json`, req(modOf(rel5, "app"))].join("\n"),
+    modLog.join(" "),
+  );
+  check("载荷树 = 四模块并集", sameList(payloadFiles(pay7), listFiles(rel5.tree)));
+  check(
+    `复用源目录原样未动（payload-${FAKE_081}/）`,
+    fs.readFileSync(path.join(byExe, ".payload-modules.json")).equals(byExeStamp) &&
+      fs.readFileSync(path.join(byExe, ".payload-version"), "utf8") === `${FAKE_081}\n` &&
+      fs.existsSync(path.join(byExe, "node.exe")) &&
+      sha256File(path.join(pay7, "node.exe")) === sha256File(path.join(byExe, "node.exe")),
+  );
+
+  console.log(`\n⑱ 整包回落：manifest format 不识别 → 走整包（迁移期每版照发）`);
+  fs.writeFileSync(path.join(pay7, ".payload-version"), `${FAKE_081}\n`); // 触发补齐
+  setLatest(MOD_V6);
+  modLog.length = 0;
+  r = await nodeRun(fetcherOf(prefix7), [], modEnv);
+  const full6 = `pi-flash-${MOD_V6}-win32-x64.zip`;
+  check(`补齐成功（载荷 = ${MOD_V6}）`, r.status === 0 && stampOf(prefix7) === MOD_V6, (r.stderr || "").slice(-400));
+  check(
+    "请求序列 = manifest + 整包 + sidecar：模块 zip 零请求",
+    modLog.join("\n") ===
+      [`/v${MOD_V6}/manifest.json`, `/v${MOD_V6}/${full6}`, `/v${MOD_V6}/${full6}.sha256`].join("\n"),
+    modLog.join(" "),
+  );
+  check("日志标明不识别并回落", /manifest\.json 不识别/.test(r.stderr) && /回落整包/.test(r.stderr));
+  check("载荷树 = 整包内容（包装目录搬正）", sameList(payloadFiles(pay7), listFiles(rel6.tree)));
+  check("整包通道不写模块戳", modulesOf(pay7) === null);
+
+  console.log(`\n⑲ 模块资产 404 → 回落整包（被引用的旧 release 资产被清，§8）`);
+  // 首装目录（无复用源，四个模块都要下）：--ignore-scripts 只装壳，再手动跑补齐
+  const prefix8 = path.join(WORK, "prefix8");
+  await npm(["install", "-g", "--prefix", prefix8, "--ignore-scripts", tgz], modEnv);
+  setLatest(MOD_V7);
+  modLog.length = 0;
+  r = await nodeRun(fetcherOf(prefix8), [], modEnv);
+  const full7 = `pi-flash-${MOD_V7}-win32-x64.zip`;
+  check(`补齐成功（载荷 = ${MOD_V7}）`, r.status === 0 && stampOf(prefix8) === MOD_V7, (r.stderr || "").slice(-400));
+  check(
+    "请求序列 = manifest + app + node（404）+ 整包 + sidecar",
+    modLog.join("\n") ===
+      [
+        `/v${MOD_V7}/manifest.json`,
+        req(modOf(rel7, "app")),
+        req(modOf(rel7, "node")),
+        `/v${MOD_V7}/${full7}`,
+        `/v${MOD_V7}/${full7}.sha256`,
+      ].join("\n"),
+    modLog.join(" "),
+  );
+  check(
+    "载荷树 = 整包内容",
+    sameList(payloadFiles(payloadDirOf(prefix8)), listFiles(rel7.tree)),
+  );
+  check("整包通道不写模块戳", modulesOf(payloadDirOf(prefix8)) === null);
+  check("日志标明资产缺失并回落", /资产缺失/.test(r.stderr) && /回落整包/.test(r.stderr));
+
+  console.log(`\n㉑ 模块化通道任一步失败 → 回落整包（§8：四模块全部就位才算模块化成功）`);
+  // 每例：触发补齐 → 模块化组装在某一步失败 → 清残骸走整包。断言请求序列（失败模块之后
+  // 紧跟整包 + sidecar）、载荷 = 整包内容、日志点明原因。
+  const expectFallback = async (label, prefix, rel, requests, reason) => {
+    const dir = payloadDirOf(prefix);
+    const version = rel.manifest.version;
+    fs.writeFileSync(path.join(dir, ".payload-version"), `${FAKE_081}\n`);
+    setLatest(version);
+    modLog.length = 0;
+    const run = await nodeRun(fetcherOf(prefix), [], modEnv);
+    const full = `pi-flash-${version}-win32-x64.zip`;
+    check(
+      `${label}：回落整包后载荷就绪`,
+      run.status === 0 && stampOf(prefix) === version && modulesOf(dir) === null,
+      (run.stderr || "").slice(-300),
+    );
+    check(
+      `${label}：请求序列 = manifest + 已尝试的模块 + 整包 + sidecar`,
+      modLog.join("\n") ===
+        [
+          `/v${version}/manifest.json`,
+          ...requests,
+          `/v${version}/${full}`,
+          `/v${version}/${full}.sha256`,
+        ].join("\n"),
+      modLog.join(" "),
+    );
+    check(`${label}：载荷树 = 整包内容`, sameList(payloadFiles(dir), listFiles(rel.tree)));
+    check(
+      `${label}：日志点明原因并回落`,
+      reason.test(run.stderr) && run.stderr.includes("回落整包"),
+      (run.stderr || "").split(/\r?\n/).filter((line) => /回落整包|不符|失败|缺失/.test(line)).join(" | "),
+    );
+  };
+  // prefix8 在 ⑲ 之后是整包装的 9.9.9（无模块戳）→ 前三例都是无复用源的四模块尝试
+  await expectFallback("sha256 不符", prefix8, rel8, [req(entryOf(rel8.manifest, "app"))], /模块 app SHA-256 不符/);
+  await expectFallback(
+    "下载失败（非 404）",
+    prefix8,
+    rel9,
+    ["app", "node"].map((name) => req(entryOf(rel9.manifest, name))),
+    /模块 node 下载失败/,
+  );
+  await expectFallback(
+    "解压失败",
+    prefix8,
+    rel10,
+    ["app", "node", "pi-core"].map((name) => req(entryOf(rel10.manifest, name))),
+    /模块 pi-core 解压失败/,
+  );
+  await expectFallback(
+    "空包（解压出零个文件）",
+    prefix8,
+    rel12,
+    ["app", "node", "pi-core"].map((name) => req(entryOf(rel12.manifest, name))),
+    /模块 pi-core 解压后没有文件/,
+  );
+  // 复用失配 + 重下也失败：复用源是 prefix7 里冒充 081 的 payload-9.9.0/（带模块戳）；把它的
+  // node.exe 改长 → 复用校验不过 → 降级重下 → 条目指向已清掉的旧 release → 404 → 回落
+  fs.appendFileSync(path.join(byExe, "node.exe"), "// 本地被改\n");
+  await expectFallback(
+    "复用失配且重下 404",
+    prefix7,
+    rel11,
+    ["app", "node"].map((name) => req(entryOf(rel11.manifest, name))),
+    /本地 node 与模块戳不符.*重新下载[\s\S]*模块 node 资产缺失/,
+  );
+
+  console.log("\n⑳ 纯函数门禁：manifest 解析 / 复用前校验（不联网）");
+  const lib = require(path.join(NPM_DIR, "bin", "lib.js"));
+  const entry = (patch) => ({
+    name: "app",
+    version: "9.9.3",
+    tag: "v9.9.3",
+    asset: "app-9.9.3-win32-x64.zip",
+    sha256: "a".repeat(64),
+    bytes: 1,
+    tree: "b".repeat(64),
+    ...patch,
+  });
+  const four = (...modules) => JSON.stringify({ format: 1, version: "9.9.3", modules });
+  const others = ["node", "pi-core", "exts"].map((name) =>
+    entry({ name, asset: `${name}-1.0.0-win32-x64.zip` }),
+  );
+  // [说明, 文本, 传给 parseManifest 的 version]
+  const badManifests = [
+    ["不是 JSON", "{"],
+    ["顶层是数组", "[]"],
+    ["format 2", JSON.stringify({ format: 2, version: "9.9.3", modules: [entry({}), ...others] })],
+    ["缺 format", JSON.stringify({ version: "9.9.3", modules: [entry({}), ...others] })],
+    ["缺 modules", JSON.stringify({ format: 1, version: "9.9.3" })],
+    ["modules 非数组", JSON.stringify({ format: 1, version: "9.9.3", modules: {} })],
+    ["只有三个模块", four(entry({}), others[0], others[1])],
+    ["多一个未知模块", four(entry({}), ...others, entry({ name: "extra" }))],
+    ["模块重名", four(entry({}), ...others, entry({ name: "app", sha256: "c".repeat(64) }))],
+    ["条目不是对象", four(null, ...others)],
+    ["tag 缺 v", four(entry({ tag: "9.9.3" }), ...others)],
+    ["tag 带预发布后缀", four(entry({ tag: "v9.9.3-rc1" }), ...others)],
+    ["tag 夹路径", four(entry({ tag: "v9.9.3/../x" }), ...others)],
+    ["asset 夹路径", four(entry({ asset: "../app.zip" }), ...others)],
+    ["asset 不是 zip", four(entry({ asset: "app-9.9.3-win32-x64.exe" }), ...others)],
+    ["sha256 少一位", four(entry({ sha256: "a".repeat(63) }), ...others)],
+    ["sha256 非十六进制", four(entry({ sha256: "g".repeat(64) }), ...others)],
+    ["缺 sha256", four(entry({ sha256: undefined }), ...others)],
+    ["版本不符", four(entry({}), ...others), "9.9.4"],
+  ];
+  const letThrough = badManifests.filter(([label, text, version]) => {
+    try {
+      lib.parseManifest(text, version ?? null);
+      return true;
+    } catch {
+      return false;
+    }
+  });
+  check(
+    `不合规 manifest 一律拒绝（${badManifests.length} 例）`,
+    letThrough.length === 0,
+    `放行了：${letThrough.map((c) => c[0]).join("、")}`,
+  );
+  const parsed = lib.parseManifest(four(others[2], others[0], entry({}), others[1]), "9.9.3");
+  check(
+    "合规 manifest：保持 manifest 顺序、sha256 归一小写、tree 不取",
+    JSON.stringify(parsed.modules.map((m) => m.name)) === JSON.stringify(["exts", "node", "app", "pi-core"]) &&
+      lib.parseManifest(four(entry({ sha256: "A".repeat(64) }), ...others)).modules[0].sha256 ===
+        "a".repeat(64) &&
+      !("tree" in parsed.modules[0]),
+  );
+
+  const vf = path.join(WORK, "verify");
+  fs.mkdirSync(path.join(vf, "d"), { recursive: true });
+  fs.writeFileSync(path.join(vf, "a.txt"), "abc");
+  fs.writeFileSync(path.join(vf, "d", "b.txt"), "bcdef");
+  const ok = lib.verifyModuleFiles(vf, [["d/b.txt", 5], ["a.txt", 3], ["a.txt", 3]]);
+  check(
+    "清单吻合 → 规范化清单（排序 + 去重）",
+    JSON.stringify(ok.files) === JSON.stringify([["a.txt", 3], ["d/b.txt", 5]]),
+  );
+  const badLists = [
+    ["清单缺失", null],
+    ["清单为空", []],
+    ["条目不是二元组", [["a.txt"]]],
+    ["字节数是字符串", [["a.txt", "3"]]],
+    ["字节数不符", [["a.txt", 4]]],
+    ["文件缺失", [["missing.txt", 1]]],
+    ["目录当文件", [["d", 0]]],
+    ["越界 ../", [["../verify/a.txt", 3]]],
+    ["绝对路径", [["/a.txt", 3]]],
+    ["盘符", [["C:/a.txt", 3]]],
+    ["反斜杠", [["d\\b.txt", 5]]],
+  ];
+  const passed = badLists.filter(([label, files]) => {
+    const result = lib.verifyModuleFiles(vf, files);
+    return result.files !== undefined || !result.why;
+  });
+  check(
+    `失配 / 不合规清单一律不过（${badLists.length} 例）`,
+    passed.length === 0,
+    `放行了：${passed.map((c) => c[0]).join("、")}`,
+  );
+  const stampPath = path.join(vf, ".payload-modules.json");
+  fs.writeFileSync(stampPath, "[]");
+  const emptyArray = lib.readModulesStamp(vf);
+  fs.writeFileSync(stampPath, "not json");
+  const garbage = lib.readModulesStamp(vf);
+  check(
+    "模块戳读不出 / 顶层不是对象 → null",
+    lib.readModulesStamp(rel1.tree) === null && emptyArray === null && garbage === null,
+  );
+  check(
+    "载荷文件清单与测试侧独立实现一致",
+    sameList(lib.listPayloadFiles(rel1.tree), listFiles(rel1.tree)),
+  );
+
+  console.log("\n㉒ keep-alive 竞态回归：两次请求之间的同步阻塞超过服务端空闲超时");
+  // 组件式通道每个模块下完要 spawnSync 解压（真实 pi-core 约 1.9 万文件，阻塞数十秒），客户端
+  // 处理不了服务端的空闲关闭，下一个请求会抓到那根已关的连接 → ECONNRESET。服务端空闲超时
+  // 压到 2s，子进程里「请求 → 同步阻塞 3s → 请求」（阻塞必须与服务端不同进程，否则服务端的
+  // 定时器也一起停）。未加重连重试的 lib 在此条件下必现 ECONNRESET。
+  modSrv.keepAliveTimeout = 2000;
+  const kaDir = path.join(WORK, "keepalive");
+  fs.mkdirSync(kaDir, { recursive: true });
+  const kaScript = [
+    "const lib = require(process.argv[1]);",
+    "(async () => {",
+    "  await lib.downloadToFile(process.argv[2], process.argv[3]);",
+    "  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3000);",
+    '  await lib.downloadToFile(process.argv[2], process.argv[3] + ".2");',
+    '  console.log("KA-OK");',
+    '})().catch((err) => console.log("KA-FAIL " + err.code));',
+  ].join("\n");
+  r = await nodeRun(
+    "-e",
+    [
+      kaScript,
+      path.join(NPM_DIR, "bin", "lib.js"),
+      `${modEnv.PI_FLASH_MIRROR}/v${MOD_V1}/manifest.json`,
+      path.join(kaDir, "m.json"),
+    ],
+    modEnv,
+  );
+  check("阻塞后第二个请求仍成功", r.stdout.includes("KA-OK"), `${r.stdout}${r.stderr}`);
+  check("确实先撞上竞态再重连（日志可见）", r.stderr.includes("重连重试"), r.stderr);
+  check(
+    "两次拿到的内容一致",
+    sha256File(path.join(kaDir, "m.json")) === sha256File(path.join(kaDir, "m.json.2")),
+  );
+
   siteSrv.close();
   badSrv.close();
   apiSrv.close();
+  modSrv.close();
   if (!KEEP) fs.rmSync(WORK, { recursive: true, force: true });
 
   console.log(

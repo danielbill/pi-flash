@@ -7,6 +7,9 @@
 //   <pkg>/payload/pi-flash.exe              稳定入口（npm 命令与快捷方式都指它）
 //   <pkg>/payload-<版本>/.payload-version   应用内更新（081）解压出的新载荷目录
 //   <pkg>/payload-<版本>/pi-flash.exe       ——只解压不 rename，启动时跑版本最高者
+//   <pkg>/payload/.payload-modules.json     模块戳（080-模块化载荷更新 §5）：每模块 zip 哈希 +
+//                                            文件清单，组件式更新据此复用未变模块；只有组件式
+//                                            安装落的载荷才有，随版本戳同窗、先于它写
 //
 // 下载源：GitHub 直连优先，测速不过阈值自动按序切默认镜像列表（080 §3.2）；
 // PI_FLASH_MIRROR 指定唯一源、PI_FLASH_MIRRORS 追加候选。镜像须保持同构布局
@@ -29,6 +32,9 @@ const SUPPORTED_TAGS = ["win32-x64", "darwin-arm64"];
 const TMP_PREFIX = "payload.tmp-";
 const PAYLOAD_DIR = path.join(pkgDir, "payload");
 const STAMP_FILE = path.join(PAYLOAD_DIR, ".payload-version");
+const MODULES_STAMP_FILE = path.join(PAYLOAD_DIR, ".payload-modules.json");
+// manifest 固定四模块（080-模块化载荷更新 §3），与发版侧 module_pack.mjs 同名同序
+const MODULE_NAMES = ["app", "node", "pi-core", "exts"];
 
 // --- Node 版本 -------------------------------------------------------------
 
@@ -204,6 +210,48 @@ function payloadOk(tag = platformTag()) {
   return fs.existsSync(path.join(best.dir, exeRelPath(tag)));
 }
 
+// --- 复用源（080-模块化载荷更新 §7）---------------------------------------------
+// 组件式安装前找「带模块戳的版本最高载荷目录」：未变模块从这里 copy，免掉约七成下载。
+// 候选与 resolvePayload 同一套——稳定 payload/ 加每个完整的 payload-<版本>/（081 应用内
+// 更新落的目录同住 <pkg>，可直接复用）。没有 = 首装或旧版载荷 → null，全模块下载，不是错误。
+
+// 读模块戳：读不到 / 不是 JSON / 顶层不是对象，一律当没有（半截、旧版、被改坏同类）
+function readModulesStamp(dir) {
+  let raw;
+  try {
+    raw = JSON.parse(fs.readFileSync(path.join(dir, ".payload-modules.json"), "utf8"));
+  } catch {
+    return null;
+  }
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  return raw;
+}
+
+function resolveReuseSource(tag = platformTag()) {
+  const candidates = [{ dir: PAYLOAD_DIR, version: stampOfDir(PAYLOAD_DIR) }];
+  // 完整目录判据与 resolvePayload 逐条相同（目录名 -<x.y.z>、戳与目录版本吻合、exe 在位），
+  // 改一处须同步另一处
+  let entries = [];
+  try {
+    entries = fs.readdirSync(pkgDir);
+  } catch {}
+  for (const entry of entries) {
+    const m = /^(.+)-(\d+(?:\.\d+)+)$/.exec(entry);
+    if (!m) continue;
+    const dir = path.join(pkgDir, entry);
+    if (stampOfDir(dir) !== m[2]) continue;
+    if (!fs.existsSync(path.join(dir, exeRelPath(tag)))) continue;
+    candidates.push({ dir, version: m[2] });
+  }
+  // 版本降序取第一个带可解析模块戳者；同版本稳定目录优先（sort 稳定，payload/ 本就在首位）
+  candidates.sort((a, b) => compareVersions(b.version || "0", a.version || "0"));
+  for (const { dir, version } of candidates) {
+    const stamp = readModulesStamp(dir);
+    if (stamp) return { dir, version, stamp };
+  }
+  return null;
+}
+
 // --- 网络 -------------------------------------------------------------------
 
 // 测速切换：开传 probeMs（默认 3s）时平均速度仍低于 minSpeedBps（默认
@@ -247,7 +295,8 @@ function clearProgress() {
   }
 }
 
-function httpGet(url, redirectsLeft = 5, timeoutMs = 30_000) {
+// 单次请求（不重试）；err.reusedSocket 标给 httpGet 判「是不是断在复用的 keep-alive 连接上」
+function httpGetOnce(url, redirectsLeft = 5, timeoutMs = 30_000) {
   return new Promise((resolve, reject) => {
     const lib = url.startsWith("http:") ? http : https;
     const req = lib.get(url, { headers: { "user-agent": "pi-flash-installer" } }, (res) => {
@@ -266,7 +315,23 @@ function httpGet(url, redirectsLeft = 5, timeoutMs = 30_000) {
       resolve(res);
     });
     req.setTimeout(timeoutMs, () => req.destroy(new Error(`请求超时：${url}`)));
-    req.on("error", reject);
+    req.on("error", (err) => {
+      err.reusedSocket = req.reusedSocket === true;
+      reject(err);
+    });
+  });
+}
+
+// keep-alive 竞态兜底：两次请求之间夹着同步重活（组件式通道每个模块下完要 spawnSync 解压，
+// pi-core 约 1.9 万文件，事件循环阻塞数十秒）时，客户端处理不了服务端的空闲关闭，下一个
+// 请求会抓到那根已被关闭的连接 → ECONNRESET（Node 不自动重试，只在 req.reusedSocket 留
+// 标记；实测超时 5s 的服务端 + 阻塞 8s 必现）。GET 幂等：响应头到达之前断在复用连接上就
+// 换新连接重试一次，其余错误原样上抛（超时 / 真断流照旧走换源）。
+function httpGet(url, redirectsLeft = 5, timeoutMs = 30_000) {
+  return httpGetOnce(url, redirectsLeft, timeoutMs).catch((err) => {
+    if (err.code !== "ECONNRESET" || !err.reusedSocket) throw err;
+    console.error("   连接已被服务端关闭（keep-alive 空闲超时），重连重试");
+    return httpGetOnce(url, redirectsLeft, timeoutMs);
   });
 }
 
@@ -319,6 +384,7 @@ async function downloadToFile(url, dest, { onProgress } = {}) {
 // 供校验和钉定官方源用（080 §3.2）。
 async function downloadAssetFile(asset, dest, version = pkgVersion) {
   const errors = [];
+  const statuses = []; // 各源失败的 HTTP 状态（网络错误/超时/过慢 = 0），只给调用方判失败性质
   for (const base of downloadBases()) {
     const label = baseLabel(base);
     process.stderr.write(`   源：${label}\n`);
@@ -334,13 +400,16 @@ async function downloadAssetFile(asset, dest, version = pkgVersion) {
         err.code === "ETOO_SLOW" ? `测速不过（${err.message}）` : err.message;
       console.error(`   ${label} 不可用（${why}），换下一个源`);
       errors.push(`${label}：${why}`);
+      statuses.push(err.status || 0);
     }
   }
-  throw new Error(
+  const failed = new Error(
     `所有下载源均失败：\n    ${errors.join("\n    ")}\n` +
       `  可设 PI_FLASH_MIRROR=<base> 指定唯一源（布局 <base>/v<version>/<asset>），\n` +
       `  或手动下载：${assetUrls(platformTag()).releasePage}`,
   );
+  failed.statuses = statuses;
+  throw failed;
 }
 
 async function fetchText(url) {
@@ -424,9 +493,12 @@ function extractZip(zipPath, destDir) {
     let r = spawnSync(tarBin, args, { ...quiet, windowsHide: true });
     if (r.status === 0) return;
     const tarErr = (r.error ? r.error.message : r.stderr || "").trim() || "(无输出)";
+    // 必须让 PowerShell 显式 exit：-Command 下 Expand-Archive 失败只往 stderr 写错误、进程
+    // 仍退 0（实测「中央目录损坏」即如此），只看退出码会把空解压 / 半截解压当成成功
     const ps =
-      `Expand-Archive -LiteralPath '${zipPath.replace(/'/g, "''")}' ` +
-      `-DestinationPath '${destDir.replace(/'/g, "''")}' -Force`;
+      `$ErrorActionPreference = 'Stop'; try { Expand-Archive -LiteralPath '${zipPath.replace(/'/g, "''")}' ` +
+      `-DestinationPath '${destDir.replace(/'/g, "''")}' -Force -ErrorAction Stop } ` +
+      `catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }`;
     r = spawnSync(
       "powershell.exe",
       ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps],
@@ -449,6 +521,143 @@ function locateContentRoot(extractDir, tag) {
     if (fs.existsSync(path.join(root, exeRel))) return root;
   }
   throw new Error(`载荷结构异常：${extractDir} 下找不到 ${exeRel}`);
+}
+
+// --- 组件式载荷（080-模块化载荷更新 §4/§5/§7）-----------------------------------
+//
+// manifest 在位 → 只下变更模块、未变模块验本地后复用；没有 / 不识别 → 整包通道（迁移期
+// 回落，见 ensure）。模块 zip 条目 = 载荷根（无 pi-flash/ 包装目录），四模块路径空间不相交，
+// 并集即整棵载荷树。
+
+// manifest 解析：任何一项不合规都抛错，调用方按「不识别」回落整包——绝不猜。format 非 1、
+// 模块不是恰好那四个、条目的 tag / asset / sha256 形状不对都算。version 给了就必须与
+// manifest 自述一致：/v<x>/ 下放着别的版本 = 源不对，装上去就是「戳写 x、字节是 y」。
+// tree 是发版侧的内容键，客户端不消费，不取。
+function parseManifest(text, version = null) {
+  let raw;
+  try {
+    raw = JSON.parse(text);
+  } catch (err) {
+    throw new Error(`不是合法 JSON（${err.message}）`);
+  }
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new Error("顶层不是对象");
+  }
+  if (raw.format !== 1) {
+    throw new Error(`format ${JSON.stringify(raw.format)} 不识别（须为 1）`);
+  }
+  if (!Array.isArray(raw.modules)) throw new Error("缺 modules 数组");
+  if (version !== null && raw.version !== version) {
+    throw new Error(`版本不符（v${version} 下是 ${JSON.stringify(raw.version)}）`);
+  }
+  const seen = new Set();
+  const modules = raw.modules.map((m) => {
+    const bad = (why) => new Error(`模块条目不合规（${why}）：${JSON.stringify(m)}`);
+    if (!m || typeof m !== "object" || Array.isArray(m)) throw bad("不是对象");
+    if (!MODULE_NAMES.includes(m.name)) {
+      throw bad(`模块名须为 ${MODULE_NAMES.join(" / ")}`);
+    }
+    if (seen.has(m.name)) throw bad("模块重复");
+    seen.add(m.name);
+    if (typeof m.tag !== "string" || !/^v\d+\.\d+\.\d+$/.test(m.tag)) {
+      throw bad("tag 须形如 v0.9.1");
+    }
+    if (typeof m.asset !== "string" || !/^[A-Za-z0-9._-]+\.zip$/.test(m.asset)) {
+      throw bad("asset 文件名异常");
+    }
+    if (typeof m.sha256 !== "string" || !/^[a-fA-F0-9]{64}$/.test(m.sha256)) {
+      throw bad("sha256 须为 64 位十六进制");
+    }
+    return { name: m.name, tag: m.tag, asset: m.asset, sha256: m.sha256.toLowerCase() };
+  });
+  if (modules.length !== MODULE_NAMES.length) {
+    throw new Error(
+      `模块须恰好 ${MODULE_NAMES.length} 个（${MODULE_NAMES.join(" / ")}），实际 ${modules.length}`,
+    );
+  }
+  return { format: 1, version: String(raw.version ?? ""), modules };
+}
+
+// 拉 manifest：候选源与次序同 downloadAssetFile。直连优先钉定——某个源只要答了 404，就是
+// 该版没有 manifest（早于组件式发布，或 release 资产还没挂全）：镜像只是同一 origin 的
+// 反代，不再逐个问，直接回落；非 404（网络 / 超时）才换下一个源。返回 null = 无 manifest
+// 或不识别，调用方走整包通道（迁移期整包每版照发，§8）。
+async function fetchManifest(version = pkgVersion) {
+  let lastWhy = "";
+  for (const base of downloadBases()) {
+    const label = baseLabel(base);
+    let text;
+    try {
+      text = await fetchText(`${base}/v${version}/manifest.json`);
+    } catch (err) {
+      if (err.status === 404) {
+        console.error(`   ${label}：v${version} 无 manifest.json，回落整包`);
+        return null;
+      }
+      lastWhy = `${label}：${err.message}`;
+      console.error(`   ${label} 取 manifest 失败（${err.message}），换下一个源`);
+      continue;
+    }
+    try {
+      return parseManifest(text, version);
+    } catch (err) {
+      console.error(`   manifest.json 不识别（${err.message}），回落整包`);
+      return null;
+    }
+  }
+  console.error(`   manifest.json 取不到（${lastWhy}），回落整包`);
+  return null;
+}
+
+// 载荷根相对路径的形状：/ 分隔、无盘符、无空段与 ./..（同 module_pack.mjs 的条目名校验）。
+// 戳里的路径来自本地文件，照样要卡——越界路径会把载荷树外的文件拷进载荷。
+function isPayloadRel(rel) {
+  if (typeof rel !== "string" || rel.includes("\\") || /^[A-Za-z]:/.test(rel)) return false;
+  return rel.split("/").every((part) => part && part !== "." && part !== "..");
+}
+
+const byRel = (a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
+
+// 载荷树文件清单 [[相对路径, 字节数]…]：只收文件（目录不记，同戳的约定），按路径排序
+function listPayloadFiles(dir) {
+  const out = [];
+  const walk = (abs, rel) => {
+    for (const entry of fs.readdirSync(abs, { withFileTypes: true })) {
+      const childRel = rel ? `${rel}/${entry.name}` : entry.name;
+      const childAbs = path.join(abs, entry.name);
+      if (entry.isDirectory()) walk(childAbs, childRel);
+      else out.push([childRel, fs.statSync(childAbs).size]);
+    }
+  };
+  walk(dir, "");
+  return out.sort(byRel);
+}
+
+// 复用前校验（§5）：清单里每个文件都在、字节数都吻合才算过。不重算哈希——哈希在安装时
+// 已对下载字节验过，磁盘文件被认为不会被改到长度不变。过 → { files }（规范化：去重、
+// 排序，写戳直接用）；不过 → { why }（首条失配，供降级日志），调用方把该模块降级为下载。
+function verifyModuleFiles(dir, files) {
+  if (!Array.isArray(files) || files.length === 0) return { why: "清单缺失或为空" };
+  const seen = new Map();
+  for (const entry of files) {
+    if (!Array.isArray(entry) || entry.length !== 2) {
+      return { why: `清单条目形状异常：${JSON.stringify(entry)}` };
+    }
+    const [rel, size] = entry;
+    if (!isPayloadRel(rel) || !Number.isSafeInteger(size) || size < 0) {
+      return { why: `清单条目不合规：${JSON.stringify(entry)}` };
+    }
+    let stat;
+    try {
+      stat = fs.statSync(path.join(dir, ...rel.split("/")));
+    } catch {
+      return { why: `${rel} 不存在` };
+    }
+    if (!stat.isFile()) return { why: `${rel} 不是文件` };
+    if (stat.size !== size) return { why: `${rel} 字节数 ${stat.size} ≠ 戳 ${size}` };
+    seen.set(rel, size);
+  }
+  return { files: [...seen].sort(byRel) };
 }
 
 // --- 落位 ---------------------------------------------------------------------
@@ -502,21 +711,145 @@ function replacePayload(contentRoot) {
   }
 }
 
+// --- 组件式安装 -----------------------------------------------------------------
+//
+// 组装树 tmp/asm/ = 四模块并集（变更的解压后搬入、未变的从复用源 copy），整目录替换落位，
+// 再写两枚戳。源载荷在替换前只读不写：中途失败旧载荷原样保留，与整包通道同一纪律。
+
+// 单模块落进组装树，返回写戳用的 { sha256, files }；任何失败直接上抛，由 installModules
+// 统一回落整包（§8）。tag = 该模块字节所属的 release（未变时指回首发它的旧版），所以下载
+// 地址用 tag、不用本次要装的版本。placed = 已落进组装树的路径。
+async function stageModule(mod, source, { tmp, assembly, placed }) {
+  const local = source && source.stamp[mod.name];
+  if (local && String(local.sha256 || "").toLowerCase() === mod.sha256) {
+    const check = verifyModuleFiles(source.dir, local.files);
+    // 模块路径空间不相交：清单里出现别的模块已落的路径 = 本地清单不可信，同样降级——
+    // 否则后处理的复用模块会拿旧文件盖掉先处理的变更模块（app 先落位、被 node 的清单盖掉）
+    const clash = check.files && check.files.find(([rel]) => placed.has(rel));
+    if (check.files && !clash) {
+      for (const [rel] of check.files) {
+        const to = path.join(assembly, ...rel.split("/"));
+        fs.mkdirSync(path.dirname(to), { recursive: true });
+        fs.copyFileSync(path.join(source.dir, ...rel.split("/")), to);
+      }
+      console.error(`   复用本地 ${mod.name}（${check.files.length} 文件，免下载）`);
+      return { sha256: mod.sha256, files: check.files };
+    }
+    console.error(
+      `   本地 ${mod.name} 与模块戳不符（${clash ? `${clash[0]} 与其他模块路径重叠` : check.why}），重新下载`,
+    );
+  }
+  const zipPath = path.join(tmp, mod.asset);
+  const tagVersion = mod.tag.replace(/^v/, "");
+  console.error(`   下载模块 ${mod.name}：${mod.asset}（${mod.tag}）`);
+  const t0 = Date.now();
+  const chosen = await downloadAssetFile(mod.asset, zipPath, tagVersion);
+  console.error(
+    `   ${mod.name} 下载完成，用时 ${Math.max(1, Math.round((Date.now() - t0) / 1000))}s（源：${baseLabel(chosen)}）`,
+  );
+  // 模块哈希以 manifest 为唯一权威（钉定点前移，不再走 sidecar 链）
+  const actual = await sha256File(zipPath);
+  if (actual !== mod.sha256) {
+    throw new Error(
+      `SHA-256 不符（期望 ${mod.sha256}，实际 ${actual}）。\n` +
+        `  已删除下载文件。请到 ${assetUrls(platformTag(), tagVersion).releasePage} 手动核对，或稍后重试。`,
+    );
+  }
+  const modDir = path.join(tmp, "x", mod.name);
+  fs.mkdirSync(modDir, { recursive: true });
+  extractZip(zipPath, modDir);
+  const files = listPayloadFiles(modDir);
+  // 解压「成功」却一个文件都没有（空包 / 工具静默失败）：四模块每版必有内容，缺位不能
+  // 装作就位——否则装出一份缺模块的载荷还写下模块戳
+  if (files.length === 0) {
+    throw new Error(`解压后没有文件（${mod.asset}）`);
+  }
+  for (const [rel] of files) {
+    if (placed.has(rel)) {
+      throw new Error(`载荷结构异常：${rel} 与其他模块路径重叠`);
+    }
+    const to = path.join(assembly, ...rel.split("/"));
+    fs.mkdirSync(path.dirname(to), { recursive: true });
+    fs.renameSync(path.join(modDir, ...rel.split("/")), to);
+  }
+  fs.rmSync(modDir, { recursive: true, force: true }); // 只剩空目录
+  return { sha256: mod.sha256, files };
+}
+
+// 模块化组装失败的一行原因（回落日志用）：哪个模块、什么性质。只取错误信息首行——
+// 各源的逐条失败原因 downloadAssetFile 已经打过了。
+function moduleFailureWhy(mod, err) {
+  const firstLine = String((err && err.message) || err).split("\n")[0].replace(/[：:。\s]+$/, "");
+  if (!mod) return `模块化组装未完成（${firstLine}）`;
+  const statuses = err.statuses || [];
+  if (statuses.includes(404)) return `模块 ${mod.name} 资产缺失（${mod.tag}/${mod.asset}）`;
+  if (statuses.length) return `模块 ${mod.name} 下载失败（所有源均不可用）`;
+  return `模块 ${mod.name} ${firstLine}`;
+}
+
+// 组件式安装主流程：选复用源 → 逐模块落进组装树 → 整目录替换 → 写模块戳 → 版本戳最后写
+// （戳在 = 完整，且模块戳在、清单可信，半截 / 中断天然落选）。
+//
+// §8 回落规则：组装阶段任何一步失败都不让安装失败——某个模块 zip 下载失败（404 / 被引用的
+// 旧 release 资产被清 / 网络错）、sha256 不符、解压失败、复用失配后重下也失败……一律清掉
+// 本次组装残骸、返回 false，交给 ensure 按整包路径重来（迁移期整包每版照发）。只有 manifest
+// 拿得到且四个模块全部就位才算模块化成功。落位与写戳在回落域之外：四模块已就位后的失败
+// （如载荷目录被占用）整包重下只会撞同一堵墙，照旧报错。
+async function installModules(manifest, { ver, tmp, tag = platformTag() } = {}) {
+  const source = resolveReuseSource(tag);
+  const from = source
+    ? `，复用源 ${path.basename(source.dir)}/${source.version ? `（v${source.version}）` : ""}`
+    : "";
+  console.error(`   组件式载荷 v${ver}：${manifest.modules.length} 模块${from}`);
+  const assembly = path.join(tmp, "asm");
+  fs.mkdirSync(assembly, { recursive: true });
+  const stamps = {};
+  const placed = new Set(); // 已落进组装树的路径，验模块路径空间不相交
+  let current = null; // 正在处理的模块，失败日志用
+  try {
+    for (const mod of manifest.modules) {
+      current = mod;
+      const staged = await stageModule(mod, source, { tmp, assembly, placed });
+      for (const [rel] of staged.files) placed.add(rel);
+      stamps[mod.name] = staged;
+    }
+    // 同整包通道的结构门禁：装出来的树必须带 exe
+    if (!fs.existsSync(path.join(assembly, exeRelPath(tag)))) {
+      throw new Error(`载荷结构异常：v${ver} 的模块清单里没有 ${exeRelPath(tag)}`);
+    }
+  } catch (err) {
+    console.error(`   ${moduleFailureWhy(current, err)}，回落整包`);
+    fs.rmSync(assembly, { recursive: true, force: true });
+    fs.rmSync(path.join(tmp, "x"), { recursive: true, force: true });
+    return false;
+  }
+  replacePayload(assembly);
+  fs.writeFileSync(MODULES_STAMP_FILE, `${JSON.stringify(stamps, null, 2)}\n`);
+  fs.writeFileSync(STAMP_FILE, `${ver}\n`); // 版本戳最后写：中途崩溃 = 未完成，下次重来
+  console.error(`   载荷就绪：${exePath(tag)}（v${ver}）`);
+  return true;
+}
+
 // 主流程：版本戳不合 → 清残留 → 预取真实最新版（壳可能来自滞后的 npm 镜像，
-// 载荷版本以 GitHub releases 为准）→ 测速选源下载 → 校验 → 解压 → 落位 →
-// 最后写版本戳
+// 载荷版本以 GitHub releases 为准）→ 有 manifest 走组件式（只下变更模块、未变复用
+// 本地）；没有 / 不识别 / 组装失败 → 整包：测速选源下载 → 校验 → 解压 →
+// 落位 → 最后写版本戳
 async function ensure({ force = false, version = null } = {}) {
   const tag = platformTag(); // 不支持的平台在这里就明确报错
   if (!force && payloadOk(tag)) return;
 
   const ver = version || (await resolveLatestVersion());
   const urls = assetUrls(tag, ver);
+  const manifest = await fetchManifest(ver); // null = 走下方整包通道（迁移期回落）
   rmLeftovers();
   const tmp = path.join(pkgDir, `${TMP_PREFIX}${process.pid}`);
   fs.rmSync(tmp, { recursive: true, force: true });
   fs.mkdirSync(tmp, { recursive: true });
 
   try {
+    // 组件式通道落位即返回（finally 照常清 tmp）；返回 false = 组装阶段任一步失败（§8），落到整包
+    if (manifest && (await installModules(manifest, { ver, tmp, tag }))) return;
+
     const zipPath = path.join(tmp, urls.asset);
     const t0 = Date.now();
     console.error(`   下载载荷 ${urls.asset}`);
@@ -550,6 +883,8 @@ module.exports = {
   pkgDir,
   pkgVersion,
   MIN_NODE,
+  MODULE_NAMES,
+  MODULES_STAMP_FILE,
   parseNodeVersion,
   isNodeVersionSupported,
   nodeVersionMessage,
@@ -563,17 +898,27 @@ module.exports = {
   resolvePayload,
   payloadOk,
   compareVersions,
+  readModulesStamp,
+  resolveReuseSource,
   minSpeedBps,
   probeMs,
   fmtMB,
   fmtSpeed,
   sha256File,
   parseHashFor,
+  parseManifest,
   resolveExpectedHash,
   downloadToFile,
   downloadAssetFile,
+  fetchManifest,
   resolveLatestVersion,
   extractZip,
+  isPayloadRel,
+  listPayloadFiles,
+  verifyModuleFiles,
+  moduleFailureWhy,
+  stageModule,
+  installModules,
   ensure,
   busyMessage,
   rmLeftovers,
