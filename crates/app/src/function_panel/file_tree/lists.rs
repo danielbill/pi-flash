@@ -533,7 +533,8 @@ fn changes_row(
             )));
         }
         // 删除/冲突行名字染状态色（Zed 同款）；其余名字正常色。文件名前置
-        //（各行同一起点左对齐），目录段后置 dim，尾部弹性空隙吃掉剩余宽
+        //（各行同一起点左对齐、恒可见），目录段后置 dim、仅在过长时收缩
+        // 截断（中段省略），尾部弹性空隙吃掉剩余宽
         let name_color = match row.git {
             Some(s)
                 if matches!(
@@ -546,30 +547,24 @@ fn changes_row(
             }
             _ => t.text,
         };
-        // 名字段盒（bugfix：文件名 shrink_0 曾把尾部勾选框挤出行外被
-        // overflow_hidden 裁没）：盒整体可收缩，内部目录段先让位（自带 …
-        // 省略），耗尽后文件名才被盒硬裁——任何窄宽下勾选框恒完整可见；
-        // 宽绰时盒取自然宽，视觉与旧版一致。盒内 gap(7) 复刻原行级
-        // 文件名↔目录段间距
+        el = el.child(
+            div()
+                .flex_shrink_0()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .text_color(rgb(name_color))
+                .child(SharedString::from(file_name)),
+        );
         el = el.child(
             div()
                 .flex_shrink()
                 .min_w_0()
                 .overflow_hidden()
                 .whitespace_nowrap()
-                .gap(px(7.))
-                .text_color(rgb(name_color))
-                .child(div().flex_shrink_0().child(SharedString::from(file_name)))
-                .child(
-                    div()
-                        .flex_shrink()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
-                        .text_color(rgb(t.text_faint))
-                        .child(SharedString::from(dir_part)),
-                ),
+                .text_ellipsis()
+                .text_color(rgb(t.text_faint))
+                .child(SharedString::from(dir_part)),
         );
         el = el.child(div().flex_1());
         // 038-2：勾选框右对齐（视觉件 = ui/kit checkbox，点行使勾选切换，
