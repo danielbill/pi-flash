@@ -117,7 +117,7 @@ pub(super) const TABLE: &[(&str, &str, &str, &str)] = &[
     ("about.author_name", "不正常赛博捅讯社", "不正常賽博捅訊社", "不正常赛博捅讯社"),
     ("about.version", "PF版本", "PF 版本", "Version"),
     ("about.kernel", "内核版本", "內核版本", "Kernel"),
-    ("about.tagline", "Windows上Pi的极速Shell + 文件管理编辑", "Windows上Pi的極速Shell + 檔案管理編輯", "A lightning-fast Pi Shell for Windows + file management & editing"),
+    ("about.tagline", "Pi 在Windows上的极速Shell，轻量化的文件管理编辑，支持自定义子代理，异步任务、定时任务执行，以及完善的插件管理。", "Pi 在 Windows 上的極速 Shell，輕量化的檔案管理編輯，支援自訂子代理、非同步任務與定時任務執行，以及完善的插件管理。", "A lightning-fast Pi Shell for Windows with lightweight file management & editing, custom subagents, async & scheduled tasks, and full plugin management."),
     ("about.note", "Pi-Flash将保持轻巧专注速度体验", "Pi-Flash將保持輕巧專注速度體驗", "The Pi-Flash kernel stays lean and focused on speed"),
     // 文件树 git 标识开关（设置-界面）
     ("settings.file_tree_git_markers", "文件树 Git 标识", "檔案樹 Git 標識", "File tree Git markers"),
