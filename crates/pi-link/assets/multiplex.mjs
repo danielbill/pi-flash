@@ -28,7 +28,9 @@
 // params：{cwd(必填), sessionFile?(有=resume/无=新建落盘), sessionDir?,
 //          extensions?[绝对路径], noExtensions?, tools?[数组], excludeTools?,
 //          noTools?("all"|"builtin"), model?("provider/id"), provider?,
-//          thinking?, models?(scope 数组), unknownFlags?(如 --mcp-config 通道),
+//          thinking?, models?(scope 数组),
+//          unknownFlags?(成对数组 [[名(不带 --), 值]]；pi 侧 for-of 逐对解构，
+//                       如 ["mcp-config", 路径] —— --mcp-config 通道),
 //          env?(进程级注入；同车 env 冲突由宿主池键 env 指纹规避), name?}
 //
 // stdout JSONL（pi → 宿主）：

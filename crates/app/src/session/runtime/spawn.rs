@@ -563,10 +563,15 @@ fn spawn_params(cwd: &Path, extra: &[String], envs: &[(String, String)]) -> serd
                 i += 2;
             }
             "--mcp-config" => {
-                // pi 本体把未知长选项存 unknownFlags（mux 透传给
-                // createRuntime.extensionFlagValues；flag+value 交替数组）
+                // pi 本体 applyExtensionFlagValues 把该可迭代按 `[名, 值]`
+                // **成对解构**（solo 路径 parseArgs 把 `--x` 去连字符存 Map）。
+                // mux 无 CLI 解析，这里必须手造成对数组且名字去掉 `--`
+                // （pi-mcp-adapter registerFlag("mcp-config") 的注册键）——
+                // 曾发扁平 ["--mcp-config", v]：解构出 "-"/首字符当名字，
+                // 旗标落 unknown 被丢弃，adapter 回落全局 mcp.json（全关）
+                // ⇒ 共车会话内勾选 MCP 静默失效（2026-12-03 真机回归）。
                 if let Some(v) = value {
-                    p["unknownFlags"] = json!(["--mcp-config", v]);
+                    p["unknownFlags"] = json!([["mcp-config", v]]);
                 }
                 i += 2;
             }
@@ -600,4 +605,30 @@ fn spawn_params(cwd: &Path, extra: &[String], envs: &[(String, String)]) -> serd
         envs.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
     p["env"] = serde_json::Value::Object(env_obj);
     p
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 共车回归（2026-12-03）：--mcp-config 必须译成 **成对数组** 且名字
+    /// 不带 `--`（pi applyExtensionFlagValues 逐对解构 + registerFlag
+    /// 注册键 "mcp-config"）。扁平数组/带连字符都会 miss 注册表，旗标被
+    /// 当未知选项丢弃 → 会话级 MCP 开启静默失效。
+    #[test]
+    fn mcp_config_flag_maps_to_pair_shape_without_dashes() {
+        let p = spawn_params(
+            std::path::Path::new("D:/proj"),
+            &["--mcp-config".into(), "D:/tmp/mcp/s1.json".into()],
+            &[],
+        );
+        let flags = p["unknownFlags"].as_array().expect("unknownFlags 数组");
+        assert_eq!(flags.len(), 1, "一个 flag = 一对 [名, 值]");
+        let pair = flags[0].as_array().expect("成对（数组套数组）");
+        assert_eq!(pair.len(), 2);
+        assert_eq!(pair[0], serde_json::json!("mcp-config"), "名字去掉 --");
+        assert_eq!(pair[1], serde_json::json!("D:/tmp/mcp/s1.json"));
+        // mux 透传给 extensionFlagValues 后 for-of 逐对解构必须命中：
+        // 形状上等价于 pi solo 路径 parseArgs 产出的 Map 条目。
+    }
 }

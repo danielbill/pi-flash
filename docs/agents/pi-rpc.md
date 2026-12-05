@@ -133,6 +133,17 @@
     从全局继承；`{"ghzw":{"enabled":true}}` → disabled 仍为 true（选不
     开的陷阱）。adapter 未启用时该旗标被 pi 当未知选项忽略，内置 MCP 仍只读
     全局 `enabled`。
+  - **池化 wire 陷阱（2026-12-03 真机回归，共车默认开后会话勾选静默失效）**：
+    solo 路径 `--mcp-config <文件>` 走 CLI parseArgs：名字去 `--` 存 Map，
+    `applyExtensionFlagValues` 对 `extensionFlagValues` **逐对解构**
+    `for (const [name, value] of …)` 后按 registerFlag 注册键（不带 `--`，
+    即 `"mcp-config"`）命中。共车路径不走 CLI，spawn_params 手造
+    `params.unknownFlags`——必须同形状：`[["mcp-config", 路径]]`（成对
+    数组 + 名字无连字符）。曾发扁平 `["--mcp-config", 路径]`：for-of 解构
+    字符串出 `"-"`/首字符当名字，双双 miss 注册表落 unknown（诊断
+    `Unknown options: --, --C`），旗标静默丢弃 → adapter 回落全局
+    mcp.json（全 disabled）→ 会话勾选的 server 连不上而菜单态照常显示。
+    回归测试：spawn.rs `mcp_config_flag_maps_to_pair_shape_without_dashes`。
 
 ## 1.7.0 升级复核（2026-11-30，npm tarball dist diff）
 

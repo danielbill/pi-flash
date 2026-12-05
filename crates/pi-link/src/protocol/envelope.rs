@@ -37,7 +37,8 @@ pub enum EnvelopeOut {
     /// `extensions`（绝对路径数组）、`noExtensions`、`tools`（数组）、
     /// `excludeTools`（数组）、`noTools`（"all"|"builtin"）、`model`
     /// （"provider/id"）、`provider`、`thinking`、`models`（scope 数组）、
-    /// `unknownFlags`（数组，如 --mcp-config 通道）、`env`（进程级注入，
+    /// `unknownFlags`（成对数组 `[[名(不带 --), 值]]`，pi 侧 for-of 逐对
+    /// 解构，如 `[["mcp-config", 路径]]` = --mcp-config 通道）、`env`（进程级注入，
     /// 同车冲突靠池键 env 指纹规避）、`name`。
     SessionNew { sid: String, params: Value },
     /// 关会话实例（dispose 该 AgentSession；进程留给同车其他会话）。
