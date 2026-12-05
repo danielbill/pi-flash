@@ -212,9 +212,9 @@ impl Chat {
                         .border_1()
                         .border_color(rgb(color))
                         .bg(rgb(t.bg_panel))
-                        // 2026-12 用户令：整卡透明度 80%（bg/边框/icon/文字
+                        // 2026-12 用户令：整卡透明度 75%（bg/边框/icon/文字
                         // 同降，卡后内容透出）；gpui Styled::opacity 子树口径
-                        .opacity(0.8)
+                        .opacity(0.75)
                         .font_family(crate::appearance::panel_font().family.clone())
                         .flex()
                         // 2026-12 用户令：状态标识垂直居中（原 items_start
