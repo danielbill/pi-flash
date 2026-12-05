@@ -2,6 +2,39 @@
 
 All notable changes to released versions live here; see `docs/CHANGELOG规范.md` for the format.
 
+## [0.9.1] - 2026-12-05
+
+Highlights of this release:
+1. Component-based updates: upgrades no longer re-download the full package — a manifest routes the download to only the modules changed in this version, unchanged modules are reused locally, with automatic fallback to the full package.
+2. Vendored pi kernel upgraded to 1.8.0.
+3. Text selection in messages fixed: streaming replies, thinking blocks, and tool-card bodies are all selectable now.
+4. A batch of UI polish (standardized dialog close buttons, markdown preview look, ext toast, titlebar, and more).
+
+### Install & Update
+
+```bash
+npm install -g pi-flash@latest   # same command for first install and updates
+pi-flash
+```
+
+Requires Node.js ≥ 22.19. Alternatively, download the portable zip, unzip and double-click `pi-flash.exe`. Windows x64 only.
+
+### New
+- Component-based updates (080 series): the release side packs four modules with a manifest.json that cross-references earlier releases, so unchanged modules are served from the previous release's assets instead of being re-uploaded (T1); the npm thin shell fetches the manifest first on install/upgrade and downloads only the modules changed in this version, reusing unchanged ones locally, falling back to the full package on manifest 404 / unrecognized / assembly failure, with SHA-256 checks throughout (T2); the exe updater picks its route via the manifest and assembles with hardlink reuse, falling back to the full package on any failure (T3); all four component-update e2e scenarios pass on real hardware (T4). (3de38803, 2dbf76eb, 3853e7c3, 1a1d052f)
+
+### Bug fixes
+- Text selection in messages fixed: the selection is now direction-aware linear, so streaming replies, thinking blocks, and tool-card bodies can all be selected and copied (previously parts of the body could not be selected). (18e8bf66)
+- Plan approval card silently lost when arriving in the background: approval cards arriving in inactive sessions were dropped and not replayed on switch-back; PlanPresent is now funneled through three points and the card is delivered on return. (e0797e60)
+- File-tree new-file out-of-bounds guard now checks against the tree root: after 0.9.0 decoupled tree root / cwd, the check for new files leaked; it now follows the view tree root. (29b86f91)
+- Git changes panel name column decoupled from the checkbox column: long file names no longer push the checkbox out of the row. (48757703)
+
+### Improvements
+- Vendored pi kernel upgraded 1.7.0 → 1.8.0. (6ca34dc9)
+- Ext toast polish: whole-card opacity 75%, status icon XS→MD aligned with the task list's status column. (c0504f65, a854c08b, ac0060c0)
+- Markdown preview look unified: font size = file font setting +1 (hidden magnification removed), list bullet diameter capped at 6px, marker-to-text spacing 0.5em scaling with font size. (7c56435a, 73dc11d9, 02cb5d7d)
+- Dialog close buttons promoted to the titlebar standard: close_btn 24 box / 14 icon; the task-command dialog uses the standard part pinned to the corner (× 28/18, no red), and the screenshot browser's × is pinned top-right 10/10. (9f58a721, 1f02e371)
+- Titlebar polish: a 10px tail margin after the X close button, hover red aligned to ZCode's destructive neutral red, and the indicator area switched to fixed slots with constant-width placeholders (zero values stay hidden, 9→10 no longer pushes later slots). (4e86d832, 343d9448, 5d3d262d)
+- Function-bar plugin icons anchored 19px from the right edge, ink-aligned with the project-name left margin. (e1d89350)
 ## [0.9.0] - 2026-12-04
 
 Highlights of this release:
