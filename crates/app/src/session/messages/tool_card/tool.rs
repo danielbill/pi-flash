@@ -223,7 +223,11 @@ pub(crate) fn render_tool_card(
                 .text_size(crate::appearance::sess_size(-2.))
                 .line_height(relative(1.5))
                 .text_color(rgb(t.text_muted))
-                .child(SharedString::from(tool_args_display(args, args_partial))),
+                // 可划选纯文本块：参数（命令、路径、diff 输入）常被照抄
+                .child(SelectableText::new(
+                    SharedString::from(format!("targs-{msg_ix}-{content_index}")),
+                    tool_args_display(args, args_partial),
+                )),
         );
     }
     // 结果图片（c11）：始终显示，与折叠无关（pi-web ResultImages）
@@ -282,7 +286,14 @@ pub(crate) fn alert_box(
         .font_family(crate::editor::markdown::MONO_FAMILY)
         .text_size(crate::appearance::ui_size(12.))
         .line_height(relative(1.5))
-        .child(SharedString::from(text))
+        // 可划选：provider 报错原文常要原样复制去查
+        .child(SelectableText::new(
+            SharedString::from(format!(
+                "alert-{:x}",
+                crate::editor::markdown::hash_str(&text)
+            )),
+            text,
+        ))
         .into_any_element()
 }
 

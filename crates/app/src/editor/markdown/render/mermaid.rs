@@ -64,6 +64,8 @@ pub(crate) struct MermaidSegment {
     pub text: String,
     /// 围栏内的 mermaid 源码（None = 普通 markdown 段）
     pub source: Option<String>,
+    /// mermaid 围栏已闭合。未闭合 = 文本还在流式增长、源码未定稿（普通段恒 true）
+    pub closed: bool,
 }
 
 pub(crate) fn split_mermaid_segments(src: &str) -> Vec<MermaidSegment> {
@@ -84,6 +86,7 @@ pub(crate) fn split_mermaid_segments(src: &str) -> Vec<MermaidSegment> {
                 out.push(MermaidSegment {
                     text: src[seg_start..end].to_string(),
                     source: Some(source),
+                    closed: true,
                 });
                 fence = None;
                 plain_start = end;
@@ -97,6 +100,7 @@ pub(crate) fn split_mermaid_segments(src: &str) -> Vec<MermaidSegment> {
                     out.push(MermaidSegment {
                         text: src[plain_start..i].to_string(),
                         source: None,
+                        closed: true,
                     });
                 }
                 fence = Some((ch, open_len, end));
@@ -110,11 +114,13 @@ pub(crate) fn split_mermaid_segments(src: &str) -> Vec<MermaidSegment> {
         out.push(MermaidSegment {
             text: src[seg_start..].to_string(),
             source: Some(src[code_start..].replace("\r\n", "\n")),
+            closed: false,
         });
     } else if plain_start < src.len() {
         out.push(MermaidSegment {
             text: src[plain_start..].to_string(),
             source: None,
+            closed: true,
         });
     }
     out
@@ -250,6 +256,22 @@ mod tests {
         let out = segs("````mermaid\nA\n```\nB\n````\n");
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].1.as_deref(), Some("A\n```\nB\n"));
+    }
+
+    #[test]
+    fn split_marks_unclosed_fence() {
+        // 未闭合围栏 closed=false：流式期 AgentMarkdown 据此只显源码、不出图
+        let out = split_mermaid_segments("前文\n\n```mermaid\nA --> B");
+        assert_eq!(out.len(), 2);
+        assert!(out[0].closed && out[0].source.is_none());
+        assert_eq!(out[1].source.as_deref(), Some("A --> B"));
+        assert!(!out[1].closed);
+        // 闭栏后定稿
+        let out = split_mermaid_segments("```mermaid\nA --> B\n```\n后文");
+        assert!(out.iter().all(|s| s.closed));
+        // 开栏长度不足的闭栏不算闭合
+        let out = split_mermaid_segments("````mermaid\nA\n```\n");
+        assert!(!out[0].closed);
     }
 
     #[test]

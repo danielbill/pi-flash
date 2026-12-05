@@ -9,7 +9,8 @@ pub(crate) fn render_block(
     weak: &gpui::WeakEntity<Chat>,
     collapsed: &HashMap<(usize, usize), bool>,
     t: &theme::Theme,
-    // 流式中的消息：markdown 代码块跳过 syntect 高亮（v56-3 c15）
+    // 流式中的消息：文本仍在增长。流式块与定稿块同走 TextView，唯一的差别
+    // 是未闭合的 mermaid 围栏只显源码（AgentMarkdown::live）
     streaming: bool,
     // thinking 时长（pi-web ThinkingBlock 右侧 Ns；快照按消息首尾时间差）
     thinking_dur: Option<i64>,
@@ -23,23 +24,15 @@ pub(crate) fn render_block(
             text,
             ..
         } if !text.trim().is_empty() => {
-            // 定稿块走 TextView（划选 + Ctrl+C 复制，textview.rs）；流式块
-            // 仍走自研渲染器——TextView 文本变更是 200ms 防抖后台重解析，
-            // 会拖慢流式显示（消息划选一期定夺）
-            if streaming {
-                div().w_full().child(markdown::render(text, t, streaming))
-            } else {
-                let hash = {
-                    use std::hash::{Hash, Hasher};
-                    let mut h = std::collections::hash_map::DefaultHasher::new();
-                    text.hash(&mut h);
-                    h.finish()
-                };
-                div().w_full().child(AgentMarkdown::new(
-                    SharedString::from(format!("tv-{msg_ix}-{content_index}-{hash:x}")),
+            // 流式块与定稿块同走 TextView（划选 + Ctrl+C 复制，textview.rs）：
+            // id 不含文本哈希，流式追加走 TextView 的节流后台重解析
+            div().w_full().child(
+                AgentMarkdown::new(
+                    SharedString::from(format!("tv-{msg_ix}-{content_index}")),
                     text.clone(),
-                ))
-            }
+                )
+                .live(streaming),
+            )
         }
         Block::Thinking {
             text,
@@ -128,12 +121,17 @@ pub(crate) fn render_block(
                 .line_height(relative(1.5))
                 .child(toggle);
             if expanded {
+                // 全文走可划选纯文本块（textview.rs SelectableText）：原为裸
+                // div，思考内容一律选不中
                 block = block.child(
                     div()
                         .flex_1()
                         .min_w_0()
                         .text_color(rgb(t.text_muted))
-                        .child(SharedString::from(text.clone())),
+                        .child(SelectableText::new(
+                            SharedString::from(format!("think-{msg_ix}-{content_index}")),
+                            text.clone(),
+                        )),
                 );
             }
             // pi-web {duration}s：右侧 text-dim

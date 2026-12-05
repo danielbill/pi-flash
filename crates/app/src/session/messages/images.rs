@@ -47,7 +47,11 @@ pub(super) fn paired_result(
         })
         .when(!empty && is_error, |d| d.text_color(rgb(0xf87171)))
         .when(!empty && !is_error, |d| d.text_color(rgb(t.text_muted)))
-        .child(SharedString::from(text))
+        // 可划选纯文本块：工具输出（命令回显、报错）常被照抄
+        .child(SelectableText::new(
+            SharedString::from(format!("tres-{msg_ix}-{content_index}")),
+            text,
+        ))
         .into_any_element()
 }
 

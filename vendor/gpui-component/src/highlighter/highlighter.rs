@@ -11,6 +11,7 @@ use std::{
     ops::Range,
     usize,
 };
+use std::sync::{Arc, LazyLock, Mutex};
 use sum_tree::Bias;
 use tree_sitter::{
     InputEdit, Node, Parser, Point, Query, QueryCursor, QueryMatch, StreamingIterator, Tree,
@@ -21,8 +22,10 @@ use tree_sitter::{
 #[allow(unused)]
 pub struct SyntaxHighlighter {
     language: SharedString,
-    query: Option<Query>,
-    injection_queries: HashMap<SharedString, InjectionQuery>,
+    /// PF 补丁（2026-12-05，pi-flash-qr4z）：按语言编译好的查询经进程级缓存
+    /// 共享（见 [`compiled_queries`]），每个码块只克隆 Arc。
+    query: Option<Arc<Query>>,
+    injection_queries: Arc<HashMap<SharedString, InjectionQuery>>,
 
     locals_pattern_index: usize,
     highlights_pattern_index: usize,
@@ -45,7 +48,7 @@ pub struct SyntaxHighlighter {
     /// 一次性建好。原先 `match_styles` 对每个 capture 都
     /// `SharedString::from(name.to_string())`——滚动帧窗口内有 ~1-2K 捕获，
     /// 即 ~1-2K 次堆分配/帧。
-    capture_names: Vec<SharedString>,
+    capture_names: Arc<Vec<SharedString>>,
     /// PF 修复（2026-10-16，pi-flash 滚屏优化）：注入语言（`<style>`/`<script>` 等）的解析成品
     /// 缓存，key = (语言, 注入节点在宿主文本里的字节范围)。见
     /// [`Self::handle_injection`] 的性能说明。`update()` 换文本时整表清空。
@@ -184,36 +187,101 @@ impl<'a> sum_tree::Dimension<'a, HighlightSummary> for Range<usize> {
     }
 }
 
+/// Everything of a highlighter that depends only on its language: the compiled
+/// tree-sitter queries and the indices derived from them.
+struct CompiledQueries {
+    query: Option<Arc<Query>>,
+    injection_queries: Arc<HashMap<SharedString, InjectionQuery>>,
+    capture_names: Arc<Vec<SharedString>>,
+
+    locals_pattern_index: usize,
+    highlights_pattern_index: usize,
+    non_local_variable_patterns: Vec<bool>,
+    injection_content_capture_index: Option<u32>,
+    injection_language_capture_index: Option<u32>,
+    local_scope_capture_index: Option<u32>,
+    local_def_capture_index: Option<u32>,
+    local_def_value_capture_index: Option<u32>,
+    local_ref_capture_index: Option<u32>,
+}
+
+static COMPILED_QUERIES: LazyLock<Mutex<HashMap<SharedString, Arc<CompiledQueries>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Compiled queries for `lang`, built once per process.
+///
+/// `Query::new` is by far the most expensive step of highlighting a code block
+/// — tens of milliseconds per language, against about a millisecond for parsing
+/// and highlighting the block itself. Upstream rebuilt the queries for every
+/// code block of every content parse: a hitch on the UI thread each time a
+/// message scrolled back into view and laid out again, and a steady background
+/// load once streamed text started being re-parsed (pi-flash-qr4z).
+fn compiled_queries(lang: &str) -> Result<Arc<CompiledQueries>> {
+    let mut cache = COMPILED_QUERIES
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(compiled) = cache.get(lang) {
+        return Ok(compiled.clone());
+    }
+    let compiled = Arc::new(SyntaxHighlighter::build_queries(lang)?);
+    cache.insert(SharedString::from(lang.to_string()), compiled.clone());
+    Ok(compiled)
+}
+
 impl SyntaxHighlighter {
-    /// Create a new SyntaxHighlighter for HTML.
+    /// Create a new SyntaxHighlighter for the given language.
     pub fn new(lang: &str) -> Self {
-        match Self::build_combined_injections_query(&lang) {
-            Ok(result) => result,
+        let (language, compiled) = match compiled_queries(lang) {
+            Ok(compiled) => (SharedString::from(lang.to_string()), compiled),
             Err(err) => {
                 tracing::warn!(
                     "SyntaxHighlighter init failed, fallback to use `text`, {}",
                     err
                 );
-                Self::build_combined_injections_query("text").unwrap()
+                (
+                    SharedString::from("text"),
+                    compiled_queries("text").expect("the `text` language is registered"),
+                )
             }
+        };
+
+        let mut parser = Parser::new();
+        if let Some(config) = LanguageRegistry::singleton().language(&language) {
+            let _ = parser.set_language(&config.language);
+        }
+
+        Self {
+            language,
+            query: compiled.query.clone(),
+            injection_queries: compiled.injection_queries.clone(),
+            capture_names: compiled.capture_names.clone(),
+
+            locals_pattern_index: compiled.locals_pattern_index,
+            highlights_pattern_index: compiled.highlights_pattern_index,
+            non_local_variable_patterns: compiled.non_local_variable_patterns.clone(),
+            injection_content_capture_index: compiled.injection_content_capture_index,
+            injection_language_capture_index: compiled.injection_language_capture_index,
+            local_scope_capture_index: compiled.local_scope_capture_index,
+            local_def_capture_index: compiled.local_def_capture_index,
+            local_def_value_capture_index: compiled.local_def_value_capture_index,
+            local_ref_capture_index: compiled.local_ref_capture_index,
+            text: Rope::new(),
+            parser,
+            tree: None,
+            injection_cache: RefCell::new(HashMap::new()),
         }
     }
 
     /// Build the combined injections query for the given language.
     ///
     /// https://github.com/tree-sitter/tree-sitter/blob/v0.25.5/highlight/src/lib.rs#L336
-    fn build_combined_injections_query(lang: &str) -> Result<Self> {
+    fn build_queries(lang: &str) -> Result<CompiledQueries> {
         let Some(config) = LanguageRegistry::singleton().language(&lang) else {
             return Err(anyhow!(
                 "language {:?} is not registered in `LanguageRegistry`",
                 lang
             ));
         };
-
-        let mut parser = Parser::new();
-        parser
-            .set_language(&config.language)
-            .context("parse set_language")?;
 
         // Concatenate the query strings, keeping track of the start offset of each section.
         let mut query_source = String::new();
@@ -333,12 +401,10 @@ impl SyntaxHighlighter {
             .map(|n| SharedString::from(n.to_string()))
             .collect();
 
-        Ok(Self {
-            language: config.name.clone(),
-            query: Some(query),
-            injection_queries,
-            injection_cache: RefCell::new(HashMap::new()),
-            capture_names,
+        Ok(CompiledQueries {
+            query: Some(Arc::new(query)),
+            injection_queries: Arc::new(injection_queries),
+            capture_names: Arc::new(capture_names),
 
             locals_pattern_index,
             highlights_pattern_index,
@@ -349,9 +415,6 @@ impl SyntaxHighlighter {
             local_def_capture_index,
             local_def_value_capture_index,
             local_ref_capture_index,
-            text: Rope::new(),
-            parser,
-            tree: None,
         })
     }
 
@@ -435,7 +498,7 @@ impl SyntaxHighlighter {
             return highlights;
         };
 
-        let Some(query) = &self.query else {
+        let Some(query) = self.query.as_deref() else {
             return highlights;
         };
 

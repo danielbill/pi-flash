@@ -292,6 +292,16 @@ fn main() {
                 std::sync::Arc::new(|s: &str| crate::editor::markdown::as_file_path(s)),
                 cx,
             );
+            // 消息划选二期：TextView 解析计时进 [perf] 日志（PI_FLASH_PERF=1）。
+            // sync=true 是 UI 线程同步解析（首帧 / 同位换内容），false 是流式
+            // 追加的后台节流重解析——流式热路径的实付看这两行
+            gpui_component::text::set_parse_hook(std::sync::Arc::new(|stat| {
+                let label = format!(
+                    "textview.parse bytes={} sync={}",
+                    stat.bytes, stat.synchronous
+                );
+                crate::perf_span(&label, std::time::Instant::now() - stat.elapsed);
+            }));
             // composer 覆盖绑定：同深度("Input")后注册者优先，必须排在
             // gpui_component::init 之后（其绑定含 up/down/tab→组件移动/
             // 缩进）。被截获的键由 composer 的 on_action 处理（菜单导航/

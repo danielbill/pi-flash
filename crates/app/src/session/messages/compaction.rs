@@ -9,7 +9,6 @@ use gpui::{FontWeight, MouseButton, SharedString, div, prelude::*, px, relative,
 
 use crate::Chat;
 use crate::appearance::theme;
-use crate::editor::markdown;
 use crate::i18n::{tf, tr};
 
 use crate::ui::icon;
@@ -110,7 +109,10 @@ pub(crate) fn render_custom_msg(
                     .child(SharedString::from(tr("branch.detour_note"))),
             );
             if !summary.trim().is_empty() {
-                col = col.child(markdown::render(&summary, t, false));
+                col = col.child(AgentMarkdown::new(
+                    SharedString::from(format!("cmsg-{msg_ix}-branch")),
+                    summary.into_owned(),
+                ));
             }
         }
         _ if !m.custom_display => {
@@ -191,12 +193,10 @@ pub(crate) fn render_custom_msg(
                                 })),
                         ),
                 )
-                .child(
-                    div()
-                        .px(px(13.))
-                        .py(px(11.))
-                        .child(markdown::render(&body, t, false)),
-                );
+                .child(div().px(px(13.)).py(px(11.)).child(AgentMarkdown::new(
+                    SharedString::from(format!("cmsg-{msg_ix}-body")),
+                    body.into_owned(),
+                )));
             col = col.child(card);
         }
     }
@@ -277,7 +277,8 @@ fn render_compaction_card(
                 .child(SharedString::from(tr("compaction.no_summary")))
                 .into_any_element()
         } else {
-            markdown::render(&body, t, false)
+            AgentMarkdown::new(SharedString::from(format!("cmsg-{msg_ix}-summary")), body)
+                .into_any_element()
         });
 
     // 文件元数据（pi-web CompactionFileMetadata parity）：

@@ -42,7 +42,6 @@ fn subagent_args_fields(args: &str) -> (String, String) {
         }
         let out = subagent_args_fields_uncached(args, &inherit, &dispatching);
         cache.push_back((key, (args.to_string(), out.clone())));
-        cache.push_back((key, (args.to_string(), out.clone())));
         while cache.len() > ARGS_FIELDS_CACHE_CAP
             || cache.iter().map(|(k, _)| k.1).sum::<usize>() > ARGS_FIELDS_CACHE_BUDGET_BYTES
         {
@@ -381,5 +380,18 @@ mod args_fields_tests {
         // 同键不同文（碰撞防护）：结果必须按原文重新算
         let other = r#"{"profile":"reviewer","label":"审代码 ","prompt":"x"}"#;
         assert_eq!(subagent_args_fields(other).1, "审代码 ");
+    }
+
+    #[test]
+    fn cache_holds_one_entry_per_args() {
+        // 回归锁：同一条 args 入缓存只占一条。曾连写两行 push_back，条目数与
+        // 字节预算都双倍记账（128 条上限实际只装 64 条）
+        let args = r#"{"profile":"oner","label":"单条目","prompt":"y"}"#;
+        let _ = subagent_args_fields(args);
+        let key = (crate::editor::markdown::hash_str(args), args.len());
+        ARGS_FIELDS_CACHE.with(|cell| {
+            let cache = cell.borrow();
+            assert_eq!(cache.iter().filter(|(k, _)| *k == key).count(), 1);
+        });
     }
 }

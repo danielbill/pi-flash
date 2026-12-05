@@ -6,11 +6,12 @@ use std::{
 
 use gpui::{
     point, px, quad, App, BorderStyle, Bounds, CursorStyle, Edges, Element, ElementId,
-    GlobalElementId, Half, HighlightStyle, Hitbox, HitboxBehavior, InspectorElementId, IntoElement,
+    GlobalElementId, HighlightStyle, Hitbox, HitboxBehavior, InspectorElementId, IntoElement,
     LayoutId, MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString, StyledText, TextLayout,
     Window,
 };
 
+use super::selection;
 use crate::{global_state::GlobalState, input::Selection, text::node::LinkMark, ActiveTheme};
 
 /// A inline element used to render a inline text and support selectable.
@@ -101,45 +102,86 @@ impl Inline {
 
         let text_view_state = text_view_state.read(cx);
         let is_selectable = text_view_state.is_selectable();
-        if !text_view_state.has_selection() {
+        let Some((from, to)) = text_view_state.selection_range() else {
             return (is_selectable, false, None);
-        }
-
-        let line_height = window.line_height();
-        let selection_bounds = text_view_state.selection_bounds();
+        };
 
         // Use for debug selection bounds
-        // self.paint_selected_bounds(selection_bounds, window, cx);
+        // self.paint_selected_bounds(text_view_state.selection_bounds(), window, cx);
 
+        let line_height = window.line_height();
         let mut selection: Option<Selection> = None;
         let mut offset = 0;
-        let mut chars = self.text.chars().peekable();
-        while let Some(c) = chars.next() {
+        // Selection state of the previous glyph cluster on this line. Characters
+        // with no advance of their own (combining marks, the tail of a ligature
+        // or an emoji sequence) take over the state of their base character.
+        let mut base_selected = false;
+        for c in self.text.chars() {
+            let next_offset = offset + c.len_utf8();
             let Some(pos) = text_layout.position_for_index(offset) else {
-                offset += c.len_utf8();
+                offset = next_offset;
+                base_selected = false;
                 continue;
             };
 
-            let mut char_width = line_height.half();
-            if let Some(next_pos) = text_layout.position_for_index(offset + 1) {
-                if next_pos.y == pos.y {
-                    char_width = next_pos.x - pos.x;
+            let rule = selection::line_rule(pos.y, line_height, from, to);
+            let is_newline = c == '\n';
+            let width = if is_newline {
+                px(0.)
+            } else {
+                Self::char_width(text_layout, offset, next_offset, pos, line_height)
+            };
+            let selected = if is_newline || width > px(0.) {
+                selection::char_selected(rule, pos, width, is_newline)
+            } else {
+                base_selected
+            };
+
+            // The selected characters of one inline text are contiguous in
+            // reading order, so a single range suffices.
+            if selected {
+                match selection.as_mut() {
+                    Some(selection) => selection.end = next_offset,
+                    None => selection = Some(Selection::new(offset, next_offset)),
                 }
             }
 
-            if point_in_text_selection(pos, char_width, &selection_bounds, line_height) {
-                if selection.is_none() {
-                    selection = Some((offset..offset).into());
-                }
-
-                let next_offset = offset + c.len_utf8();
-                selection.as_mut().unwrap().end = next_offset;
-            }
-
-            offset += c.len_utf8();
+            base_selected = selected;
+            offset = next_offset;
         }
 
         (true, true, selection)
+    }
+
+    /// Horizontal advance of the character at `offset`, whose successor starts
+    /// at `next_offset`.
+    ///
+    /// The successor's glyph origin when it stays on the line. At the end of a
+    /// wrapped line the successor opens the next line instead, so the line's
+    /// own end is read from the line layout — the upstream guess of half the
+    /// line height is a few pixels off for CJK text, where every wrapped line
+    /// ends in a full-width character.
+    fn char_width(
+        text_layout: &TextLayout,
+        offset: usize,
+        next_offset: usize,
+        pos: Point<Pixels>,
+        line_height: Pixels,
+    ) -> Pixels {
+        if let Some(next) = text_layout.position_for_index(next_offset) {
+            if next.y == pos.y {
+                return next.x - pos.x;
+            }
+        }
+
+        text_layout
+            .line_layout_for_index(offset)
+            .and_then(|line| {
+                let a = line.position_for_index(offset, line_height)?;
+                let b = line.position_for_index(next_offset, line_height)?;
+                (b.y == a.y).then(|| b.x - a.x)
+            })
+            .unwrap_or(px(0.))
     }
 
     /// Paint the selection background.
@@ -374,184 +416,5 @@ impl Element for Inline {
                 }
             });
         }
-    }
-}
-
-/// Check if a `pos` is within a `bounds`, considering multi-line selections.
-fn point_in_text_selection(
-    pos: Point<Pixels>,
-    char_width: Pixels,
-    bounds: &Bounds<Pixels>,
-    line_height: Pixels,
-) -> bool {
-    let top = bounds.top();
-    let bottom = bounds.bottom();
-    let left = bounds.left();
-    let right = bounds.right();
-
-    // Out of the vertical bounds
-    if pos.y + line_height < top || pos.y >= bottom {
-        return false;
-    }
-
-    let single_line = (bottom - top) <= line_height;
-    if single_line {
-        // If it's a single line selection, just check horizontal bounds
-        return pos.x + char_width.half() >= left && pos.x + char_width.half() <= right;
-    }
-
-    let is_above = pos.y <= top;
-    let is_below = pos.y + line_height >= bottom;
-
-    if is_above {
-        return pos.x + char_width.half() >= left;
-    } else if is_below {
-        return pos.x + char_width.half() <= right;
-    } else {
-        return true;
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::point_in_text_selection;
-    use gpui::{point, px, size, Bounds};
-
-    #[test]
-    fn test_point_in_text_selection() {
-        let line_height = px(20.);
-        let char_width = px(10.);
-        let bounds = Bounds {
-            origin: point(px(50.), px(50.)),
-            size: size(px(100.), px(100.)),
-        };
-
-        // First line but haft line height, true
-        // | p --------|
-        // | selection |
-        // |-----------|
-        assert!(point_in_text_selection(
-            point(px(50.), px(40.)),
-            char_width,
-            &bounds,
-            line_height
-        ));
-
-        // First line in selection, true
-        // | p --------|
-        // | selection |
-        // |-----------|
-        assert!(point_in_text_selection(
-            point(px(50.), px(50.)),
-            char_width,
-            &bounds,
-            line_height
-        ));
-        // First line, but left out of selection, false
-        // p |-----------|
-        //   | selection |
-        //   |-----------|
-        assert!(!point_in_text_selection(
-            point(px(40.), px(50.)),
-            char_width,
-            &bounds,
-            line_height
-        ));
-        // First line but right out of selection, true
-        // |-----------| p
-        // | selection |
-        // |-----------|
-        assert!(point_in_text_selection(
-            point(px(160.), px(50.)),
-            char_width,
-            &bounds,
-            line_height
-        ));
-
-        // Middle line in selection, true
-        // |-----------|
-        // |     p     |
-        // |-----------|
-        assert!(point_in_text_selection(
-            point(px(100.), px(70.)),
-            char_width,
-            &bounds,
-            line_height
-        ));
-        // Middle line, but left out of selection, true
-        //   |-----------|
-        // p | selection |
-        //   |-----------|
-        assert!(point_in_text_selection(
-            point(px(40.), px(70.)),
-            char_width,
-            &bounds,
-            line_height
-        ));
-        // Middle line, but right out of selection, true
-        // |-----------|
-        // | selection | p
-        // |-----------|
-        assert!(point_in_text_selection(
-            point(px(160.), px(70.)),
-            char_width,
-            &bounds,
-            line_height
-        ));
-
-        // Last line in selection, true
-        // |-----------|
-        // | selection |
-        // |------- p -|
-        assert!(point_in_text_selection(
-            point(px(100.), px(140.)),
-            char_width,
-            &bounds,
-            line_height
-        ));
-        // Last line, but left out of selection, true
-        //
-        //   |-----------|
-        //   | selection |
-        // p |-----------|
-        assert!(point_in_text_selection(
-            point(px(40.), px(140.)),
-            char_width,
-            &bounds,
-            line_height
-        ));
-        // Last line, but right out of selection, false
-        // |-----------|
-        // | selection |
-        // |-----------| p
-        assert!(!point_in_text_selection(
-            point(px(160.), px(140.)),
-            char_width,
-            &bounds,
-            line_height
-        ));
-
-        // Out of vertical bounds (top), false
-        //       p
-        // |-----------|
-        // | selection |
-        // |-----------|
-        assert!(!point_in_text_selection(
-            point(px(100.), px(20.)),
-            char_width,
-            &bounds,
-            line_height
-        ));
-        // Out of vertical bounds (bottom), false
-        // |-----------|
-        // | selection |
-        // |-----------|
-        //       p
-        assert!(!point_in_text_selection(
-            point(px(100.), px(160.)),
-            char_width,
-            &bounds,
-            line_height
-        ));
     }
 }
