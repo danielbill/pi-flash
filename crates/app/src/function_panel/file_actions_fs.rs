@@ -5,9 +5,10 @@
 use crate::*;
 
 impl Chat {
-    /// 新建提交：逐段校验（禁 `..` / 空段 / 绝对路径），成功后沿途目录
-    /// 展开 + 刷新 git（未跟踪文件立即可见）。重名拦截在 tree_edit_confirm
-    /// （Zed 校验先行），这里只兜竞态。
+    /// 新建提交：逐段校验（禁 `..` / 空段 / 绝对路径）+ 越界护栏域 =
+    /// **树根**（2026-12-05 解绑漏网修复，旧拿 cwd 判会误拦纯浏览项目），
+    /// 成功后沿途目录展开 + 刷新 git（未跟踪文件立即可见）。重名拦截在
+    /// tree_edit_confirm（Zed 校验先行），这里只兜竞态。
     pub(crate) fn file_new_commit(
         &mut self,
         dir: &Path,
@@ -24,11 +25,15 @@ impl Chat {
             return;
         }
         let target = dir.join(&name);
+        // 护栏域 = **树根**（2026-12-02 解绑漏网修复）：树可纯浏览 cwd 之外的
+        // 项目（树标题下拉切根不动 cwd），拿 cwd 判越界会把「在别的项目里
+        // 新建」一律拦成「路径越出项目根」。is_under 走 ws_key 归一
+        // （分隔符/大小写），与拖拽/删除域同一判据。
         let in_root = self
             .ws
-            .cwd
+            .tree_root
             .as_deref()
-            .is_some_and(|cur| target.starts_with(cur));
+            .is_some_and(|root| crate::services::workspace::is_under(&target, root));
         if !in_root {
             self.set_status(tr("conflict.path_escapes_root").to_string(), cx);
             return;
