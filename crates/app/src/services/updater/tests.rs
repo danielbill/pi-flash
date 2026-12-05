@@ -345,10 +345,10 @@ fn updater_real_download() {
 }
 
 // --- 更新管线端到端（假源 + 真 zip，无 GUI 无 powershell） ----------------
-// 进度全局量（DOWNLOAD_PCT/EXTRACT_PCT/UPDATE_PHASE）跨测试共享：凡断言
-// 或触发它们的用例一律持锁，防 cargo 并行线程互扰。
-
-static PROGRESS_LOCK: Mutex<()> = Mutex::new(());
+// 进度全局量（DOWNLOAD_PCT/EXTRACT_PCT/UPDATE_PHASE）与 PI_FLASH_MIRROR 跨测试
+// 共享：凡断言或触发它们的用例一律持锁，防 cargo 并行线程互扰（modules/tests 的
+// 模块化落位用例同此）。
+pub(super) static PROGRESS_LOCK: Mutex<()> = Mutex::new(());
 
 /// 多请求静态文件站（serve() 只接一条连接；管线要 zip、sidecar、SUMS 多
 /// 次请求）。URL 路径直接映射 root 下相对文件，缺失 404。
@@ -869,4 +869,45 @@ fn crc32_ieee(data: &[u8]) -> u32 {
         c = table[((c ^ b as u32) & 0xFF) as usize] ^ (c >> 8);
     }
     c ^ 0xFFFF_FFFF
+}
+
+/// 080 硬链接复用 + 跑在稳定入口里更新：预拷把新载荷覆盖拷回稳定入口会撞到
+/// 「自己」（未变模块与稳定入口同 inode，CopyFile 对同一 inode 的覆盖写报共享
+/// 冲突、文件完好）。已同文件 = 到位，不得记成失败——否则 `.payload-stage`
+/// 标记永挂、每次启动重试每次都失败、版本戳永远停在旧版。
+#[cfg(windows)]
+#[test]
+fn precopy_tolerates_hardlinked_same_file() {
+    let root = temp_dir("precopy-same");
+    let stable = root.join("payload");
+    fake_payload(&stable, "9.9.1");
+    std::fs::write(stable.join("node.exe"), b"node-binary-bytes").unwrap();
+    // 新载荷：node.exe 硬链接自稳定入口（未变模块复用的产物），app 是新文件
+    let target = root.join("payload-9.9.2");
+    std::fs::create_dir_all(&target).unwrap();
+    std::fs::hard_link(stable.join("node.exe"), target.join("node.exe")).unwrap();
+    std::fs::write(target.join(exe_rel()), b"fake-exe-9.9.2").unwrap();
+    std::fs::write(target.join(".payload-version"), "9.9.2\n").unwrap();
+
+    // me = 稳定入口本尊（用户跑在 payload 里更新）
+    precopy_stable_entry(&root, &stable, &target, "9.9.2");
+    assert!(
+        !stable.join(super::stable_entry::STAGE_MARKER).exists(),
+        "撞自己的拷贝不算失败，不写待补标记"
+    );
+    assert_eq!(
+        std::fs::read_to_string(stable.join(".payload-version")).unwrap(),
+        "9.9.2\n",
+        "稳定入口直接迁移完成"
+    );
+    assert_eq!(
+        std::fs::read(stable.join("node.exe")).unwrap(),
+        b"node-binary-bytes",
+        "同 inode 文件内容完好"
+    );
+    assert_eq!(
+        std::fs::read(stable.join(exe_rel())).unwrap(),
+        b"fake-exe-9.9.2"
+    );
+    let _ = std::fs::remove_dir_all(&root);
 }

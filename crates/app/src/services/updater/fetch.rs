@@ -92,6 +92,73 @@ pub(crate) fn fetch_release_body(version: &str) -> Result<String, String> {
 }
 
 // ---------------------------------------------------------------------------
+// manifest（080-模块化载荷更新 §4）
+// ---------------------------------------------------------------------------
+
+/// 拉 release 的 `manifest.json`。**直连优先钉定**：候选源里直连在前时，直连的 404
+/// 是权威结论（该版没有 manifest——迁移期老版本；镜像至多缓存，不会无中生有），直接
+/// Err 不问镜像；直连不可达（连不上，非 404）才按序问镜像。`PI_FLASH_MIRROR` 指定
+/// 唯一源时只问它（用户钉的源就是信任的源，本地假源 e2e 也靠它）。Err 的任何一种
+/// ——404 / format 不识别 / 形状不合规——都由调用方回落整包，绝不猜。
+pub(crate) fn fetch_manifest(ver: &str) -> Result<ModuleManifest, String> {
+    fetch_manifest_cfg(ver, &download_bases())
+}
+
+pub(crate) fn fetch_manifest_cfg(ver: &str, bases: &[String]) -> Result<ModuleManifest, String> {
+    let Some((_, rest)) = bases.split_first() else {
+        return Err("无候选下载源".to_string());
+    };
+    let direct_authoritative = bases[0] == RELEASES_DOWNLOAD_BASE && !rest.is_empty();
+    let mut last = String::from("无候选下载源");
+    for (i, base) in bases.iter().enumerate() {
+        let url = format!("{base}/v{ver}/manifest.json");
+        match fetch_text_status(&url) {
+            Ok(text) => {
+                return parse_manifest(&text)
+                    .ok_or_else(|| format!("{url}：格式不识别（format 须为 1、四模块齐全）"));
+            }
+            Err(FetchFail::Status(404)) if direct_authoritative && i == 0 => {
+                return Err(format!("{url}：404（该版本没有 manifest）"));
+            }
+            Err(e) => {
+                last = format!("{url}：{e}");
+                eprintln!("[updater] manifest 源不可用（{last}），换下一个");
+            }
+        }
+    }
+    Err(format!("manifest.json 取不到（{last}）"))
+}
+
+/// 文本抓取的两种失败：有响应（状态码）/ 没响应（网络层）。manifest 的选源要区分
+/// 「404」和「连不上」。
+enum FetchFail {
+    Status(u16),
+    Net(String),
+}
+
+impl std::fmt::Display for FetchFail {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            FetchFail::Status(code) => write!(f, "HTTP {code}"),
+            FetchFail::Net(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+fn fetch_text_status(url: &str) -> Result<String, FetchFail> {
+    let resp = check_agent()
+        .get(url)
+        .set("User-Agent", UA)
+        .call()
+        .map_err(|e| match e {
+            ureq::Error::Status(code, _) => FetchFail::Status(code),
+            e => FetchFail::Net(e.to_string()),
+        })?;
+    resp.into_string()
+        .map_err(|e| FetchFail::Net(e.to_string()))
+}
+
+// ---------------------------------------------------------------------------
 // last_seen（新版本首启判定）
 // ---------------------------------------------------------------------------
 

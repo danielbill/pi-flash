@@ -32,10 +32,12 @@
 //! itlq.9 超规拆分后本文件只剩常量/状态机/Chat 接线：release 抓取与
 //! last_seen = `fetch`，下载引擎与进度 = `download`，落位管线 = `stage`，
 //! 载荷布局与交接 = `payload`，稳定入口自愈 = `stable_entry`，版本比较 =
-//! `version`；测试外移 `tests`。
+//! `version`；模块化载荷的协议与复用逻辑 = `modules`（080-模块化载荷更新）；
+//! 测试外移 `tests`。
 
 mod download;
 mod fetch;
+mod modules;
 mod payload;
 mod stable_entry;
 mod stage;
@@ -43,6 +45,7 @@ mod version;
 
 pub(crate) use download::*;
 pub(crate) use fetch::*;
+pub(crate) use modules::*;
 pub(crate) use payload::*;
 pub(crate) use stable_entry::*;
 pub(crate) use stage::*;

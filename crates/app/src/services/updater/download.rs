@@ -5,7 +5,7 @@
 use super::*;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -81,6 +81,16 @@ pub(crate) fn decode_zip_entry_name(raw: &[u8]) -> String {
 /// 分钟级，并行后 10s 上下）。进度写 EXTRACT_PCT 供版本号位读取。
 /// 任一 Worker 出错即置 failed 停止取活，返回首个错误。
 pub(crate) fn extract_zip(zip_path: &Path, dest: &Path) -> Result<(), String> {
+    extract_zip_win(zip_path, dest, ProgressWindow::SINGLE)
+}
+
+/// `extract_zip` 的进度窗口版（080-模块化载荷更新：多模块串行解压时，百分比按
+/// 解压后字节数加权到整条流水线）。单文件口径下行为与原来逐字一致。
+pub(crate) fn extract_zip_win(
+    zip_path: &Path,
+    dest: &Path,
+    win: ProgressWindow,
+) -> Result<(), String> {
     let f = std::fs::File::open(zip_path).map_err(|e| format!("{e}"))?;
     let total = {
         let probe = zip::ZipArchive::new(f).map_err(|e| format!("{e}"))?;
@@ -92,6 +102,8 @@ pub(crate) fn extract_zip(zip_path: &Path, dest: &Path) -> Result<(), String> {
         .clamp(1, 8);
     let next = Arc::new(AtomicUsize::new(0));
     let done = Arc::new(AtomicUsize::new(0));
+    // 已解压字节数：窗口口径的进度分子（单文件口径不读）
+    let done_bytes = Arc::new(AtomicU64::new(0));
     let failed = Arc::new(AtomicBool::new(false));
     let first_err: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
 
@@ -112,6 +124,7 @@ pub(crate) fn extract_zip(zip_path: &Path, dest: &Path) -> Result<(), String> {
             };
             let next = next.clone();
             let done = done.clone();
+            let done_bytes = done_bytes.clone();
             let failed = failed.clone();
             let first_err = first_err.clone();
             s.spawn(move || {
@@ -134,16 +147,16 @@ pub(crate) fn extract_zip(zip_path: &Path, dest: &Path) -> Result<(), String> {
                     if i >= total {
                         return;
                     }
-                    let r = (|| -> Result<(), String> {
+                    let r = (|| -> Result<u64, String> {
                         let mut entry = archive.by_index(i).map_err(|e| format!("{e}"))?;
                         let Some(out) =
                             safe_zip_path(dest, &decode_zip_entry_name(entry.name_raw()))
                         else {
-                            return Ok(());
+                            return Ok(0);
                         };
                         if entry.is_dir() {
                             std::fs::create_dir_all(&out).map_err(|e| format!("{e}"))?;
-                            return Ok(());
+                            return Ok(0);
                         }
                         if let Some(parent) = out.parent() {
                             // 并行下兄弟条目可能同时在建同一父目录，
@@ -154,13 +167,21 @@ pub(crate) fn extract_zip(zip_path: &Path, dest: &Path) -> Result<(), String> {
                                 }
                             }
                         }
+                        let size = entry.size();
                         let mut out_f = std::fs::File::create(&out).map_err(|e| format!("{e}"))?;
-                        std::io::copy(&mut entry, &mut out_f)
-                            .map(|_| ())
-                            .map_err(|e| format!("{e}"))
+                        std::io::copy(&mut entry, &mut out_f).map_err(|e| format!("{e}"))?;
+                        Ok(size)
                     })();
                     let n = done.fetch_add(1, Ordering::Relaxed) + 1;
-                    if total > 0 {
+                    if win.total > 0 {
+                        // 窗口口径：按解压后字节数加权（文件大小悬殊时按条目数会跳）
+                        let sz = r.as_ref().copied().unwrap_or(0);
+                        let bytes = done_bytes.fetch_add(sz, Ordering::Relaxed) + sz;
+                        EXTRACT_PCT.store(
+                            pct_of(win.done_before + bytes, win.total),
+                            Ordering::Relaxed,
+                        );
+                    } else if total > 0 {
                         EXTRACT_PCT.store(((n * 100) / total).min(100) as u8, Ordering::Relaxed);
                     }
                     if let Err(e) = r {
@@ -265,13 +286,49 @@ pub(crate) fn min_speed_bps() -> f64 {
         .unwrap_or(MIN_SPEED_BPS)
 }
 
+/// 多文件流水线的进度窗口（080-模块化载荷更新 §6）：`done_before` = 本文件之前已完成
+/// 的字节，`total` = 整条流水线的总字节，百分比 = (done_before + 本文件已下) / total。
+/// `total == 0` = 单文件口径（按本文件自身的 content-length / 条目数算，整包通道）。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct ProgressWindow {
+    pub done_before: u64,
+    pub total: u64,
+}
+
+impl ProgressWindow {
+    /// 单文件口径
+    pub(crate) const SINGLE: ProgressWindow = ProgressWindow {
+        done_before: 0,
+        total: 0,
+    };
+}
+
+/// 流水线进度：`done / total` 的百分比，钳到 100。
+pub(crate) fn pct_of(done: u64, total: u64) -> u8 {
+    (done.saturating_mul(100) / total.max(1)).min(100) as u8
+}
+
 /// 下载到文件，边下边算 SHA-256（单遍）。开传满 probe 平均速度仍低于 min_bps
-/// 即 Err（测速不过，由上层换源）。返回 hex 摘要。
+/// 即 Err（测速不过，由上层换源）。返回 hex 摘要。运行期都走带进度窗口的
+/// `download_and_hash_win`，这个单文件口径只有测试直接调。
+#[cfg(test)]
 pub(crate) fn download_and_hash_cfg(
     url: &str,
     dest: &Path,
     probe: Duration,
     min_bps: f64,
+) -> Result<String, String> {
+    download_and_hash_win(url, dest, probe, min_bps, ProgressWindow::SINGLE)
+}
+
+/// `download_and_hash_cfg` 的进度窗口版（多模块串行下载时百分比按 manifest 字节数
+/// 加权到整条流水线）。单文件口径下行为与原来逐字一致。
+pub(crate) fn download_and_hash_win(
+    url: &str,
+    dest: &Path,
+    probe: Duration,
+    min_bps: f64,
+    win: ProgressWindow,
 ) -> Result<String, String> {
     use sha2::Digest;
     let agent = ureq::AgentBuilder::new()
@@ -287,7 +344,13 @@ pub(crate) fn download_and_hash_cfg(
         .header("content-length")
         .and_then(|v| v.parse().ok())
         .unwrap_or(0);
-    set_download_percent((total > 0).then_some(0));
+    let streamed = win.total > 0;
+    // 起点先摆到位：多模块串行时前一模块已到 60%，本模块不该从 0% 重来
+    match (streamed, total > 0) {
+        (true, _) => set_download_percent(Some(pct_of(win.done_before, win.total))),
+        (false, true) => set_download_percent(Some(0)),
+        (false, false) => set_download_percent(None),
+    }
     let mut reader = resp.into_reader();
     let mut out = std::fs::File::create(dest).map_err(|e| format!("{e}"))?;
     let mut h = sha2::Sha256::new();
@@ -312,7 +375,13 @@ pub(crate) fn download_and_hash_cfg(
                 ));
             }
         }
-        if total > 0 {
+        if streamed {
+            let pct = pct_of(win.done_before + got, win.total);
+            if pct != last_pct {
+                set_download_percent(Some(pct));
+                last_pct = pct;
+            }
+        } else if total > 0 {
             let pct = ((got as f64 / total as f64) * 100.0).min(100.0) as u8;
             if pct != last_pct {
                 set_download_percent(Some(pct));
@@ -350,10 +419,31 @@ pub(crate) fn download_mirrored_cfg(
     probe: Duration,
     min_bps: f64,
 ) -> Result<(String, String), String> {
+    download_mirrored_win(
+        asset,
+        dest,
+        ver,
+        bases,
+        probe,
+        min_bps,
+        ProgressWindow::SINGLE,
+    )
+}
+
+/// `download_mirrored_cfg` 的进度窗口版（见 `ProgressWindow`）。
+pub(crate) fn download_mirrored_win(
+    asset: &str,
+    dest: &Path,
+    ver: &str,
+    bases: &[String],
+    probe: Duration,
+    min_bps: f64,
+    win: ProgressWindow,
+) -> Result<(String, String), String> {
     let mut errors = Vec::new();
     for base in bases {
         eprintln!("[updater] 下载源：{base}");
-        match download_and_hash_cfg(&format!("{base}/v{ver}/{asset}"), dest, probe, min_bps) {
+        match download_and_hash_win(&format!("{base}/v{ver}/{asset}"), dest, probe, min_bps, win) {
             Ok(h) => return Ok((h, base.clone())),
             Err(e) => {
                 eprintln!("[updater] 源不可用（{e}），换下一个");

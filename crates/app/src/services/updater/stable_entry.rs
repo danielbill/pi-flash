@@ -180,14 +180,50 @@ fn copy_listed(src: &Path, dst: &Path, files: &[PathBuf]) -> Vec<PathBuf> {
     failed
 }
 
-/// 单文件复制：目标父目录按需创建；目标被锁（运行中镜像）时 Err 返回。
+/// 单文件复制：目标父目录按需创建；目标被锁（运行中镜像）时 Err 返回。源与目标
+/// 已是同一文件 = 到位，不算失败——080 硬链接复用让新载荷与稳定入口共享 inode，
+/// 跑在稳定入口里更新时预拷会撞自己（CopyFile 对同一 inode 的覆盖写报共享冲突，
+/// 文件完好）。
 fn copy_one(src: &Path, dst: &Path, rel: &Path) -> std::io::Result<()> {
     let to = dst.join(rel);
     if let Some(parent) = to.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    std::fs::copy(src.join(rel), &to)?;
-    Ok(())
+    match std::fs::copy(src.join(rel), &to) {
+        Ok(_) => Ok(()),
+        Err(e) => {
+            #[cfg(windows)]
+            if same_file(&src.join(rel), &to) {
+                return Ok(());
+            }
+            Err(e)
+        }
+    }
+}
+
+/// 两路径是否同一文件（Windows：同卷序列号 + 文件 ID）。只读打开，被
+/// FILE_SHARE_READ 句柄占着的文件也查得了。
+#[cfg(windows)]
+fn same_file(a: &Path, b: &Path) -> bool {
+    use std::os::windows::io::AsRawHandle as _;
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+    };
+    fn file_id(p: &Path) -> Option<(u32, u32, u32)> {
+        let f = std::fs::File::open(p).ok()?;
+        let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+        // SAFETY：info 是合法可写缓冲，f 的句柄在调用期间存活
+        let ok = unsafe { GetFileInformationByHandle(f.as_raw_handle() as isize, &mut info) } != 0;
+        ok.then_some((
+            info.dwVolumeSerialNumber,
+            info.nFileIndexHigh,
+            info.nFileIndexLow,
+        ))
+    }
+    match (file_id(a), file_id(b)) {
+        (Some(x), Some(y)) => x == y,
+        _ => false, // 查不到就当不是同一文件：宁可多试一次拷贝
+    }
 }
 
 /// T1 预拷（ab0c 优化）：落位后趁热把新载荷尽量刷进稳定入口——老进程锁得住

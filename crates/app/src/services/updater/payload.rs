@@ -309,6 +309,29 @@ pub(crate) fn touch_tree(dir: &Path) -> (usize, u128) {
             }
         }
     }
+    touch_files(files)
+}
+
+/// 只触指定的文件（相对 `dir`）：模块化通道（080-模块化载荷更新 §6）里只有解压
+/// 出来 / 回退拷贝的才是新 inode；硬链接与旧文件同 inode，杀软已扫过，不触。
+/// 返回（读到的文件数, 毫秒）。
+pub(crate) fn touch_paths(dir: &Path, rels: &[String]) -> (usize, u128) {
+    let files = rels
+        .iter()
+        .filter_map(|r| {
+            let p = dir.join(r);
+            std::fs::metadata(&p)
+                .ok()
+                .filter(|m| m.is_file() && m.len() > 0)
+                .map(|_| p)
+        })
+        .collect();
+    touch_files(files)
+}
+
+/// 把清单里的文件各读一遍（并行，最多 8 线程）。单文件失败只跳过：这只是优化，
+/// 不影响安装正确性。返回（读到的文件数, 毫秒）。
+fn touch_files(files: Vec<PathBuf>) -> (usize, u128) {
     let t0 = std::time::Instant::now();
     let next = AtomicUsize::new(0);
     let done = AtomicUsize::new(0);
