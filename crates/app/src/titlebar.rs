@@ -116,6 +116,12 @@ pub(crate) const HEIGHT: f32 = 40.;
 /// pub(crate)：overlay::close_btn 同几何（2026-12 用户令弹窗 × 同标准）。
 pub(crate) const WC_BTN: f32 = 28.;
 
+/// 窗口控制组尾距（X 盒 → 窗右缘，2026-12 用户令「X 右边距视觉上 =
+/// X–max 钮间距」）：钮间视觉空隙按墨迹量 = □(square) 墨迹内缩 5+3.2
+/// ≈8 + gap2 ≈ 10px；× 右侧无邻钮，盒外补同宽空白即墨迹距缘 ≈19 =
+/// □↔× 墨迹间距（盒级 2px 不够——图标内缩会把视觉空隙吃掉）。
+const WC_TRAIL_M: f32 = 10.;
+
 /// 左段（015 功能面板侧）：默认（面板居左）= 收放钮贴左 + 拖拽填充；
 /// 面板居右时本段是窗口右缘段，窗口控制钮（min/max/close）迁入此段
 /// 保持在窗口右上角，收放钮镜像到窗口控制钮旁（icon 换 panel-right），
@@ -474,6 +480,8 @@ fn caption_controls(
         .flex()
         .items_center()
         .gap(px(space::SP1))
+        // 尾距 = WC_TRAIL_M（X 右边距视觉对齐 X–max 钮间距，见常量注）
+        .mr(px(WC_TRAIL_M))
         .child(caption_button(WindowControlArea::Min, "minus", t))
         .child(caption_button(
             WindowControlArea::Max,
