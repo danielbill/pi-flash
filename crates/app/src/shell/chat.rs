@@ -173,6 +173,26 @@ pub(crate) struct WsUi {
     /// 已做过变更树初始展开的项目（038-4）：每 cwd 只 seed 一次，回老
     /// 项目保持用户折叠/展开习惯，不再自动撑开
     pub(crate) git_tree_seeded: std::collections::HashSet<PathBuf>,
+    // ---- 未提交变更 diff 页（Zed Uncommitted Changes 同位，039）----
+    /// 解析后的各文件 diff（工作区 vs HEAD + untracked 合成）；后台换入
+    pub(crate) diff_files: std::sync::Arc<Vec<crate::git_diff::UDiffFile>>,
+    /// 展平后的渲染行（文件头/@@带/diff 行）；数据或折叠集变化时重建
+    pub(crate) diff_rows: std::sync::Arc<Vec<crate::git_diff::DiffRow>>,
+    /// 全量 +n -n 统计
+    pub(crate) diff_add_del: (u64, u64),
+    /// refresh_diff 请求序号（后台换入守卫，同 git_refresh_gen）
+    pub(crate) diff_refresh_gen: u64,
+    /// diff 数据属于哪个树根（防串项目）
+    pub(crate) diff_files_root: PathBuf,
+    /// 已折叠的文件头（键 = 文件相对路径；默认全展开，Zed 同款）
+    pub(crate) diff_collapsed: std::collections::HashSet<String>,
+    /// 打开 tab 时要定位的文件（一次性；数据换入后滚到该文件头并清空）
+    pub(crate) diff_target: Option<PathBuf>,
+    /// 后台取 diff 中（空态区分「计算中/无变更」）
+    pub(crate) diff_loading: bool,
+    /// 工具条 Commit 展开的提交信息录入行（Zed CommitModal 同位简版）
+    pub(crate) diff_commit_open: bool,
+    pub(crate) diff_commit_input: gpui::Entity<TextInput>,
 }
 
 impl Chat {

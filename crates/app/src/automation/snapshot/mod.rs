@@ -94,6 +94,7 @@ fn content_view_str(v: crate::ContentView) -> &'static str {
         crate::ContentView::Search => "search",
         crate::ContentView::SessionSearch => "session_search",
         crate::ContentView::Plugin => "plugin",
+        crate::ContentView::GitDiff => "git-diff",
     }
 }
 

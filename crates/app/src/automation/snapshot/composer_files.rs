@@ -255,6 +255,7 @@ pub(super) fn files_surface(chat: &Chat, cx: &Context<Chat>) -> Value {
             crate::PanelTab::PfMarket => json!({"pf_market": true}),
             crate::PanelTab::Tasks => json!({"tasks": true}),
             crate::PanelTab::Search => json!({"search": true}),
+            crate::PanelTab::GitDiff => json!({"git_diff": true}),
             crate::PanelTab::SessionSearch => json!({"session_search": true}),
             crate::PanelTab::Plugin { pkg, page } => {
                 json!({"plugin_tab": {"pkg": pkg, "page": page}})

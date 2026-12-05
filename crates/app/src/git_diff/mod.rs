@@ -1,0 +1,420 @@
+//! 未提交变更 diff 页（039；Zed `Uncommitted Changes` ProjectDiff 同位）。
+//!
+//! 与 Zed 的路线差异（调研结论 2026-12-29）：Zed 走 multi_buffer excerpt
+//! 投影 + BufferDiff 增量（3~4 万行地基），PF 走**快照渲染**——后台一把
+//! `git diff HEAD -- .` 拿 unified patch → [`parse::parse_unified`] 单列
+//! 模型 → vlist 等高行渲染。无 Anchor/乐观 pending，刷新即整页重算。
+//!
+//! 语义口径（用户定案）：
+//! - 入口唯一 = 点击「只看变更」文件条目（`open_git_diff_tab`）；
+//! - 本页 checkbox / Stage All / Unstage All = **真实 git 暂存区**（对齐
+//!   Zed）；文件树勾选提交域（`commit_pick`，勾选即暂存）保留不动——
+//!   两套并存，038-4 提交链先 reset 会清掉本页暂存，以最后操作为准；
+//! - Commit = 提交暂存区（原生 `git commit -m`，**不**自动 push）；
+//! - 一期渲染 = 红绿底白字，无语法高亮、无行内折叠 hunk。
+
+mod parse;
+mod render;
+
+pub(crate) use render::page;
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use gpui::{Context, prelude::*};
+
+use crate::Chat;
+use crate::i18n::tr;
+use crate::services::git::{self, GitStatus};
+use crate::session::diff::CellKind;
+use crate::ui::vlist;
+
+/// vlist 句柄表 id（跨帧复用，gpui.md 滚动纪律）
+const LIST_ID: &'static str = "git-diff-list";
+/// 统一行高：文件头/@@ 带/diff 行同高（vlist 等高契约）
+pub(crate) const DIFF_ROW_H: f32 = 26.;
+
+/// 单列 diff 行：双行号（旧/新）+ 文本。
+#[derive(Debug, Clone)]
+pub(crate) struct ULine {
+    pub(crate) old_no: Option<u64>,
+    pub(crate) new_no: Option<u64>,
+    pub(crate) kind: CellKind,
+    pub(crate) text: String,
+}
+
+/// 顺序流行：@@ 带保留作导航锚（032 split 解析器刻意丢弃，本页要）。
+#[derive(Debug, Clone)]
+pub(crate) enum URow {
+    Hunk(String),
+    Line(ULine),
+}
+
+/// 一个文件的 diff 快照。`path` = 仓库相对路径（展示/折叠键/定位键）；
+/// `add/del` = 从行直接数（免一次 numstat 子进程）；`staged`/`deleted`
+/// 取自 status（Open File 按钮与 checkbox 的依据）。
+#[derive(Debug, Clone)]
+pub(crate) struct UDiffFile {
+    pub(crate) path: String,
+    pub(crate) old_path: Option<String>,
+    pub(crate) rows: Vec<URow>,
+    pub(crate) add: u32,
+    pub(crate) del: u32,
+    pub(crate) binary: bool,
+    pub(crate) staged: bool,
+    pub(crate) deleted: bool,
+}
+
+/// 展平后的渲染行：vlist 按下标取行。
+#[derive(Debug, Clone)]
+pub(crate) struct DiffRow {
+    pub(crate) file: usize,
+    pub(crate) kind: DiffRowKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DiffRowKind {
+    /// 文件头（折叠 chevron + 路径 + 统计 + 暂存 checkbox + Open File）
+    Header,
+    /// `rows` 下标（Hunk 带或 diff 行）
+    Row(usize),
+}
+
+// ---------------------------------------------------------------------------
+// 数据面：打开 / 刷新 / 换入 / 展平
+// ---------------------------------------------------------------------------
+
+impl Chat {
+    /// 打开（或激活）未提交变更 tab，可选定位到某文件。单例（Search 同款）。
+    pub(crate) fn open_git_diff_tab(&mut self, target: Option<PathBuf>, cx: &mut Context<Self>) {
+        self.ws.diff_target = target;
+        let existing = self
+            .ws
+            .panel_tabs
+            .iter()
+            .position(|t| matches!(t, crate::PanelTab::GitDiff));
+        match existing {
+            Some(ix) => {
+                self.activate_panel_tab(ix, cx);
+                self.set_content_view(crate::ContentView::GitDiff);
+            }
+            None => {
+                self.ws.panel_tabs.push(crate::PanelTab::GitDiff);
+                let ix = self.ws.panel_tabs.len() - 1;
+                self.activate_panel_tab(ix, cx);
+                self.set_content_view(crate::ContentView::GitDiff);
+            }
+        }
+        self.refresh_diff(cx);
+        cx.notify();
+    }
+
+    /// 刷新 diff 数据（后台换入，gen+root 双守卫同 refresh_git）。tab 未开
+    /// 且无定位目标时跳过——fs watch 泵每 150ms 都会喊一次，别空烧子进程。
+    pub(crate) fn refresh_diff(&mut self, cx: &mut Context<Self>) {
+        let tab_open = self
+            .ws
+            .panel_tabs
+            .iter()
+            .any(|t| matches!(t, crate::PanelTab::GitDiff));
+        if !tab_open && self.ws.diff_target.is_none() {
+            return;
+        }
+        let Some(root) = self.ws.tree_root.clone() else {
+            if !self.ws.diff_files.is_empty() {
+                self.ws.diff_files = Arc::new(Vec::new());
+                self.ws.diff_rows = Arc::new(Vec::new());
+                self.ws.diff_add_del = (0, 0);
+                self.ws.diff_files_root = PathBuf::new();
+                self.ws.diff_loading = false;
+                cx.notify();
+            }
+            return;
+        };
+        self.ws.diff_refresh_gen += 1;
+        let seq = self.ws.diff_refresh_gen;
+        self.ws.diff_loading = true;
+        if self.ws.diff_files_root != root {
+            // 换根瞬间清旧根痕迹
+            self.ws.diff_files = Arc::new(Vec::new());
+            self.ws.diff_rows = Arc::new(Vec::new());
+            self.ws.diff_add_del = (0, 0);
+            self.ws.diff_files_root = root.clone();
+        }
+        cx.spawn(async move |this, cx| {
+            let (files, _) = {
+                let root_bg = root.clone();
+                cx.background_spawn(async move { fetch_diff(&root_bg) })
+                    .await
+            };
+            let _ = this.update(cx, |chat, cx| {
+                if chat.ws.diff_refresh_gen != seq
+                    || chat.ws.tree_root.as_deref() != Some(root.as_path())
+                {
+                    return;
+                }
+                chat.ws.diff_loading = false;
+                let total_add = files.iter().map(|f| f.add as u64).sum();
+                let total_del = files.iter().map(|f| f.del as u64).sum();
+                chat.ws.diff_files = Arc::new(files);
+                chat.ws.diff_add_del = (total_add, total_del);
+                chat.rebuild_diff_rows();
+                // 一次性定位：滚到目标文件头并清旗标
+                if let Some(target) = chat.ws.diff_target.take() {
+                    let ix = chat.ws.diff_rows.iter().position(|r| {
+                        r.kind == DiffRowKind::Header
+                            && chat
+                                .ws
+                                .diff_files
+                                .get(r.file)
+                                .is_some_and(|f| root.join(&f.path) == target)
+                    });
+                    if let Some(ix) = ix {
+                        vlist::scroll_handle(LIST_ID)
+                            .scroll_to_item_strict(ix, gpui::ScrollStrategy::Top);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// 折叠/展开一个文件头（键 = 相对路径）。
+    pub(crate) fn diff_toggle_collapse(&mut self, path: &str, cx: &mut Context<Self>) {
+        if !self.ws.diff_collapsed.remove(path) {
+            self.ws.diff_collapsed.insert(path.to_string());
+        }
+        self.rebuild_diff_rows();
+        cx.notify();
+    }
+
+    /// Stage / Unstage 一个文件（真实暂存区；后台跑完 git 面与本页一起刷）。
+    pub(crate) fn diff_stage_file(&mut self, path: &str, stage: bool, cx: &mut Context<Self>) {
+        let Some(root) = self.ws.tree_root.clone() else {
+            return;
+        };
+        let rel = PathBuf::from(path);
+        let cwd_err = root.clone();
+        cx.spawn(async move |this, cx| {
+            let res = cx
+                .background_spawn(async move {
+                    if stage {
+                        git::git_stage(&cwd_err, &rel)
+                    } else {
+                        git::git_unstage(&cwd_err, &rel)
+                    }
+                })
+                .await;
+            let _ = this.update(cx, |chat, cx| match res {
+                Ok(()) => {
+                    chat.refresh_git(cx);
+                    chat.refresh_diff(cx);
+                    cx.notify();
+                }
+                Err(e) => {
+                    chat.set_status(e, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Stage All（`git add -A`）/ Unstage All（`git reset -q`）。
+    pub(crate) fn diff_stage_all(&mut self, stage: bool, cx: &mut Context<Self>) {
+        let Some(root) = self.ws.tree_root.clone() else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let res = cx
+                .background_spawn(async move {
+                    if stage {
+                        git::git_stage_all(&root)
+                    } else {
+                        git::git_reset_all(&root)
+                    }
+                })
+                .await;
+            let _ = this.update(cx, |chat, cx| match res {
+                Ok(()) => {
+                    chat.refresh_git(cx);
+                    chat.refresh_diff(cx);
+                    cx.notify();
+                }
+                Err(e) => {
+                    chat.set_status(e, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// 展开工具条 Commit 录入行（Zed CommitModal 同位简版）。
+    pub(crate) fn diff_open_commit_row(&mut self, cx: &mut Context<Self>) {
+        if self.ws.diff_commit_open {
+            self.ws.diff_commit_open = false;
+            cx.notify();
+            return;
+        }
+        self.ws.diff_commit_open = true;
+        let input = self.ws.diff_commit_input.clone();
+        input.update(cx, |ti, cx| ti.focus_soon(cx));
+        cx.notify();
+    }
+
+    pub(crate) fn diff_close_commit_row(&mut self, cx: &mut Context<Self>) {
+        self.ws.diff_commit_open = false;
+        cx.notify();
+    }
+
+    /// 提交暂存区（原生 `git commit -m`；不自动 push——自动推是文件树
+    /// 「提交&推送」链的语义）。on_submit 路径进来时**禁 read 输入框**
+    /// （gpui.md:183 双租约），消息由回调参数传入，清空走 defer。
+    pub(crate) fn diff_commit_staged(&mut self, msg: &str, cx: &mut Context<Self>) {
+        let Some(root) = self.ws.tree_root.clone() else {
+            return;
+        };
+        let msg = msg.trim().to_string();
+        if msg.is_empty() {
+            self.set_status(tr("git_diff.commit_empty").to_string(), cx);
+            return;
+        }
+        self.ws.diff_commit_open = false;
+        cx.spawn(async move |this, cx| {
+            let res = cx
+                .background_spawn(async move { git::git_commit(&root, &msg) })
+                .await;
+            let _ = this.update(cx, |chat, cx| match res {
+                Ok(()) => {
+                    let input = chat.ws.diff_commit_input.clone();
+                    cx.defer(move |app| {
+                        input.update(app, |ti, cx| ti.set_value(String::new(), cx));
+                    });
+                    chat.set_status(tr("git_diff.committed").to_string(), cx);
+                    chat.refresh_git(cx);
+                    chat.refresh_diff(cx);
+                    cx.notify();
+                }
+                Err(e) => {
+                    chat.set_status(e, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// hunk 导航（工具条 ↑↓）：从 vlist 滚动位推当前视口顶行，找上/下一条
+    /// @@ 带，strict Top 定位。禁手写偏移（gpui.md 滚动纪律）。
+    pub(crate) fn diff_nav_hunk(&mut self, dir: isize, cx: &mut Context<Self>) {
+        let rows = self.ws.diff_rows.clone();
+        let files = self.ws.diff_files.clone();
+        let is_hunk = |r: &DiffRow| match &r.kind {
+            DiffRowKind::Row(ix) => files
+                .get(r.file)
+                .and_then(|f| f.rows.get(*ix))
+                .is_some_and(|u| matches!(u, URow::Hunk(_))),
+            DiffRowKind::Header => false,
+        };
+        let hunk_ixs: Vec<usize> = rows
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| is_hunk(r))
+            .map(|(ix, _)| ix)
+            .collect();
+        let top = {
+            let y = vlist::scroll_handle(LIST_ID)
+                .0
+                .borrow()
+                .base_handle
+                .offset()
+                .y;
+            f32::from(-y) / DIFF_ROW_H
+        };
+        let jump = if dir > 0 {
+            // 下一条：视口顶行（不含）之后的第一个 @@ 带
+            hunk_ixs.into_iter().find(|&ix| (ix as f32) > top + 0.5)
+        } else {
+            hunk_ixs.into_iter().rev().find(|&ix| (ix as f32) < top)
+        };
+        let Some(ix) = jump else {
+            return;
+        };
+        vlist::scroll_handle(LIST_ID).scroll_to_item_strict(ix, gpui::ScrollStrategy::Top);
+        cx.notify();
+    }
+
+    /// 数据/折叠集变化后重建展平行表。
+    fn rebuild_diff_rows(&mut self) {
+        let mut v = Vec::new();
+        for (fi, f) in self.ws.diff_files.iter().enumerate() {
+            v.push(DiffRow {
+                file: fi,
+                kind: DiffRowKind::Header,
+            });
+            if self.ws.diff_collapsed.contains(&f.path) {
+                continue;
+            }
+            for (ri, _) in f.rows.iter().enumerate() {
+                v.push(DiffRow {
+                    file: fi,
+                    kind: DiffRowKind::Row(ri),
+                });
+            }
+        }
+        self.ws.diff_rows = Arc::new(v);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 后台取数
+// ---------------------------------------------------------------------------
+
+/// 一次后台任务拿全 diff：patch 文本（HEAD 失败回退无 HEAD 仓库的双段）+
+/// status（staged/deleted/untracked 标记）+ untracked 全+行合成。按路径
+/// 排序保证条目序稳定（点条目定位/导航都依赖稳定序）。
+fn fetch_diff(root: &Path) -> (Vec<UDiffFile>, (u64, u64)) {
+    let patch = match git::git_diff_patch(root) {
+        Ok(p) => p,
+        Err(_) => String::new(),
+    };
+    let status = git::git_status_files(root);
+    let mut files = parse::parse_unified(&patch);
+
+    // status 对账：staged / deleted 标记 + 收集 untracked
+    let mut staged_set: Vec<String> = Vec::new();
+    let mut untracked: Vec<String> = Vec::new();
+    for gf in &status {
+        let Ok(rel) = gf.path.strip_prefix(root) else {
+            continue;
+        };
+        let rel = rel.to_string_lossy().replace('\\', "/");
+        if gf.staged {
+            staged_set.push(rel.clone());
+        }
+        if gf.status == GitStatus::Untracked && !gf.staged {
+            untracked.push(rel);
+        }
+    }
+    for f in &mut files {
+        f.staged = staged_set.iter().any(|s| *s == f.path);
+        // 删除文件：只有旧路径（--- 侧），无任何 + 行
+        f.deleted = f.old_path.is_some()
+            && f.add == 0
+            && f.del > 0
+            && f.rows
+                .iter()
+                .all(|r| matches!(r, URow::Line(l) if l.kind != CellKind::Added));
+    }
+    // untracked 合成（git diff 天然不含）；已暂存的新文件走 diff 正常出现
+    for rel in untracked {
+        if files.iter().any(|f| f.path == rel) {
+            continue;
+        }
+        let content = std::fs::read_to_string(root.join(&rel)).ok();
+        files.push(parse::synth_untracked(&rel, root, content.as_deref()));
+    }
+    files.sort_by(|a, b| a.path.cmp(&b.path));
+    let add = files.iter().map(|f| f.add as u64).sum();
+    let del = files.iter().map(|f| f.del as u64).sum();
+    (files, (add, del))
+}

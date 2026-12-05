@@ -84,6 +84,7 @@ pub(super) fn dispatch(
                     ContentView::Search => "search",
                     ContentView::SessionSearch => "session_search",
                     ContentView::Plugin => "plugin",
+                    ContentView::GitDiff => "git-diff",
                 },
             }))
         }

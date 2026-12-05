@@ -38,6 +38,8 @@ pub(crate) fn content_main(
         ContentView::Tasks => crate::tasks::view::page(chat, weak, window, cx),
         // 083 项目搜索（Zed ProjectSearchView 同位：内容区 tab）
         ContentView::Search => crate::search::view(chat, weak, window, cx),
+        // 未提交变更 diff 页（Zed Uncommitted Changes 同位；点变更条目打开）
+        ContentView::GitDiff => crate::git_diff::page(chat, weak, window, cx),
         // 会话查询（同版式，只查询）
         ContentView::SessionSearch => crate::search::session_view(chat, weak, t),
         // 090 插件预览页签（契约 v2.4 dock="tab"）：整页声明式树，
@@ -181,6 +183,7 @@ pub(crate) fn term_view(
             crate::PanelTab::PfMarket => div().into_any_element(),
             crate::PanelTab::Tasks => div().into_any_element(),
             crate::PanelTab::Search => div().into_any_element(),
+            crate::PanelTab::GitDiff => div().into_any_element(),
             crate::PanelTab::SessionSearch => div().into_any_element(),
             // 插件预览页签不是终端，body 走 content.rs 的 ContentView 分支
             crate::PanelTab::Plugin { .. } => div().into_any_element(),

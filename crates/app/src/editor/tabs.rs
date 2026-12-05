@@ -129,6 +129,7 @@ impl Chat {
             Some(PanelTab::Tasks) => ContentView::Tasks,
             Some(PanelTab::PfMarket) => ContentView::PfMarket,
             Some(PanelTab::Search) => ContentView::Search,
+            Some(PanelTab::GitDiff) => ContentView::GitDiff,
             Some(PanelTab::SessionSearch) => ContentView::SessionSearch,
             Some(PanelTab::File(_)) => ContentView::File,
             // 插件预览页签（契约 v2.4）：内容渲染按活跃标签 pkg 现查（content.rs）

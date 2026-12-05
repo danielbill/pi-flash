@@ -33,6 +33,7 @@ pub(crate) use dialogs::{ask_card, ext_ui};
 pub(crate) use services::models_config;
 mod editor;
 mod function_panel;
+mod git_diff;
 mod i18n;
 #[cfg(test)]
 mod i18n_audit;

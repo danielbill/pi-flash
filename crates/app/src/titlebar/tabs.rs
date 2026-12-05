@@ -134,6 +134,14 @@ pub(super) fn tab_strip(chat: &mut Chat, cx: &mut gpui::Context<Chat>) -> gpui::
                 Some("search"),
                 ContentView::SessionSearch,
             ),
+            // 未提交变更 diff 页（Zed Uncommitted Changes 同位）
+            crate::PanelTab::GitDiff => (
+                tr("git_diff.title").into(),
+                None,
+                false,
+                Some("icon-viewdiff"),
+                ContentView::GitDiff,
+            ),
             // 090 插件预览页签（契约 v2.4 dock="tab"）：标题 = 清单 title
             //（随语言，宿主解释清单；零插件名硬编码），图标通用 puzzle
             crate::PanelTab::Plugin { pkg, .. } => {

@@ -573,6 +573,8 @@ fn changes_row(
                 },
             )]);
         }
+        let fp_pick = row.path.clone();
+        let weak_pick = weak.clone();
         el = el
             .text_color(name_color_hsla)
             .child(
@@ -584,28 +586,38 @@ fn changes_row(
                     .text_ellipsis()
                     .child(text),
             )
-            // 勾选框列：固定宽 + 不可收缩，名字多长都推不动它
+            // 勾选框列：固定宽 + 不可收缩，名字多长都推不动它；自带点击
+            //（切换勾选，stop_propagation 不触发行的开 diff）——2026-12-29
+            // 定案：点文件条目 = 打开未提交变更 diff 页，勾选收进 checkbox
             .child(
                 div()
+                    .id(SharedString::from(format!(
+                        "chg-pick-{}",
+                        row.path.display()
+                    )))
                     .flex_shrink_0()
                     .w(px(crate::ui::tokens::checkbox::SIZE_XL))
-                    // 038-2：勾选框右对齐（视觉件 = ui/kit checkbox，点行车
-                    // 勾选切换，见下方 on_click）；038-3 终验收升 XL 20px
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        let _ = weak_pick.update(cx, |c, cx| {
+                            if c.ws.commit_pick.remove(&fp_pick) {
+                                cx.notify();
+                            } else {
+                                c.ws.commit_pick.insert(fp_pick.clone());
+                                cx.notify();
+                            }
+                        });
+                    })
+                    // 038-2：勾选框右对齐（视觉件 = ui/kit checkbox）；
+                    // 038-3 终验收升 XL 20px
                     .child(crate::ui::kit::checkbox_xl(picked)),
             );
         let fp = row.path.clone();
         let weak_click = weak.clone();
-        // on_click 与树行同款（mouse-up 触发，面板内点击语义统一）；
-        // 勾选视图点选 = 切换勾选（不开文件）
+        // 点文件条目 = 打开未提交变更 diff 页（039 唯一入口，2026-12-29
+        // 用户定案；替代旧「行点选 = 切换勾选」——勾选已收进 checkbox）
         el = el.on_click(move |_, _, cx| {
-            let _ = weak_click.update(cx, |c, cx| {
-                if c.ws.commit_pick.remove(&fp) {
-                    cx.notify();
-                } else {
-                    c.ws.commit_pick.insert(fp.clone());
-                    cx.notify();
-                }
-            });
+            let _ = weak_click.update(cx, |c, cx| c.open_git_diff_tab(Some(fp.clone()), cx));
         });
     }
     el.child(super::rows::tree_right_click(&weak, &row))

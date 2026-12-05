@@ -117,6 +117,10 @@ pub(crate) enum ContentView {
     Tasks,
     /// 083 项目搜索 tab（PanelTab::Search；搜索面板 + 结果列表）
     Search,
+    /// 未提交变更 diff 页（PanelTab::GitDiff；Zed Uncommitted Changes 同位：
+    /// 单例整页 unified diff，文件头可折叠/勾选暂存，工具条 Stage/Commit）。
+    /// 入口唯一 = 点击「只看变更」文件条目（用户定案）
+    GitDiff,
     /// 会话查询 tab（PanelTab::SessionSearch；同版式，只查询）
     SessionSearch,
     /// 090 插件预览页签（契约 v2.4 `panels[].dock = "tab"`）：单例、
@@ -342,6 +346,8 @@ pub(crate) enum PanelTab {
     Tasks,
     /// 083 项目搜索（单例 tab；Ctrl+L / 文件树「搜索文件」打开，Zed ProjectSearchView 同位）
     Search,
+    /// 未提交变更 diff 页（单例 tab；点「只看变更」文件条目打开）
+    GitDiff,
     /// 会话查询（单例 tab；Ctrl+K 打开，与 083 同版式但**只查询**）
     SessionSearch,
     /// 090 插件预览页签（契约 v2.4 dock="tab"）：pkg = 顶层包目录名
@@ -389,6 +395,7 @@ pub(crate) enum TabKey {
     Plugin { pkg: String, page: String },
     Observer { key: String },
     Task { key: String },
+    GitDiff,
 }
 
 impl PanelTab {
@@ -401,6 +408,7 @@ impl PanelTab {
             PanelTab::PfMarket => TabKey::PfMarket,
             PanelTab::Tasks => TabKey::Tasks,
             PanelTab::Search => TabKey::Search,
+            PanelTab::GitDiff => TabKey::GitDiff,
             PanelTab::SessionSearch => TabKey::SessionSearch,
             PanelTab::Plugin { pkg, page } => TabKey::Plugin {
                 pkg: pkg.clone(),
@@ -435,6 +443,7 @@ impl PanelTab {
             PanelTab::PfMarket => ContentView::PfMarket,
             PanelTab::Tasks => ContentView::Tasks,
             PanelTab::Search => ContentView::Search,
+            PanelTab::GitDiff => ContentView::GitDiff,
             PanelTab::SessionSearch => ContentView::SessionSearch,
             PanelTab::Plugin { .. } => ContentView::Plugin,
         }
@@ -452,6 +461,7 @@ impl PanelTab {
             PanelTab::PfMarket => to == ContentView::PfMarket,
             PanelTab::Tasks => to == ContentView::Tasks,
             PanelTab::Search => to == ContentView::Search,
+            PanelTab::GitDiff => to == ContentView::GitDiff,
             PanelTab::SessionSearch => to == ContentView::SessionSearch,
             PanelTab::Plugin { .. } => to == ContentView::Plugin,
         }

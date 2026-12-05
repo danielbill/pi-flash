@@ -92,6 +92,26 @@ impl Chat {
                 md_preview_list: gpui::ListState::new(0, gpui::ListAlignment::Top, px(1000.)),
                 md_preview_list_path: None,
                 md_preview_focus: cx.focus_handle(),
+                diff_files: std::sync::Arc::new(Vec::new()),
+                diff_rows: std::sync::Arc::new(Vec::new()),
+                diff_add_del: (0, 0),
+                diff_refresh_gen: 0,
+                diff_files_root: PathBuf::new(),
+                diff_collapsed: std::collections::HashSet::new(),
+                diff_target: None,
+                diff_loading: false,
+                diff_commit_open: false,
+                diff_commit_input: {
+                    let input = cx.new(|cx| {
+                        TextInput::new(cx)
+                            .placeholder(tr("git_diff.commit_placeholder"))
+                            .lines(2)
+                            .submit_on_enter()
+                            .shift_enter_newline()
+                            .flat()
+                    });
+                    input
+                },
                 fs_watch_tx,
                 fs_watch_rx: Some(fs_watch_rx_ch),
                 cwd: None,
@@ -497,6 +517,19 @@ impl Chat {
             let weak_git = entity_for_git.downgrade();
             ti.set_on_submit(Box::new(move |v, cx| {
                 let _ = weak_git.update(cx, |c, cx| c.git_commit_staged(v, cx));
+            }));
+        });
+        // 039 diff 页：Enter = 提交暂存区，Esc = 收起录入行（同 gpui.md:183
+        // 双租约范式：回调只递值不摸输入框实体，清空走 defer）
+        let entity_for_diff = cx.entity();
+        chat.ws.diff_commit_input.update(cx, |ti, _| {
+            let weak_diff = entity_for_diff.downgrade();
+            let weak_esc = entity_for_diff.downgrade();
+            ti.set_on_submit(Box::new(move |v, cx| {
+                let _ = weak_diff.update(cx, |c, cx| c.diff_commit_staged(v, cx));
+            }));
+            ti.set_on_escape(Box::new(move |cx| {
+                let _ = weak_esc.update(cx, |c, cx| c.diff_close_commit_row(cx));
             }));
         });
         chat

@@ -212,6 +212,28 @@ pub fn git_numstat(cwd: &Path) -> (u64, u64) {
     (add, del)
 }
 
+/// 未提交变更页（039）：全量 unified patch 文本。`git diff HEAD`（工作区
+/// + 暂存区 vs HEAD，Zed Uncommitted 同口径）；仓库一笔提交都没有时
+/// HEAD 不存在，回退 `--cached` + 纯 diff 两段拼接（新库首提交前也能看）。
+/// `--no-ext-diff --no-color` 同 git_numstat：禁外部 diff 驱动/剥 ANSI，
+/// 保输出机器可读。
+pub fn git_diff_patch(cwd: &Path) -> Result<String, String> {
+    if let Some(text) = run_git(
+        cwd,
+        &["diff", "--no-color", "--no-ext-diff", "HEAD", "--", "."],
+    ) {
+        return Ok(text);
+    }
+    let cached = run_git(
+        cwd,
+        &["diff", "--cached", "--no-color", "--no-ext-diff", "--", "."],
+    )
+    .ok_or_else(|| "git diff failed".to_string())?;
+    let plain =
+        run_git(cwd, &["diff", "--no-color", "--no-ext-diff", "--", "."]).unwrap_or_default();
+    Ok(format!("{cached}{plain}"))
+}
+
 fn run_git_checked(cwd: &Path, args: &[&str]) -> Result<String, String> {
     let out = git_cmd(cwd, args).output().map_err(|e| e.to_string())?;
     if out.status.success() {
