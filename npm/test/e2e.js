@@ -207,6 +207,7 @@ const MOD_V9 = "9.9.11"; // node 资产服务端 500
 const MOD_V10 = "9.9.12"; // pi-core 资产哈希对得上、但不是 zip（解压必败）
 const MOD_V11 = "9.9.13"; // 本地 node.exe 被改 + node 条目指向已清掉的旧 release
 const MOD_V12 = "9.9.14"; // pi-core 资产是合法的空 zip（哈希对得上，解压出零个文件）
+const MOD_V13 = "9.9.15"; // manifest.json 缺席（迁移期老版本 / 资产没挂全）
 // 冒充 081 应用内更新落的目录版本：须 < 壳版本 9.9.1，补齐才会被触发
 const FAKE_081 = "9.9.0";
 
@@ -965,6 +966,33 @@ async function main() {
     "两次拿到的内容一致",
     sha256File(path.join(kaDir, "m.json")) === sha256File(path.join(kaDir, "m.json.2")),
   );
+
+  console.log(`\n㉓ manifest 404 → 回落整包（迁移期老版本，§8）`);
+  const rel13 = nextRelease(MOD_V13, rel5);
+  fs.rmSync(path.join(modSite, `v${MOD_V13}`, "manifest.json")); // 整包 + sidecar 保留
+  fs.writeFileSync(path.join(pay7, ".payload-version"), `${FAKE_081}\n`);
+  setLatest(MOD_V13);
+  modLog.length = 0;
+  r = await nodeRun(fetcherOf(prefix7), [], modEnv);
+  const full13 = `pi-flash-${MOD_V13}-win32-x64.zip`;
+  check(`补齐成功（载荷 = ${MOD_V13}）`, r.status === 0 && stampOf(prefix7) === MOD_V13, (r.stderr || "").slice(-400));
+  check(
+    "请求序列 = manifest（404）+ 整包 + sidecar：零模块 zip",
+    modLog.join("\n") ===
+      [`/v${MOD_V13}/manifest.json`, `/v${MOD_V13}/${full13}`, `/v${MOD_V13}/${full13}.sha256`].join("\n"),
+    modLog.join(" "),
+  );
+  check(
+    "日志标明无 manifest 并回落",
+    /无 manifest\.json，回落整包/.test(r.stderr),
+    (r.stderr || "").split(/\r?\n/).filter((line) => /manifest|回落/.test(line)).join(" | "),
+  );
+  check(
+    "载荷树 = 整包内容",
+    sameList(payloadFiles(pay7), listFiles(rel13.tree)) &&
+      sameDigest(treeDigest(pay7, payloadFiles(pay7)), treeDigest(rel13.tree)),
+  );
+  check("整包通道不写模块戳", modulesOf(pay7) === null);
 
   siteSrv.close();
   badSrv.close();

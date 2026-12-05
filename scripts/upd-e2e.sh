@@ -22,8 +22,8 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 ROOT_W=$(pwd -W)                     # D:/ai_workspace/pi-flash（Windows 侧路径，给 app 用）
 T=tmp/upd-e2e
-PUI=target/debug/pif-ui.exe
-APP=target/debug/pi-flash.exe
+PUI=${PUI:-target/debug/pif-ui.exe}      # 可用环境变量覆盖（如 release 口径：PUI=target/release/pif-ui.exe）
+APP=${APP:-target/debug/pi-flash.exe}
 T=tmp/upd-e2e
 T_WIN=${T//\//\\}                 # tmp\upd-e2e（PowerShell 眼里的相对路径）
 PORT=18765
@@ -168,6 +168,10 @@ else
   bad "新载荷目录/版本戳不对" "$(ls -d "$T"/pkg/payload-* 2>/dev/null | tr '\n' ' ')"
 fi
 [ -d "$NEWDIR/vendor/pi" ] && ok "新载荷内容完整（vendor/pi 在位）" || bad "新载荷内容不完整"
+# ④ 起组件式场景的运行 exe 必须带 080 逻辑：整包里解出来的 pi-flash.exe 是真
+# release 产物（无 manifest 分支），按夹具「只改文件名与版本号」惯例换成当前构建
+rm -f "$NEWDIR/pi-flash.exe" && cp "$APP" "$NEWDIR/pi-flash.exe" \
+  && ok "payload-$NEW_VER 的 exe 已换当前构建（带 080 更新器）" || bad "换 exe 失败"
 [ "$(cat "$T/pkg/payload/.payload-version" | tr -d '\r\n')" = "$REAL_VER" ] \
   && ok "旧载荷目录未被碰（仍 v$REAL_VER）" || bad "旧载荷目录被改动了"
 [ -z "$(ls -d "$T"/pkg/update.tmp-* 2>/dev/null)" ] && ok "无 update.tmp-* 半截残留" || bad "有 update.tmp-* 残留"
@@ -201,6 +205,131 @@ sleep 2
 launch_shim
 wait_for 60 has_proc "payload-$NEW_VER" && ok "旧 exe 直启后运行的是 payload-$NEW_VER" || bad "交接失败" "$(running_paths | tr '\n' ' ')"
 grep -q "交接给已就位的新载荷 v$NEW_VER" "$T/app.log" && ok "日志有交接记录" || bad "日志无交接记录"
+
+# --- 阶段④-⑦ 组件式（080-模块化载荷更新 §6/§8）--------------------------
+# 真实载荷树（payload-$NEW_VER = dist 内容）按发版侧规则拆四模块（mk_modules.mjs，
+# 复用 module_pack 的拆分/哈希/内容键），逐版推进 manifest 场景。请求清单从假源
+# http.log 取（python http.server 每请求一行，含 404）。
+step "④-⑦ 组件式更新（manifest 四场景）"
+MK="test/080-模块化载荷更新/T4-e2e夹具/mk_modules.mjs"
+[ -f "$MK" ] || { bad "缺 $MK"; exit 1; }
+bump() { IFS=. read -r a b c <<<"$1"; echo "$a.$b.$((c+1))"; }
+V2=$(bump "$NEW_VER"); V3=$(bump "$V2"); V4=$(bump "$V3"); V5=$(bump "$V4")
+log_from() { # log_from <标记行>：打印 http.log 从该行之后的 GET 路径清单
+  tail -n +$((($1)+1)) "$T/http.log" | sed -En 's/.*"GET ([^ ]+) HTTP\/[^"]*".*/\1/p'
+}
+log_mark() { wc -l < "$T/http.log"; }
+booted_flag() { $PUI wait --path app.booted --truthy --timeout 5 >/dev/null 2>&1; }
+# restart_into <版本> [quiet]
+#   默认（loud）：latest 指向目标版本重启 → 首启更新检查触发组件式下载 → 等 ready
+#   quiet：latest 翻回真版本重启 → 启动交接进已有的目标目录，零下载
+restart_into() {
+  local mode="${2:-}"
+  $PUI exec app.quit >/dev/null 2>&1
+  wait_for 30 no_proc "payload-" >/dev/null 2>&1
+  sleep 2
+  if [ "$mode" = "quiet" ]; then
+    release_json "$REAL_VER" > "$T/site/releases/latest"
+  else
+    release_json "$1" > "$T/site/releases/latest"
+  fi
+  launch_shim
+  $PUI clean >/dev/null 2>&1
+  wait_for 60 booted_flag >/dev/null 2>&1 || bad "实例起不来（目标 v$1）" "$(tail -5 "$T/app.log")"
+  if [ "$mode" = "quiet" ]; then
+    wait_for 60 has_proc "payload-$1" >/dev/null 2>&1 \
+      && ok "交接进 payload-$1（quiet，零下载）" \
+      || bad "没交接进 payload-$1" "$(running_paths | tr '\n' ' ')"
+  else
+    $PUI wait --path app.update.state --eq ready --timeout 900 >/dev/null 2>&1 \
+      && ok "进入 ready" || bad "v$1 未进 ready"
+  fi
+}
+
+step "④ 组件式首装（载荷无模块戳）→ 四模块全下，无整包"
+node "$MK" --src "$T/pkg/payload-$NEW_VER" --out "$T/site" --version "$V2" > "$T/mk-v2.log" 2>&1 \
+  && ok "v$V2 四模块拆包完成（manifest 就位）" \
+  || bad "mk_modules 失败" "$(tail -3 "$T/mk-v2.log")"
+mark=$(log_mark)
+restart_into "$V2"
+got=$(log_from "$mark" | tr '\n' ' ')
+echo "$got" | grep -q "/v$V2/manifest.json" && ok "请求了 manifest" || bad "④ 没请求 manifest" "$got"
+for m in app node pi-core exts; do
+  echo "$got" | grep -q "/v$V2/$m-$V2-win32-x64.zip" && ok "请求了 $m 模块 zip" || bad "④ 没请求 $m 模块 zip" "$got"
+done
+echo "$got" | grep -q "pi-flash-$V2-win32-x64.zip" && bad "④ 不该下整包" "$got" || ok "整包零请求"
+[ "$(cat "$T/pkg/payload-$V2/.payload-version" 2>/dev/null | tr -d '\r\n')" = "$V2" ] \
+  && ok "payload-$V2 落位" || bad "④ payload-$V2 未落位"
+[ -f "$T/pkg/payload-$V2/.payload-modules.json" ] && ok "模块戳随版本戳就位" || bad "④ 缺模块戳"
+[ -z "$(ls -d "$T"/pkg/update.tmp-* 2>/dev/null)" ] && ok "无残骸" || bad "④ 有 update.tmp-* 残留"
+restart_into "$V2" quiet
+
+step "⑤ 只变 app → 未变模块硬链接复用（零下载）"
+STAGE="$T/stage-v3"
+cp -al "$T/pkg/payload-$V2/." "$STAGE/" 2>/dev/null || cp -a "$T/pkg/payload-$V2/." "$STAGE/"
+rm -f "$STAGE/.payload-version" "$STAGE/.payload-modules.json"
+rm -f "$STAGE/CHANGELOG.md"; printf '# %s 组件式更新\n' "$V3" > "$STAGE/CHANGELOG.md"   # app 换字节
+node "$MK" --src "$STAGE" --out "$T/site" --version "$V3" \
+  --owner "node=$V2" --owner "pi-core=$V2" --owner "exts=$V2" > "$T/mk-v3.log" 2>&1 \
+  && ok "v$V3 资产就绪（node/pi-core/exts 沿用 v$V2 zip）" \
+  || bad "mk_modules v$V3 失败" "$(tail -3 "$T/mk-v3.log")"
+mark=$(log_mark)
+restart_into "$V3"
+got=$(log_from "$mark" | tr '\n' ' ')
+echo "$got" | grep -q "/v$V3/manifest.json" && ok "请求了 manifest" || bad "⑤ 没请求 manifest" "$got"
+echo "$got" | grep -q "/v$V3/app-$V3-win32-x64.zip" && ok "只请求了 app zip" || bad "⑤ 没请求 app zip" "$got"
+for m in node pi-core exts; do
+  echo "$got" | grep -q "$m-.*\.zip" && bad "⑤ $m 不该下载（应复用）" "$got" || ok "$m 零下载"
+done
+grep -q "组件式更新" "$T/pkg/payload-$V3/CHANGELOG.md" 2>/dev/null && ok "app 是新字节" || bad "⑤ app 字节没换"
+# 硬链接判定：v$V2 的 node.exe 与 v$V3 的应是同一文件（fsutil 列出全部链接路径）
+NODE_W="${ROOT_W//\//\\}\\$T_WIN\\pkg\\payload-$V2\\node.exe"
+HL=$(fsutil hardlink list "$NODE_W" 2>/dev/null | tr -d '\r' | grep -c "payload-$V3")
+[ "${HL:-0}" -ge 1 ] && ok "node.exe 硬链接复用（fsutil 认账）" || bad "⑤ node.exe 不是硬链接（fsutil: $(fsutil hardlink list "$NODE_W" 2>&1 | tail -2 | tr '\n' ' ')）"
+[ -f "$T/pkg/payload-$V3/.payload-modules.json" ] && ok "模块戳翻新" || bad "⑤ 缺模块戳"
+restart_into "$V3" quiet
+
+step "⑥ 复用清单失配（本地 pi-core 缺文件）→ 该模块降级回炉下载"
+rm -f "$T/pkg/payload-$V3/vendor/pi/VERSION"
+node "$MK" --manifest-only --src "$T/pkg/payload-$V3" --out "$T/site" --version "$V4" \
+  --owner "app=$V3" --owner "node=$V2" --owner "pi-core=$V2" --owner "exts=$V2" > "$T/mk-v4.log" 2>&1 \
+  && ok "v$V4 manifest 就绪（全部沿用）" \
+  || bad "mk_modules v$V4 失败" "$(tail -3 "$T/mk-v4.log")"
+mark=$(log_mark)
+restart_into "$V4"
+got=$(log_from "$mark" | tr '\n' ' ')
+echo "$got" | grep -q "/v$V4/manifest.json" && ok "请求了 manifest" || bad "⑥ 没请求 manifest" "$got"
+echo "$got" | grep -q "/v$V2/pi-core-$V2-win32-x64.zip" \
+  && ok "pi-core 按旧 tag（v$V2）回炉下载" || bad "⑥ 没回炉下载 pi-core" "$got"
+for m in app node exts; do
+  echo "$got" | grep -q "$m-.*\.zip" && bad "⑥ $m 不该下载（应复用）" "$got" || ok "$m 零下载"
+done
+[ -f "$T/pkg/payload-$V4/vendor/pi/VERSION" ] && ok "失配文件已补齐" || bad "⑥ vendor/pi/VERSION 没回来"
+restart_into "$V4" quiet
+
+step "⑦ 模块资产 404（被引用的旧 release 被清）→ 回落整包"
+node "$MK" --manifest-only --src "$T/pkg/payload-$V4" --out "$T/site" --version "$V5" \
+  --owner "app=$V3" --owner "node=$V2" --owner "pi-core=$V2" --owner "exts=$V2" > "$T/mk-v5.log" 2>&1 \
+  || { bad "mk_modules v$V5 失败" "$(tail -3 "$T/mk-v5.log")"; kill_test_instances; kill_port_server; exit 1; }
+APPASSET=$(node -e "const m=JSON.parse(require('fs').readFileSync(process.argv[1],'utf8'));console.log(m.modules.find(x=>x.name==='app').asset)" "$T/site/v$V5/manifest.json")
+# 若 manifest 各条目与本地戳 sha 全同 → 计划全「复用」→ 永不发起下载，404 撞不上。
+# 退回真实暴露面：整包用户升组件版（本地无戳 = 全模块当变更），而被引用的旧
+# release 已被清（tag 整体指到不存在的 v9.8.8）
+rm -f "$T/pkg/payload-$V4/.payload-modules.json"
+node -e "const f=process.argv[1];const m=JSON.parse(require('fs').readFileSync(f,'utf8'));m.modules.forEach(x=>{x.tag='v9.8.8'});require('fs').writeFileSync(f,JSON.stringify(m,null,2)+'\n')" "$T/site/v$V5/manifest.json"
+# 整包照发（迁移期）：真 zip 改名（同阶段①的口径）
+cp "$ZIP" "$T/site/v$V5/pi-flash-$V5-win32-x64.zip"
+( cd "$T/site/v$V5" && sha256sum "pi-flash-$V5-win32-x64.zip" > "pi-flash-$V5-win32-x64.zip.sha256" \
+  && cp "pi-flash-$V5-win32-x64.zip.sha256" SHA256SUMS )
+mark=$(log_mark)
+restart_into "$V5"
+got=$(log_from "$mark" | tr '\n' ' ')
+echo "$got" | grep -q "/v$V5/manifest.json" && ok "请求了 manifest" || bad "⑦ 没请求 manifest" "$got"
+echo "$got" | grep -q "/v9.8.8/$APPASSET" && ok "先试了 app 模块（404，旧 release 被清）" || bad "⑦ 没试 app 模块" "$got"
+echo "$got" | grep -q "pi-flash-$V5-win32-x64.zip" && ok "回落整包" || bad "⑦ 没回落整包" "$got"
+[ -f "$T/pkg/payload-$V5/pi-flash.exe" ] && ok "整包装上（payload-$V5 在位）" || bad "⑦ payload-$V5 不完整"
+[ ! -f "$T/pkg/payload-$V5/.payload-modules.json" ] && ok "整包通道不写模块戳" || bad "⑦ 不该有模块戳"
+release_json "$REAL_VER" > "$T/site/releases/latest"
 
 # --- 收尾 ---------------------------------------------------------------
 kill_test_instances
