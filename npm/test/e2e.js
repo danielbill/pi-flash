@@ -26,11 +26,12 @@
 //
 // 夹具：把 node 可执行文件冒充 pi-flash.exe（spawn 语义与真 exe 等价），
 // 载荷 zip 复刻 release.sh 的 Compress-Archive 包装目录布局（根为 pi-flash/）。
-// ⑬ 起的组件式夹具另用系统 bsdtar 从组装树切模块 zip（条目 = 载荷根、带目录条目、
-// 中文名 EFS/UTF-8，与 release.sh 同一条命令）；①-⑫ 的夹具刻意不供 manifest.json，
+// ⑬ 起的组件式夹具用纯 Node zip 写入器从组装树切模块 zip（条目 = 载荷根、带目录条目、
+// 中文名 EFS/UTF-8，与 release.sh 产物同构）；①-⑫ 的夹具刻意不供 manifest.json，
 // 逐例覆盖 404 回落整包。仅支持 win32-x64 开发机（fixture 布局按 win32 设计）。
 
 const { spawn, spawnSync } = require("child_process");
+const zlib = require("zlib");
 const http = require("http");
 const fs = require("fs");
 const path = require("path");
@@ -184,8 +185,7 @@ function modulesOf(dir) {
 // 组装树按发版侧归属切四份（规则同 scripts/module_pack.mjs）：node = node.exe、
 // pi-core = vendor/pi/**、exts = extensions/**，其余归 app（含混合目录 vendor/ 下不属于
 // pi-core 的散件）。未变模块不重压：manifest 条目原样沿用上版（tag 指回首发它的 release，
-// §9.3）——bsdtar 同一棵树重压出的 zip 字节就不同，重压模拟不出「未变」。
-const TAR = path.join(process.env.SystemRoot, "System32", "tar.exe");
+// §9.3）——同一棵树重压出的 zip 字节就不同，重压模拟不出「未变」。
 const MOD_NAMES = ["app", "node", "pi-core", "exts"];
 // 压缩根 =「子树整棵只属本模块」的最浅路径（§9.1）：vendor/ 是混合目录，app 只切到散件
 const MOD_ROOTS = {
@@ -211,13 +211,88 @@ const MOD_V13 = "9.9.15"; // manifest.json 缺席（迁移期老版本 / 资产�
 // 冒充 081 应用内更新落的目录版本：须 < 壳版本 9.9.1，补齐才会被触发
 const FAKE_081 = "9.9.0";
 
+// 夹具压缩：纯 Node 写经典 zip，不调系统 bsdtar。2026-12-05 实录：windows-2025 runner
+// 的 bsdtar 3.8.9 对非 ASCII 条目名（argv 经 ANSI 转码成 ????.txt）直接 0xC0000005 崩溃
+// 且零输出（本机 3.5.2 + 系统 UTF-8 码页侥幸全绿）——夹具绝不能再依赖随 runner 镜像
+// 漂移、按本机码页转码 argv 的外部压缩器。语义对齐 release.sh：条目名一律 UTF-8、
+// 非 ASCII 置 EFS 标志（0.5.0 实录：无标志名解压端落乱码）、目录条目、deflate。
+const CRC_TABLE = (() => {
+  const t = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    t[n] = c;
+  }
+  return t;
+})();
+function crc32(buf) {
+  let c = 0xffffffff;
+  for (const b of buf) c = CRC_TABLE[(c ^ b) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+// 固定 DOS 时间戳（2020-01-01 00:00:00）：同树同字节，压两版才能对出「真没变」
+const DOS_TIME = 0;
+const DOS_DATE = ((2020 - 1980) << 9) | (1 << 5) | 1;
+
 function tarZip(zip, cwdDir, entries) {
-  const r = spawnSync(
-    TAR,
-    ["-a", "--options", "zip:hdrcharset=UTF-8", "-cf", zip, "-C", cwdDir, ...entries],
-    { encoding: "utf8", windowsHide: true },
-  );
-  if (r.status !== 0) fatal(`夹具压缩失败 ${path.basename(zip)}：${r.stderr}`);
+  const list = [];
+  const walk = (abs, rel) => {
+    if (fs.statSync(abs).isDirectory()) {
+      list.push({ name: `${rel}/`, dir: true });
+      for (const e of fs.readdirSync(abs)) walk(path.join(abs, e), `${rel}/${e}`);
+    } else {
+      list.push({ name: rel, data: fs.readFileSync(abs) });
+    }
+  };
+  for (const entry of entries) {
+    const st = fs.statSync(path.join(cwdDir, entry));
+    if (st.isDirectory()) walk(path.join(cwdDir, entry), entry);
+    else list.push({ name: entry, data: fs.readFileSync(path.join(cwdDir, entry)) });
+  }
+  const chunks = [];
+  const central = [];
+  let offset = 0;
+  for (const it of list) {
+    const nameBuf = Buffer.from(it.name, "utf8");
+    const flags = /[^\x00-\x7F]/.test(it.name) ? 0x0800 : 0; // EFS：名字按 UTF-8 解
+    const data = it.dir ? Buffer.alloc(0) : zlib.deflateRawSync(it.data);
+    const hdr = Buffer.alloc(30);
+    hdr.writeUInt32LE(0x04034b50, 0);
+    hdr.writeUInt16LE(20, 4); // version needed
+    hdr.writeUInt16LE(flags, 6);
+    hdr.writeUInt16LE(it.dir ? 0 : 8, 8); // store / deflate
+    hdr.writeUInt16LE(DOS_TIME, 10);
+    hdr.writeUInt16LE(DOS_DATE, 12);
+    hdr.writeUInt32LE(it.dir ? 0 : crc32(it.data), 14);
+    hdr.writeUInt32LE(data.length, 18);
+    hdr.writeUInt32LE(it.dir ? 0 : it.data.length, 22);
+    hdr.writeUInt16LE(nameBuf.length, 26);
+    const cdh = Buffer.alloc(46);
+    cdh.writeUInt32LE(0x02014b50, 0);
+    cdh.writeUInt16LE(20, 4);
+    cdh.writeUInt16LE(20, 6);
+    cdh.writeUInt16LE(flags, 8);
+    cdh.writeUInt16LE(it.dir ? 0 : 8, 10);
+    cdh.writeUInt16LE(DOS_TIME, 12);
+    cdh.writeUInt16LE(DOS_DATE, 14);
+    cdh.writeUInt32LE(it.dir ? 0 : crc32(it.data), 16);
+    cdh.writeUInt32LE(data.length, 20);
+    cdh.writeUInt32LE(it.dir ? 0 : it.data.length, 24);
+    cdh.writeUInt16LE(nameBuf.length, 28);
+    if (it.dir) cdh.writeUInt32LE(0x10, 38); // 外部属性：目录位
+    cdh.writeUInt32LE(offset, 42);
+    chunks.push(hdr, nameBuf, data);
+    central.push(Buffer.concat([cdh, nameBuf]));
+    offset += hdr.length + nameBuf.length + data.length;
+  }
+  const cd = Buffer.concat(central);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(list.length, 8);
+  eocd.writeUInt16LE(list.length, 10);
+  eocd.writeUInt32LE(cd.length, 12);
+  eocd.writeUInt32LE(offset, 16);
+  fs.writeFileSync(zip, Buffer.concat([...chunks, cd, eocd]));
 }
 
 // 一版的组装树（含 pi-flash/ 包装目录）。pi-flash.exe 用假字节：本组只验下载 / 组装 / 戳，
