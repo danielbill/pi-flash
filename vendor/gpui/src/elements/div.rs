@@ -2446,6 +2446,18 @@ impl Interactivity {
                     }
                     scroll_offset.y += delta_y;
                     scroll_offset.x += delta_x;
+                    // PF 补丁（039，升级 pi 重套）：滚轮增量常为分数逻辑
+                    // 像素（pixel_delta / 触控板），累加后滚动位落在设备
+                    // 像素之间 → 1px 描边跨两格被 AA 发虚（列表 checkbox
+                    // 竖排视觉不齐；125%/150% 分数缩放放大）。收敛到设
+                    // 备像素格点；拖滚条等其他 setter 不受影响。
+                    {
+                        let scale = window.scale_factor();
+                        if scale > 0. {
+                            scroll_offset.y = px((scroll_offset.y.0 * scale).round() / scale);
+                            scroll_offset.x = px((scroll_offset.x.0 * scale).round() / scale);
+                        }
+                    }
                     if *scroll_offset != old_scroll_offset {
                         cx.notify(current_view);
                     }
