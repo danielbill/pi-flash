@@ -23,9 +23,10 @@
 
 | 产物 | 通道 | 产生方式 | 备注 |
 |---|---|---|---|
-| `pi-flash-<v>-win32-x64.zip` + `.sha256` + `SHA256SUMS` | GitHub Release | 本地 `scripts/release.sh` | ≈90MB；解压 299MB（esbuild 已裁非宿主平台） |
+| `pi-flash-<v>-win32-x64.zip` + `.sha256` + `SHA256SUMS` | GitHub Release | 本地 `scripts/release.sh` | ≈90MB；解压 299MB（esbuild 已裁非宿主平台）；**每版必发**（两客户端的回落通道） |
+| `manifest.json` + 本版变更的模块 zip（`<模块>-<自身版本>-win32-x64.zip`） | GitHub Release | release.sh 第 6 步 `module_pack.mjs pack` 拆包 + 第 7 步 `sums` | 只传**变更**模块；未变模块由 manifest 的 `tag` 跨 release 引用首发它的版本，ship 不重传；SHA256SUMS = 整包 + manifest + 本版模块 zip（080-模块化载荷更新 §4/§9） |
 | ~~`pi-flash-<v>-darwin-arm64.zip`~~ | — | **不发布** | macOS 不在支持范围；薄壳代码仍保留 darwin 分支，只是不出资产 |
-| `pi-flash` npm 薄壳（7.4kB，仅 bin/） | npm 官方源 | **首发手动一次（0.1.0 已完成）→ 此后 `publish-npm.yml` OIDC 自动** | 薄壳安装时从 Release 拉载荷并 SHA-256 校验 |
+| `pi-flash` npm 薄壳（仅 bin/） | npm 官方源 | **首发手动一次（0.1.0 已完成）→ 此后 `publish-npm.yml` OIDC 自动** | 薄壳安装时先取 manifest 走组件式（只下变更模块），404 / 不识别回落整包；全程 SHA-256 校验 |
 | `docs/CHANGELOG.md` + `docs/CHANGELOG_EN.md` 新版本段 | 仓库 | release.sh 5/8：说明文件中文段收编中文版、`<!-- EN -->` 后英文段收编英文版 | 说明文件全文（双语）作 GitHub Release 正文，同一 tag 下中英同页 |
 | provenance 签名 | npm 包页 | OIDC 发布自动生成 | 供应链徽章，免配置 |
 
@@ -40,7 +41,7 @@
       上一轮 step5 收编的段、修因后改了措辞的段都算）。CHANGELOG **段外**有改动仍须先
       提交——ship.sh 会把整份文件卷进发版提交
 - [ ] CHANGELOG写完交所有者审批，审批通过方可继续
-- [ ] 门禁测试全绿：`cargo check --workspace`、`cargo test -p pi-link`、`node npm/test/e2e.js`（28 项）
+- [ ] 门禁测试全绿：`cargo check --workspace`、`cargo test -p pi-link`、`node npm/test/e2e.js`（23 场景）
 - [ ] 架构守卫 PASS：`scripts/check_arch.sh`（行数红线按**非测试行数**计；超线存量冻结在
       `scripts/arch-lines-baseline.txt`，新增超线/存量增长 = 先拆分或口径复核再发版；
       基线只许人工 `--update-baseline` 刷新）
@@ -93,10 +94,15 @@ scripts/release.sh <v> tmp/release-notes-<v>.md
    （libarchive 默认按本机 ACP/GBK 写名不置标志，Rust zip crate 解压端按 CP437
    解 → 落盘乱码名，0.5.0 实录 `启动说明.txt` → `╞⌠╢»╦╡├≈.txt`）；压缩后跑
    `scripts/zip_name_check.mjs` 硬门禁，不过即拒发。
-   **体积硬守卫**：> 250MB 绝对上限即中止；能取到上一版资产体积（gh api，
+   **体积硬守卫**：整包 > 250MB 绝对上限即中止；能取到上一版资产体积（gh api，
    owner/repo 从 origin 解析）则动态比 1.8×，离线降级跳过动态对比不阻塞打包
-   （0.5.0 曾 1.4GB 靠人眼在第 8 步才发现）
-7. 生成 `SHA256SUMS` + `<资产>.sha256`（薄壳校验取用顺序：sidecar → SHA256SUMS）
+   （0.5.0 曾 1.4GB 靠人眼在第 8 步才发现）。压缩后**模块拆包**（`module_pack
+   pack`：四模块 zip + manifest.json + 内容寻址缓存 `dist/module-cache/`），
+   守卫加两条——Σ（整包 + 4 模块 + manifest）≤ 250MB；漂移守卫（node/pi-core
+   同组件版本而 tree-key 变 = 硬失败，`PF_MODULE_DRIFT_OK` 显式放行，080 §9.4）
+7. 生成 `SHA256SUMS` + `<资产>.sha256`（`module_pack sums`：清单 = 整包 +
+   manifest.json + **本版上传的**模块 zip；未变模块不在本 release 资产里不列，
+   它经 manifest 引用上版；sidecar 照旧只给整包 zip）
 8. 完成，打印尾部块（下一步是 §3.2 人工验收，不是直接 ship）
 
 ### 3.2 发布包人工验收（所有者执行；八步全绿之后、ship.sh 之前）
@@ -114,19 +120,26 @@ scripts/release.sh <v> tmp/release-notes-<v>.md
 scripts/ship.sh <v> tmp/release-notes-<v>.md
 ```
 
-前置校验（版本三处一致、dist 三资产在位、tag 未占用、§3.2 标记在位）→ 发版提交（pathspec 限五文件）→
-tag → 推 main + tags → `gh release create` 挂三资产。等价手动序列（顺序敏感）：
+前置校验（版本三处一致、dist 资产在位、tag 未占用、§3.2 标记在位）→ **模块
+preflight**（`module_pack preflight` 在**推 tag 之前**跑：本地资产 vs manifest /
+SHA256SUMS 对账 + 被引用的旧 release 资产经 `gh api` 核在位与字节数；不过的处置
+`PF_MODULE_FORCE_UPLOAD=<模块,…>` → `retag --upload` 改 tag=本版并重出 SHA256SUMS，
+080 §9.5）→ 发版提交（pathspec 限五文件）→ tag → 推 main + tags →
+`gh release create` 挂**整包三件 + manifest.json + 本版模块 zip**。等价手动序列（顺序敏感）：
 
 ```bash
 git add crates/app/Cargo.toml npm/package.json Cargo.lock docs/CHANGELOG.md docs/CHANGELOG_EN.md
 git commit -m "release v<v>" -- crates/app/Cargo.toml npm/package.json Cargo.lock docs/CHANGELOG.md docs/CHANGELOG_EN.md
 git tag v<v>
+MODULE_ASSETS=$(node scripts/module_pack.mjs preflight --version "<v>")   # stdout = 上传清单
 git push && git push --tags                       # ① 先推 tag（触发 publish-npm OIDC job）
 gh release create "v<v>" --verify-tag --title "v<v>" \
   --notes-file "tmp/release-notes-<v>.md" \
   "dist/pi-flash-<v>-win32-x64.zip" \
   "dist/pi-flash-<v>-win32-x64.zip.sha256" \
-  "dist/SHA256SUMS"                               # ② 紧跟其后
+  "dist/SHA256SUMS" \
+  "dist/manifest.json" \
+  ${MODULE_ASSETS}                                # ② 紧跟其后；模块 zip 只传本版变更的
 cd npm && npm publish                             # ③ 仅首发/回退需要；配好 OIDC 后由 CI 自动，跳过
 ```
 
@@ -159,7 +172,9 @@ tag 推送后 `publish-npm.yml` 自动 OIDC 发薄壳（分钟级），无需干
       （模拟包内存 key → 标记指向包内 helper → 凭据库取回 → 藏起即断放回即通；
       隔离目录 + pif-ui，不碰真实 ~/.pi；带 `E2E_SECRET_KEY=<真 key>` 加验真对话，
       用例见 test/042-1/pif-secret-packaging/case.md）
-- [ ] `gh release view v<v>`：win zip + sidecar + SHA256SUMS 三资产在
+- [ ] `gh release view v<v>`：整包三件 + `manifest.json` + 本版模块 zip 在
+      （模块 zip 数量 = 本版变更模块数；**首个组件式版本四模块全传**，此后 node /
+      pi-core / exts 走缓存与跨 release 引用，通常只有 app 或连 app 也没有）
 - [ ] `gh release view v<v>` 正文双语（`<!-- EN -->` 为 HTML 注释不渲染；纯中文发版的用
       `gh release edit v<v> --notes-file <双语文件>` 补挂英文）
 - [ ] `npm view pi-flash version --registry=https://registry.npmjs.org/` == `<v>`
@@ -172,10 +187,12 @@ tag 推送后 `publish-npm.yml` 自动 OIDC 发薄壳（分钟级），无需干
       （**本机 github.com 不通时用镜像验**：`PI_FLASH_MIRROR=http://127.0.0.1:<port>` +
       `python -m http.server`，把 dist 产物摆成 `<base>/v<版本>/` 布局，见 docs/agents/engineering.md）
 - [ ] 真机更新链路（**触发点=提交日**：本周期内任何动了 updater / npm 薄壳 / 载荷结构
-      的提交，其作者当场跑过并绿；发版日仅确认；19 项断言）：
+      的提交，其作者当场跑过并绿；发版日仅确认）：
       `cargo build && scripts/upd-e2e.sh`
       （081 §7 的夹具：真 release zip + 本地假 API/镜像，隔离目录 + pif-ui 驱动，
-      不碰真实安装、不改版本号；github 直连/镜像与 release 构建需有网环境另验）
+      不碰真实安装、不改版本号；组件式四场景见 080-软件自动更新 §7——组件式
+      夹具还需 `dist/pi-flash/` 组装树）
+      （github 直连/镜像与 release 构建需有网环境另验）
 - [ ] macOS：不在支持范围，**无 darwin 资产可验**
 - [ ] 通知测试者；镜像站（npmmirror）同步有延迟，**首装带 `--registry` 官方源**
 
@@ -188,7 +205,10 @@ tag 推送后 `publish-npm.yml` 自动 OIDC 发薄壳（分钟级），无需干
 | 烟测 ✗ 调度 recover 失败 | 隔离 home 首启连任务库都打不开 = 首装即坏，修码重跑 |
 | 烟测 ✗ 烟测实例未能终止 | 按 PID 树杀后 5s 仍存活：`tasklist` 里找 `dist\pi-flash\pi-flash.exe` 手动结束后重跑 |
 | 门禁 ✗ 工作区不干净 | 等并行会话自行提交；勿 stash / 勿代提交。CHANGELOG 差异只在本版本段内的（预写的新段 / 上一轮收编的段）脚本已自动放行；段外改动自行提交后再整脚重跑 |
-| 体积守卫 ✗（>250MB 或 > 上一版 ×1.8） | 打包现场混入异物（0.5.0：extensions 里 target-check 4.3GB 随包）；step 0.5 预清理只清已知模式，按 `du -sh dist/pi-flash/*` 查体积构成，清完重跑 |
+| 体积守卫 ✗（>250MB 或 > 上一版 ×1.8） | 打包现场混入异物（0.5.0：extensions 里 target-check 4.3GB 随包）；step 0.5 预清理只清已知模式，按 `du -sh dist/pi-flash/*` 查体积构成，清完重跑。模块拆包段另看 Σ 上限（整包 + 4 模块 + manifest，080 §9.4） |
+| 漂移守卫 ✗（node/pi-core 同组件版本、tree-key 变了） | 同一组件版本出了两份字节 = 构建非确定性或源被污染，**先查因**（`git status`、vendor 改动、node_modules 重装）；确属有意变更 → 由所有者确认后 `PF_MODULE_DRIFT_OK=node,pi-core` 重跑，禁止默认放行 |
+| ship preflight ✗（被引用的旧 release 资产缺失/字节不符） | 上版资产被清或被改 → 这些模块必须随本版重传：`PF_MODULE_FORCE_UPLOAD=<模块,…> scripts/ship.sh …`（自动 `retag --upload` + 重出 SHA256SUMS 后继续） |
+| 模块缓存起疑（`dist/module-cache/` 命中但校验不过） | 自愈重压，无需干预；反复出现 = 磁盘问题，删整个 `module-cache/` 重跑 |
 | ship.sh ✗ tag 已存在 / push 断网 / release 撞名 | 分别见 §0 永不复用、§6 git push 断网、§6 release 撞名；脚本各步失败信息已带对应处置 |
 | ship.sh ✗ 缺 `dist/MANUAL-OK-<v>` | 未做 §3.2 人工验收，或 release.sh 重跑后标记已清（重打包即重验）→ 按 §3.2 验收通过后 `touch dist/MANUAL-OK-<v>` 再 ship |
 | git push 断网 | 网络恢复重推，本地提交不丢；勿强推 |

@@ -253,6 +253,13 @@ powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { `
 （只跑 §1-§4，跳过 §5 编译+测试——`pi-flash.exe` 运行中会锁 target，§5
 留给 CI 兑底）。红灯推不出去，ui-raw 手搓控件 / 行数超线当场结算。
 
+**§1 行数口径（080-T3 实录）**：`#[cfg(test)] mod x;` 的排除解析只找**声明处
+同级**的 `x.rs` / `x/mod.rs`——嵌套模块（`modules.rs` 里的 `mod tests;` 解析到
+`updater/tests.rs`，而不是 `updater/modules/tests.rs`）与**独立测试文件**都不在
+排除内，全量按非测试行数计。写大测试文件前按「会被全量计数」预算行数，过
+1000 就拆（T3 拆成 `testkit.rs` 夹具 + `tests.rs` 单测 + `stage_tests.rs` 端到端
+三件，各远离红线）；不要为行数去改守卫脚本。
+
 **误伤规避（并行会话同仓）**：违规文件**全部**属于未提交改动（WIP/未跟
 踪）时降级为警告放行——别人的半成品不拦干净提交的 push；该文件真被提
 交后，工作树即等于提交内容，下次 push 自会硬拦。
