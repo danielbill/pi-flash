@@ -6,7 +6,9 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use gpui::{SharedString, UniformListDecoration, div, prelude::*, px, rgb};
+use gpui::{
+    HighlightStyle, SharedString, StyledText, UniformListDecoration, div, prelude::*, px, rgb,
+};
 
 use crate::Chat;
 use crate::appearance::theme;
@@ -437,6 +439,7 @@ fn changes_row(
         let weak_tri = weak.clone();
         el = el.child(
             div()
+                .flex_shrink_0()
                 .id(SharedString::from(format!(
                     "chg-tri-{}",
                     row.path.display()
@@ -532,9 +535,8 @@ fn changes_row(
                 st.color(),
             )));
         }
-        // 删除/冲突行名字染状态色（Zed 同款）；其余名字正常色。文件名前置
-        //（各行同一起点左对齐、恒可见），目录段后置 dim、仅在过长时收缩
-        // 截断（中段省略），尾部弹性空隙吃掉剩余宽
+        // 删除/冲突行名字染状态色（Zed 同款）；其余名字正常色。名字列与
+        // 勾选框列各管一列（见下）：名字列自行截断，勾选框恒在行尾
         let name_color = match row.git {
             Some(s)
                 if matches!(
@@ -547,29 +549,50 @@ fn changes_row(
             }
             _ => t.text,
         };
-        el = el.child(
-            div()
-                .flex_shrink_0()
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .text_ellipsis()
-                .text_color(rgb(name_color))
-                .child(SharedString::from(file_name)),
-        );
-        el = el.child(
-            div()
-                .flex_shrink()
-                .min_w_0()
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .text_ellipsis()
-                .text_color(rgb(t.text_faint))
-                .child(SharedString::from(dir_part)),
-        );
-        el = el.child(div().flex_1());
-        // 038-2：勾选框右对齐（视觉件 = ui/kit checkbox，点行使勾选切换，
-        // 见下方 on_click）；038-3 终验收升 XL 20px
-        el = el.child(crate::ui::kit::checkbox_xl(picked));
+        // 名字列（bug 修复）：名字 + 目录段 = **一个** StyledText 文本行，
+        // 装进 flex_1（basis 0）+ min_w_0 的名字列里，列宽 = 行宽 − 固定
+        // 列，超出由文本层单行截断（尾部 …）：头部文件名优先生存、目录段
+        //（dim）先让位。旧写法名字 `flex_shrink_0` 无上限，名字自身超过
+        // 行宽时整条 flex 行溢出，排在后面的固定宽勾选框被顶出行外（目录
+        // 段一并被遮）；basis 0 的名字列对行的贡献恒为 0，永不溢出。
+        let name_color_hsla = rgb(name_color);
+        let name_len = file_name.len();
+        let line: SharedString = if dir_part.is_empty() {
+            SharedString::from(file_name)
+        } else {
+            SharedString::from(format!("{file_name} {dir_part}"))
+        };
+        let dir_span = name_len..line.len();
+        let mut text = StyledText::new(line);
+        if !dir_span.is_empty() {
+            text = text.with_highlights([(
+                dir_span,
+                HighlightStyle {
+                    color: Some(rgb(t.text_faint).into()),
+                    ..Default::default()
+                },
+            )]);
+        }
+        el = el
+            .text_color(name_color_hsla)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .child(text),
+            )
+            // 勾选框列：固定宽 + 不可收缩，名字多长都推不动它
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .w(px(crate::ui::tokens::checkbox::SIZE_XL))
+                    // 038-2：勾选框右对齐（视觉件 = ui/kit checkbox，点行车
+                    // 勾选切换，见下方 on_click）；038-3 终验收升 XL 20px
+                    .child(crate::ui::kit::checkbox_xl(picked)),
+            );
         let fp = row.path.clone();
         let weak_click = weak.clone();
         // on_click 与树行同款（mouse-up 触发，面板内点击语义统一）；
