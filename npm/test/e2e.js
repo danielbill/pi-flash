@@ -641,7 +641,7 @@ async function main() {
   const prefix7 = path.join(WORK, "prefix7");
   const pay7 = payloadDirOf(prefix7);
   r = await npm(["install", "-g", "--prefix", prefix7, tgz], modEnv);
-  check("安装成功", r.status === 0, (r.stderr || "").slice(-400));
+  check("安装成功", r.status === 0, r.stderr); // 全量 stderr：解压失败错误头（tar 段）在尾部 400 字符之外
   check(`版本戳 = ${MOD_V1}`, stampOf(prefix7) === MOD_V1, `实际 ${stampOf(prefix7)}`);
   check(
     "载荷树 = 四模块并集（路径 + 字节数）",
@@ -673,7 +673,7 @@ async function main() {
   setLatest(MOD_V2);
   modLog.length = 0;
   r = await nodeRun(fetcherOf(prefix7), [], modEnv);
-  check("补齐成功", r.status === 0, (r.stderr || "").slice(-400));
+  check("补齐成功", r.status === 0, r.stderr);
   check(`版本戳 = ${MOD_V2}`, stampOf(prefix7) === MOD_V2, `实际 ${stampOf(prefix7)}`);
   check(
     "请求序列 = manifest + app：未变模块与整包零请求",
@@ -711,7 +711,7 @@ async function main() {
   setLatest(MOD_V3);
   modLog.length = 0;
   r = await nodeRun(fetcherOf(prefix7), [], modEnv);
-  check("补齐成功", r.status === 0, (r.stderr || "").slice(-400));
+  check("补齐成功", r.status === 0, r.stderr);
   check(
     "请求序列 = manifest + app + pi-core + exts（后两者取自旧 tag），node 零请求",
     modLog.join("\n") ===
@@ -742,7 +742,7 @@ async function main() {
   setLatest(MOD_V4);
   modLog.length = 0;
   r = await nodeRun(fetcherOf(prefix7), [], modEnv);
-  check("补齐成功", r.status === 0, (r.stderr || "").slice(-400));
+  check("补齐成功", r.status === 0, r.stderr);
   check(
     "请求序列 = manifest + app + node（pi-core / exts 仍复用）",
     modLog.join("\n") ===
@@ -775,7 +775,7 @@ async function main() {
   setLatest(MOD_V5);
   modLog.length = 0;
   r = await nodeRun(fetcherOf(prefix7), [], modEnv);
-  check("补齐成功", r.status === 0, (r.stderr || "").slice(-400));
+  check("补齐成功", r.status === 0, r.stderr);
   check(
     `请求序列 = manifest + app：三个未变模块全部复用自 payload-${FAKE_081}/`,
     modLog.join("\n") === [`/v${MOD_V5}/manifest.json`, req(modOf(rel5, "app"))].join("\n"),
@@ -796,7 +796,7 @@ async function main() {
   modLog.length = 0;
   r = await nodeRun(fetcherOf(prefix7), [], modEnv);
   const full6 = `pi-flash-${MOD_V6}-win32-x64.zip`;
-  check(`补齐成功（载荷 = ${MOD_V6}）`, r.status === 0 && stampOf(prefix7) === MOD_V6, (r.stderr || "").slice(-400));
+  check(`补齐成功（载荷 = ${MOD_V6}）`, r.status === 0 && stampOf(prefix7) === MOD_V6, r.stderr);
   check(
     "请求序列 = manifest + 整包 + sidecar：模块 zip 零请求",
     modLog.join("\n") ===
@@ -815,7 +815,7 @@ async function main() {
   modLog.length = 0;
   r = await nodeRun(fetcherOf(prefix8), [], modEnv);
   const full7 = `pi-flash-${MOD_V7}-win32-x64.zip`;
-  check(`补齐成功（载荷 = ${MOD_V7}）`, r.status === 0 && stampOf(prefix8) === MOD_V7, (r.stderr || "").slice(-400));
+  check(`补齐成功（载荷 = ${MOD_V7}）`, r.status === 0 && stampOf(prefix8) === MOD_V7, r.stderr);
   check(
     "请求序列 = manifest + app + node（404）+ 整包 + sidecar",
     modLog.join("\n") ===
@@ -1050,7 +1050,7 @@ async function main() {
   modLog.length = 0;
   r = await nodeRun(fetcherOf(prefix7), [], modEnv);
   const full13 = `pi-flash-${MOD_V13}-win32-x64.zip`;
-  check(`补齐成功（载荷 = ${MOD_V13}）`, r.status === 0 && stampOf(prefix7) === MOD_V13, (r.stderr || "").slice(-400));
+  check(`补齐成功（载荷 = ${MOD_V13}）`, r.status === 0 && stampOf(prefix7) === MOD_V13, r.stderr);
   check(
     "请求序列 = manifest（404）+ 整包 + sidecar：零模块 zip",
     modLog.join("\n") ===

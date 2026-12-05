@@ -20,6 +20,7 @@ const crypto = require("crypto");
 const http = require("http");
 const https = require("https");
 const { spawnSync } = require("child_process");
+const zlib = require("zlib"); // extractZipInProc 第三段兜底解 deflate 用
 
 const pkgDir = path.join(__dirname, "..");
 const pkgVersion = require(path.join(pkgDir, "package.json")).version;
@@ -480,16 +481,19 @@ function extractZip(zipPath, destDir) {
   const args = ["-xf", zipPath, "-C", destDir];
   const quiet = { stdio: ["ignore", "pipe", "pipe"], encoding: "utf8" };
   if (process.platform === "win32") {
-    // 条目名无需任何特判：release.sh 产物非 ASCII 名一律 EFS/UTF-8
-    // （zip_name_check.mjs 硬门禁），bsdtar / Expand-Archive 都按标志正确解
-    // （0.5.0 曾发 GBK 无标志名，Rust 更新器按 CP437 解出乱码文件名）。
-    // 首选系统自带 bsdtar 的绝对路径（Win10 1803+ 支持 zip）。不能裸调 PATH 里的
-    // "tar"：git-bash 环境会抢到 GNU tar，而它把 "D:" 当远程主机名直接报错。
+    // 条目名无需任何特判：release 产物非 ASCII 名一律 EFS/UTF-8
+    // （zip_name_check.mjs 硬门禁）。首选系统自带 bsdtar 的绝对路径（Win10 1803+
+    // 支持 zip）。不能裸调 PATH 里的 "tar"：git-bash 环境会抢到 GNU tar，而它把
+    // "D:" 当远程主机名直接报错。
     const sysTar = process.env.SystemRoot
       ? path.join(process.env.SystemRoot, "System32", "tar.exe")
       : null;
     const tarBin = sysTar && fs.existsSync(sysTar) ? sysTar : "tar";
-    // 首次尝试静默：回落成功时不给用户看噪音；双双失败才带输出报错
+    // 首选 bsdtar：快、静默。但它有 Windows 专属硬伤（2026-12 runner bsdtar 3.8.9 实录）：
+    // 解压期条目名走 wchar↔MBS(ACP) 往返转换，ACP 表不出的名字（en-US/1252 遇 UTF-8 中文）
+    // 直接报 "Archive entry has empty or unreadable filename" 跳条目、退出码 1；
+    // --options hdrcharset=UTF-8 也救不了（runner 实测同报错；读侧选项管不到解压期 MBS
+    // 往返）。本机 ACP=65001 全绿纯属侥幸。zh-CN(936) 名字表得出，不受影响。
     let r = spawnSync(tarBin, args, { ...quiet, windowsHide: true });
     if (r.status === 0) return;
     const tarErr = (r.error ? r.error.message : r.stderr || "").trim() || "(无输出)";
@@ -499,19 +503,106 @@ function extractZip(zipPath, destDir) {
       `$ErrorActionPreference = 'Stop'; try { Expand-Archive -LiteralPath '${zipPath.replace(/'/g, "''")}' ` +
       `-DestinationPath '${destDir.replace(/'/g, "''")}' -Force -ErrorAction Stop } ` +
       `catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }`;
+    // PSModulePath 必须摘掉：pwsh 7 父进程（CI 步骤 shell、终端用户壳）会把它传给
+    // powershell.exe 5.1，5.1 按 PATH 优先误载 PS7 的 Microsoft.PowerShell.Archive，
+    // 其内部的三参 ExtractToDirectory 在 .NET Framework 不存在 → "Cannot find an
+    // overload for \"ExtractToDirectory\" and the argument count: \"3\""（bun/posthog
+    // 同款实录）。删掉让它回退内建默认模块路径，加载 5.1 自己的 Archive。
+    const psEnv = { ...process.env };
+    delete psEnv.PSModulePath;
     r = spawnSync(
       "powershell.exe",
       ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps],
-      { ...quiet, windowsHide: true },
+      { ...quiet, windowsHide: true, env: psEnv },
     );
     if (r.status === 0) return;
     const psErr = (r.error ? r.error.message : r.stderr || "").trim() || "(无输出)";
-    throw new Error(`解压失败：\n    ${tarBin}: ${tarErr}\n    PowerShell: ${psErr}`);
+    // 末段兜底：纯 Node 进程内解包（零依赖，条目名永远按 UTF-8/EFS 解，不吃 ACP）——
+    // 前两段都是外部进程，各有环境性死法；我们自己压的 zip 形状自可知（经典 zip：store
+    // 目录 / deflate 文件 / 无加密 / 无 zip64），读它只要几十行，换来 en-US 裸机也能装。
+    try {
+      extractZipInProc(zipPath, destDir);
+      return;
+    } catch (nodeErr) {
+      throw new Error(
+        `解压失败：\n    ${tarBin}: ${tarErr}\n    PowerShell: ${psErr}\n    Node: ${nodeErr.message}`,
+      );
+    }
   }
   const r = spawnSync("tar", args, quiet);
   if (r.status !== 0) {
     throw new Error(`解压失败：tar 退出码 ${r.status} ${(r.stderr || "").trim()}`);
   }
+}
+
+// zip 根布局：win32 带 pi-flash/ 包装目录（release.sh 压缩产物约定，压缩器无关），darwin 根即 .app
+
+// 进程内 zip 解包器（extractZip 第三段兜底专用）：只认自家/常规工具产的经典 zip——
+// store(0) 与 deflate(8)、目录条目尾部 '/'、可选 EFS 标志（Bit 11，名字一律按 UTF-8 解，
+// 纯 ASCII 名两种编码字节相同）、经典 EOCD。其余形状（加密 Bit 0、数据描述符、zip64、
+// 其他压缩方法）一律报错走人——载荷 zip 由 release 链生成，形状自可知，碰到不认识的
+// 宁可失败让上层报出来，也不解出半截载荷。逐条目 CRC32 校验后才落盘。
+function extractZipInProc(zipPath, destDir) {
+  const buf = fs.readFileSync(zipPath);
+  // EOCD：签名 0x06054b50，从尾部往前找（zip 允许注释尾随，最长相邻 0xffff）
+  let eocd = -1;
+  for (let i = buf.length - 22; i >= Math.max(0, buf.length - 22 - 0xffff); i--) {
+    if (buf.readUInt32LE(i) === 0x06054b50) {
+      eocd = i;
+      break;
+    }
+  }
+  if (eocd < 0) throw new Error("未找到 EOCD（非经典 zip）");
+  const count = buf.readUInt16LE(eocd + 10);
+  let off = buf.readUInt32LE(eocd + 16);
+  if (count === 0xffff || off === 0xffffffff) throw new Error("zip64 不支持");
+  for (let n = 0; n < count; n++) {
+    if (off + 46 > buf.length || buf.readUInt32LE(off) !== 0x02014b50)
+      throw new Error(`中央目录第 ${n + 1} 条签名不符`);
+    const flags = buf.readUInt16LE(off + 8);
+    const method = buf.readUInt16LE(off + 10);
+    const crc = buf.readUInt32LE(off + 16);
+    const compSize = buf.readUInt32LE(off + 20);
+    const nameLen = buf.readUInt16LE(off + 28);
+    const extraLen = buf.readUInt16LE(off + 30);
+    const commentLen = buf.readUInt16LE(off + 32);
+    const lhoOff = buf.readUInt32LE(off + 42);
+    const name = buf.toString("utf8", off + 46, off + 46 + nameLen);
+    off += 46 + nameLen + extraLen + commentLen;
+    if (flags & 0x0001) throw new Error(`条目 ${name} 加密，不支持`);
+    if (flags & 0x0008) throw new Error(`条目 ${name} 用数据描述符，不支持`);
+    if (method !== 0 && method !== 8) throw new Error(`条目 ${name} 压缩方法 ${method}，不支持`);
+    // 本地头里也有尺寸/名字（同值，但本地头有自己的 extra，得按它的头长跳到数据）
+    if (lhoOff + 30 > buf.length || buf.readUInt32LE(lhoOff) !== 0x04034b50)
+      throw new Error(`条目 ${name} 本地头签名不符`);
+    const lhNameLen = buf.readUInt16LE(lhoOff + 26);
+    const lhExtraLen = buf.readUInt16LE(lhoOff + 28);
+    const dataAt = lhoOff + 30 + lhNameLen + lhExtraLen;
+    if (dataAt + compSize > buf.length) throw new Error(`条目 ${name} 数据越界`);
+    if (name.endsWith("/")) continue; // 目录条目：落盘时 mkdir 顺带建，不单独立项
+    let data;
+    if (method === 0) data = buf.subarray(dataAt, dataAt + compSize);
+    else data = zlib.inflateRawSync(buf.subarray(dataAt, dataAt + compSize));
+    if (crc32Of(data) !== crc) throw new Error(`条目 ${name} CRC32 不符`);
+    const to = path.join(destDir, ...name.split("/"));
+    if (!to.startsWith(destDir + path.sep)) throw new Error(`条目 ${name} 越出目标目录`);
+    fs.mkdirSync(path.dirname(to), { recursive: true });
+    fs.writeFileSync(to, data);
+  }
+}
+const CRC_TABLE = (() => {
+  const t = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    t[n] = c;
+  }
+  return t;
+})();
+function crc32Of(buf) {
+  let c = 0xffffffff;
+  for (const b of buf) c = CRC_TABLE[(c ^ b) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
 }
 
 // zip 根布局：win32 带 pi-flash/ 包装目录（release.sh 压缩产物约定，压缩器无关），darwin 根即 .app
@@ -913,6 +1004,7 @@ module.exports = {
   fetchManifest,
   resolveLatestVersion,
   extractZip,
+  extractZipInProc, // 测试直接测第三段兜底
   isPayloadRel,
   listPayloadFiles,
   verifyModuleFiles,
