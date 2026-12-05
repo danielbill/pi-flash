@@ -22,7 +22,7 @@
 //   ⑱ 整包回落：manifest format 不识别 → 走整包    ⑲ 模块资产 404 → 回落整包
 //   ⑳ manifest 解析 / 复用前校验的纯函数门禁（不联网）
 //   ㉑ 模块化通道任一步失败（sha 不符 / 下载失败 / 解压失败 / 空包 / 复用失配重下失败）→ 回落整包
-//   ㉒ keep-alive 竞态回归：两次请求之间的同步阻塞超过服务端空闲超时
+//   ㉒ keep-alive 复用死亡回归：同步阻塞后复用连接已被断开（服务端注入式断连，非竞态）
 //
 // 夹具：把 node 可执行文件冒充 pi-flash.exe（spawn 语义与真 exe 等价），
 // 载荷 zip 复刻 release.sh 的 Compress-Archive 包装目录布局（根为 pi-flash/）。
@@ -1008,12 +1008,31 @@ async function main() {
     sameList(lib.listPayloadFiles(rel1.tree), listFiles(rel1.tree)),
   );
 
-  console.log("\n㉒ keep-alive 竞态回归：两次请求之间的同步阻塞超过服务端空闲超时");
+  console.log("\n㉒ keep-alive 复用死亡回归：同步阻塞后复用连接已被断开（服务端注入式断连）");
   // 组件式通道每个模块下完要 spawnSync 解压（真实 pi-core 约 1.9 万文件，阻塞数十秒），客户端
-  // 处理不了服务端的空闲关闭，下一个请求会抓到那根已关的连接 → ECONNRESET。服务端空闲超时
-  // 压到 2s，子进程里「请求 → 同步阻塞 3s → 请求」（阻塞必须与服务端不同进程，否则服务端的
-  // 定时器也一起停）。未加重连重试的 lib 在此条件下必现 ECONNRESET。
-  modSrv.keepAliveTimeout = 2000;
+  // 处理不了服务端的空闲关闭，下一个请求会抓到那根已断的连接 → ECONNRESET（reusedSocket）。
+  // 不可用 keepAliveTimeout 竞态构造：服务端空闲超时会变成响应头 Keep-Alive: timeout=N 广播，
+  // Node 19+ 客户端会 honor 它、把空闲池化 socket 提前 N-1s 自关（实测 2000→响应后1s 自关、
+  // 1000→立即关），连接死亡时机分裂为「服务端空闲 FIN / 客户端 hint 自关 / 复用窗口」三方赛
+  // 跑，runner 与本地谁赢不可控（runner 矩阵实测新连接=2 且零错误静默换新）。改为注入式：
+  // kaSrv keepAliveTimeout=0（不广播 hint、不空闲断连，socket 全程存活、复用必发生），收到
+  // 第2个请求时直接断连不响应 → 客户端 ECONNRESET+reusedSocket 全平台确定，重试请求照常服务。
+  let kaSeen = 0;
+  const kaSrv = http.createServer((req, res) => {
+    kaSeen += 1;
+    if (kaSeen === 2) {
+      // 第2个请求（复用连接上）：直接断连不响应；稍候 50ms 确保客户端写入已完成
+      setTimeout(() => req.socket.destroy(), 50);
+      return;
+    }
+    res.end(fs.readFileSync(path.join(modSite, decodeURIComponent(req.url.split("?")[0]))));
+  });
+  kaSrv.keepAliveTimeout = 0;
+  await new Promise((resolve, reject) => {
+    kaSrv.listen(0, "127.0.0.1", resolve);
+    kaSrv.on("error", reject);
+  });
+  const kaBase = `http://127.0.0.1:${kaSrv.address().port}`;
   const kaDir = path.join(WORK, "keepalive");
   fs.mkdirSync(kaDir, { recursive: true });
   const kaScript = [
@@ -1030,13 +1049,14 @@ async function main() {
     [
       kaScript,
       path.join(NPM_DIR, "bin", "lib.js"),
-      `${modEnv.PI_FLASH_MIRROR}/v${MOD_V1}/manifest.json`,
+      `${kaBase}/v${MOD_V1}/manifest.json`,
       path.join(kaDir, "m.json"),
     ],
-    modEnv,
+    { ...modEnv, PI_FLASH_MIRROR: kaBase },
   );
+  kaSrv.close();
   check("阻塞后第二个请求仍成功", r.stdout.includes("KA-OK"), `${r.stdout}${r.stderr}`);
-  check("确实先撞上竞态再重连（日志可见）", r.stderr.includes("重连重试"), r.stderr);
+  check("确实先撞上复用死亡再重连（日志可见）", r.stderr.includes("重连重试"), r.stderr);
   check(
     "两次拿到的内容一致",
     sha256File(path.join(kaDir, "m.json")) === sha256File(path.join(kaDir, "m.json.2")),
