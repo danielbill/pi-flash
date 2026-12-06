@@ -25,11 +25,13 @@ use crate::ui::tokens::{align, radius, space};
 /// 指示区固定槽位（2026-12-04 用户令三修「位置固定但不用显示」）：零值
 /// 不显示不变（同日二修撤常显——380 最窄被压缩遮「0」不美观），但每项
 /// 占一个**定宽槽**：IND_SLOT_W = icon16 + gap8 + 数盒16，数盒写死两位
-/// 数宽（9→10 只换字不推挤后槽）；IND_GAP = 15（用户令「15px padding」
-/// 节奏：竖线 mx 与槽间 gap 同值）。槽恒渲染（空槽 = 不可见占位），有活
-/// 才往里放内容——哪项有活都落回自己的槽，位置不随漂移。
+/// 数宽（9→10 只换字不推挤后槽）；IND_GAP = 11（2026-12-05 用户令：
+/// 三 icon 间距 11）；IND_SEP_GAP = 16（同日用户令：竖线与首个 icon
+/// 距离 16；竖线左侧与钮区仍 15 不变）。槽恒渲染（空槽 = 不可见占位），
+/// 有活才往里放内容——哪项有活都落回自己的槽，位置不随漂移。
 const IND_SLOT_W: f32 = 40.;
-const IND_GAP: f32 = 15.;
+const IND_GAP: f32 = 11.;
+const IND_SEP_GAP: f32 = 16.;
 
 /// tab 拖拽载荷（zed `DraggedTab` 单 pane 版）：`ix` 供悬停插入侧判定
 /// （zed drag_over 的 `ix < dragged_tab.ix` 同式）；`key` 供 drop 落位
@@ -183,15 +185,15 @@ pub(crate) fn topbar_l(
     let auto_tasks = chat.registry.running_auto();
     // 钮区（收放/菜单）与指示区（后台任务/子代理/自动任务）的组分隔线：
     // 视觉同 title_sep（1×18、border_alpha 0x8c）；有活才画（零态整区
-    // 不显示，用户令不变），位置恒在钮区尾 +15px（IND_GAP，2026-12-04
-    // 用户令「15px padding」节奏，原 16）。
+    // 不显示，用户令不变），位置恒在钮区尾 +15px、首个 icon 前 +16px
+    // （IND_SEP_GAP，2026-12-05 用户令）。
     let any_running = bg_running > 0 || subagents > 0 || auto_tasks > 0;
     if any_running {
         bar = bar.child(indicator_sep());
     }
     // 固定槽位指示组（三修「位置固定但不用显示」）：三槽恒渲染定宽占位
     // 盒（空槽 = 不可见占位），有活才把 icon+数字放进各自槽内——哪项有
-    // 活都落回自己的槽，互不顶挤。槽间 gap 15 = IND_GAP 同一节奏。
+    // 活都落回自己的槽，互不顶挤。槽间 gap = IND_GAP(11)。
     // 可压缩：min_w_0 + overflow_hidden，最窄装不下时从右往左遮（自动
     // 任务组尾最先）；槽 flex_shrink_0 只裁不挤。
     let mut inds = div()
@@ -284,16 +286,17 @@ fn title_sep() -> impl gpui::IntoElement {
         .mx(px(4.))
 }
 
-/// 指示区组分隔线：视觉同 title_sep（1×18、border_alpha 0x8c）。左右
-/// padding = IND_GAP(15)（2026-12-04 用户令三修「15px padding」节奏，
-/// 与槽间 gap 同值；16 为同日二修旧值）。
+/// 指示区组分隔线：视觉同 title_sep（1×18、border_alpha 0x8c）。左
+/// padding 15（钮区节奏不变）、右 IND_SEP_GAP(16)（2026-12-05 用户令：
+/// 与首个 icon 距离 16）。
 fn indicator_sep() -> impl gpui::IntoElement {
     let t = T();
     div()
         .w(px(1.))
         .h(px(18.))
         .bg(gpui::rgba(crate::appearance::theme::border_alpha(t, 0x8c)))
-        .mx(px(IND_GAP))
+        .ml(px(15.))
+        .mr(px(IND_SEP_GAP))
 }
 
 /// 指示区固定槽位盒：IND_SLOT_W 定宽**恒渲染**（空槽 = 同宽不可见占位）；
