@@ -14,12 +14,13 @@
 //!   [`ROW_LINE_GAP`]（可调，默认 6）、上下留白 = [`ROW_PAD_Y`]（可调，
 //!   默认 10）——调参数行高自动长，不再折算模型列表公式；
 //! - 行三列（2026-11-30 用户定稿，2026-12 用户令修订）：左状态列
-//!   [`DOT_COL`] 50 / 中文本列（标题 + 「状态 运行时长」正常灰）/ 右
-//!   操作列 [`STOP_COL`] 50，两列独立成列在行分隔线外；状态列 lucide
-//!   圈形三 icon 同色（青 circle-check 成功 / 红 circle-x 失败 / 黄
-//!   circle-slash 异常），icon 也上色、色不上文字；
-//! - 行副行（2026-12 用户令）：运行时长左对齐、状态右对齐（与 2026-11-30
-//!   「状态定宽、时长随列」互换）；
+//!   [`DOT_COL`] 40 / 中文本列（标题 + 「状态 运行时长」正常灰）/ 右
+//!   空白列 [`STOP_COL`] 20（原 50px stop 列收窄 30 回收给文本列），两
+//!   列独立成列在行分隔线外；状态列 lucide 圈形三 icon 同色（青
+//!   circle-check 成功 / 红 circle-x 失败 / 黄 circle-slash 异常），
+//!   icon 也上色、色不上文字；
+//! - 行副行（2026-12 用户令）：运行时长左对齐、状态右对齐；运行中
+//!   不再显「运行中」文字，右缘原位换 stop 钮；
 //! - 无内容时按钮 disable（开合判定在各自 `*_toggle`），菜单打不开。
 //!
 //! 纪律：面板只渲染领域状态里的缓存行，不自己读盘；刷新点在各自 mod.rs
@@ -51,10 +52,10 @@ pub(crate) const BAR_GAP: f32 = 2.;
 /// 7px 色点，2026-12 换 lucide 圈 icon 中途短扬 20）。内容水平居中，
 /// 垂直居中由行 items_center 给
 pub(crate) const DOT_COL: f32 = 40.;
-/// 行尾操作钮列宽（2026-12 用户令：右侧操作栏独立成列 50px，行分隔线
-/// 外；原 2026-11-30 定稿 40 恒占位保文本列宽稳定——占位职责不变，仅
-/// 提宽 + 划出线外。仅运行中有钮）
-pub(crate) const STOP_COL: f32 = 50.;
+/// 行尾空白列宽（2026-12 用户令：原 50px stop 列收窄 30 → 20px 空白列，
+/// 回收 30px 给文本列；行分隔线仍止于此列左缘）。stop 钮已挪副行状态位
+/// （见 [`row`] 副行注释），本列只保右留白。
+pub(crate) const STOP_COL: f32 = 20.;
 
 /// 行高 = 标题行（面板设置字号原值 ×1.25）+ 副行（10 ×1.25）+ 两行间距
 /// ([`ROW_LINE_GAP`]) + 上下留白 ×2（[`ROW_PAD_Y`]）。2026-11-30 用户令
@@ -241,9 +242,10 @@ fn empty_row(text: &str) -> AnyElement {
         .into_any_element()
 }
 
-/// 行 = 三列（2026-11-30 用户定稿）：状态点列 15 / 文本列 flex_1 /
-/// 停止钮列 40，行 items_center 全部垂直居中；行高 = 自持公式（[`row_h`]：
-/// 标题行 + 副行 + 两行间距 + 上下留白）。
+/// 行 = 三列（2026-11-30 用户定稿）：状态点列 40 / 文本列 flex_1 /
+/// 空白列 20（原 stop 钮列收窄回收，见模块头），行 items_center 全部
+/// 垂直居中；行高 = 自持公式（[`row_h`]：标题行 + 副行 + 两行间距 +
+/// 上下留白）。
 fn row(
     r: &PanelRow,
     ix: usize,
@@ -304,8 +306,12 @@ fn row(
 
     // 副行：运行时长左对齐 + 状态右对齐（2026-12 用户令，与 2026-11-30
     // 「状态定宽 [`STATUS_COL`]、时长随列」互换），文字一律正常灰（色已
-    // 前置到点列）；时长可能为空（子代理快照重建无起点），状态恒在
-    let mut meta = div().flex().items_center().w_full();
+    // 前置到点列）；时长可能为空（子代理快照重建无起点）。运行中
+    // （2026-12 用户令）：右缘不再显示「运行中」文字，原位换 stop 钮
+    // （与原 stop 列同一扩展命令实现）；钮盒 22 高于副行行高，由行上下
+    // 留白兜住、行无裁切。运行中但无停止目标（扩展没装等）回退显文字。
+    let running = r.status == TaskStatus::Running;
+    let mut meta = div().relative().flex().items_center().w_full();
     if !r.duration.is_empty() {
         meta = meta.child(
             div()
@@ -315,15 +321,43 @@ fn row(
                 .child(SharedString::from(r.duration.clone())),
         );
     }
-    meta = meta.child(
-        // ml_auto 推到行尾 = 右对齐
-        div()
-            .ml_auto()
-            .text_size(meta_fs)
-            .line_height(gpui::relative(1.25))
-            .text_color(rgb(t.text_dim))
-            .child(SharedString::from(r.status_text.clone())),
-    );
+    let stop_in_meta = running && r.stop.is_some();
+    if !stop_in_meta {
+        meta = meta.child(
+            // ml_auto 推到行尾 = 右对齐
+            div()
+                .ml_auto()
+                .text_size(meta_fs)
+                .line_height(gpui::relative(1.25))
+                .text_color(rgb(t.text_dim))
+                .child(SharedString::from(r.status_text.clone())),
+        );
+    } else {
+        let stop = r.stop.clone().unwrap();
+        meta = meta.child(
+            // 绝对定位贴副行右缘（= 原状态文字右对齐位）；top/bottom 0
+            // + items_center 钮盒对副行居中，纵向溢出吃行留白
+            div()
+                .absolute()
+                .top(px(0.))
+                .bottom(px(0.))
+                .right(px(0.))
+                .flex()
+                .items_center()
+                .child(icon_btn_lg(
+                    SharedString::from(format!("fn-bar-panel-stop-{ix}")),
+                    weak,
+                    "stop",
+                    "task.stop",
+                    false,
+                    crate::ui::tokens::icon::LG,
+                    move |c, cx| match &stop {
+                        StopTarget::Task(task_id) => c.agent_task_stop(task_id, cx),
+                        StopTarget::Subagent(child_id) => c.subagent_stop(child_id, cx),
+                    },
+                )),
+        );
+    }
 
     let mut row_el = div()
         .id(SharedString::from(format!("fn-bar-panel-row-{ix}")))
@@ -370,25 +404,9 @@ fn row(
                 .child(title)
                 .child(meta),
         );
-    // 列三：停止钮（40px 恒占位保持文本列宽稳定；仅运行中有钮）。icon
-    // LG 18 与任务管理列表行尾动作钮同档（2026-12 用户令，原 MD 16）
-    let mut stop_col = div().w(px(STOP_COL)).flex().justify_center();
-    if let Some(stop) = &r.stop {
-        let stop = stop.clone();
-        stop_col = stop_col.child(icon_btn_lg(
-            SharedString::from(format!("fn-bar-panel-stop-{ix}")),
-            weak,
-            "stop",
-            "task.stop",
-            false,
-            crate::ui::tokens::icon::LG,
-            move |c, cx| match &stop {
-                StopTarget::Task(task_id) => c.agent_task_stop(task_id, cx),
-                StopTarget::Subagent(child_id) => c.subagent_stop(child_id, cx),
-            },
-        ));
-    }
-    row_el = row_el.child(stop_col);
+    // 列三：空白列（2026-12 用户令：原 50px stop 列收窄 30 回收给文本
+    // 列，stop 钮挪副行状态位；留 20px 空白保右缘留白与分隔线止位）
+    row_el = row_el.child(div().w(px(STOP_COL)).flex_none());
     row_el.into_any_element()
 }
 
@@ -402,7 +420,7 @@ mod tests {
         assert_eq!(MAX_H, 500.);
         assert_eq!(BAR_GAP, 2.);
         assert_eq!(DOT_COL, 40.);
-        assert_eq!(STOP_COL, 50.);
+        assert_eq!(STOP_COL, 20.);
         assert_eq!(ROW_LINE_GAP, 6.);
         assert_eq!(ROW_PAD_Y, 10.);
     }
