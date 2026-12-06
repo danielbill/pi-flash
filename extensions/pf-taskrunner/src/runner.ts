@@ -9,7 +9,7 @@
  * 台账仍是视图/恢复的事实源；扩展不直接碰 PF（095-1 §3）。
  */
 
-import { mkdirSync } from "node:fs";
+import { mkdirSync, rmSync } from "node:fs";
 import { dirname } from "node:path";
 import { randomUUID } from "node:crypto";
 import type { ChildProcess } from "node:child_process";
@@ -35,6 +35,9 @@ export interface StartOptions {
 	 *  交给模型，结算时再发唤醒消息等于每条快命令多烧一个 turn；超预算时调用方
 	 *  先 `arm(taskId)` 再返回，后续结算照常唤醒。 */
 	notifyOnSettle?: boolean;
+	/** 缺省 false（立即入账）。前台 bash 接管传 true：转后台之前不写台账、
+	 *  不出现在任务面板（结算后就地删除输出文件），只有真转后台了才入账。 */
+	hidden?: boolean;
 }
 
 type Intent = "stop" | "timeout";
@@ -50,6 +53,10 @@ export class TaskRunner {
 	#timeouts = new Map<string, NodeJS.Timeout>();
 	/** 静默集：前台接管的 running 任务，结算时不发唤醒消息。 */
 	#silent = new Set<string>();
+	/** 前台接管、尚未转后台的任务：不写台账、不进任务面板（真机：每条 grep 都
+	 *  挂一个「foreground bash 已完成」卡片，面板被洗掉）。`arm()` 时才补写
+	 *  started 行从此入账。 */
+	#hidden = new Set<string>();
 	#waiters = new Map<string, Array<(snap: TaskSnapshot) => void>>();
 	#onSettled?: (snap: TaskSnapshot) => void;
 	#defaultTimeoutMs: number | null;
@@ -126,7 +133,8 @@ export class TaskRunner {
 		this.#children.set(taskId, handle.child);
 		this.#startedMono.set(taskId, monotonicMs());
 		if (options.notifyOnSettle === false) this.#silent.add(taskId);
-		this.#ledger?.appendStarted(snap);
+		if (options.hidden) this.#hidden.add(taskId);
+		else this.#ledger?.appendStarted(snap);
 
 		handle.child.on("exit", (code, signal) => this.#onExit(taskId, code, signal));
 		handle.child.on("error", () => this.#finish(taskId, "failed", { exitCode: null, signal: null }));
@@ -153,6 +161,7 @@ export class TaskRunner {
 		const snap = this.registry.get(taskId);
 		if (!snap || isTerminalStatus(snap.status)) return;
 		this.registry.touchOutput(taskId, outputBytes(snap.outputPath));
+		if (this.#hidden.has(taskId)) return;
 		const tail = this.#tailSnippet(snap.outputPath);
 		this.#ledger?.appendUpdated(snap, { tail, truncated: snap.outputBytes > 0 });
 	}
@@ -197,7 +206,17 @@ export class TaskRunner {
 		});
 		if (!changed || !snapshot) return;
 		this.#clearTimers(taskId);
-		this.#ledger?.appendSettled(snapshot);
+		if (this.#hidden.delete(taskId)) {
+			// 预算内完成的前台命令：结果已内联交付，台账与输出文件都不留痕
+			// （面板只应有真正的后台任务）。
+			try {
+				rmSync(snapshot.outputPath, { force: true });
+			} catch {
+				/* 删不掉不影响结果 */
+			}
+		} else {
+			this.#ledger?.appendSettled(snapshot);
+		}
 		this.#children.delete(taskId);
 		this.#resolveWaiters(taskId, snapshot);
 		// 前台接管在预算内已把结果内联交付，不再发唤醒消息（否则每条快命令
@@ -243,7 +262,10 @@ export class TaskRunner {
 	arm(taskId: string): boolean {
 		this.#silent.delete(taskId);
 		const snap = this.registry.get(taskId);
-		return !!snap && !isTerminalStatus(snap.status);
+		if (!snap || isTerminalStatus(snap.status)) return false;
+		// 首次转后台才入账：started 行用原 startedAt，面板里能看到真实开始时间。
+		if (this.#hidden.delete(taskId)) this.#ledger?.appendStarted(snap);
+		return true;
 	}
 
 	#resolveWaiters(taskId: string, snapshot: TaskSnapshot): void {

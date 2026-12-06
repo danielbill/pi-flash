@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
@@ -157,6 +158,38 @@ test("转后台回执：整份换成 run_async 话术（Started/输出路径/结
 		// 尾巴可选：前 300ms 无输出时不出 already produced 段（不硬造空段）
 		assert.doesNotMatch(text, /already produced \(first 0s\):\s*$/);
 		runner.stop(ops.state.detachedTaskId!);
+	} finally {
+		cleanup();
+	}
+});
+
+test("面板净：预算内完成的 foreground bash 不落台账、不留输出文件；转后台才入账", async () => {
+	const { dir, cleanup } = makeTmpDir();
+	try {
+		const runner = runnerFor(dir);
+		const ledger = join(dir, "sess.tasks.jsonl");
+		const ops = createForegroundOperations({ runner, sessionFile: join(dir, "sess.jsonl"), pollMs: 20 });
+		const snapInline = await ops.exec(nodeEcho("quiet"), dir, { onData: () => {} });
+		assert.equal(ops.state.detachedTaskId, null);
+		const ledgerText = existsSync(ledger) ? readFileSync(ledger, "utf8") : "";
+		assert.ok(!ledgerText.includes(ops.state.lastTaskId!), "快命令不得落台账（否则面板被 foreground bash 洗掉）");
+		assert.equal(existsSync(runner.get(ops.state.lastTaskId!)!.outputPath), false, "输出文件应随结算删除");
+
+		const detaching = createForegroundOperations({
+			runner,
+			sessionFile: join(dir, "sess.jsonl"),
+			budgetMs: 300,
+			pollMs: 20,
+		});
+		await detaching.exec(nodeDelayedEcho("slow", 3_000), dir, { onData: () => {} });
+		assert.ok(detaching.state.detachedTaskId);
+		assert.ok(
+			(readFileSync(ledger, "utf8").match(new RegExp(`"started"[^\\n]*${detaching.state.detachedTaskId}`, "g")) ?? []).length >
+				0 || readFileSync(ledger, "utf8").includes(detaching.state.detachedTaskId!),
+			"转后台必须入账（面板可见、可恢复）",
+		);
+		runner.stop(detaching.state.detachedTaskId!);
+		assert.equal(snapInline.exitCode, 0);
 	} finally {
 		cleanup();
 	}

@@ -127,6 +127,9 @@ export class ForegroundOperations {
 				description: "foreground bash",
 				// 预算内结果内联交付，结算时不再发唤醒消息（否则每条快命令多烧一个 turn）。
 				notifyOnSettle: false,
+				// 转后台之前不写台账/不出现在任务面板（否则每条 grep 都挂一个
+				// 「foreground bash 已完成」卡片）；`arm()` 时才补写 started 行入账。
+				hidden: true,
 				timeoutMs: capMs,
 			});
 		} catch (error) {
