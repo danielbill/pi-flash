@@ -19,7 +19,7 @@
 
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
-import { DEFAULT_TIMEOUT_MS, FOREGROUND_BUDGET_MS } from "./constants.ts";
+import { DEFAULT_TIMEOUT_MS } from "./constants.ts";
 import { registerBashOverride, type BashOverrideSdk } from "./bash-override.ts";
 import { TaskRunner } from "./runner.ts";
 import { isPosixShell, resolveShell } from "./shell.ts";
@@ -95,12 +95,16 @@ function sessionFileOf(ctx: ExtensionContext): string | undefined {
 /**
  * 前台等待预算（ms）：`PI_FLASH_BASH_BUDGET` 可覆盖——`0` 在调用处直接禁用接管，
  * 正数是秒数（QA/调试用小预算验转后台路径）。
+ *
+ * **未设必须返回 undefined**：`undefined` = 交给每次调用自己的 `to_async_timer`
+ * 决定（默认 10s、10–20s 可调）；这里若回落成默认值，参数就永远被盖掉
+ * （2026-12-06 真机：`to_async_timer: 20` 不生效的根因就是这里返回了 10s）。
  */
-function budgetMsFromEnv(): number {
+function budgetMsFromEnv(): number | undefined {
 	const raw = process.env.PI_FLASH_BASH_BUDGET;
-	if (raw === undefined || raw.trim() === "") return FOREGROUND_BUDGET_MS;
+	if (raw === undefined || raw.trim() === "") return undefined;
 	const seconds = Number(raw);
-	if (!Number.isFinite(seconds) || seconds <= 0) return FOREGROUND_BUDGET_MS;
+	if (!Number.isFinite(seconds) || seconds <= 0) return undefined;
 	return Math.round(seconds * 1000);
 }
 
