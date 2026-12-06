@@ -153,6 +153,7 @@ pub(super) const TABLE: &[(&str, &str, &str, &str)] = &[
     ("agent_task.command_title", "命令", "命令", "Command"),
     ("agent_task.command_empty", "（台账没有记下命令）", "（台帳沒有記下命令）", "(no command recorded)"),
     ("agent_task.panel_empty", "当前会话没有后台任务", "目前工作階段沒有後台任務", "No background tasks in this session"),
+    ("agent_task.started_at", "开始于", "開始於", "Started"),
     ("agent_task.status.running", "运行中", "執行中", "Running"),
     ("agent_task.status.completed", "完成", "完成", "Completed"),
     ("agent_task.status.failed", "失败", "失敗", "Failed"),

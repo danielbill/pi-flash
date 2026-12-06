@@ -37,12 +37,14 @@ fn row(r: &AgentTaskRow, now_ms: i64, can_stop: bool) -> PanelRow {
         title,
         status: r.status,
         status_text: crate::i18n::tr(super::ledger::label_key(r.status)).to_string(),
-        // 副行第三段（2026-12-06 用户令，仿导航卡片「用时 12月7日 07:23」）：
-        // 运行中挂开始时刻，结束态挂完成时刻（ended_at），运行中时长照旧每秒跳
+        // 副行（2026-12-06 用户定稿）：`开始于 12月8日 07:32 · 用时 1h2m44s`——
+        // 时刻恒取 started_at（运行中/结束态同构更规整）；用时运行中每秒跳
         duration: format!(
-            "{} · {}",
+            "{} {} · {} {}",
+            crate::i18n::tr("agent_task.started_at"),
+            fmt_msg_time(r.started_at),
+            crate::i18n::tr("stats.duration"),
             fmt_duration_ms(r.elapsed_ms(now_ms)),
-            fmt_msg_time(r.ended_at.unwrap_or(r.started_at)),
         ),
         // 标题点击 = 命令全文弹窗（宽 600、高随内容封顶 500）
         action: PanelAction::TaskCommand {
@@ -228,18 +230,20 @@ mod tests {
     fn duration_reads_the_local_clock_while_running() {
         let run = sample();
         let d = row(&run, 61_000, false).duration;
-        assert!(d.starts_with("1m"), "{d}");
+        assert!(d.contains("1m"), "{d}");
         assert!(d.contains('·'), "{d}");
     }
 
     #[test]
-    fn finished_rows_show_the_end_time_not_the_start() {
+    fn meta_line_leads_with_start_time_then_duration() {
         let mut done = sample();
         done.status = pf_context::domain::tasks::TaskStatus::Completed;
         done.started_at = 1_000;
         done.ended_at = Some(61_000);
         let d = row(&done, 999_999, false).duration;
-        // 时刻取 ended_at（非 now），运行中的取 started_at
+        // 时刻恒取 started_at；用时来自台账时长（ended-started），与 now 无关
+        assert!(d.starts_with("开始于"), "{d}");
         assert!(d.contains('·'), "{d}");
+        assert!(d.contains("1m"), "{d}");
     }
 }
