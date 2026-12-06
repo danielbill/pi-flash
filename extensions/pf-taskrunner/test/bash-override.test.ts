@@ -6,6 +6,8 @@ import { test } from "node:test";
 import {
 	createForegroundOperations,
 	detachReceipt,
+	resolveForegroundBudgetMs,
+	withToAsyncTimer,
 } from "../src/bash-override.ts";
 import { TaskRunner } from "../src/runner.ts";
 import { isTerminalStatus } from "../src/types.ts";
@@ -273,4 +275,25 @@ test("声明 timeout 在上限内：原值透传，不误钳", async () => {
 	} finally {
 		cleanup();
 	}
+});
+
+test("to_async_timer：默认 10s，10–20 内按声明，越界钳制，注入覆盖优先", async () => {
+	assert.equal(resolveForegroundBudgetMs({}), 10_000);
+	assert.equal(resolveForegroundBudgetMs({ to_async_timer: 15 }), 15_000);
+	assert.equal(resolveForegroundBudgetMs({ to_async_timer: 99 }), 20_000);
+	assert.equal(resolveForegroundBudgetMs({ to_async_timer: 1 }), 10_000);
+	assert.equal(resolveForegroundBudgetMs({ to_async_timer: "15" }), 10_000, "非数字不走");
+	assert.equal(resolveForegroundBudgetMs({ to_async_timer: 15 }, 3_000), 3_000, "显式注入（env/测试）优先");
+});
+
+test("to_async_timer：参数表带 schema，默认参数原样保留", async () => {
+	const merged = withToAsyncTimer({
+		type: "object",
+		properties: { command: { type: "string" } },
+		required: ["command"],
+	}) as { properties: Record<string, { minimum?: number; maximum?: number }>; required: string[] };
+	assert.ok(merged.properties.command, "内置参数不能被覆盖掉");
+	assert.equal(merged.properties.to_async_timer.minimum, 10);
+	assert.equal(merged.properties.to_async_timer.maximum, 20);
+	assert.deepEqual(merged.required, ["command"], "required 不动");
 });

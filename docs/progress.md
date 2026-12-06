@@ -32,6 +32,11 @@
   `docs/调研/pi-扩展生态对接调研.md`。
 
 ## 里程碑索引
+- 2026-12-06 **bash 接管 + 前台预算 10s（`to_async_timer` 10–20s 自调）**：注册同名 `bash` 替换内置，
+  只注入 `operations.exec`；预算内同步返回真实输出，超预算**不杀进程**转后台并回回执（旧 run_async 原文），
+  `timeout` = 任务总长上限（锅盖 600s，到点杀进程树 + 必达通知）；`hidden` 净屏（预算内完成不写台账、
+  面板标题回落命令本体）；`query_tasks` 改名 `query_async_bash_task`。用户拍板把 5s 改为默认 10s、
+  区间 10–20s 由 agent 经 per-call 参数 `to_async_timer` 自调（不做全局开关）。测 82 绿。
 - 2026-12-06 **恢复前台预算闸**（真机打回，第三轮）：删预算闸是过度修正——模型立刻改成前台
   `bash` + `timeout: 240` 阻塞跑 capture.py，**比空转更贵**（阻塞 turn 四分钟 + 到点被杀活白干）。
   阈值恢复为 zcode 的 `DEFAULT_BASH_TIMEOUT_MS = 120s`，**不是** sleep 闸的 25s（两件事：25s 只作用于

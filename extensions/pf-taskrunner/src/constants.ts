@@ -25,15 +25,15 @@ export const SETTLED_ROTATE_CAP = 200;
 /** `query_async_bash_task` 单次最多回多少行（防模型一次拉爆上下文；只回最近 N 条）。 */
 export const MAX_QUERY_ROWS = 20;
 
-/** 前台 `bash` 阻塞预算（**5s**）——2026-12-06 用户两次拍板：先对齐 zcode 的
- *  **assistant-mode blocking budget**（`bash-model-content.ts:13`
- *  `ASSISTANT_BLOCKING_BUDGET_MS = 15_000`，文案：「Command exceeded the
- *  assistant-mode blocking budget (15s) and was moved to the background」），
- *  随后直接定为 **5s**（用户：「超时限制改为5秒」）——turn 不得被 bash 占住。
+/** 前台 `bash` 阻塞预算（**默认 10s**，模型可经 `to_async_timer` 在 10–20s 内调高）。
+ *  演进：先对齐 zcode 的 **assistant-mode blocking budget**（`bash-model-content.ts:13`
+ *  `ASSISTANT_BLOCKING_BUDGET_MS = 15_000`），再按用户要求收到 **5s**；2026-12-06
+ *  真机体感复盘（「测试/构建常 6–12s，5s 几乎每次都要多一轮往返」）后用户拍板：
+ *  **默认 10s，可设定，区间 10–20s 由 agent 自己调**。
  *
  *  三个数各司其职，别混：
- *  - 5s = **助手这一轮愿意被 bash 占住的时间**（本常量）。zcode 的定位就是
- *    「主会话必须始终可响应」：超过 5s 不算失败，而是转后台 + 唤醒。
+ *  - 10s = **助手这一轮愿意被 bash 占住的时间**（本常量，上限 20s）。zcode 的定位
+ *    就是「主会话必须始终可响应」：超过窗口不算失败，而是转后台 + 唤醒。
  *  - 120s = zcode `DEFAULT_BASH_TIMEOUT_MS`，那是 **bash 自己的 timeout 缺省值**
  *    （`bash-timeout-policy.ts:7`），在纯 CLI 里是「前台杀/转后台」的 deadline；
  *    我们不再拿它当阻塞窗口——否则一条 5 分钟命令白占 turn 两分钟。
@@ -45,7 +45,11 @@ export const MAX_QUERY_ROWS = 20;
  *  pi 没有「超时转后台」（zcode `bash.ts:239` `mode:"auto_on_timeout"`），只有
  *  两种结局：阻塞到底，或到点被杀（活白干）。所以本仓把 bash 接管过来自己做转后台
  *  （`bash-override.ts`）。 */
-export const FOREGROUND_BUDGET_SECONDS = 5;
+export const FOREGROUND_BUDGET_SECONDS = 10;
+
+/** `to_async_timer` 的可调区间（秒）——模型只能在 10–20 内加长，不能再往下砍。 */
+export const TO_ASYNC_TIMER_MIN_SECONDS = 10;
+export const TO_ASYNC_TIMER_MAX_SECONDS = 20;
 
 /** 前台等待预算（毫秒）——与上面同源，唯一真源。 */
 export const FOREGROUND_BUDGET_MS = FOREGROUND_BUDGET_SECONDS * 1000;

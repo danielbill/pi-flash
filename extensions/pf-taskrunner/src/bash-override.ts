@@ -20,14 +20,21 @@
  * 1. `timeout` 参数 = **任务总时长上限**（前台等待 + 后台运行），不再是「耐心值」；
  *    上限 600s（zcode `DEFAULT_BASH_MAX_TIMEOUT_MS`），声明超过就钳到 600s，
  *    未声明则用默认 600s——两者同值，任务必然结算、通知必然到达。
- * 2. 前台等待上限恒为 5s（zcode assistant-mode blocking budget，本仓再收紧），
- *    与模型写不写 `timeout` 无关——声明再长也只等这 5s，到点转后台。
+ * 2. `to_async_timer` 参数 = **转异步前的前台等待**（秒），默认 10s，钳在
+ *    10–20s：默认够快命令，跑测试/构建这类明知要等的活可以明说多等几秒；
+ *    与模型写不写 `timeout` 无关（2026-12-06 用户拍板：值可设、区间 10–20）。
  */
 
 import { rmSync } from "node:fs";
 import { StringDecoder } from "node:string_decoder";
 
-import { FOREGROUND_BUDGET_MS, FOREGROUND_BUDGET_SECONDS, MAX_TASK_TIMEOUT_MS } from "./constants.ts";
+import {
+	FOREGROUND_BUDGET_MS,
+	FOREGROUND_BUDGET_SECONDS,
+	MAX_TASK_TIMEOUT_MS,
+	TO_ASYNC_TIMER_MAX_SECONDS,
+	TO_ASYNC_TIMER_MIN_SECONDS,
+} from "./constants.ts";
 import { readDelta, readTail } from "./output.ts";
 import type { TaskRunner } from "./runner.ts";
 import { backgroundReceipt, type ToolTextResult } from "./tools.ts";
@@ -113,7 +120,7 @@ export class ForegroundOperations {
 				? undefined
 				: Math.round(options.timeout * 1000);
 		const capMs = declaredMs === undefined ? undefined : Math.min(declaredMs, MAX_TASK_TIMEOUT_MS);
-		// 前台等待恒为预算（5s），**声明 timeout 不再跳过等待**。
+		// 前台等待恒为预算（默认 10s，`to_async_timer` 可调），**声明 timeout 不再跳过等待**。
 		// 2026-12-06 真机教训：模型习惯给每条快命令写 `timeout:15`（grep/sed/awk），
 		// 早前「声明 > 预算 → 派发即转后台」把它们全丢后台，输出不回内联，5s 形同虚设。
 		// 声明只决定任务总上限（锅盖 600s）；声明比预算短就按声明等。
@@ -256,8 +263,38 @@ export const BASH_PROMPT_SNIPPET = "Execute bash commands (ls, grep, find, etc.)
 
 export const BASH_PROMPT_GUIDELINES: readonly string[] = [
 	"You can inspect PI_* environment variables for current model and session details.",
-	`A foreground command that is still running after the ${FOREGROUND_BUDGET_SECONDS}s foreground budget is moved to the background: you get a task id and are woken when it exits, so never wait for it yourself. The timeout parameter is the task's total duration cap, not a wait duration.`,
+	`A foreground command that is still running after the ${FOREGROUND_BUDGET_SECONDS}s foreground budget (the to_async_timer parameter, 10-${TO_ASYNC_TIMER_MAX_SECONDS}s) is moved to the background: you get a task id and are woken when it exits, so never wait for it yourself. Raise to_async_timer only when you know the command needs longer (test suites, builds); the timeout parameter is the task's total duration cap, not a wait duration.`,
 ];
+
+/** `to_async_timer` 参数在 schema 里的长相（TypeBox 是纯 JSON schema，直接拼）。 */
+export const TO_ASYNC_TIMER_PARAM = {
+	type: "number",
+	description:
+		`Seconds to keep this command in the foreground before it is moved to the background (default ${FOREGROUND_BUDGET_SECONDS}, clamped to ${TO_ASYNC_TIMER_MIN_SECONDS}-${TO_ASYNC_TIMER_MAX_SECONDS}). Raise it only when the command is known to need longer.`,
+	minimum: TO_ASYNC_TIMER_MIN_SECONDS,
+	maximum: TO_ASYNC_TIMER_MAX_SECONDS,
+} as const;
+
+/** 把 `to_async_timer` 拼进内置 bash 的参数表（保留原字段与 required）。 */
+export function withToAsyncTimer(parameters: unknown): unknown {
+	const base = (parameters ?? {}) as { properties?: Record<string, unknown>; required?: string[] };
+	return {
+		...base,
+		properties: { ...(base.properties ?? {}), to_async_timer: TO_ASYNC_TIMER_PARAM },
+	};
+}
+
+/** 模型声明的 `to_async_timer`（秒）→ 预算（ms）；缺省/非法 → 默认值，超范围钳制。 */
+export function resolveForegroundBudgetMs(
+	params: unknown,
+	overrideMs?: number,
+): number {
+	if (overrideMs !== undefined) return overrideMs; // PI_FLASH_BASH_BUDGET / 测试注入优先
+	const raw = (params as { to_async_timer?: unknown } | undefined)?.to_async_timer;
+	if (typeof raw !== "number" || !Number.isFinite(raw)) return FOREGROUND_BUDGET_MS;
+	const seconds = Math.min(TO_ASYNC_TIMER_MAX_SECONDS, Math.max(TO_ASYNC_TIMER_MIN_SECONDS, Math.round(raw)));
+	return seconds * 1000;
+}
 
 export interface BashOverrideSdk {
 	createBashToolDefinition: (
@@ -307,7 +344,7 @@ export function registerBashOverride(pi: RegisterToolApi, deps: BashOverrideDeps
 		description: sample.description ?? "Execute bash commands (ls, grep, find, etc.)",
 		promptSnippet: BASH_PROMPT_SNIPPET,
 		promptGuidelines: BASH_PROMPT_GUIDELINES,
-		parameters: sample.parameters,
+		parameters: withToAsyncTimer(sample.parameters),
 		async execute(
 			toolCallId: unknown,
 			params: unknown,
@@ -319,7 +356,8 @@ export function registerBashOverride(pi: RegisterToolApi, deps: BashOverrideDeps
 			const ops = createForegroundOperations({
 				runner,
 				sessionFile: deps.sessionFileOf(ctx),
-				budgetMs: deps.budgetMs,
+				// `to_async_timer`（10–20s，默认 10s）只决定前台等多久，不看 `timeout`。
+				budgetMs: resolveForegroundBudgetMs(params, deps.budgetMs),
 				pollMs: deps.pollMs,
 				fallback: (command, workdir, options) => sdk.createLocalBashOperations().exec(command, workdir, options),
 			});
