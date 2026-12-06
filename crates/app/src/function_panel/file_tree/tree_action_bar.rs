@@ -23,6 +23,9 @@ pub(crate) fn action_bar(
         .unwrap_or_else(|| tr("statusbar.no_project").to_string())
         .into();
     let changes_only = chat.ws.changes_only;
+    // 无 git 仓库时 Git 面板入口不可按（2026-12-30）；has_git_repo 由
+    // refresh_git 后台 rev-parse 探测落地
+    let git_enabled = chat.ws.has_git_repo;
     let proj_open = chat.dlg.tree_proj_menu.is_some();
     let pin_open = chat.ws.pin_view;
     let title_bounds = chat.layout.ft_title_bounds.clone();
@@ -152,7 +155,7 @@ pub(crate) fn action_bar(
                         let _ = w_pin.update(cx, |c, cx| c.toggle_pin_view(cx));
                     },
                 ))
-                .child(bar_btn(
+                .child(bar_btn_ext(
                     "ft-toggle-changes",
                     // 同上：树视图 = git 分支 icon（038-4 定稿：语义即 Git
                     // 面板入口）；变更视图 = 目录树 icon
@@ -170,6 +173,7 @@ pub(crate) fn action_bar(
                     changes_only,
                     true,
                     None,
+                    git_enabled,
                     move |_, _, cx| {
                         let _ = w_toggle.update(cx, |c, cx| c.toggle_changes_only(cx));
                     },
@@ -257,16 +261,36 @@ fn bar_btn(
     action: Option<&'static dyn gpui::Action>,
     on_click: impl Fn(&gpui::MouseDownEvent, &mut gpui::Window, &mut gpui::App) + 'static,
 ) -> gpui::AnyElement {
-    let btn = div()
+    bar_btn_ext(
+        id, icon_name, tip, t, active, reveal, action, true, on_click,
+    )
+}
+
+/// 同 bar_btn 但带 enabled（2026-12-30：无 git 仓库时 Git 面板入口
+/// 不可按——恒暗、无 hover、点击 no-op；Zed 无仓库时同位钮也是灰态）
+#[allow(clippy::too_many_arguments)]
+fn bar_btn_ext(
+    id: &'static str,
+    icon_name: &'static str,
+    tip: &'static str,
+    t: &'static crate::appearance::theme::Theme,
+    active: bool,
+    reveal: bool,
+    action: Option<&'static dyn gpui::Action>,
+    enabled: bool,
+    on_click: impl Fn(&gpui::MouseDownEvent, &mut gpui::Window, &mut gpui::App) + 'static,
+) -> gpui::AnyElement {
+    let mut btn = div()
         .id(id)
         .w(px(26.))
         .h(px(26.))
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(6.))
-        .cursor_pointer()
-        .hover(|s| s.bg(rgb(t.bg_hover)));
+        .rounded(px(6.));
+    if enabled {
+        btn = btn.cursor_pointer().hover(|s| s.bg(rgb(t.bg_hover)));
+    }
     // 自动隐藏：opacity 只管绘制，命中区/布局原样——显隐之间按钮不挪位，
     // 悬停灭掉一个 icon 不会让同排钮重排。tooltip 照旧（图标透明也能悬到）。
     // 设置-界面「部分操作隐藏」关掉后恒显（开关默认 on）
@@ -276,15 +300,20 @@ fn bar_btn(
     } else {
         btn
     };
-    let btn = match action {
-        Some(a) => btn.with_tip_action(tip, a),
-        None => btn.with_tip(tip),
+    let btn = if enabled {
+        let btn = match action {
+            Some(a) => btn.with_tip_action(tip, a),
+            None => btn.with_tip(tip),
+        };
+        btn.on_mouse_down(gpui::MouseButton::Left, on_click)
+            .child(if active {
+                crate::ui::icon(icon_name, 16., t.accent).into_any_element()
+            } else {
+                crate::ui::icon_hover(icon_name, 16., t.text_dim).into_any_element()
+            })
+    } else {
+        // disabled：无 tip、无命中行为，icon 恒暗（text_faint）
+        btn.child(crate::ui::icon(icon_name, 16., t.text_faint).into_any_element())
     };
-    btn.on_mouse_down(gpui::MouseButton::Left, on_click)
-        .child(if active {
-            crate::ui::icon(icon_name, 16., t.accent).into_any_element()
-        } else {
-            crate::ui::icon_hover(icon_name, 16., t.text_dim).into_any_element()
-        })
-        .into_any_element()
+    btn.into_any_element()
 }

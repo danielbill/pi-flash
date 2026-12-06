@@ -177,6 +177,9 @@ pub(crate) struct WsUi {
     /// 已做过变更树初始展开的项目（038-4）：每 cwd 只 seed 一次，回老
     /// 项目保持用户折叠/展开习惯，不再自动撑开
     pub(crate) git_tree_seeded: std::collections::HashSet<PathBuf>,
+    /// 树根是否处于 git 工作树内（refresh_git 后台 rev-parse 探测）：
+    /// 无仓库时 Git 面板入口钮 disable（2026-12-30）
+    pub(crate) has_git_repo: bool,
     // ---- 未提交变更 diff 页（Zed Uncommitted Changes 同位，039）----
     /// 解析后的各文件 diff（工作区 vs HEAD + untracked 合成）；后台换入
     pub(crate) diff_files: std::sync::Arc<Vec<crate::git_diff::UDiffFile>>,

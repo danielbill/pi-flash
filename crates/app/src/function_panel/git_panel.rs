@@ -192,10 +192,17 @@ impl Chat {
         }
         let root_bg = root.clone();
         cx.spawn(async move |this, cx| {
-            let (files, add_del) = cx
-                .background_spawn(
-                    async move { (git_status_files(&root_bg), git_numstat(&root_bg)) },
-                )
+            // 先探仓库：无仓库直接短路，不跑 status/numstat（省两个子进程）
+            let (files, add_del, has_repo) = cx
+                .background_spawn(async move {
+                    if !git::git_has_repo(&root_bg) {
+                        (Vec::new(), (0u64, 0u64), false)
+                    } else {
+                        let f = git_status_files(&root_bg);
+                        let n = git_numstat(&root_bg);
+                        (f, n, true)
+                    }
+                })
                 .await;
             let _ = this.update(cx, |chat, cx| {
                 // 无论过期与否先摘在途标志；期间有信号排队则补一轮
@@ -211,6 +218,7 @@ impl Chat {
                 }
                 chat.ws.git_files = files;
                 chat.ws.git_add_del = add_del;
+                chat.ws.has_git_repo = has_repo;
                 // 038-4 Zed 同款初始展开：每个项目首次换入把压缩链目录
                 //（A/B/C）全部展开，变更文件直接可见；与主树展开习惯解耦
                 //（expanded_dirs 常非空，不能作守卫——曾致进项目不展开）。

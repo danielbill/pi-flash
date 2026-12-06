@@ -71,6 +71,7 @@ impl Chat {
                 git_files_root: PathBuf::new(),
                 git_changes_tree: true,
                 git_tree_seeded: std::collections::HashSet::new(),
+                has_git_repo: false,
                 git_commit_input: {
                     let input = cx.new(|cx| {
                         TextInput::new(cx)

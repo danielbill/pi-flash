@@ -96,6 +96,13 @@ fn run_git(cwd: &Path, args: &[&str]) -> Option<String> {
 /// cwd 可能是仓库的子目录：无 pathspec 时 git 扫整个仓库，`-uall` 还会
 /// 递归展开全部未跟踪目录（家目录遗留仓库 + Windows junction 实测
 /// 270 万条 / 414MB / 99.9s）；`-- .` 把扫描钉在 cwd 内。
+/// 是否处于 git 工作树内（`rev-parse --is-inside-work-tree`）。无仓库时
+/// 文件树 Git 面板入口 disable（2026-12-30）；refresh_git 先探它，无仓库
+/// 连 status/numstat 都不跑，省两个子进程。
+pub fn git_has_repo(cwd: &Path) -> bool {
+    run_git(cwd, &["rev-parse", "--is-inside-work-tree"]).is_some_and(|s| s.trim() == "true")
+}
+
 pub fn git_status_files(cwd: &Path) -> Vec<GitFile> {
     let Some(out) = run_git(
         cwd,

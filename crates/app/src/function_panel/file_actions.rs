@@ -15,6 +15,10 @@ impl Chat {
     /// 全量下钻无视展开集合）。持久化走 UiState.tree_changes_only。
     /// 与 Pin 收藏夹视图互斥（同一树体区域，开这边关那边）。
     pub(crate) fn toggle_changes_only(&mut self, cx: &mut Context<Self>) {
+        // 无 git 仓库：入口 disable，按钮灰态+这里双保险（automation 误触也进不去）
+        if !self.ws.has_git_repo {
+            return;
+        }
         self.ws.changes_only = !self.ws.changes_only;
         if self.ws.changes_only && self.ws.pin_view {
             self.ws.pin_view = false;
