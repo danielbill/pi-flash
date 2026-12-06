@@ -92,7 +92,7 @@ pub(crate) fn page(
     let gutter = gutter_for(&chat.ws.diff_files, cx);
     let (add, del) = chat.ws.diff_add_del;
     let staged_count = chat.ws.diff_files.iter().filter(|f| f.staged).count();
-    let any_change = add + del > 0 || chat.ws.diff_files.iter().any(|f| f.binary);
+    let all_checked = staged_count == chat.ws.diff_files.len() && !chat.ws.diff_files.is_empty();
     let commit_open = chat.ws.diff_commit_open;
     let all_folded = !chat.ws.diff_files.is_empty()
         && chat
@@ -170,16 +170,20 @@ pub(crate) fn page(
                                 .child(SharedString::from(format!("\u{2212}{del}"))),
                         ),
                 )
-                // Stage All / Commit&Push（2026-12-29 定案：↑↓ 导航、
-                // Unstage All、样式切换钮全部下架）
+                // 全部勾选/全部取消（2 态翻转；文案用「勾选」不用「暂存」
+                // ——用户 2026-12-29 定案；底层仍是真实 git 暂存区）
                 .child(crate::ui::kit::config_button(
                     "gd-stage-all",
                     &weak_stage_all,
-                    &tr("git_diff.stage_all"),
+                    &tr(if all_checked {
+                        "git_diff.uncheck_all"
+                    } else {
+                        "git_diff.check_all"
+                    }),
                     Btn::Secondary,
                     true,
-                    !any_change,
-                    |c, cx| c.diff_stage_all(true, cx),
+                    chat.ws.diff_files.is_empty(),
+                    move |c, cx| c.diff_stage_all(!all_checked, cx),
                 ))
                 .child(crate::ui::kit::config_button(
                     "gd-commit",
