@@ -236,7 +236,7 @@ fn fold_incremental_equals_batch() {
 }
 
 // -------------------------------------------------------------------------
-// 工具三栏分组（ToolOrigin / grouped_tools）：PF 工具定义面板口径
+// 工具四栏分组（ToolOrigin / grouped_tools）：PF 工具定义面板口径
 // -------------------------------------------------------------------------
 
 fn decl(name: &str) -> ToolDecl {
@@ -248,13 +248,14 @@ fn decl(name: &str) -> ToolDecl {
 }
 
 #[test]
-fn tool_origin_buckets_three_ways() {
-    // Core = pi 核心名单 + mcp 网关（pi 自带）
+fn tool_origin_buckets_four_ways() {
+    // Core = pi 内核名单（dist/core/tools）+ 内置能力型扩展
     assert_eq!(tool_origin("read"), ToolOrigin::Core);
     assert_eq!(tool_origin("grep"), ToolOrigin::Core);
     assert_eq!(tool_origin("powershell"), ToolOrigin::Core);
-    assert_eq!(tool_origin("mcp"), ToolOrigin::Core);
-    // Flash = PF 宿主自有（三扩展 + plan 模式）
+    assert_eq!(tool_origin("codemode"), ToolOrigin::Core);
+    assert_eq!(tool_origin("tool_search"), ToolOrigin::Core);
+    // Flash = PF 生态（三宿主扩展 + plan 模式 + 046-S6 计划任务 + PF 插件 bac）
     assert_eq!(tool_origin("agent"), ToolOrigin::Flash);
     assert_eq!(tool_origin("subagent_send"), ToolOrigin::Flash);
     assert_eq!(tool_origin("subagent_list"), ToolOrigin::Flash);
@@ -264,10 +265,15 @@ fn tool_origin_buckets_three_ways() {
     assert_eq!(tool_origin("query_tasks"), ToolOrigin::Flash);
     assert_eq!(tool_origin("stop_task"), ToolOrigin::Flash);
     assert_eq!(tool_origin("present_plan"), ToolOrigin::Flash);
-    // Ext = 其余（扩展 / npm 包 / MCP 动态工具）
+    assert_eq!(tool_origin("schedule_task"), ToolOrigin::Flash);
+    assert_eq!(tool_origin("session_recall"), ToolOrigin::Flash);
+    // Ext = 用户自装 npm 包 / 扩展（默认兜底）
+    assert_eq!(tool_origin("ask_user_question"), ToolOrigin::Ext);
     assert_eq!(tool_origin("web_search"), ToolOrigin::Ext);
-    assert_eq!(tool_origin("codemode"), ToolOrigin::Ext);
     assert_eq!(tool_origin("anything_else"), ToolOrigin::Ext);
+    // Mcp = 外部接入网关（`mcp` + `mcp__<server>` 命名空间）
+    assert_eq!(tool_origin("mcp"), ToolOrigin::Mcp);
+    assert_eq!(tool_origin("mcp__ghzw"), ToolOrigin::Mcp);
 }
 
 #[test]
@@ -281,33 +287,37 @@ fn grouped_tools_fixed_order_and_alphabetical() {
         decl("run_async"),
         decl("read"),
         decl("mcp"),
+        decl("codemode"),
+        decl("session_recall"),
+        decl("mcp__ghzw"),
     ];
     let groups = grouped_tools(&tools);
-    assert_eq!(groups.len(), 3);
+    assert_eq!(groups.len(), 4);
     assert_eq!(groups[0].0, ToolOrigin::Core);
     assert_eq!(groups[1].0, ToolOrigin::Flash);
     assert_eq!(groups[2].0, ToolOrigin::Ext);
+    assert_eq!(groups[3].0, ToolOrigin::Mcp);
     // 组内字母序（case-insensitive）
     let names: Vec<&str> = groups[0].1.iter().map(|d| d.name.as_str()).collect();
-    assert_eq!(names, vec!["bash", "mcp", "read", "write"]);
+    assert_eq!(names, vec!["bash", "codemode", "read", "write"]);
     let names: Vec<&str> = groups[1].1.iter().map(|d| d.name.as_str()).collect();
-    assert_eq!(names, vec!["agent", "pfctx_manager", "run_async"]);
     assert_eq!(
-        groups[2]
-            .1
-            .iter()
-            .map(|d| d.name.as_str())
-            .collect::<Vec<_>>(),
-        vec!["web_search"]
+        names,
+        vec!["agent", "pfctx_manager", "run_async", "session_recall"]
     );
+    let names: Vec<&str> = groups[2].1.iter().map(|d| d.name.as_str()).collect();
+    assert_eq!(names, vec!["web_search"]);
+    let names: Vec<&str> = groups[3].1.iter().map(|d| d.name.as_str()).collect();
+    assert_eq!(names, vec!["mcp", "mcp__ghzw"]);
 }
 
 #[test]
 fn grouped_tools_keeps_empty_groups_and_borrows() {
     let tools = vec![decl("bash")];
     let groups = grouped_tools(&tools);
-    assert_eq!(groups.len(), 3, "空组保留，展示层决定去留");
+    assert_eq!(groups.len(), 4, "空组保留，展示层决定去留");
     assert_eq!(groups[0].1.len(), 1);
     assert!(groups[1].1.is_empty());
     assert!(groups[2].1.is_empty());
+    assert!(groups[3].1.is_empty());
 }

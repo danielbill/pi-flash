@@ -138,17 +138,29 @@ pub fn segments(
     out
 }
 
-/// 工具来源三栏（PF 工具定义面板左列表分组展示用；与 token 估算的
+/// 工具来源四栏（PF 工具定义面板左列表分组展示用；与 token 估算的
 /// [`SystemBucket`] 是两套口径——那边按 token 成本分桶，这边按产品归属）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolOrigin {
-    /// pi 核心内置（[`CORE_TOOLS`]）+ `mcp` 网关（pi 自带，非扩展）
+    /// pi 出厂自带：内核工具（[`CORE_TOOLS`] = dist/core/tools）+ 内置
+    /// 能力型扩展（codemode / tool_search，见 [`BUILTIN_EXT_TOOLS`]）。
+    /// vendor bump 由协议符合性测试把关。注意：`mcp` 虽同为内置扩展，
+    /// 但它是**外部接入网关**，单列 [`ToolOrigin::Mcp`]。
     Core,
-    /// PF 宿主自有：三个宿主扩展 + plan 模式工具注入
+    /// PF 生态：三个宿主扩展 + app 侧挂载扩展（plan 模式 / 046-S6 计划
+    /// 任务）+ PF 插件市场插件（bac 的 session_recall 等）
     Flash,
-    /// 其余 = pi 扩展 / npm 包 / MCP 网关动态注册的工具
+    /// 用户自装扩展 / npm 包（pi-web-access、rpiv 等，默认兜底）
     Ext,
+    /// MCP 外部接入网关：`mcp` 管理工具 + `mcp__<server>` 命名空间动态
+    /// 工具。虽是 pi 内置扩展，但按接入形态单列。
+    Mcp,
 }
+
+/// pi 出厂内置的**能力型**扩展工具（`dist/extensions/index.js`
+/// builtInExtensions，随 pi 分发、不接外部服务）。`mcp` 同在此列但它是
+/// 外部接入网关，单列 Mcp（见 [`ToolOrigin::Core`] 注）。
+const BUILTIN_EXT_TOOLS: &[&str] = &["codemode", "tool_search"];
 
 /// PF 宿主自有工具名名单（来源）：
 /// - `pf-subagents`（[`crate::subagents`]）：`agent` / `subagent_send` /
@@ -157,6 +169,10 @@ pub enum ToolOrigin {
 /// - `pf-taskrunner`（[`crate::taskrunner`]）：`run_async` / `query_tasks` /
 ///   `stop_task`
 /// - plan 模式扩展（app `mode::PRESENT_PLAN_TOOL`）：`present_plan`
+/// - 计划任务扩展（app `tasks/schedule_task.ts`，046-S6，app 侧 spawn
+///   `-e` 挂载、不在 dist/pi-flash/extensions）：`schedule_task`
+/// - PF 插件市场插件（运行时 `~/.pi-flash/plugins/`，按装装载）：
+///   `@pi-flash-plugins__background-auto-compact`（bac）的 `session_recall`
 ///
 /// 声明无来源字段，同 [`CORE_TOOLS`] 一样靠名单差集；扩展侧改名由
 /// parity 测试与 app 侧接线测试把关。
@@ -166,15 +182,20 @@ const FLASH_TOOLS: &[&str] = &[
     "present_plan",
     "query_tasks",
     "run_async",
+    "schedule_task",
+    "session_recall",
     "stop_task",
     "subagent_interrupt",
     "subagent_list",
     "subagent_send",
 ];
 
-/// 单个工具名的归属判定（[`grouped_tools`] 的分桶核）。
+/// 单个工具名的归属判定（[`grouped_tools`] 的分桶核）。`mcp` 与
+/// `mcp__<server>` 命名空间工具是外部接入网关 → [`ToolOrigin::Mcp`]。
 pub fn tool_origin(name: &str) -> ToolOrigin {
-    if name == "mcp" || CORE_TOOLS.contains(&name) {
+    if name == "mcp" || name.starts_with("mcp__") {
+        ToolOrigin::Mcp
+    } else if CORE_TOOLS.contains(&name) || BUILTIN_EXT_TOOLS.contains(&name) {
         ToolOrigin::Core
     } else if FLASH_TOOLS.contains(&name) {
         ToolOrigin::Flash
@@ -183,20 +204,22 @@ pub fn tool_origin(name: &str) -> ToolOrigin {
     }
 }
 
-/// 三栏分组（顺序固定 Core / Flash / Ext，空组保留由展示层决定去留），
-/// 组内按字母序（case-insensitive，原名决胜）——PF 工具定义面板左列表
-/// 「分组 + 组内字母序」的唯一排序口径。
+/// 四栏分组（顺序固定 Core / Flash / Ext / Mcp，空组保留由展示层决定
+/// 去留），组内按字母序（case-insensitive，原名决胜）——PF 工具定义面板
+/// 左列表「分组 + 组内字母序」的唯一排序口径。
 pub fn grouped_tools<'a>(tools: &'a [ToolDecl]) -> Vec<(ToolOrigin, Vec<&'a ToolDecl>)> {
     let mut groups: Vec<(ToolOrigin, Vec<&ToolDecl>)> = vec![
         (ToolOrigin::Core, Vec::new()),
         (ToolOrigin::Flash, Vec::new()),
         (ToolOrigin::Ext, Vec::new()),
+        (ToolOrigin::Mcp, Vec::new()),
     ];
     for decl in tools {
         let idx = match tool_origin(&decl.name) {
             ToolOrigin::Core => 0,
             ToolOrigin::Flash => 1,
             ToolOrigin::Ext => 2,
+            ToolOrigin::Mcp => 3,
         };
         groups[idx].1.push(decl);
     }
