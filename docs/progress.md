@@ -63,11 +63,13 @@
   那是 CLI 的前台 deadline，拿它当阻塞窗口会白占 turn 两分钟，用户当场打回），预算内逐字透传内置结果，超预算**不杀进程**转后台
   并立即返回（回执照旧 run_async 话术 + 已产出尾巴），abort 同样转后台；`timeout` 参数改为
   任务总时长上限（**锅盖 600s** = zcode `DEFAULT_BASH_MAX_TIMEOUT_MS`，声明更大即钳制；
-  未声明默认同值，到上限杀整棵进程树 + 结算通知；> 5s 派发即转后台）。**删 `run_async` 工具**，工具面剩
+  未声明默认同值，到上限杀整棵进程树 + 结算通知；**声明再长也不跳过 5s 前台等待**——
+  真机 session `01a24b3e` 发现模型给 `grep`/`sed` 写 `timeout:15`，早期「声明>预算即派发转
+  后台」把快命令全丢后台，已修）。**删 `run_async` 工具**，工具面剩
   `query_tasks`/`stop_task`。理由：参数级闸只能拦「声明」，真机 `bash capture.py`（不带
   timeout）照样阻塞 4 分钟——闸零触发。应急开关 `PI_FLASH_BASH_BUDGET`（0=回落内置）。
-  扩展单测 78 全绿（新增转后台回执/派发即转后台/锅盖钳制/静默位用例，index 测试改走
-  `taskrunnerDiagnostics.runner` 起任务）。
+  扩展单测 79 全绿（新增转后台回执/预算到点转后台/锅盖钳制/快命令+timeout:15 不误丢后台/
+  静默位用例，index 测试改走 `taskrunnerDiagnostics.runner` 起任务）。
 - 2026-12-06 pf-taskrunner 空转闸（用户报「echo 毛病又犯」）：run_async 派发后模型用裸
   echo+timeout:15 空转循环等通知（sleep/timeout 两词法闸教出的边界退守，同一病根第四变异）；
   `evaluateNoopWait` 拦等待语境裸 echo（有 running 任务或带显式 timeout 才拦，零误伤），

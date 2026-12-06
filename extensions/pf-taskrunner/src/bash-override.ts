@@ -21,8 +21,7 @@
  *    上限 600s（zcode `DEFAULT_BASH_MAX_TIMEOUT_MS`），声明超过就钳到 600s，
  *    未声明则用默认 600s——两者同值，任务必然结算、通知必然到达。
  * 2. 前台等待上限恒为 5s（zcode assistant-mode blocking budget，本仓再收紧），
- *    与模型写不写 `timeout` 无关；声明了更长的 timeout 则连这 5s 都不等，
- *    派发即转后台。
+ *    与模型写不写 `timeout` 无关——声明再长也只等这 5s，到点转后台。
  */
 
 import { StringDecoder } from "node:string_decoder";
@@ -72,7 +71,7 @@ export interface ForegroundOpsState {
 	lastTaskId: string | null;
 	/** 最近一次 exec 的任务总时长上限（ms）——回执里的 timeout 行用它。 */
 	lastTimeoutMs: number | undefined;
-	/** 最近一次前台实际等待秒数（0 = 声明超预算，派发即转后台）。 */
+	/** 最近一次前台实际等待秒数（= 预算，或声明的更短上限）。 */
 	lastForegroundSeconds: number;
 }
 
@@ -113,8 +112,11 @@ export class ForegroundOperations {
 				? undefined
 				: Math.round(options.timeout * 1000);
 		const capMs = declaredMs === undefined ? undefined : Math.min(declaredMs, MAX_TASK_TIMEOUT_MS);
-		// 声明超过前台预算 = 它自己已经说了「这不是快命令」——派发即转后台，不空等。
-		const budgetMs = capMs !== undefined && capMs > baseBudget ? 0 : baseBudget;
+		// 前台等待恒为预算（5s），**声明 timeout 不再跳过等待**。
+		// 2026-12-06 真机教训：模型习惯给每条快命令写 `timeout:15`（grep/sed/awk），
+		// 早前「声明 > 预算 → 派发即转后台」把它们全丢后台，输出不回内联，5s 形同虚设。
+		// 声明只决定任务总上限（锅盖 600s）；声明比预算短就按声明等。
+		const budgetMs = capMs === undefined ? baseBudget : Math.min(baseBudget, capMs);
 		let snap: TaskSnapshot;
 		try {
 			snap = runner.start({
@@ -133,9 +135,8 @@ export class ForegroundOperations {
 		}
 		this.state.lastTaskId = snap.taskId;
 		this.state.lastTimeoutMs = capMs;
-		// 向上取整：300ms 也是「被占用了 1s」，别在回执里报 0s（zcode 文案区分
-		// 「超预算转后台」与「派发即转后台」就是靠这个数 > 0）。
-		this.state.lastForegroundSeconds = budgetMs > 0 ? Math.ceil(budgetMs / 1000) : 0;
+		// 向上取整：300ms 也是「被占用了 1s」，别在回执里报 0s。
+		this.state.lastForegroundSeconds = Math.ceil(budgetMs / 1000);
 
 		// 输出流式回灌：文件是唯一缓冲（大产出不进内存），内置累积器照旧截断。
 		let offset = 0;

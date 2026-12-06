@@ -162,20 +162,43 @@ test("转后台回执：整份换成 run_async 话术（Started/输出路径/结
 	}
 });
 
-test("声明 timeout 超前台预算：派发即转后台，不空等", async () => {
+test("声明 timeout 只是总上限：前台仍等满预算，到点才转后台（真机 grep/sed timeout:15 回归）", async () => {
 	const { dir, cleanup } = makeTmpDir();
 	try {
 		const runner = runnerFor(dir);
-		const ops = createForegroundOperations({ runner, sessionFile: join(dir, "sess.jsonl"), pollMs: 20 });
+		const ops = createForegroundOperations({
+			runner,
+			sessionFile: join(dir, "sess.jsonl"),
+			budgetMs: 500,
+			pollMs: 20,
+		});
 		const started = Date.now();
 		const result = await ops.exec(nodeDelayedEcho("late", 3_000), dir, { onData: () => {}, timeout: 240 });
 		const elapsed = Date.now() - started;
 		assert.equal(result.exitCode, 0);
-		assert.ok(ops.state.detachedTaskId, "必须已转后台");
-		assert.equal(ops.state.lastForegroundSeconds, 0);
+		assert.ok(ops.state.detachedTaskId, "超预算后必须已转后台");
+		assert.equal(ops.state.lastForegroundSeconds, 1, "前台真的等过预算（不再 0s 直接丢后台）");
 		assert.equal(ops.state.lastTimeoutMs, 240_000);
-		assert.ok(elapsed < 1_500, `应即时返回，实测 ${elapsed}ms`);
+		assert.ok(elapsed >= 450 && elapsed < 2_500, `应等满预算才返回，实测 ${elapsed}ms`);
 		runner.stop(ops.state.detachedTaskId!);
+	} finally {
+		cleanup();
+	}
+});
+
+test("快命令 + 习惯性 timeout:15：内联返回，不误丢后台", async () => {
+	const { dir, cleanup } = makeTmpDir();
+	try {
+		const runner = runnerFor(dir);
+		const ops = createForegroundOperations({ runner, sessionFile: join(dir, "sess.jsonl"), pollMs: 20 });
+		const chunks: string[] = [];
+		const result = await ops.exec(nodeEcho("grep-hit"), dir, {
+			onData: (buf) => chunks.push(buf.toString("utf8")),
+			timeout: 15,
+		});
+		assert.equal(result.exitCode, 0);
+		assert.equal(ops.state.detachedTaskId, null, "timeout:15 不得把快命令丢后台");
+		assert.ok(chunks.join("").includes("grep-hit"));
 	} finally {
 		cleanup();
 	}
@@ -185,10 +208,15 @@ test("声明 timeout 超 600s 锅盖：钳到 MAX_TASK_TIMEOUT_MS，不给一小
 	const { dir, cleanup } = makeTmpDir();
 	try {
 		const runner = runnerFor(dir);
-		const ops = createForegroundOperations({ runner, sessionFile: join(dir, "sess.jsonl"), pollMs: 20 });
+		const ops = createForegroundOperations({
+			runner,
+			sessionFile: join(dir, "sess.jsonl"),
+			budgetMs: 300,
+			pollMs: 20,
+		});
 		await ops.exec(nodeDelayedEcho("cap", 3_000), dir, { onData: () => {}, timeout: 3_600 });
 		assert.equal(ops.state.lastTimeoutMs, 600_000, "总时长上限是 600s（zcode DEFAULT_BASH_MAX_TIMEOUT_MS）");
-		assert.ok(ops.state.detachedTaskId, "声明超预算 → 派发即转后台");
+		assert.ok(ops.state.detachedTaskId, "超预算 → 转后台");
 		runner.stop(ops.state.detachedTaskId!);
 	} finally {
 		cleanup();
@@ -199,7 +227,12 @@ test("声明 timeout 在上限内：原值透传，不误钳", async () => {
 	const { dir, cleanup } = makeTmpDir();
 	try {
 		const runner = runnerFor(dir);
-		const ops = createForegroundOperations({ runner, sessionFile: join(dir, "sess.jsonl"), pollMs: 20 });
+		const ops = createForegroundOperations({
+			runner,
+			sessionFile: join(dir, "sess.jsonl"),
+			budgetMs: 300,
+			pollMs: 20,
+		});
 		await ops.exec(nodeDelayedEcho("cap-ok", 3_000), dir, { onData: () => {}, timeout: 30 });
 		assert.equal(ops.state.lastTimeoutMs, 30_000);
 		assert.ok(ops.state.detachedTaskId);
