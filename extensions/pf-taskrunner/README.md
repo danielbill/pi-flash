@@ -40,6 +40,21 @@ sleep/timeout 两道词法闸把模型教会了「边界退守」：run_async �
 - `echo > f`、`echo | tee`、`cd x && echo`、`echo $(date)` 有真实副作用，放行；
 - `/bin/echo`、`true`/`pwd` 等其他原语 v1 不拦（靠教学文案点名，不无限加关键词）。
 
+## 等待协议全局节（第四层引导，2026-12-06 zcode 对齐档1）
+
+三道闸只拦已发生的伪等待；动机消解靠引导。`before_agent_start` 向
+`systemPromptOptions.sections` 注入 `background_wait` 节（`wait-protocol.ts`）：
+从第 1 个 turn 就告诉模型——结束回合=挂起等闹钟（唤醒必达）、timeout 是
+击杀上限不是等待时长、无操作原语等不到任何东西、等待条件用 run_async
+until-loop、未收到通知前不要预测/编造后台结果。pi 对 sections 自带 diffing，
+每 turn 重设同一文本零成本幂等；刻意不走 `systemPrompt` 返回路径（整段替换
+打爆提示词缓存）。
+
+复查不落地的决策：zcode 式「timeout 参数改写/摘除」不可行——pi 的 bash
+**无默认击杀上限**（不传 timeout 就不设 timer），摘除会让挂死命令永久挂起；
+而 ≥25s 显式 timeout 已被闸②拦、裸 echo+timeout 已被闸③拦，可误读路径已
+全覆盖，拦+教优于静默改写。
+
 ## 落点（与 PF 侧同规则，两侧各自算、不传参）
 
 会话文件 `…/<主名>.jsonl` 旁：

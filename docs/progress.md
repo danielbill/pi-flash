@@ -32,6 +32,10 @@
   `docs/调研/pi-扩展生态对接调研.md`。
 
 ## 里程碑索引
+- 2026-12-06 pf-taskrunner 等待协议全局节（zcode 对齐档1，用户问「zcode 为何无 echo/sleep」调研后批）：
+  `before_agent_start` 向 sections 注入 `background_wait` 节（结束回合=挂起等闹钟/timeout 是击杀
+  上限/无操作原语等不到东西），pi sections 自带 diffing 幂等零成本；timeout 参数改写复查不落地
+  （pi bash 无默认击杀上限，摘除=挂死永久挂起，闸②③已覆盖全部误读路径）。扩展单测 75 全绿。
 - 2026-12-06 pf-taskrunner 空转闸（用户报「echo 毛病又犯」）：run_async 派发后模型用裸
   echo+timeout:15 空转循环等通知（sleep/timeout 两词法闸教出的边界退守，同一病根第四变异）；
   `evaluateNoopWait` 拦等待语境裸 echo（有 running 任务或带显式 timeout 才拦，零误伤），

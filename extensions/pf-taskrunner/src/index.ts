@@ -25,6 +25,7 @@ import { isPosixShell, resolveShell } from "./shell.ts";
 import { evaluateForegroundSleep, evaluateForegroundTimeout, evaluateNoopWait } from "./sleep-guard.ts";
 import { buildToolDefs } from "./tools.ts";
 import type { TaskSnapshot, TaskStatus } from "./types.ts";
+import { attachWaitProtocol } from "./wait-protocol.ts";
 
 const TASK_COMPLETION_TYPE = "task-completion";
 const TASK_SETTLED_ENTRY = "task-settled";
@@ -122,6 +123,13 @@ export default function pfTaskrunner(pi: ExtensionAPI): void {
 			}
 		},
 	});
+
+	// 095-1 §4.5 第四层（引导）：等待协议全局节——before_agent_start 向
+	// sections 注入 background_wait（结束回合=挂起等闹钟/timeout 是击杀上限/
+	// 无操作原语等不到东西），从第 1 个 turn 就对齐 zcode 的「等待所有权」
+	// 提示词位；sections 自带 diffing，幂等零成本。三道闸拦已发生的伪等待，
+	// 这节把动机先消掉。
+	attachWaitProtocol(pi);
 
 	// 095-1 §4.5：前台慢命令硬拦截，三道闸——①长 sleep（sleep-guard：「写出来的
 	// 等」）②显式 timeout 超阈值（evaluateForegroundTimeout：「声明出来的慢」，
