@@ -22,7 +22,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { DEFAULT_TIMEOUT_MS } from "./constants.ts";
 import { TaskRunner } from "./runner.ts";
 import { isPosixShell, resolveShell } from "./shell.ts";
-import { evaluateForegroundSleep, evaluateForegroundTimeout, evaluateNoopWait } from "./sleep-guard.ts";
+import { evaluateForegroundSleep, evaluateNoopWait } from "./sleep-guard.ts";
 import { buildToolDefs } from "./tools.ts";
 import type { TaskSnapshot, TaskStatus } from "./types.ts";
 import { attachWaitProtocol } from "./wait-protocol.ts";
@@ -131,18 +131,18 @@ export default function pfTaskrunner(pi: ExtensionAPI): void {
 	// 这节把动机先消掉。
 	attachWaitProtocol(pi);
 
-	// 095-1 §4.5：前台慢命令硬拦截，三道闸——①长 sleep（sleep-guard：「写出来的
-	// 等」）②显式 timeout 超阈值（evaluateForegroundTimeout：「声明出来的慢」，
-	// 如 `cargo test` 配 timeout:1200 同步干等）③空转（evaluateNoopWait：「行为
-	// 级伪装」，真机 echo 毛病：run_async 派发后 `bash echo wait-captureN` +
-	// timeout:15 空转循环等通知——前两道词法闸教模型退守边界后的第四变异）。
+	// 095-1 §4.5：前台慢命令硬拦截，两道闸——①长 sleep（sleep-guard：「写出来的
+	// 等」）②空转（evaluateNoopWait：「行为级伪装」，真机 echo 毛病：run_async
+	// 派发后 `bash echo wait-captureN` + timeout:15 空转循环等通知）。
 	// pi 的 `bash` 同步阻塞，这里在工具真正执行前挡住最贵的错落点，并在报错
-	// 里给正确写法（结束回合等唤醒）。四层里的第②③层；根治靠 095-0 Wake。
+	// 里给正确写法（结束回合等唤醒）。
 	//
-	// sleep 闸放行条件照抄 zcode：非 Bash 方言（cmd/PowerShell，until 不可用）、
-	// 阈值以下、首元素不是裸 `sleep N`；timeout 闸是纯数值判据，与方言无关；
-	// 空转闸零误伤优先：无等待语境（无 running 任务且无 timeout）的裸 echo
-	// 放行，重定向/管道/命令替换等有真实副作用的放行。
+	// 2026-12-06 复盘删闸：曾经有「显式 timeout > 25s 也拦」的第三道，那是把
+	// zcode 的 25s（它只作用于 `sleep` 命令）误套到 timeout 参数上——zcode 对
+	// timeout 从不拦截，只做 min(输入||120s, 600s) 钳制 + 超时转后台；而 pi 的
+	// bash 显式 timeout 是击杀上限，给 `cargo test` 配 timeout:120 是正当用法。
+	// 该闸不仅误伤正当长命令，还是「模型退守写 timeout:15」的数学源头（Goodhart
+	// 边界），随后才演化出 echo 毛病。删后 25s 只留给 `sleep`，与 zcode 一致。
 	// 子代理与主会话同进程同扩展，天然一起拦。
 	pi.on("tool_call", (event) => {
 		if (event.toolName !== "bash") return;
@@ -157,8 +157,6 @@ export default function pfTaskrunner(pi: ExtensionAPI): void {
 			backgroundAvailable: true,
 		});
 		if (sleepVerdict) return { block: true, reason: sleepVerdict.reason };
-		const timeoutVerdict = evaluateForegroundTimeout(input?.timeout);
-		if (timeoutVerdict) return { block: true, reason: timeoutVerdict.reason };
 		const noopVerdict = evaluateNoopWait(command, input?.timeout, {
 			posixShell: posix,
 			hasRunningTask: runner.query({ status: "running" }).length > 0,

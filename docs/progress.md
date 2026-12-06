@@ -32,6 +32,11 @@
   `docs/调研/pi-扩展生态对接调研.md`。
 
 ## 里程碑索引
+- 2026-12-06 **删 timeout 闸**（用户指出「25s 这也是 zcode 的方法」→ 复核源码证实是我误读）：zcode 的
+  25s 只作用于 `sleep` 命令，其 timeout 参数从不拦截（只 min(输入||120s,600s) 钳制 + 超时转后台）；
+  本仓却把 25s 套到 timeout 上（>25 一律拦），误伤 `cargo test`+`timeout:120` 正当用法，并且正是
+  「模型退守写 timeout:15」的数学源头 → echo 毛病的直接前因。闸已删，25s 只留给 sleep；
+  现存两道闸（sleep + 空转）+ 等待协议全局节。扩展单测 74 绿。
 - 2026-12-06 pf-taskrunner 等待协议全局节（zcode 对齐档1，用户问「zcode 为何无 echo/sleep」调研后批）：
   `before_agent_start` 向 sections 注入 `background_wait` 节（结束回合=挂起等闹钟/timeout 是击杀
   上限/无操作原语等不到东西），pi sections 自带 diffing 幂等零成本；timeout 参数改写复查不落地

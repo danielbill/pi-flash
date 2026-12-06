@@ -92,23 +92,20 @@ test("tool_call 钩子：sleep 30 被 block，报错指向 run_async", () => {
 	assert.equal(hook({ toolName: "bash", input: {} }, ctxOf(process.cwd())), undefined);
 });
 
-test("tool_call 钩子：显式 timeout > 25s 被 block（timeout:1200 同步干等是另半个病根）", () => {
+test("tool_call 钩子：显式 timeout 不再前置拦截（2026-12-06 复盘删闸，zcode 从不拦 timeout）", () => {
 	const fake = mountFakePi();
 	const hook = fake.hooks.get("tool_call");
 	assert.ok(hook);
-	const blocked = hook(
-		{ toolName: "bash", input: { command: "cargo test -p app", timeout: 1200 } },
-		ctxOf(process.cwd()),
-	) as { block?: boolean; reason?: string };
-	assert.equal(blocked.block, true);
-	assert.match(blocked.reason ?? "", /timeout of 1200s exceeds the 25s foreground limit/);
-	assert.match(blocked.reason ?? "", /run_async/);
-	assert.match(blocked.reason ?? "", /without an explicit timeout/);
-
-	// 缺省 timeout / ≤25 / 非数字 timeout（交 pi 原生报错）：一律放行
+	// zcode 只做 min(输入||120s, 600s) 钳制且超时转后台，从不拒绝 timeout：
+	// `cargo test` 配 timeout:120 是默认预算内的正当用法，不得误伤。
+	assert.equal(
+		hook({ toolName: "bash", input: { command: "cargo test -p app", timeout: 1200 } }, ctxOf(process.cwd())),
+		undefined,
+	);
 	assert.equal(hook({ toolName: "bash", input: { command: "cargo check" } }, ctxOf(process.cwd())), undefined);
 	assert.equal(hook({ toolName: "bash", input: { command: "ls", timeout: 25 } }, ctxOf(process.cwd())), undefined);
-	assert.equal(hook({ toolName: "bash", input: { command: "ls", timeout: "1200" } }, ctxOf(process.cwd())), undefined);
+	// 非字符串 command（参数残缺）直接放行，交 pi 原生校验
+	assert.equal(hook({ toolName: "bash", input: { timeout: 1200 } }, ctxOf(process.cwd())), undefined);
 });
 
 test("tool_call 钩子：等待语境里的裸 echo 被 block（echo 毛病），无语境放行", async () => {
@@ -122,6 +119,12 @@ test("tool_call 钩子：等待语境里的裸 echo 被 block（echo 毛病）�
 
 		// 无 running、无 timeout：放行（测工具的裸 echo 不误伤）
 		assert.equal(hook({ toolName: "bash", input: { command: "echo probe" } }, ctx), undefined);
+
+		// 2026-12-06 复盘：显式 timeout 不再前置拦截（timeout 是击杀上限，
+		// `cargo test` 配 timeout:120 是 zcode 默认预算内的正当用法）；
+		// 只有「裸 echo + timeout」这种把 timeout 当等待时长的组合才被空转闸拦。
+		assert.equal(hook({ toolName: "bash", input: { command: "cargo test", timeout: 120 } }, ctx), undefined);
+		assert.equal(hook({ toolName: "bash", input: { command: "npm run build", timeout: 600 } }, ctx), undefined);
 
 		// 派发一个真任务，制造 running 等待语境
 		const run = fake.tools.get("run_async");

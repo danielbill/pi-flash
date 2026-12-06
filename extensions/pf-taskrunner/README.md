@@ -40,6 +40,21 @@ sleep/timeout 两道词法闸把模型教会了「边界退守」：run_async �
 - `echo > f`、`echo | tee`、`cd x && echo`、`echo $(date)` 有真实副作用，放行；
 - `/bin/echo`、`true`/`pwd` 等其他原语 v1 不拦（靠教学文案点名，不无限加关键词）。
 
+## 闸门清单（两道；第三道已于 2026-12-06 删除）
+
+| 闸 | 判据 | 与 zcode 的关系 |
+|---|---|---|
+| ① sleep | 首顶层元素是裸 `sleep N`，N ≥ 25 | **完全相同**（阈值、放行面、文案结构均照抄） |
+| ② 空转 | 单顶层裸 echo × 等待语境（有 running 或带显式 timeout） | PF 特有（pi 无「超时转后台」，需补这一层） |
+
+**已删的闸（2026-12-06 复盘）**：曾有「显式 `timeout > 25s` 一律拦」，那是把 zcode 的 25s
+**误套到 timeout 参数**上——核对 zcode 源码（`bash-timeout-policy.ts` / `bash-semantics.ts:340`）：
+25s 只用于 `describeBlockedForegroundSleep` 拦 `sleep` 命令；zcode 对 timeout **从不拦截**，
+只做 `resolveBashTimeoutMs = min(输入 || 120s, 600s)` 钳制，且**超时转后台而非失败**
+（`bash.ts:239` `mode: "auto_on_timeout"`）。该闸既误伤 `cargo test` + `timeout:120` 这类
+zcode 默认预算内的正当用法，又是「模型退守写 `timeout:15`」的数学源头（Goodhart 边界），
+随后才演化出 echo 毛病。删后 25s 只留给 `sleep`。
+
 ## 等待协议全局节（第四层引导，2026-12-06 zcode 对齐档1）
 
 三道闸只拦已发生的伪等待；动机消解靠引导。`before_agent_start` 向

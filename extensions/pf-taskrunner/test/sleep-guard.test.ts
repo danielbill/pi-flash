@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { FOREGROUND_SLEEP_MIN_SECONDS } from "../src/constants.ts";
-import { evaluateForegroundSleep, evaluateForegroundTimeout, evaluateNoopWait, splitTopLevel } from "../src/sleep-guard.ts";
+import { evaluateForegroundSleep, evaluateNoopWait, splitTopLevel } from "../src/sleep-guard.ts";
 
 const block = (command: string) =>
 	evaluateForegroundSleep(command, { posixShell: true });
@@ -98,24 +98,12 @@ test("空命令/纯注释放行", () => {
 	assert.ok(allow("# a\n# b\n"));
 });
 
-test("timeout 闸：显式 >25 拦，25/缺省/非法值放行（非法值交 pi 原生报错）", () => {
-	assert.equal(evaluateForegroundTimeout(26)?.seconds, 26);
-	assert.equal(evaluateForegroundTimeout(1200)?.seconds, 1200);
-	assert.equal(evaluateForegroundTimeout(25), null);
-	assert.equal(evaluateForegroundTimeout(24.9), null);
-	assert.equal(evaluateForegroundTimeout(undefined), null);
-	assert.equal(evaluateForegroundTimeout("1200"), null); // 非数字：交 pi 原生报 Invalid timeout
-	assert.equal(evaluateForegroundTimeout(0), null);
-	assert.equal(evaluateForegroundTimeout(-5), null);
-	assert.equal(evaluateForegroundTimeout(Number.NaN), null);
-	assert.equal(evaluateForegroundTimeout(Number.POSITIVE_INFINITY), null);
-});
-
-test("timeout 闸文案：带阈值、给出路（run_async / 快命令不带显式 timeout）", () => {
-	const reason = evaluateForegroundTimeout(1200)?.reason ?? "";
-	assert.match(reason, /timeout of 1200s exceeds the 25s foreground limit/);
-	assert.match(reason, /run_async/);
-	assert.match(reason, /without an explicit timeout/);
+test("timeout 参数不再有前置闸（2026-12-06 复盘）：zcode 的 25s 只作用于 sleep", async () => {
+	// 闸已删：`cargo test` + timeout:120 是 zcode 默认预算内的正当用法，
+	// 拦它既误伤又是「模型退守写 timeout:15」的数学源头。这里钉住导出面——
+	// evaluateForegroundTimeout 必须不复存在，防止后续无意间复活它。
+	const mod = await import("../src/sleep-guard.ts");
+	assert.equal("evaluateForegroundTimeout" in mod, false, "timeout 前置闸不应复活");
 });
 
 test("splitTopLevel：保留引号内分隔符，深度内不切", () => {
