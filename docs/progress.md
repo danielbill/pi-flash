@@ -32,6 +32,11 @@
   `docs/调研/pi-扩展生态对接调研.md`。
 
 ## 里程碑索引
+- 2026-12-06 **删空转闸**（用户追问「为什么还需要空转闸」）：裸 echo 闸是无界枚举（true/pwd/date/:/printf
+  换原语即绕过）+ 可绕性高（无 running 上下文就放行），且 zcode 根本没这道闸。与 timeout 闸同一种
+  Goodhart 学习：每加一个词都在教模型「门在哪里」。现 tool_call 钩子只剩**单道 sleep 闸**，与 zcode
+  完全同构；等待引导全在提示词层（background_wait 节 + run_async guideline）+ run_async 必结算必唤醒。
+  扩展单测 69 绿。
 - 2026-12-06 **删 timeout 闸**（用户指出「25s 这也是 zcode 的方法」→ 复核源码证实是我误读）：zcode 的
   25s 只作用于 `sleep` 命令，其 timeout 参数从不拦截（只 min(输入||120s,600s) 钳制 + 超时转后台）；
   本仓却把 25s 套到 timeout 上（>25 一律拦），误伤 `cargo test`+`timeout:120` 正当用法，并且正是

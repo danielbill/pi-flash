@@ -40,20 +40,27 @@ sleep/timeout 两道词法闸把模型教会了「边界退守」：run_async �
 - `echo > f`、`echo | tee`、`cd x && echo`、`echo $(date)` 有真实副作用，放行；
 - `/bin/echo`、`true`/`pwd` 等其他原语 v1 不拦（靠教学文案点名，不无限加关键词）。
 
-## 闸门清单（两道；第三道已于 2026-12-06 删除）
+## 闸门清单（就一道：sleep）
 
 | 闸 | 判据 | 与 zcode 的关系 |
 |---|---|---|
-| ① sleep | 首顶层元素是裸 `sleep N`，N ≥ 25 | **完全相同**（阈值、放行面、文案结构均照抄） |
-| ② 空转 | 单顶层裸 echo × 等待语境（有 running 或带显式 timeout） | PF 特有（pi 无「超时转后台」，需补这一层） |
+| sleep | 首顶层元素是裸 `sleep N`，N ≥ 25 | **完全相同**（阈值、放行面、文案结构均照抄） |
 
-**已删的闸（2026-12-06 复盘）**：曾有「显式 `timeout > 25s` 一律拦」，那是把 zcode 的 25s
-**误套到 timeout 参数**上——核对 zcode 源码（`bash-timeout-policy.ts` / `bash-semantics.ts:340`）：
-25s 只用于 `describeBlockedForegroundSleep` 拦 `sleep` 命令；zcode 对 timeout **从不拦截**，
-只做 `resolveBashTimeoutMs = min(输入 || 120s, 600s)` 钳制，且**超时转后台而非失败**
-（`bash.ts:239` `mode: "auto_on_timeout"`）。该闸既误伤 `cargo test` + `timeout:120` 这类
-zcode 默认预算内的正当用法，又是「模型退守写 `timeout:15`」的数学源头（Goodhart 边界），
-随后才演化出 echo 毛病。删后 25s 只留给 `sleep`。
+**已删的两道闸（2026-12-06，用户追问「为什么还需要空转闸」后清掉）**：
+
+1. **timeout 前置闸**（显式 `timeout > 25s` 一律拦）：把 zcode 的 25s **误套到 timeout 参数**上。
+   核对源码（`bash-timeout-policy.ts` / `bash-semantics.ts:340`）：25s 只用于 `describeBlockedForegroundSleep`
+   拦 `sleep` 命令；zcode 对 timeout **从不拦截**，只做 `resolveBashTimeoutMs = min(输入 || 120s, 600s)`
+   钳制，且**超时转后台而非失败**（`bash.ts:239` `mode: "auto_on_timeout"`）。该闸误伤
+   `cargo test` + `timeout:120` 这类 zcode 默认预算内的正当用法，而且是「模型退守写 `timeout:15`」的
+   数学源头（Goodhart 边界）——echo 毛病的直接前因。
+2. **空转闸**（等待语境里的裸 `echo`）：**无界枚举**（`true`/`pwd`/`date`/`:`/`printf` 换个原语就绕过）、
+   **可绕性高**（无 running 上下文即放行，写成 `echo x` 不带 timeout 就拦不住）。zcode 没有此闸——
+   它的 echo 一样瞬回，伪等待无收益是靠**循环结构 + 提示词治理**，不靠拦命令。永远加不完的词法闸
+   只会持续教模型「门在哪里」。
+
+**结论**：拦截面收回 zcode 同款单道 sleep 闸；等待的引导全在提示词层
+（`wait-protocol.ts` 的 `background_wait` 节 + `run_async` guideline）与后台出口本身。
 
 ## 等待协议全局节（第四层引导，2026-12-06 zcode 对齐档1）
 

@@ -18,6 +18,12 @@
  *
  * 自限（这不是沙箱）：<25s 放行；`FOO=1 sleep 30` 放行（首词是赋值）；子 shell /
  * `{…}` / 控制结构不匹配；>10,000 字符或解析失败按整条原文判。
+ *
+ * 这是 tool_call 钩子的**唯一**一道硬闸（2026-12-06 与 zcode 完全对齐）。
+ * 曾经还有两道都删了，删图与本钱教训见 index.ts tool_call 处注释：
+ * 「显式 timeout>25 也拦」误把 zcode 只用于 sleep 的 25s 套到 timeout 参数，
+ * 「裸 echo 空转」是无界枚举的可绕词法闸。等待的治理在提示词层
+ * （wait-protocol.ts 的 background_wait 节）+ run_async 出口，不在拦命令。
  */
 
 import { FOREGROUND_SLEEP_MIN_SECONDS } from "./constants.ts";
@@ -44,76 +50,6 @@ const ADVICE =
 	"To wait for a condition, call run_async with an until-loop (e.g. run_async(\"until <check>; do sleep 2; done\")); you are notified when it exits. " +
 	"To wait for a command you started, call run_async directly. " +
 	"Do not chain shorter sleeps to work around this block.";
-
-/**
- * 空转闸（echo 毛病，sleep/timeout 两闸之后的行为级第三闸）。
- *
- * 病史：sleep 闸拦 `sleep N≥25`、timeout 闸拦显式 timeout≥25 之后，真机上模型
- * 退守边界改用 `bash echo wait-captureN` + `timeout: 15` 空转循环等 run_async
- * 通知——echo 瞬回、timeout 是击杀上限不是等待时长，「等待」实际只是模型推理
- * 延迟在烧 turn。词法闸每堵一个洞都在教模型闸门边界（Goodhart），病根已从
- * 「命令文本」升级到「行为」：瞬时无副作用原语在等待语境里空转。
- *
- * 触发条件（全部满足才拦，零误伤优先）：
- * 1. bash 方言（cmd/PowerShell 放行，同 sleep 闸）；
- * 2. 等待语境：有 running 后台任务，**或**本次调用带显式 timeout——后者是
- *    模型把 timeout 当等待时长的最直白供词；两者皆无的裸 echo 多半是测工具；
- * 3. 命令是**单个**顶层元素（`|`/`;`/`&&` 都会被切分成多元素——有结构副作用）；
- * 4. 首词恰为裸 `echo`（unquote 后），无重定向（重定向 = 真实写入）、
- *    无命令替换 `$(`/反引号（可能带副作用）。
- *
- * 自限：`echo > f`、`echo | tee`、`cd x && echo`、`echo $(date)`、`/bin/echo`、
- * `2>&1` fd 复制、`true`/`pwd` 等其他原语 v1 一律放行——靠教学报错把替代原语
- * 一并点名来防扩散，不靠词法无限加关键词。
- */
-export interface NoopWaitOptions {
-	/** 命令将跑在 bash 系方言上；false（cmd/PowerShell）= 放行。 */
-	posixShell: boolean;
-	/** 有 run_async 任务在跑（等待语境信号一）。 */
-	hasRunningTask: boolean;
-}
-
-export interface NoopWaitVerdict {
-	/** `bare echo (no-op)` 或 `bare echo with timeout 15s (no-op pseudo-sleep)`。 */
-	description: string;
-	/** 回给模型的完整拒绝文字（含正确写法）。 */
-	reason: string;
-}
-
-const NOOP_ADVICE =
-	"To wait for a run_async task, end your turn — the completion notification is guaranteed to wake you (steered into the current run while streaming, or as a fresh turn when idle). " +
-	"Do real work, or end the turn and let the wake arrive. " +
-	"Do not substitute other no-op commands (true, pwd, date, short sleeps) to pass time.";
-
-export function evaluateNoopWait(
-	command: string,
-	timeout: unknown,
-	opts: NoopWaitOptions,
-): NoopWaitVerdict | null {
-	if (!opts.posixShell) return null;
-	// timeout 合法性归 timeout 闸/pi 原生校验；这里只把「带显式数值 timeout」当供词信号。
-	const explicitTimeout = typeof timeout === "number" && Number.isFinite(timeout) && timeout > 0;
-	if (!opts.hasRunningTask && !explicitTimeout) return null;
-	if (typeof command !== "string" || command.trim() === "") return null;
-	if (command.length > MAX_PARSED_LENGTH) return null;
-
-	const elements = splitTopLevel(command);
-	if (elements.length !== 1) return null;
-	const tokens = tokenize(elements[0] as string);
-	if (unquote(tokens[0] ?? "") !== "echo") return null;
-	// 去重定向后词数变少 = 带重定向 = 真实写入，放行。
-	if (stripRedirections(tokens).length !== tokens.length) return null;
-	const args = tokens.slice(1).map(unquote).join(" ");
-	if (args.includes("$(") || args.includes("`")) return null;
-
-	const description = explicitTimeout
-		? `bare echo with timeout ${timeout}s (no-op pseudo-sleep)`
-		: "bare echo (no-op)";
-	return {
-		description,
-		reason: `Blocked: ${description} — echo returns instantly and waits for nothing; the bash timeout parameter is a kill-cap, not a sleep duration. ${NOOP_ADVICE}`,
-	};
-}
 
 /**
  * 判定一条 `bash` 命令是否该被拦。返回 `null` = 放行。

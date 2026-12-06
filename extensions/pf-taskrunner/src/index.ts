@@ -22,7 +22,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { DEFAULT_TIMEOUT_MS } from "./constants.ts";
 import { TaskRunner } from "./runner.ts";
 import { isPosixShell, resolveShell } from "./shell.ts";
-import { evaluateForegroundSleep, evaluateNoopWait } from "./sleep-guard.ts";
+import { evaluateForegroundSleep } from "./sleep-guard.ts";
 import { buildToolDefs } from "./tools.ts";
 import type { TaskSnapshot, TaskStatus } from "./types.ts";
 import { attachWaitProtocol } from "./wait-protocol.ts";
@@ -127,41 +127,36 @@ export default function pfTaskrunner(pi: ExtensionAPI): void {
 	// 095-1 §4.5 第四层（引导）：等待协议全局节——before_agent_start 向
 	// sections 注入 background_wait（结束回合=挂起等闹钟/timeout 是击杀上限/
 	// 无操作原语等不到东西），从第 1 个 turn 就对齐 zcode 的「等待所有权」
-	// 提示词位；sections 自带 diffing，幂等零成本。三道闸拦已发生的伪等待，
-	// 这节把动机先消掉。
+	// 提示词位；sections 自带 diffing，幂等零成本。等待动机由这节从源头消掉，
+	// 而不是靠词法闸堆拦截面（这条教训见下方删闸注释）。
 	attachWaitProtocol(pi);
 
-	// 095-1 §4.5：前台慢命令硬拦截，两道闸——①长 sleep（sleep-guard：「写出来的
-	// 等」）②空转（evaluateNoopWait：「行为级伪装」，真机 echo 毛病：run_async
-	// 派发后 `bash echo wait-captureN` + timeout:15 空转循环等通知）。
-	// pi 的 `bash` 同步阻塞，这里在工具真正执行前挡住最贵的错落点，并在报错
-	// 里给正确写法（结束回合等唤醒）。
+	// 095-1 §4.5：前台 `sleep` 硬闸（与 zcode 完全同构：单道 validateInput 级拦截）。
+	// pi 的 `bash` 同步阻塞，这里在工具真正执行前挡住「写出来的等」，并在报错
+	// 里给正确写法（until-loop / run_async / 结束回合）。子代理与主会话同进程
+	// 同扩展，天然一起拦。
 	//
-	// 2026-12-06 复盘删闸：曾经有「显式 timeout > 25s 也拦」的第三道，那是把
-	// zcode 的 25s（它只作用于 `sleep` 命令）误套到 timeout 参数上——zcode 对
-	// timeout 从不拦截，只做 min(输入||120s, 600s) 钳制 + 超时转后台；而 pi 的
-	// bash 显式 timeout 是击杀上限，给 `cargo test` 配 timeout:120 是正当用法。
-	// 该闸不仅误伤正当长命令，还是「模型退守写 timeout:15」的数学源头（Goodhart
-	// 边界），随后才演化出 echo 毛病。删后 25s 只留给 `sleep`，与 zcode 一致。
-	// 子代理与主会话同进程同扩展，天然一起拦。
+	// 已删的两道闸（2026-12-06 复盘，均为对 zcode 的误读或堆砌）：
+	// ① 「显式 timeout > 25s 也拦」——25s 在 zcode 只作用于 `sleep` 命令，其
+	//    timeout 从不拦截（只 min(输入||120s,600s) 钳制 + 超时转后台）；该闸误伤
+	//    `cargo test` + timeout:120 这类正当用法，且是「模型退守写 timeout:15」
+	//    的数学源头（Goodhart 边界）；
+	// ② 「裸 echo 空转」——无界枚举（true/pwd/date/`:`/printf 换个原语就绕过）、
+	//    无 running 上下文即可放行（可绕性高），zcode 根本没有此闸：它的 echo 也
+	//    瞬回，伪等待无收益是靠循环结构 + 提示词治理，不靠拦命令。
+	// 结论：等待引导留在提示词层（background_wait 节 + run_async guideline），
+	// 拦截面收回到 zcode 同款的单道 sleep 闸。
 	pi.on("tool_call", (event) => {
 		if (event.toolName !== "bash") return;
-		const input = event.input as { command?: unknown; timeout?: unknown } | undefined;
-		const command = input?.command;
+		const command = (event.input as { command?: unknown } | undefined)?.command;
 		if (typeof command !== "string") return;
-		const posix = isPosixShell(resolveShell());
 		const sleepVerdict = evaluateForegroundSleep(command, {
-			posixShell: posix,
+			posixShell: isPosixShell(resolveShell()),
 			// run_async 由本扩展自己注册（4.1），后台出口恒可用；
 			// 留参数是为了将来执行端口受限时有地方落放行条件。
 			backgroundAvailable: true,
 		});
 		if (sleepVerdict) return { block: true, reason: sleepVerdict.reason };
-		const noopVerdict = evaluateNoopWait(command, input?.timeout, {
-			posixShell: posix,
-			hasRunningTask: runner.query({ status: "running" }).length > 0,
-		});
-		if (noopVerdict) return { block: true, reason: noopVerdict.reason };
 	});
 
 	pi.on("session_start", async (_event, ctx) => {

@@ -108,47 +108,17 @@ test("tool_call 钩子：显式 timeout 不再前置拦截（2026-12-06 复盘�
 	assert.equal(hook({ toolName: "bash", input: { timeout: 1200 } }, ctxOf(process.cwd())), undefined);
 });
 
-test("tool_call 钩子：等待语境里的裸 echo 被 block（echo 毛病），无语境放行", async () => {
-	const { dir, cleanup } = makeTmpDir();
-	try {
-		const fake = mountFakePi();
-		const ctx = ctxOf(dir);
-		await fake.hooks.get("session_start")?.({ type: "session_start", reason: "startup" }, ctx);
-		const hook = fake.hooks.get("tool_call");
-		assert.ok(hook);
-
-		// 无 running、无 timeout：放行（测工具的裸 echo 不误伤）
-		assert.equal(hook({ toolName: "bash", input: { command: "echo probe" } }, ctx), undefined);
-
-		// 2026-12-06 复盘：显式 timeout 不再前置拦截（timeout 是击杀上限，
-		// `cargo test` 配 timeout:120 是 zcode 默认预算内的正当用法）；
-		// 只有「裸 echo + timeout」这种把 timeout 当等待时长的组合才被空转闸拦。
-		assert.equal(hook({ toolName: "bash", input: { command: "cargo test", timeout: 120 } }, ctx), undefined);
-		assert.equal(hook({ toolName: "bash", input: { command: "npm run build", timeout: 600 } }, ctx), undefined);
-
-		// 派发一个真任务，制造 running 等待语境
-		const run = fake.tools.get("run_async");
-		assert.ok(run);
-		await run.execute("c", { command: nodeDelayedEcho("slow", 30_000) }, undefined, undefined, ctx);
-
-		// 真机原样：echo + timeout:15 空转等通知 → 拦，报错点名结束回合
-		const blocked = hook(
-			{ toolName: "bash", input: { command: "echo wait-capture3", timeout: 15 } },
-			ctx,
-		) as { block?: boolean; reason?: string };
-		assert.equal(blocked.block, true);
-		assert.match(blocked.reason ?? "", /bare echo with timeout 15s/);
-		assert.match(blocked.reason ?? "", /end your turn/);
-
-		// 无重定向的真实写入不拦；非 bash 工具不拦
-		assert.equal(hook({ toolName: "bash", input: { command: "echo x > f.txt" } }, ctx), undefined);
-		assert.equal(hook({ toolName: "read", input: { command: "echo x" } }, ctx), undefined);
-
-		// 收尾（避免 30s 子进程留到测试结束后）
-		await fake.hooks.get("session_shutdown")?.({ type: "session_shutdown", reason: "quit" }, ctx);
-	} finally {
-		cleanup();
-	}
+test("tool_call 钩子：裸 echo 不再拦（空转闸已删，与 zcode 同构只剩 sleep 闸）", () => {
+	// 2026-12-06：空转闸是无界枚举的可绕词法闸（true/pwd/date/printf 换个原语就过），
+	// zcode 也没有这道闸——它的 echo 同样瞬回，伪等待无收益靠循环结构+提示词治理。
+	// 真机场景原样钉住：wait-capture3 + timeout:15 现在放行，引导交给
+	// before_agent_start 的 background_wait 节与 run_async guideline。
+	const fake = mountFakePi();
+	const hook = fake.hooks.get("tool_call");
+	assert.ok(hook);
+	assert.equal(hook({ toolName: "bash", input: { command: "echo wait-capture3", timeout: 15 } }, ctxOf(process.cwd())), undefined);
+	assert.equal(hook({ toolName: "bash", input: { command: "echo probe" } }, ctxOf(process.cwd())), undefined);
+	assert.equal(hook({ toolName: "bash", input: { command: "echo x > f.txt" } }, ctxOf(process.cwd())), undefined);
 });
 
 test("tool_call 钩子：cmd 方言放行（until 不可用）", () => {

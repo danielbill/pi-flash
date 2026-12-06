@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { FOREGROUND_SLEEP_MIN_SECONDS } from "../src/constants.ts";
-import { evaluateForegroundSleep, evaluateNoopWait, splitTopLevel } from "../src/sleep-guard.ts";
+import { evaluateForegroundSleep, splitTopLevel } from "../src/sleep-guard.ts";
 
 const block = (command: string) =>
 	evaluateForegroundSleep(command, { posixShell: true });
@@ -98,12 +98,12 @@ test("空命令/纯注释放行", () => {
 	assert.ok(allow("# a\n# b\n"));
 });
 
-test("timeout 参数不再有前置闸（2026-12-06 复盘）：zcode 的 25s 只作用于 sleep", async () => {
-	// 闸已删：`cargo test` + timeout:120 是 zcode 默认预算内的正当用法，
-	// 拦它既误伤又是「模型退守写 timeout:15」的数学源头。这里钉住导出面——
-	// evaluateForegroundTimeout 必须不复存在，防止后续无意间复活它。
+test("闸门面收敛：只剩 sleep 一道硬闸（timeout 闸与空转闸均已删，钉住防复活）", async () => {
+	// 2026-12-06 与 zcode 对齐：25s 只作用于 `sleep`；timeout 只钳制不拦，
+	// 裸 echo 空转是无界枚举的可绕词法闸，zcode 也没有。等待靠提示词层治理。
 	const mod = await import("../src/sleep-guard.ts");
 	assert.equal("evaluateForegroundTimeout" in mod, false, "timeout 前置闸不应复活");
+	assert.equal("evaluateNoopWait" in mod, false, "空转闸不应复活");
 });
 
 test("splitTopLevel：保留引号内分隔符，深度内不切", () => {
@@ -114,59 +114,4 @@ test("splitTopLevel：保留引号内分隔符，深度内不切", () => {
 		"sleep 1",
 	]);
 	assert.deepEqual(splitTopLevel("(a; b); c"), ["(a; b)", "c"]);
-});
-
-// ---- 空转闸（echo 毛病）：等待语境里的裸 echo，行为级第三闸 ----
-
-const noopBlock = (command: string, timeout?: unknown, hasRunningTask = true) =>
-	evaluateNoopWait(command, timeout, { posixShell: true, hasRunningTask });
-const noopAllow = (command: string, timeout?: unknown, hasRunningTask = true) =>
-	noopBlock(command, timeout, hasRunningTask) === null;
-
-test("空转闸：等待语境里的裸 echo 拦，报错点名结束回合 + 禁替代原语", () => {
-	// 真机原样：run_async 运行中 + timeout:15（模型把 timeout 当等待时长）
-	const blocked = noopBlock("echo wait-capture3", 15, true);
-	assert.match(blocked?.description ?? "", /bare echo with timeout 15s/);
-	assert.match(blocked?.reason ?? "", /returns instantly and waits for nothing/);
-	assert.match(blocked?.reason ?? "", /kill-cap, not a sleep/);
-	assert.match(blocked?.reason ?? "", /end your turn/);
-	assert.match(blocked?.reason ?? "", /true, pwd, date, short sleeps/);
-	// 信号二：无 running 任务但带显式 timeout，同一供词照拦
-	assert.match(noopBlock("echo hi", 15, false)?.reason ?? "", /bare echo/);
-	// 无 timeout 参数
-	assert.equal(noopBlock("echo hi", undefined, true)?.description, "bare echo (no-op)");
-});
-
-test("空转闸：无等待语境（无 running、无 timeout）放行——测工具的裸 echo 不误伤", () => {
-	assert.ok(noopAllow("echo hi", undefined, false));
-	assert.ok(noopAllow("echo probe", 0, false)); // ≤0 不是合法 timeout，不算供词
-	assert.ok(noopAllow("echo hi", "15", false)); // 字符串 timeout 交 pi 原生报错，不当信号
-	assert.ok(noopAllow("", undefined, true));
-});
-
-test("空转闸：有真实副作用的 echo 放行（重定向 / 管道 / 多元素 / 命令替换）", () => {
-	assert.ok(noopAllow("echo a > f.txt", 15, true));
-	assert.ok(noopAllow("echo a >> f.txt", undefined, true));
-	assert.ok(noopAllow("echo a 2>/dev/null", undefined, true)); // 自限：fd 重定向不细判
-	assert.ok(noopAllow("echo a 2>&1", undefined, true));
-	assert.ok(noopAllow("echo hi | tee x", 15, true)); // 管道 = 多顶层元素
-	assert.ok(noopAllow("cd x && echo hi", 15, true));
-	assert.ok(noopAllow("echo a; echo b", 15, true));
-	assert.ok(noopAllow("echo $(date)", 15, true)); // 自限：命令替换可能有副作用
-	assert.ok(noopAllow("echo `date`", 15, true));
-});
-
-test("空转闸：只认裸 echo 首词；引号包裹照拦；其他原语 v1 不拦", () => {
-	assert.ok(noopBlock('"echo" hi', undefined, true));
-	assert.ok(noopBlock("'echo' hi", undefined, true));
-	assert.ok(noopBlock("echo", undefined, true));
-	assert.ok(noopBlock("echo -n hi", undefined, true));
-	assert.ok(noopBlock("echo $HOME", undefined, true)); // 变量展开仍是无副作用打印
-	assert.ok(noopAllow("/bin/echo hi", undefined, true)); // 路径 echo 放行（自限，同 sleep 只认裸词）
-	assert.ok(noopAllow("true", 15, true)); // 其他 no-op 原语靠教学文案点名，不加关键词
-	assert.ok(noopAllow("printf hi", 15, true));
-});
-
-test("空转闸：非 bash 方言放行", () => {
-	assert.equal(evaluateNoopWait("echo hi", 15, { posixShell: false, hasRunningTask: true }), null);
 });
