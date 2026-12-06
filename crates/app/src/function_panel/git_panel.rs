@@ -1,7 +1,8 @@
 //! git 提交域（038-2 重设计：git 面板废除，能力收敛进文件树「只看变更」
 //! 视图——该视图进来即可勾选提交，见 file_tree.rs）。本文件只剩：
-//! 底部提交区组件（commit_section / error_line）+ Chat 上的 git 动作
-//! （refresh_git 9rk0 后台化 / git_push_branch / git_commit_staged）。
+//! 统计行 + 底部提交区组件（git_stat_line / commit_section / error_line）
+//! + Chat 上的 git 动作（refresh_git 9rk0 后台化 / git_push_branch /
+//! git_commit_staged）。
 
 use std::path::PathBuf;
 
@@ -10,6 +11,61 @@ use gpui::{MouseButton, SharedString, div, prelude::*, px, rgb};
 use crate::Chat;
 use crate::appearance::theme::Theme;
 use crate::i18n::tr;
+
+/// git 统计行（`⎇ branch | n 个文件 +a −b`）：文件树「只看变更」头行与
+/// 039 diff 页 topbar 左侧共用同一组件（2026-12-30 用户定稿复用，禁另画）。
+/// 无变更返回 None。布局边距（px/py/flex_shrink）由调用方自加。
+pub(crate) fn git_stat_line(chat: &Chat, t: &'static Theme) -> Option<gpui::Div> {
+    let n = chat.ws.git_files.len();
+    if n == 0 {
+        return None;
+    }
+    let (add, del) = chat.ws.git_add_del;
+    let mut head = div()
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .text_size(crate::appearance::ui_size(11.))
+        .text_color(rgb(t.text_dim));
+    if !chat.ws.branch.is_empty() {
+        head = head
+            .child(crate::ui::icon(
+                "git-branch",
+                f32::from(crate::appearance::ui_size(11.)),
+                t.text_muted,
+            ))
+            .child(SharedString::from(chat.ws.branch.clone()))
+            // 分隔符对齐 fn_bar（footer_bar.rs 同款）：两侧 4px、
+            // 字号面板-1、面板字体、text_faint
+            .child(
+                div()
+                    .mx(px(crate::ui::tokens::space::SP2))
+                    .text_size(crate::appearance::ui_size(10.))
+                    .font_family(crate::appearance::panel_font().family)
+                    .text_color(rgb(t.text_faint))
+                    .child(SharedString::from("|")),
+            );
+    }
+    head = head.child(SharedString::from(crate::i18n::tf(
+        "file_tree.files",
+        &[("n", n.to_string())],
+    )));
+    if add > 0 {
+        head = head.child(
+            div()
+                .text_color(rgb(crate::services::git::GitStatus::Added.color()))
+                .child(SharedString::from(format!("+{add}"))),
+        );
+    }
+    if del > 0 {
+        head = head.child(
+            div()
+                .text_color(rgb(crate::services::git::GitStatus::Deleted.color()))
+                .child(SharedString::from(format!("-{del}"))),
+        );
+    }
+    Some(head)
+}
 use crate::services::git;
 use crate::*;
 

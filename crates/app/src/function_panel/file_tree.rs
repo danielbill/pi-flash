@@ -106,62 +106,21 @@ pub(crate) fn files_view(
         col = col.child(pin_list_view(chat, rows, &weak, cx));
     } else if !files_min && changes_only {
         // 「只看变更」= 扁平列表（021 二改定稿：不要树状）。头行 =
-        // N 个文件 + numstat（+绿 -红，色同 git 徽标盘）；行 = 文件名
+        // git 统计行（git_panel::git_stat_line）+ 视图切换/全选；行 = 文件名
         // 前置左对齐 + 目录段后置（目录段可截断、文件名恒可见）。
-        let (add, del) = chat.ws.git_add_del;
         // 计数/全选判据都用变更文件数（git_files）：树模式下 rows 含目录行，
         // rows.len() 会虚高（List 模式两者恒等）
         let n = chat.ws.git_files.len();
         // 038-2 重设计：进来即可勾选提交（无模式切换）。头行 = 分支名
-        // 收进统计行开头：⎇master | 120 个文件 -44
+        // 收进统计行开头：⎇master | 120 个文件 -44（2026-12-30 起体抽到
+        // git_panel::git_stat_line，与 diff 页 topbar 共用）
         if n > 0 {
-            let mut head = div()
-                .flex()
-                .items_center()
-                .gap(px(8.))
+            let mut head = crate::function_panel::git_panel::git_stat_line(chat, t)
+                .unwrap_or_else(|| div())
                 .px(px(12.))
                 // 上下 6 对齐列表容器（py6）/提交框上沿（mt6），统一 6 体系
                 .py(px(6.))
-                .flex_shrink_0()
-                .text_size(crate::appearance::ui_size(11.))
-                .text_color(rgb(t.text_dim));
-            if !chat.ws.branch.is_empty() {
-                head = head
-                    .child(crate::ui::icon(
-                        "git-branch",
-                        f32::from(crate::appearance::ui_size(11.)),
-                        t.text_muted,
-                    ))
-                    .child(SharedString::from(chat.ws.branch.clone()))
-                    // 分隔符对齐 fn_bar（footer_bar.rs 同款）：两侧 4px、
-                    // 字号面板-1、面板字体、text_faint
-                    .child(
-                        div()
-                            .mx(px(crate::ui::tokens::space::SP2))
-                            .text_size(crate::appearance::ui_size(10.))
-                            .font_family(crate::appearance::panel_font().family)
-                            .text_color(rgb(t.text_faint))
-                            .child(SharedString::from("|")),
-                    );
-            }
-            head = head.child(SharedString::from(crate::i18n::tf(
-                "file_tree.files",
-                &[("n", n.to_string())],
-            )));
-            if add > 0 {
-                head = head.child(
-                    div()
-                        .text_color(rgb(crate::services::git::GitStatus::Added.color()))
-                        .child(SharedString::from(format!("+{add}"))),
-                );
-            }
-            if del > 0 {
-                head = head.child(
-                    div()
-                        .text_color(rgb(crate::services::git::GitStatus::Deleted.color()))
-                        .child(SharedString::from(format!("-{del}"))),
-                );
-            }
+                .flex_shrink_0();
             // 视图切换钮（onu1）：循环 List/Tree，图标 = 当前形态
             //（tree → list-tree / list → list）；放全选框左侧，让全选
             // 框贴右缘与下方勾选列对齐

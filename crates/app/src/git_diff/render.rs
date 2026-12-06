@@ -90,7 +90,7 @@ pub(crate) fn page(
 ) -> AnyElement {
     let t = T();
     let gutter = gutter_for(&chat.ws.diff_files, cx);
-    let (add, del) = chat.ws.diff_add_del;
+    // +a−b 统计已并入 git_stat_line（topbar 左侧，2026-12-30）
     let staged_count = chat.ws.diff_files.iter().filter(|f| f.staged).count();
     let all_checked = staged_count == chat.ws.diff_files.len() && !chat.ws.diff_files.is_empty();
     let commit_open = chat.ws.diff_commit_open;
@@ -151,27 +151,14 @@ pub(crate) fn page(
                     chat.ws.diff_files.is_empty(),
                     |c, cx| c.diff_collapse_all(cx),
                 ))
-                .child(div().flex_1())
-                // DiffStat 总计（Zed +40 −16 同形）
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .font_family(crate::appearance::file_font().family.clone())
-                        .text_size(crate::appearance::ui_size(11.))
-                        .flex()
-                        .items_center()
-                        .gap(px(space::SP2))
-                        .child(
-                            div()
-                                .text_color(rgb(0x4ade80))
-                                .child(SharedString::from(format!("+{add}"))),
-                        )
-                        .child(
-                            div()
-                                .text_color(rgb(0xf87171))
-                                .child(SharedString::from(format!("\u{2212}{del}"))),
-                        ),
+                // git 统计行（⎇ branch | n 个文件 +a −b）＝与文件树头行
+                // 共用 git_panel::git_stat_line（2026-12-30 定稿复用），
+                // 紧随折叠钮（容器 gap 20 即用户要求的 20px 间距）
+                .children(
+                    crate::function_panel::git_panel::git_stat_line(chat, t)
+                        .map(|sl| sl.flex_shrink_0().into_any_element()),
                 )
+                .child(div().flex_1())
                 // 全部勾选/全部取消（2 态翻转；文案用「勾选」不用「暂存」
                 // ——用户 2026-12-29 定案；底层仍是真实 git 暂存区）
                 .child(crate::ui::kit::config_button(
