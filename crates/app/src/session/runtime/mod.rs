@@ -212,6 +212,12 @@ pub(crate) struct SessionRuntime {
     /// 来源）：轮末提示音是 runtime 的职责——只有它知道自己这一轮何时结
     /// 束，Chat 拿不到这个时刻。开关变更时由 Chat 广播给全池。
     pub sound_on: bool,
+    /// 轮末待响旗（Cell）：settle_turn 消费「本轮在飞」闩后置位，音色分流
+    /// 却要问 Chat 的统一后台查询（[`Chat::session_has_background_work`]，
+    /// runtime 无 Chat 视角）——旗由 TurnSettled 订阅方
+    /// （pool/runtime_link）取走：有后台任务/子代理在跑 → 短促首拍；
+    /// 全停 → 完整双音。Cell 因为订阅方只能 `read`（&SessionRuntime）。
+    pub turn_sound_pending: std::cell::Cell<bool>,
 
     // ---- live session state ----
     pub state: Option<SessionState>,
@@ -460,6 +466,7 @@ impl SessionRuntime {
             unparsed_types: std::collections::HashSet::new(),
             status: String::new(),
             sound_on: crate::services::workspace::load_sound_pref(),
+            turn_sound_pending: std::cell::Cell::new(false),
             state: None,
             stats: None,
             branch_tree: None,

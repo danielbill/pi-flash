@@ -56,6 +56,12 @@ pub fn play_notify_sound() {
     crate::services::sound::play_notify_sound();
 }
 
+/// 【agent空闲】短促首拍（agent 停了但后台任务/子代理还在跑）；
+/// 非 Windows 平台为 no-op。
+pub fn play_idle_sound() {
+    crate::services::sound::play_idle_sound();
+}
+
 pub fn load_lang_pref() -> Option<usize> {
     app_settings().lang.or_else(|| {
         memory()

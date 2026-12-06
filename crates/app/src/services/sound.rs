@@ -8,6 +8,11 @@
 //! `PlaySoundW(SND_MEMORY)` 播放，不依赖任何音频资源文件。
 //!
 //! 候选试听稿见 `tmp/sound/gen.js`（A 钟声 / B 玻璃琶音 / C 本实现，用户选 C）。
+//!
+//! 两个变体（2026-12-06 用户令）：**完整双音** = 原收工音（会话彻底无后台
+//! 任务时轮终响）；**首拍单音** = 只取双音的第一拍（A4，0.4 s）——
+//! 【agent空闲】短促音，agent 停了但本会话仍有后台任务/子代理在跑时响，
+//! 提示「还有活没干完」。
 
 /// 采样率（Hz）。Web Audio 默认 44100，沿用之。
 const SAMPLE_RATE: u32 = 44_100;
@@ -48,9 +53,19 @@ fn total_duration() -> f64 {
     TONE_OFFSET + PARTIAL_DECAYS.iter().copied().fold(0.0_f64, f64::max)
 }
 
-/// 合成暖木琴双音提示音，返回 16-bit PCM mono WAV 字节。
-pub fn done_chime_wav() -> Vec<u8> {
-    let total = total_duration();
+/// 首拍单音的时长（秒）：只有第一音，最长泛音衰减到头即止。
+fn idle_duration() -> f64 {
+    PARTIAL_DECAYS.iter().copied().fold(0.0_f64, f64::max)
+}
+
+/// 合成暖木琴提示音，返回 16-bit PCM mono WAV 字节。`full` = 双音收工音；
+/// 否则只合成第一拍（A4 单音，[`idle_chime_wav`] 的全部内容）。
+fn chime_wav(full: bool) -> Vec<u8> {
+    let total = if full {
+        total_duration()
+    } else {
+        idle_duration()
+    };
     let frames = (SAMPLE_RATE as f64 * total).ceil() as usize;
     let data_len = frames * 2; // mono / 16-bit
 
@@ -58,7 +73,7 @@ pub fn done_chime_wav() -> Vec<u8> {
     for n in 0..frames {
         let t = n as f64 / SAMPLE_RATE as f64;
         let mut v = 0.0;
-        for (i, &freq) in TONE_FREQS.iter().enumerate() {
+        for (i, &freq) in TONE_FREQS.iter().take(if full { 2 } else { 1 }).enumerate() {
             let local = t - i as f64 * TONE_OFFSET;
             if local < 0.0 {
                 continue;
@@ -90,18 +105,39 @@ pub fn done_chime_wav() -> Vec<u8> {
     wav
 }
 
-/// 播放 agent-run 结束提示音（暖木琴双音）；非 Windows 平台为 no-op。
-pub fn play_notify_sound() {
+/// 合成完整暖木琴双音（收工音），16-bit PCM mono WAV 字节。生产路径走
+/// [`leaked_wav`] 直取缓存，本入口供测试与试听用。
+#[cfg(test)]
+pub fn done_chime_wav() -> Vec<u8> {
+    chime_wav(true)
+}
+
+/// 合成【agent空闲】短促首拍（只取双音的第一音 A4），WAV 字节。
+#[cfg(test)]
+pub fn idle_chime_wav() -> Vec<u8> {
+    chime_wav(false)
+}
+
+/// 内存中的 WAV 按变体各留一份常驻副本（SND_ASYNC 要求播放期间内存有效，
+/// 只合成一次）。`full` = 双音收工音，否则首拍单音。
+#[cfg(windows)]
+fn leaked_wav(full: bool) -> &'static [u8] {
+    use std::sync::OnceLock;
+    static FULL: OnceLock<&'static [u8]> = OnceLock::new();
+    static IDLE: OnceLock<&'static [u8]> = OnceLock::new();
+    let slot = if full { &FULL } else { &IDLE };
+    slot.get_or_init(|| Box::leak(chime_wav(full).into_boxed_slice()))
+}
+
+/// 播放一个提示音变体；非 Windows 平台为 no-op。
+fn play_variant(full: bool) {
     #[cfg(windows)]
     {
-        use std::sync::OnceLock;
-        // SND_MEMORY 下 pszSound 被解释为指向内存中 WAV 数据的指针；
-        // SND_ASYNC 要求这块内存在播放结束前一直有效，所以只合成一次并常驻。
+        // SND_MEMORY 下 pszSound 被解释为指向内存中 WAV 数据的指针。
         const SND_ASYNC: u32 = 0x0001;
         const SND_NODEFAULT: u32 = 0x0002;
         const SND_MEMORY: u32 = 0x0004;
-        static WAV: OnceLock<&'static [u8]> = OnceLock::new();
-        let bytes = WAV.get_or_init(|| Box::leak(done_chime_wav().into_boxed_slice()));
+        let bytes = leaked_wav(full);
         unsafe {
             #[link(name = "winmm")]
             unsafe extern "system" {
@@ -121,7 +157,19 @@ pub fn play_notify_sound() {
     #[cfg(not(windows))]
     {
         // 其他平台暂无内置播放器，保持 no-op（与旧 MessageBeep 实现一致）。
+        let _ = full;
     }
+}
+
+/// 播放 agent-run 结束提示音（暖木琴双音收工音）；非 Windows 平台为 no-op。
+pub fn play_notify_sound() {
+    play_variant(true);
+}
+
+/// 播放【agent空闲】短促首拍（agent 停了但后台任务/子代理还在跑）；
+/// 非 Windows 平台为 no-op。
+pub fn play_idle_sound() {
+    play_variant(false);
 }
 
 #[cfg(test)]
@@ -185,6 +233,37 @@ mod tests {
         // 四次泛音 0.12s 已静音，同刻基频仍在响——「木」感的来源
         assert_eq!(envelope(0.13, PARTIAL_DECAYS[1]), 0.0);
         assert!(envelope(0.13, PARTIAL_DECAYS[0]) > 0.01);
+    }
+
+    #[test]
+    fn idle_chime_is_exact_first_beat() {
+        // 首拍单音与双音在**第二音启动（0.16s）之前**逐采样相同（同音色同包
+        // 络）；第二音与首拍是重叠混音的，所以整段 0.4s 不可能与双音前缀
+        // 相等。「拆开取前面一拍」= 只合成第一音，非截取混音前缀。
+        let full = done_chime_wav();
+        let idle = idle_chime_wav();
+        let prefix = (SAMPLE_RATE as f64 * TONE_OFFSET) as usize;
+        assert_eq!(&full[44..44 + prefix * 2], &idle[44..44 + prefix * 2]);
+        // 时长：单音 0.4s，严格短于双音 0.56s
+        let idle_frames = (idle.len() - 44) / 2;
+        let secs = idle_frames as f64 / SAMPLE_RATE as f64;
+        assert!((secs - 0.4).abs() < 0.001, "got {secs}");
+    }
+
+    #[test]
+    fn idle_chime_has_no_second_tone() {
+        // 0.17s 起双音里是第二音（E5），单音在第二音的启动点前已衰减到极小
+        let w = idle_chime_wav();
+        let pcm = |i: usize| -> f64 {
+            let o = 44 + i * 2;
+            i16::from_le_bytes([w[o], w[o + 1]]) as f64 / i16::MAX as f64
+        };
+        let n = (0.17 * SAMPLE_RATE as f64).round() as usize;
+        let peak = (0..16).map(|k| pcm(n + k).abs()).fold(0.0, f64::max);
+        assert!(
+            peak < 0.05,
+            "idle chime must not contain the 2nd tone: {peak}"
+        );
     }
 
     #[test]

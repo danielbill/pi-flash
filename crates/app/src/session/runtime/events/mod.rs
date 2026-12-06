@@ -14,12 +14,19 @@ use super::*;
 mod on_event;
 
 impl SessionRuntime {
+    /// 取走轮末待响旗（置 false 并返回原值）：TurnSettled 订阅方专用。
+    pub(crate) fn take_turn_sound(&self) -> bool {
+        self.turn_sound_pending.replace(false)
+    }
+
     /// 轮末提示音（「其他」页开关）。`stream_started` 兼作「本轮在飞」的闩：
     /// AgentSettled 与 AgentEnd 是同一轮的两个终止事件、都会到达，所以在这里
     /// take 掉它就恰好响一次；abort_stream() 会清掉闩，用户中止的一轮静音。
+    /// 闩消费后**只挂旗不响**：短促首拍/完整双音的分流要问 Chat 的统一后台
+    /// 查询（子代理/异步任务是否还在跑），由 TurnSettled 订阅方选音。
     pub(super) fn settle_turn(&mut self) {
         if self.stream_started.take().is_some() && self.sound_on {
-            crate::services::workspace::play_notify_sound();
+            self.turn_sound_pending.set(true);
         }
     }
 

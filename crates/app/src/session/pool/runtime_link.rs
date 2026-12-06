@@ -46,6 +46,19 @@ impl Chat {
                     cx.notify();
                 }
                 SessionEvent::TurnSettled => {
+                    // 轮终提示音（闩与旗都在 runtime，选音在这里）：本会话
+                    // 仍有后台任务（044 子代理 / 095-1 异步任务）在跑 →
+                    // 短促首拍【agent空闲】「还有活」；彻底无后台 → 完整
+                    // 双音收工音。统一口径见
+                    // `Chat::session_has_background_work`。
+                    if rt.read(cx).take_turn_sound() {
+                        let has_bg = chat.session_has_background_work(&rt.read(cx).key, cx);
+                        if has_bg {
+                            crate::services::workspace::play_idle_sound();
+                        } else {
+                            crate::services::workspace::play_notify_sound();
+                        }
+                    }
                     // 轮次终点（2026-10-10 规则修订）：agent 结束时**窗口没
                     // 焦点、或本会话已转后台**（用户切到同一窗口的别的对话）
                     // 就给点——三色分类：外部错误/崩溃 → 红；内部中断

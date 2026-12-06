@@ -402,6 +402,30 @@ impl crate::Chat {
             cx.notify();
         }
     }
+
+    /// 统一口径：某会话是否仍有后台任务在跑（044 子代理 + 095-1 异步任务）。
+    /// 「这个会话还有没有活没干完」的唯一定义处，轮终提示音分流等结算时刻
+    /// 判定从这里取，不许各处自拼。两源：
+    /// - 044 子代理：内存账本（决策 #22 的实时真源）；runtime 不在池 = 无
+    ///   活性行（退役前提是空闲，账本不会带着 Running 行被丢）
+    /// - 095-1 异步任务：唯一台账投影（不读盘，index 自己的节拍负责读），
+    ///   只数 shell 载体运行数——子代理载体行走上一条
+    /// key = 池键（会话文件路径；draft 键无台账，查无 = 无）。
+    /// 046 自动任务是独立会话，不挂在用户会话名下，不在本查询范围。
+    pub(crate) fn session_has_background_work(&self, key: &str, cx: &gpui::App) -> bool {
+        if self
+            .pool
+            .runtimes
+            .get(key)
+            .is_some_and(|rt| rt.read(cx).subagents.running_count() > 0)
+        {
+            return true;
+        }
+        self.agent_tasks.index.count_by(
+            std::path::Path::new(key),
+            crate::tasks::agent::ledger::AgentCarrier::Shell,
+        ) > 0
+    }
 }
 
 #[cfg(test)]
