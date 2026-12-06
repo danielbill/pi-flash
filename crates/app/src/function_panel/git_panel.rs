@@ -78,8 +78,8 @@ impl Chat {
     /// 错误条保留 git 原始 stderr 外，另发固定口径 toast（提交&推送钮的
     /// 失败反馈）。
     pub(crate) fn git_push_branch(&mut self, cx: &mut Context<Self>) {
-        self.ws.git_error = Some(tr("git.pushing").to_string());
-        cx.notify();
+        // 推送过程不再写提示条（2026-12-30 用户拍板：推送中/推送完成都
+        // 是多余提示行）；git_error 只承载真正的错误，成功时清残留
         // 提交区操作随树根走（2026-12-02 解绑）：变更面展示的是树根的 git
         // 状态，推/提也必须落在同一根上，否则跨项目浏览时提交的是另一个
         // 仓库（cwd），与所见不符
@@ -93,7 +93,7 @@ impl Chat {
                 .await;
             let _ = this.update(cx, |chat, cx| {
                 match r {
-                    Ok(_) => chat.ws.git_error = Some(tr("git.pushed").to_string()),
+                    Ok(_) => chat.ws.git_error = None,
                     Err(e) => {
                         // 错误条留原始 stderr 供排查；toast 发固定口径文案
                         chat.ws.git_error = Some(e);
@@ -123,7 +123,14 @@ impl Chat {
         // 此刻仍在 TextInput 自己的 on_submit 栈内，这里 read 它 = 崩溃
         //（crash-1796195833 实测：勾选+录信息+回车即崩）
         let has_staged = self.ws.git_files.iter().any(|f| f.staged);
-        if !has_staged || msg.trim().is_empty() {
+        // guard 不静默（2026-12-30）：没勾选/没信息时给 toast，否则按钮
+        // 点了像坏了
+        if msg.trim().is_empty() {
+            self.set_status(tr("git_diff.commit_empty").to_string(), cx);
+            return false;
+        }
+        if !has_staged {
+            self.set_status(tr("git.no_staged").to_string(), cx);
             return false;
         }
         let msg = msg.trim().to_string();
