@@ -27,6 +27,19 @@
 - 只查第一个顶层元素（`echo a; sleep 30` 放行）、`<25s` 放行、`cmd`/`legacy-shell`
   方言放行、后台不可用放行——自限与 zcode 一致，不做额外花样。
 
+## 空转闸（第三道，2026-12 真机 echo 毛病）
+
+sleep/timeout 两道词法闸把模型教会了「边界退守」：run_async 派发后改用
+`bash echo wait-captureN` + `timeout: 15` 空转循环等通知（echo 瞬回，timeout 是
+击杀上限不是等待时长）——病从命令文本升级到行为：瞬时无副作用原语在等待语境
+里烧 turn。`evaluateNoopWait` 拦「单个顶层元素的裸 echo（无重定向/管道/命令
+替换）× 等待语境（有 running 任务，或调用带显式 timeout）」，报错点名正确做法
+（结束回合等唤醒）并把替代原语（true/pwd/date/短 sleep）一并禁掉，防继续打地鼠。
+
+- 无等待语境的裸 echo（多半是测工具）放行，零误伤；
+- `echo > f`、`echo | tee`、`cd x && echo`、`echo $(date)` 有真实副作用，放行；
+- `/bin/echo`、`true`/`pwd` 等其他原语 v1 不拦（靠教学文案点名，不无限加关键词）。
+
 ## 落点（与 PF 侧同规则，两侧各自算、不传参）
 
 会话文件 `…/<主名>.jsonl` 旁：

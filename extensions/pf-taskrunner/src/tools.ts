@@ -96,6 +96,7 @@ export function buildToolDefs(runner: TaskRunner): ToolDef[] {
 		promptGuidelines: [
 			`Tasks that take more than ${FOREGROUND_SLEEP_MIN_SECONDS} seconds or duration is uncertain (builds, test suites, waiting on conditions) always run asynchronously via run_async and never block the main conversation — that includes foreground sleeps ≥${FOREGROUND_SLEEP_MIN_SECONDS}s and sleep-poll loops: start it and end your turn, the completion notification wakes you.`,
 			"Do not check progress in a tight loop or immediately after starting a task; the exit notification is guaranteed, so query_tasks and reading the output file are for on-demand inspection only.",
+			"Never pass time with no-op calls — bare echo returns instantly and the bash timeout parameter is a kill-cap, not a sleep; looping them burns turns while waiting for nothing. When only the wait remains, end your turn: the notification wakes you.",
 		],
 		parameters: {
 			type: "object",

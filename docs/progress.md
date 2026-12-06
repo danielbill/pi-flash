@@ -32,6 +32,10 @@
   `docs/调研/pi-扩展生态对接调研.md`。
 
 ## 里程碑索引
+- 2026-12-06 pf-taskrunner 空转闸（用户报「echo 毛病又犯」）：run_async 派发后模型用裸
+  echo+timeout:15 空转循环等通知（sleep/timeout 两词法闸教出的边界退守，同一病根第四变异）；
+  `evaluateNoopWait` 拦等待语境裸 echo（有 running 任务或带显式 timeout 才拦，零误伤），
+  教学报错连替代原语（true/pwd/date/短 sleep）一并点名。扩展单测全绿。
 - 2026-12-18 会话浮层寄存（用户报障）：ask 问卷卡/扩展阻塞弹窗/计划审批弹窗
   在屏时切会话漂进新会话页 + 隔窗应答错账（路由走 self.rt()）——全局槽只镜
   像活跃会话不变式落地：SessionOverlay 寄存结构 + switch_to 收/放双臂 +

@@ -22,7 +22,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { DEFAULT_TIMEOUT_MS } from "./constants.ts";
 import { TaskRunner } from "./runner.ts";
 import { isPosixShell, resolveShell } from "./shell.ts";
-import { evaluateForegroundSleep, evaluateForegroundTimeout } from "./sleep-guard.ts";
+import { evaluateForegroundSleep, evaluateForegroundTimeout, evaluateNoopWait } from "./sleep-guard.ts";
 import { buildToolDefs } from "./tools.ts";
 import type { TaskSnapshot, TaskStatus } from "./types.ts";
 
@@ -123,22 +123,27 @@ export default function pfTaskrunner(pi: ExtensionAPI): void {
 		},
 	});
 
-	// 095-1 §4.5：前台慢命令硬拦截，两道闸——①长 sleep（sleep-guard：「写出来的
+	// 095-1 §4.5：前台慢命令硬拦截，三道闸——①长 sleep（sleep-guard：「写出来的
 	// 等」）②显式 timeout 超阈值（evaluateForegroundTimeout：「声明出来的慢」，
-	// 如 `cargo test` 配 timeout:1200 同步干等）。pi 的 `bash` 同步阻塞，这里在
-	// 工具真正执行前挡住最贵的错落点，并在报错里给正确写法（run_async）。
-	// 四层里的第②③层；根治靠 095-0 Wake。
+	// 如 `cargo test` 配 timeout:1200 同步干等）③空转（evaluateNoopWait：「行为
+	// 级伪装」，真机 echo 毛病：run_async 派发后 `bash echo wait-captureN` +
+	// timeout:15 空转循环等通知——前两道词法闸教模型退守边界后的第四变异）。
+	// pi 的 `bash` 同步阻塞，这里在工具真正执行前挡住最贵的错落点，并在报错
+	// 里给正确写法（结束回合等唤醒）。四层里的第②③层；根治靠 095-0 Wake。
 	//
 	// sleep 闸放行条件照抄 zcode：非 Bash 方言（cmd/PowerShell，until 不可用）、
-	// 阈值以下、首元素不是裸 `sleep N`；timeout 闸是纯数值判据，与方言无关。
+	// 阈值以下、首元素不是裸 `sleep N`；timeout 闸是纯数值判据，与方言无关；
+	// 空转闸零误伤优先：无等待语境（无 running 任务且无 timeout）的裸 echo
+	// 放行，重定向/管道/命令替换等有真实副作用的放行。
 	// 子代理与主会话同进程同扩展，天然一起拦。
 	pi.on("tool_call", (event) => {
 		if (event.toolName !== "bash") return;
 		const input = event.input as { command?: unknown; timeout?: unknown } | undefined;
 		const command = input?.command;
 		if (typeof command !== "string") return;
+		const posix = isPosixShell(resolveShell());
 		const sleepVerdict = evaluateForegroundSleep(command, {
-			posixShell: isPosixShell(resolveShell()),
+			posixShell: posix,
 			// run_async 由本扩展自己注册（4.1），后台出口恒可用；
 			// 留参数是为了将来执行端口受限时有地方落放行条件。
 			backgroundAvailable: true,
@@ -146,6 +151,11 @@ export default function pfTaskrunner(pi: ExtensionAPI): void {
 		if (sleepVerdict) return { block: true, reason: sleepVerdict.reason };
 		const timeoutVerdict = evaluateForegroundTimeout(input?.timeout);
 		if (timeoutVerdict) return { block: true, reason: timeoutVerdict.reason };
+		const noopVerdict = evaluateNoopWait(command, input?.timeout, {
+			posixShell: posix,
+			hasRunningTask: runner.query({ status: "running" }).length > 0,
+		});
+		if (noopVerdict) return { block: true, reason: noopVerdict.reason };
 	});
 
 	pi.on("session_start", async (_event, ctx) => {

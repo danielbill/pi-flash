@@ -111,6 +111,43 @@ test("tool_call 钩子：显式 timeout > 25s 被 block（timeout:1200 同步干
 	assert.equal(hook({ toolName: "bash", input: { command: "ls", timeout: "1200" } }, ctxOf(process.cwd())), undefined);
 });
 
+test("tool_call 钩子：等待语境里的裸 echo 被 block（echo 毛病），无语境放行", async () => {
+	const { dir, cleanup } = makeTmpDir();
+	try {
+		const fake = mountFakePi();
+		const ctx = ctxOf(dir);
+		await fake.hooks.get("session_start")?.({ type: "session_start", reason: "startup" }, ctx);
+		const hook = fake.hooks.get("tool_call");
+		assert.ok(hook);
+
+		// 无 running、无 timeout：放行（测工具的裸 echo 不误伤）
+		assert.equal(hook({ toolName: "bash", input: { command: "echo probe" } }, ctx), undefined);
+
+		// 派发一个真任务，制造 running 等待语境
+		const run = fake.tools.get("run_async");
+		assert.ok(run);
+		await run.execute("c", { command: nodeDelayedEcho("slow", 30_000) }, undefined, undefined, ctx);
+
+		// 真机原样：echo + timeout:15 空转等通知 → 拦，报错点名结束回合
+		const blocked = hook(
+			{ toolName: "bash", input: { command: "echo wait-capture3", timeout: 15 } },
+			ctx,
+		) as { block?: boolean; reason?: string };
+		assert.equal(blocked.block, true);
+		assert.match(blocked.reason ?? "", /bare echo with timeout 15s/);
+		assert.match(blocked.reason ?? "", /end your turn/);
+
+		// 无重定向的真实写入不拦；非 bash 工具不拦
+		assert.equal(hook({ toolName: "bash", input: { command: "echo x > f.txt" } }, ctx), undefined);
+		assert.equal(hook({ toolName: "read", input: { command: "echo x" } }, ctx), undefined);
+
+		// 收尾（避免 30s 子进程留到测试结束后）
+		await fake.hooks.get("session_shutdown")?.({ type: "session_shutdown", reason: "quit" }, ctx);
+	} finally {
+		cleanup();
+	}
+});
+
 test("tool_call 钩子：cmd 方言放行（until 不可用）", () => {
 	const prev = process.env.PF_TASKRUNNER_SHELL;
 	process.env.PF_TASKRUNNER_SHELL = "C:\\Windows\\System32\\cmd.exe";
