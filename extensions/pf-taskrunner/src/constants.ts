@@ -25,11 +25,12 @@ export const SETTLED_ROTATE_CAP = 200;
 /** `query_async_bash_task` 单次最多回多少行（防模型一次拉爆上下文；只回最近 N 条）。 */
 export const MAX_QUERY_ROWS = 20;
 
-/** 前台 `bash` 阻塞预算（**默认 10s**，模型可经 `to_async_timer` 在 10–20s 内调高）。
+/** 前台 `bash` 阻塞预算（**默认 15s**）。
  *  演进：先对齐 zcode 的 **assistant-mode blocking budget**（`bash-model-content.ts:13`
- *  `ASSISTANT_BLOCKING_BUDGET_MS = 15_000`），再按用户要求收到 **5s**；2026-12-06
- *  真机体感复盘（「测试/构建常 6–12s，5s 几乎每次都要多一轮往返」）后用户拍板：
- *  **默认 10s，可设定，区间 10–20s 由 agent 自己调**。
+ *  `ASSISTANT_BLOCKING_BUDGET_MS = 15_000`），再收到 **5s**；2026-12-06 真机体感
+ *  复盘（「测试/构建常 6–12s，5s 几乎每次都要多一轮往返」）后用户两轮拍板收敛为
+ *  **两档制**：缺省 = 15s 前台等待；`to_async_timer: 0` = 不等，派发即转后台
+ *  （显式异步声明，zcode `run_in_background` 收编进同一参数，避免双出口误选）。
  *
  *  三个数各司其职，别混：
  *  - 10s = **助手这一轮愿意被 bash 占住的时间**（本常量，上限 20s）。zcode 的定位
@@ -45,11 +46,12 @@ export const MAX_QUERY_ROWS = 20;
  *  pi 没有「超时转后台」（zcode `bash.ts:239` `mode:"auto_on_timeout"`），只有
  *  两种结局：阻塞到底，或到点被杀（活白干）。所以本仓把 bash 接管过来自己做转后台
  *  （`bash-override.ts`）。 */
-export const FOREGROUND_BUDGET_SECONDS = 10;
+export const FOREGROUND_BUDGET_SECONDS = 15;
 
-/** `to_async_timer` 的可调区间（秒）——模型只能在 10–20 内加长，不能再往下砍。 */
-export const TO_ASYNC_TIMER_MIN_SECONDS = 10;
-export const TO_ASYNC_TIMER_MAX_SECONDS = 20;
+/** `to_async_timer` 的档位：**0 = 直接异步**（不等前台、派发即转后台）；缺省或
+ *  任何非 0 值都按默认 15s 等待——只有两档，没有连续区间（2026-12-06 用户拍板
+ *  「不是 [0,15]，是 0 和 15，15 是默认值」）。 */
+export const TO_ASYNC_TIMER_IMMEDIATE_SECONDS = 0;
 
 /** 前台等待预算（毫秒）——与上面同源，唯一真源。 */
 export const FOREGROUND_BUDGET_MS = FOREGROUND_BUDGET_SECONDS * 1000;

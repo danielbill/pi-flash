@@ -20,9 +20,10 @@
  * 1. `timeout` 参数 = **任务总时长上限**（前台等待 + 后台运行），不再是「耐心值」；
  *    上限 600s（zcode `DEFAULT_BASH_MAX_TIMEOUT_MS`），声明超过就钳到 600s，
  *    未声明则用默认 600s——两者同值，任务必然结算、通知必然到达。
- * 2. `to_async_timer` 参数 = **转异步前的前台等待**（秒），默认 10s，钳在
- *    10–20s：默认够快命令，跑测试/构建这类明知要等的活可以明说多等几秒；
- *    与模型写不写 `timeout` 无关（2026-12-06 用户拍板：值可设、区间 10–20）。
+ * 2. `to_async_timer` 参数 = **转异步前的前台等待**，两档：缺省/非 0 = 默认
+ *    15s；**0 = 不等，派发即转后台**（显式异步声明，zcode `run_in_background`
+ *    收编进同一参数，避免双出口误选）；与模型写不写 `timeout` 无关
+ *    （2026-12-06 用户拍板：「是 0 和 15，15 是默认值」）。
  */
 
 import { rmSync } from "node:fs";
@@ -32,8 +33,7 @@ import {
 	FOREGROUND_BUDGET_MS,
 	FOREGROUND_BUDGET_SECONDS,
 	MAX_TASK_TIMEOUT_MS,
-	TO_ASYNC_TIMER_MAX_SECONDS,
-	TO_ASYNC_TIMER_MIN_SECONDS,
+	TO_ASYNC_TIMER_IMMEDIATE_SECONDS,
 } from "./constants.ts";
 import { readDelta, readTail } from "./output.ts";
 import type { TaskRunner } from "./runner.ts";
@@ -263,16 +263,17 @@ export const BASH_PROMPT_SNIPPET = "Execute bash commands (ls, grep, find, etc.)
 
 export const BASH_PROMPT_GUIDELINES: readonly string[] = [
 	"You can inspect PI_* environment variables for current model and session details.",
-	`A foreground command that is still running after the ${FOREGROUND_BUDGET_SECONDS}s foreground budget (the to_async_timer parameter, 10-${TO_ASYNC_TIMER_MAX_SECONDS}s) is moved to the background: you get a task id and are woken when it exits, so never wait for it yourself. Raise to_async_timer only when you know the command needs longer (test suites, builds); the timeout parameter is the task's total duration cap, not a wait duration.`,
+	`A foreground command that is still running after the ${FOREGROUND_BUDGET_SECONDS}s foreground budget is moved to the background: you get a task id and are woken when it exits, so never wait for it yourself. For a command you already know is long (test suites, builds), pass to_async_timer: 0 to skip the foreground wait and dispatch it straight to the background; the timeout parameter is the task's total duration cap, not a wait duration.`,
 ];
 
-/** `to_async_timer` 参数在 schema 里的长相（TypeBox 是纯 JSON schema，直接拼）。 */
+/** `to_async_timer` 参数在 schema 里的长相（TypeBox 是纯 JSON schema，直接拼）。
+ *  两档：0 = 直接异步；缺省/其他值 = 默认 15s（不设 maximum——非 0 值在
+ *  `resolveForegroundBudgetMs` 里一律归默认档，schema 不必再拦一道）。 */
 export const TO_ASYNC_TIMER_PARAM = {
 	type: "number",
 	description:
-		`Seconds to keep this command in the foreground before it is moved to the background (default ${FOREGROUND_BUDGET_SECONDS}, clamped to ${TO_ASYNC_TIMER_MIN_SECONDS}-${TO_ASYNC_TIMER_MAX_SECONDS}). Raise it only when the command is known to need longer.`,
-	minimum: TO_ASYNC_TIMER_MIN_SECONDS,
-	maximum: TO_ASYNC_TIMER_MAX_SECONDS,
+		`0 = dispatch straight to the background (no foreground wait) — for commands you already know are long. Omitted or any other value = default ${FOREGROUND_BUDGET_SECONDS}s foreground wait.`,
+	minimum: TO_ASYNC_TIMER_IMMEDIATE_SECONDS,
 } as const;
 
 /** 把 `to_async_timer` 拼进内置 bash 的参数表（保留原字段与 required）。 */
@@ -284,16 +285,16 @@ export function withToAsyncTimer(parameters: unknown): unknown {
 	};
 }
 
-/** 模型声明的 `to_async_timer`（秒）→ 预算（ms）；缺省/非法 → 默认值，超范围钳制。 */
+/** 模型声明的 `to_async_timer` → 前台预算（ms）。**两档**：0 = 直接异步（0ms）；
+ *  缺省/非法/非 0 一律按默认 15s（没有连续区间，2026-12-06 用户拍板）。 */
 export function resolveForegroundBudgetMs(
 	params: unknown,
 	overrideMs?: number,
 ): number {
 	if (overrideMs !== undefined) return overrideMs; // PI_FLASH_BASH_BUDGET / 测试注入优先
 	const raw = (params as { to_async_timer?: unknown } | undefined)?.to_async_timer;
-	if (typeof raw !== "number" || !Number.isFinite(raw)) return FOREGROUND_BUDGET_MS;
-	const seconds = Math.min(TO_ASYNC_TIMER_MAX_SECONDS, Math.max(TO_ASYNC_TIMER_MIN_SECONDS, Math.round(raw)));
-	return seconds * 1000;
+	if (raw === TO_ASYNC_TIMER_IMMEDIATE_SECONDS) return 0;
+	return FOREGROUND_BUDGET_MS;
 }
 
 export interface BashOverrideSdk {
