@@ -122,31 +122,37 @@ fn stats_bar(rows: &[PanelRow]) -> AnyElement {
             TaskStatus::Cancelled => cancelled += 1,
         }
     }
-    let num = |n: usize, colon: bool| {
+    let num = |n: usize, colon: bool, color: u32| {
         div()
             .text_size(crate::appearance::ui_size(11.))
-            .text_color(rgb(dim))
+            .text_color(rgb(color))
             .child(SharedString::from(if colon {
                 format!("{n}：")
             } else {
                 n.to_string()
             }))
     };
-    let group = |icon: AnyElement, n: usize| {
+    let group = |icon: AnyElement, n: usize, color: u32| {
         div()
             .flex()
             .items_center()
             .gap(px(space::SP4))
             .child(icon)
-            .child(num(n, false))
+            .child(num(n, false, color))
     };
     div()
         .h(px(panel_ctrl::BAR_H))
         .flex_shrink_0()
         .flex()
         .items_center()
-        .px(px(space::SP6))
-        .gap(px(space::SP5))
+        // 2026-12-06 用户令：统计行首与列表内容列（列二）对齐——左留白 =
+        // 行左留白 + 状态列 + 列间 gap（由常量推导不裸写）
+        .pl(px(space::SP6
+            + crate::session::fn_bar::panel::DOT_COL
+            + space::SP4))
+        .pr(px(space::SP6))
+        // 组间 gap = 20px（2026-12-06 用户令）
+        .gap(px(20.))
         .border_b_1()
         .border_color(gpui::rgba(crate::appearance::theme::border_alpha(t, 0x80)))
         .child(
@@ -154,32 +160,42 @@ fn stats_bar(rows: &[PanelRow]) -> AnyElement {
                 .flex()
                 .items_center()
                 .gap(px(space::SP4))
-                .child(crate::ui::icon("layers", tok_icon::MD, dim))
-                .child(num(rows.len(), true)),
+                // 2026-12-06 用户令：总数 icon 换 monitor-play（与 fn bar
+                // 「后台任务」钮一致，原 layers 不达意）
+                .child(crate::ui::icon("monitor-play", tok_icon::MD, dim))
+                .child(num(rows.len(), true, dim)),
         )
+        // 运行中 = circle-play（2026-12-06 用户令，只用于统计栏；列表行
+        // 运行中仍不画 icon）
         .child(group(
-            crate::ui::icon("ellipsis", tok_icon::MD, t.accent),
+            crate::ui::icon("circle-play", tok_icon::MD, t.accent),
             running,
+            t.accent,
         ))
         .child(group(
             crate::ui::icon("circle-check", tok_icon::MD, NOTICE),
             completed,
+            dim,
         ))
         .child(group(
             crate::ui::icon("circle-slash", tok_icon::MD, WARN),
             warn,
+            dim,
         ))
         .child(group(
             crate::ui::icon("circle-x", tok_icon::MD, t.danger),
             failed,
+            dim,
         ))
         .child(
+            // 取消：点与数字都用 placeholder 灰（text_faint；
+            // 2026-12-06 用户令）
             div()
                 .flex()
                 .items_center()
                 .gap(px(space::SP4))
-                .child(div().size(px(7.)).rounded_full().bg(rgb(dim)))
-                .child(num(cancelled, false)),
+                .child(div().size(px(7.)).rounded_full().bg(rgb(t.text_faint)))
+                .child(num(cancelled, false, t.text_faint)),
         )
         .into_any_element()
 }

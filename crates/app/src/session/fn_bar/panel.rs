@@ -369,7 +369,8 @@ fn row(
             div()
                 .text_size(meta_fs)
                 .line_height(gpui::relative(1.25))
-                .text_color(rgb(t.text_dim))
+                // 副行用 placeholder 灰（2026-12-06 用户令，原 text_dim）
+                .text_color(rgb(t.text_faint))
                 .child(SharedString::from(r.duration.clone())),
         );
     }
@@ -381,7 +382,8 @@ fn row(
                 .ml_auto()
                 .text_size(meta_fs)
                 .line_height(gpui::relative(1.25))
-                .text_color(rgb(t.text_dim))
+                // 副行用 placeholder 灰（2026-12-06 用户令，原 text_dim）
+                .text_color(rgb(t.text_faint))
                 .child(SharedString::from(r.status_text.clone())),
         );
     } else {
