@@ -58,14 +58,15 @@
   （pi bash 无默认击杀上限，摘除=挂死永久挂起，闸②③已覆盖全部误读路径）。扩展单测 75 全绿。
 - 2026-12-06 pf-taskrunner **bash 接管**（终版，用户令「bash 命令应该由 harness 接管，然后
   转后台，并直接返回 agent 可以休息了」）：扩展注册同名 `bash` 覆盖内置，只注入
-  `operations.exec` —— 前台等待恒 **15s**（zcode `ASSISTANT_BLOCKING_BUDGET_MS`；不是
-  zcode bash timeout 缺省值 120s，那是 CLI 的前台 deadline，拿它当阻塞窗口会白占 turn
-  两分钟，用户当场打回），预算内逐字透传内置结果，超预算**不杀进程**转后台
+  `operations.exec` —— 前台等待恒 **5s**（用户当天两调：「超时限制改为5秒」；zcode
+  `ASSISTANT_BLOCKING_BUDGET_MS = 15_000` 只是原型，不是 zcode bash timeout 缺省值 120s，
+  那是 CLI 的前台 deadline，拿它当阻塞窗口会白占 turn 两分钟，用户当场打回），预算内逐字透传内置结果，超预算**不杀进程**转后台
   并立即返回（回执照旧 run_async 话术 + 已产出尾巴），abort 同样转后台；`timeout` 参数改为
-  任务总时长上限（> 15s 派发即转后台）。**删 `run_async` 工具**，工具面剩
+  任务总时长上限（**锅盖 600s** = zcode `DEFAULT_BASH_MAX_TIMEOUT_MS`，声明更大即钳制；
+  未声明默认同值，到上限杀整棵进程树 + 结算通知；> 5s 派发即转后台）。**删 `run_async` 工具**，工具面剩
   `query_tasks`/`stop_task`。理由：参数级闸只能拦「声明」，真机 `bash capture.py`（不带
   timeout）照样阻塞 4 分钟——闸零触发。应急开关 `PI_FLASH_BASH_BUDGET`（0=回落内置）。
-  扩展单测 76 全绿（新增转后台回执/派发即转后台/静默位用例，index 测试改走
+  扩展单测 78 全绿（新增转后台回执/派发即转后台/锅盖钳制/静默位用例，index 测试改走
   `taskrunnerDiagnostics.runner` 起任务）。
 - 2026-12-06 pf-taskrunner 空转闸（用户报「echo 毛病又犯」）：run_async 派发后模型用裸
   echo+timeout:15 空转循环等通知（sleep/timeout 两词法闸教出的边界退守，同一病根第四变异）；

@@ -180,3 +180,31 @@ test("声明 timeout 超前台预算：派发即转后台，不空等", async ()
 		cleanup();
 	}
 });
+
+test("声明 timeout 超 600s 锅盖：钳到 MAX_TASK_TIMEOUT_MS，不给一小时", async () => {
+	const { dir, cleanup } = makeTmpDir();
+	try {
+		const runner = runnerFor(dir);
+		const ops = createForegroundOperations({ runner, sessionFile: join(dir, "sess.jsonl"), pollMs: 20 });
+		await ops.exec(nodeDelayedEcho("cap", 3_000), dir, { onData: () => {}, timeout: 3_600 });
+		assert.equal(ops.state.lastTimeoutMs, 600_000, "总时长上限是 600s（zcode DEFAULT_BASH_MAX_TIMEOUT_MS）");
+		assert.ok(ops.state.detachedTaskId, "声明超预算 → 派发即转后台");
+		runner.stop(ops.state.detachedTaskId!);
+	} finally {
+		cleanup();
+	}
+});
+
+test("声明 timeout 在上限内：原值透传，不误钳", async () => {
+	const { dir, cleanup } = makeTmpDir();
+	try {
+		const runner = runnerFor(dir);
+		const ops = createForegroundOperations({ runner, sessionFile: join(dir, "sess.jsonl"), pollMs: 20 });
+		await ops.exec(nodeDelayedEcho("cap-ok", 3_000), dir, { onData: () => {}, timeout: 30 });
+		assert.equal(ops.state.lastTimeoutMs, 30_000);
+		assert.ok(ops.state.detachedTaskId);
+		runner.stop(ops.state.detachedTaskId!);
+	} finally {
+		cleanup();
+	}
+});

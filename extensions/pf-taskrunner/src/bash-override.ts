@@ -18,13 +18,16 @@
  *
  * 两个语义定死（写进工具 guideline，模型第一触点就知道）：
  * 1. `timeout` 参数 = **任务总时长上限**（前台等待 + 后台运行），不再是「耐心值」；
- * 2. 前台等待上限恒为 15s（zcode assistant-mode blocking budget），与模型写不写
- *    `timeout` 无关；声明了更长的 timeout 则连这 15s 都不等，派发即转后台。
+ *    上限 600s（zcode `DEFAULT_BASH_MAX_TIMEOUT_MS`），声明超过就钳到 600s，
+ *    未声明则用默认 600s——两者同值，任务必然结算、通知必然到达。
+ * 2. 前台等待上限恒为 5s（zcode assistant-mode blocking budget，本仓再收紧），
+ *    与模型写不写 `timeout` 无关；声明了更长的 timeout 则连这 5s 都不等，
+ *    派发即转后台。
  */
 
 import { StringDecoder } from "node:string_decoder";
 
-import { FOREGROUND_BUDGET_MS, FOREGROUND_BUDGET_SECONDS } from "./constants.ts";
+import { FOREGROUND_BUDGET_MS, FOREGROUND_BUDGET_SECONDS, MAX_TASK_TIMEOUT_MS } from "./constants.ts";
 import { readDelta, readTail } from "./output.ts";
 import type { TaskRunner } from "./runner.ts";
 import { backgroundReceipt, type ToolTextResult } from "./tools.ts";
@@ -101,13 +104,16 @@ export class ForegroundOperations {
 		const { runner } = this.#deps;
 		const baseBudget = this.#deps.budgetMs ?? FOREGROUND_BUDGET_MS;
 		const pollMs = this.#deps.pollMs ?? 150;
-		// 模型声明的 `timeout` = 任务总时长上限。声明超过前台预算 = 它自己已经
-		// 说了「这不是快命令」——那就派发即转后台，不必先空等阻塞预算。
-		const capMs = this.#deps.capMsFor
+		// 模型声明的 `timeout` = 任务总时长上限，但锅盖在 600s（zcode
+		// `DEFAULT_BASH_MAX_TIMEOUT_MS`）：声明 `timeout: 3600` 也只为 10 分钟，
+		// 到点杀整棵进程树 + 结算通知。未声明则交给 runner 的默认上限（同值）。
+		const declaredMs = this.#deps.capMsFor
 			? this.#deps.capMsFor(options.timeout)
 			: options.timeout === undefined
 				? undefined
 				: Math.round(options.timeout * 1000);
+		const capMs = declaredMs === undefined ? undefined : Math.min(declaredMs, MAX_TASK_TIMEOUT_MS);
+		// 声明超过前台预算 = 它自己已经说了「这不是快命令」——派发即转后台，不空等。
 		const budgetMs = capMs !== undefined && capMs > baseBudget ? 0 : baseBudget;
 		let snap: TaskSnapshot;
 		try {

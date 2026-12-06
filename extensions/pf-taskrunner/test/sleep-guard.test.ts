@@ -108,9 +108,9 @@ test("闸门面：只剩 sleep 一道硬闸；预算闸、空转闸不得复活"
 	assert.equal("evaluateForegroundBudget" in mod, false, "预算闸应已删除（接管取代拦截）");
 	assert.equal("evaluateForegroundTimeout" in mod, false);
 	assert.equal("evaluateNoopWait" in mod, false, "空转闸不应复活（无界枚举 + 可绕）");
-	// 阻塞预算是 15s（zcode assistant-mode blocking budget），只用作等待上限；
-	// 120s 是 zcode 自己的 bash timeout 缺省值，不再当阻塞窗口用
-	assert.equal(FOREGROUND_BUDGET_SECONDS, 15);
+	// 阻塞预算是 5s（zcode assistant-mode blocking budget 再收紧，用户拍板），
+	// 只用作等待上限；120s 是 zcode 自己的 bash timeout 缺省值，不再当阻塞窗口用
+	assert.equal(FOREGROUND_BUDGET_SECONDS, 5);
 });
 
 test("splitTopLevel：保留引号内分隔符，深度内不切", () => {
