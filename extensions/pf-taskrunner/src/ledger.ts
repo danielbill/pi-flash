@@ -294,7 +294,9 @@ export class TaskLedger {
 		}
 		const tmp = `${this.file}.rotate-${process.pid}`;
 		writeFileSync(tmp, kept.map((r) => JSON.stringify(r)).join("\n") + (kept.length ? "\n" : ""), "utf8");
-		renameSync(tmp, this.file);
+		// Windows：目标文件常被 Defender/索引器短暂占用，rename 会抛 EPERM/EACCES/
+		// EBUSY——重试几次，别为一次瞬时占用把轮转整场搞挂（真机测试踩过）。
+		renameWithRetry(tmp, this.file);
 		this.#settledRows = kept.filter((r) => r.type === "settled").length;
 	}
 
@@ -304,5 +306,23 @@ export class TaskLedger {
 			this.#dirReady = true;
 		}
 		appendFileSync(this.file, JSON.stringify(row) + "\n", "utf8");
+	}
+}
+
+/**
+ * Windows 上 rename 会因文件被 Defender/索引器/编辑器短暂占用抛 EPERM/EACCES/EBUSY。
+ * 台账轮转是「写到临时文件再原子替换」，一次瞬时占用不该让整轮失败：退避重试几次。
+ */
+function renameWithRetry(from: string, to: string, attempts = 5): void {
+	for (let i = 0; ; i++) {
+		try {
+			renameSync(from, to);
+			return;
+		} catch (error) {
+			const code = (error as NodeJS.ErrnoException).code;
+			const transient = code === "EPERM" || code === "EACCES" || code === "EBUSY";
+			if (!transient || i >= attempts - 1) throw error;
+			Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20 * (i + 1));
+		}
 	}
 }

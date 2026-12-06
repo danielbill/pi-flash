@@ -36,7 +36,8 @@ export function fmtDuration(ms: number | undefined): string {
 	if (ms === undefined || !Number.isFinite(ms)) return "—";
 	if (ms < 1000) return `${Math.max(0, Math.round(ms))}ms`;
 	const s = ms / 1000;
-	if (s < 60) return `${s.toFixed(1)}s`;
+	// 整秒不带小数：回执里 `timeout: 30s` 比 `30.0s` 好看（10ms 内的误差忽略不计）。
+	if (s < 60) return ms % 1000 === 0 ? `${s}s` : `${s.toFixed(1)}s`;
 	const m = Math.floor(s / 60);
 	const rest = Math.round(s % 60);
 	if (m < 60) return `${m}m${rest.toString().padStart(2, "0")}s`;
