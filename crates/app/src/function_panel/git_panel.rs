@@ -52,9 +52,12 @@ impl Chat {
         .detach();
     }
 
-    /// 提交&推送（2026-12-29 定稿）：先 commit 本次勾选集，成功后自动
-    /// push 当前分支全部已提交内容（见 git_push_branch）。返回 commit
-    /// 是否成功（automation GIT_COMMIT 按此报 ok；push 是异步后续，不计入）。
+    /// 提交&推送（2026-12-29 定稿）：commit 暂存区，成功后自动 push 当前
+    /// 分支全部已提交内容（见 git_push_branch）。返回 commit 是否成功
+    ///（automation GIT_COMMIT 按此报 ok；push 是异步后续，不计入）。
+    /// 2026-12-30 勾选模型统一：勾选 = 真实暂存区（与 diff 页同源），
+    /// 直接提交暂存区即可；038-4 的「reset+重 stage 勾选集」防护随旧
+    /// commit_pick 本地集一并退役（暂存区即勾选集，无陈旧混入面）。
     pub(crate) fn git_commit_staged(&mut self, msg: &str, cx: &mut Context<Self>) -> bool {
         // 提交随树根走（2026-12-02 解绑），理由同 git_push_branch
         let Some(root) = self.ws.tree_root.clone() else {
@@ -63,25 +66,11 @@ impl Chat {
         // msg 由调用方传入（gpui.md:183 双租约范式第三次）：Enter 回调路径
         // 此刻仍在 TextInput 自己的 on_submit 栈内，这里 read 它 = 崩溃
         //（crash-1796195833 实测：勾选+录信息+回车即崩）
-        if self.ws.commit_pick.is_empty() || msg.trim().is_empty() {
+        let has_staged = self.ws.git_files.iter().any(|f| f.staged);
+        if !has_staged || msg.trim().is_empty() {
             return false;
         }
         let msg = msg.trim().to_string();
-        let mut paths: Vec<PathBuf> = self.ws.commit_pick.iter().cloned().collect();
-        paths.sort();
-        // 038-4 防护：commit 无 pathspec 会吃掉仓库里一切暂存内容（曾把
-        // 120 个陈旧暂存文件随勾选集一并提交）。先 mixed reset 清空暂存
-        // 区（不动工作区），再只 stage 本次勾选集 → 提交恒等于勾选集。
-        if let Err(e) = git::git_reset_all(&root) {
-            self.ws.git_error = Some(e);
-            cx.notify();
-            return false;
-        }
-        if let Err(e) = git::git_stage_many(&root, &paths) {
-            self.ws.git_error = Some(e);
-            cx.notify();
-            return false;
-        }
         let ok = match git::git_commit(&root, &msg) {
             Ok(()) => {
                 self.ws.git_error = None;
@@ -90,8 +79,7 @@ impl Chat {
                 cx.defer(move |app| {
                     input.update(app, |ti, cx| ti.set_value(String::new(), cx));
                 });
-                // 已入库文件从勾选集清除（列表随之变短）
-                self.ws.commit_pick.clear();
+                // 已入库：git_files 刷新后暂存区自然清空，勾选态随之消失
                 self.refresh_git(cx);
                 // 提交即推：commit 落库后后台 push 所有已提交内容，失败
                 // 由 git_push_branch toast 提示
@@ -168,12 +156,8 @@ impl Chat {
                     }
                 }
                 // 038-3：变更集变化后勾选集与现存文件取交集——被提交/删除/
-                // 改名的文件不留在勾选里（幽灵路径会让 stage_many 报错）
-                if !chat.ws.commit_pick.is_empty() {
-                    let live: std::collections::HashSet<&std::path::PathBuf> =
-                        chat.ws.git_files.iter().map(|f| &f.path).collect();
-                    chat.ws.commit_pick.retain(|p| live.contains(p));
-                }
+                // 改名的文件不留在勾选里（幽灵路径会让 stage_many 报错）。
+                // 2026-12-30 勾选改派生自暂存区，无本地集可积累，块退役
                 chat.rebuild_tree();
                 cx.notify();
             });
@@ -239,7 +223,8 @@ pub(crate) fn commit_section(
                     .text_size(crate::appearance::ui_size(10.))
                     // 定宽 80px（提交&推送定稿）；Md 默认左右 12px 内距会
                     // 挤压 5 字标签，收窄到 SP3(6) 保证不折行
-                    .w(px(80.))
+                    // 最小宽 80px（2026-12-29 定稿），带 (n) 时按需拓宽
+                    .min_w(px(80.))
                     .px(px(space::SP3))
                     .ml_auto()
                     .flex()
@@ -253,7 +238,15 @@ pub(crate) fn commit_section(
                             this.git_commit_staged(&msg, cx);
                         }),
                     )
-                    .child(SharedString::from(tr("git.commit"))),
+                    .child({
+                        // 提交&推送(n)：暂存计数与 topbar/diff 页同款（2026-12-30）
+                        let n = chat.ws.git_files.iter().filter(|f| f.staged).count();
+                        SharedString::from(if n > 0 {
+                            format!("{}({n})", tr("git.commit"))
+                        } else {
+                            tr("git.commit").to_string()
+                        })
+                    }),
                 ),
         )
         .into_any_element()

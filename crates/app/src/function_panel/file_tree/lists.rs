@@ -208,8 +208,17 @@ pub(crate) fn changes_list_view(
     let root_bg = chat.ws.tree_root.clone();
     let editing = chat.dlg.tree_edit.clone();
     // 038-2 重设计：勾选常驻（进来即可提交），行点选 = 勾/取消勾选
-    //（不开文件）；082 选中高亮随「点击开文件」一并退场
-    let pick_set = std::sync::Arc::new(chat.ws.commit_pick.clone());
+    //（不开文件）；082 选中高亮随「点击开文件」一并退场。
+    // 2026-12-30 勾选模型统一：勾选 = 真实 git 暂存区（与 039 diff 页
+    // 同源联动，废弃旧 commit_pick 本地集），集合 = staged 文件路径
+    let staged_set: std::sync::Arc<std::collections::HashSet<PathBuf>> = std::sync::Arc::new(
+        chat.ws
+            .git_files
+            .iter()
+            .filter(|f| f.staged)
+            .map(|f| f.path.clone())
+            .collect(),
+    );
     // 目录行三态勾选（038-4）：逐目录预算（子树全选 ✓ / 部分 − / 空），
     // 渲染期查表零重算
     let dir_tri: std::sync::Arc<std::collections::HashMap<PathBuf, (bool, bool)>> = {
@@ -220,7 +229,7 @@ pub(crate) fn changes_list_view(
             for f in &chat.ws.git_files {
                 if f.path.starts_with(&r.path) {
                     n += 1;
-                    if chat.ws.commit_pick.contains(&f.path) {
+                    if staged_set.contains(&f.path) {
                         got += 1;
                     }
                 }
@@ -297,7 +306,7 @@ pub(crate) fn changes_list_view(
                             changes_row(
                                 row.clone(),
                                 editing.clone(),
-                                pick_set.contains(&row.path),
+                                staged_set.contains(&row.path),
                                 dir_tri.get(&row.path).copied(),
                                 prev_d,
                                 next_d,
@@ -449,24 +458,19 @@ fn changes_row(
                 .on_click(move |_, _, cx| {
                     cx.stop_propagation();
                     let _ = weak_tri.update(cx, |c, cx| {
+                        // 勾选 = 真实 git 暂存区（与 diff 页同源）：子树全
+                        // staged 则整组取消，否则整组 stage（一次子进程）
                         let sub: Vec<PathBuf> =
                             c.ws.git_files
                                 .iter()
                                 .map(|f| f.path.clone())
                                 .filter(|p| p.starts_with(&dp_pick))
                                 .collect();
-                        let all =
-                            !sub.is_empty() && sub.iter().all(|p| c.ws.commit_pick.contains(p));
-                        if all {
-                            for p in sub {
-                                c.ws.commit_pick.remove(&p);
-                            }
-                        } else {
-                            for p in sub {
-                                c.ws.commit_pick.insert(p);
-                            }
-                        }
-                        cx.notify();
+                        let all = !sub.is_empty()
+                            && sub
+                                .iter()
+                                .all(|p| c.ws.git_files.iter().any(|f| &f.path == p && f.staged));
+                        c.diff_stage_paths(sub, !all, cx);
                     });
                 }),
         );
@@ -596,12 +600,9 @@ fn changes_row(
                     .on_click(move |_, _, cx| {
                         cx.stop_propagation();
                         let _ = weak_pick.update(cx, |c, cx| {
-                            if c.ws.commit_pick.remove(&fp_pick) {
-                                cx.notify();
-                            } else {
-                                c.ws.commit_pick.insert(fp_pick.clone());
-                                cx.notify();
-                            }
+                            // 勾选 = 真实 git 暂存区（与 diff 页同源）：点击
+                            // 即 stage/unstage，完成后双刷新两视图
+                            c.diff_stage_file(&fp_pick.to_string_lossy(), !picked, cx);
                         });
                     })
                     // 038-2：勾选框右对齐（视觉件 = ui/kit checkbox）；

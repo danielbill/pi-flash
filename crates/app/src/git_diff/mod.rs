@@ -8,8 +8,8 @@
 //! 语义口径（用户定案）：
 //! - 入口唯一 = 点击「只看变更」文件条目（`open_git_diff_tab`）；
 //! - 本页 checkbox / Stage All = **真实 git 暂存区**（对齐 Zed）；文件树
-//!   勾选提交域（`commit_pick`，勾选即暂存）保留不动——两套并存，
-//!   038-4 提交链先 reset 会清掉本页暂存，以最后操作为准；
+//!   「只看变更」勾选同样派生自暂存区（2026-12-30 统一，旧 commit_pick
+//!   本地集退役）——两视图勾选/提交天然联动；
 //! - Commit = 提交暂存区并推送（2026-12-29 定案：先 commit 再后台
 //!   push 所有已提交内容，失败 toast）；
 //! - 一期渲染 = 红绿底白字，无语法高亮、无行内折叠 hunk。
@@ -208,6 +208,45 @@ impl Chat {
                         git::git_stage(&cwd_err, &rel)
                     } else {
                         git::git_unstage(&cwd_err, &rel)
+                    }
+                })
+                .await;
+            let _ = this.update(cx, |chat, cx| match res {
+                Ok(()) => {
+                    chat.refresh_git(cx);
+                    chat.refresh_diff(cx);
+                    cx.notify();
+                }
+                Err(e) => {
+                    chat.set_status(e, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// 批量勾选（文件树目录三态/子树勾选）：一次子进程 stage/unstage
+    /// 整组，完成后双刷新（git 面板 git_files + diff 页快照）——勾选即
+    /// 暂存模型下两视图共用同一真实暂存区。
+    pub(crate) fn diff_stage_paths(
+        &mut self,
+        paths: Vec<PathBuf>,
+        stage: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(root) = self.ws.tree_root.clone() else {
+            return;
+        };
+        if paths.is_empty() {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            let res = cx
+                .background_spawn(async move {
+                    if stage {
+                        git::git_stage_many(&root, &paths)
+                    } else {
+                        git::git_unstage_many(&root, &paths)
                     }
                 })
                 .await;

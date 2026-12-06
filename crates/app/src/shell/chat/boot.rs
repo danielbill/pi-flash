@@ -67,7 +67,6 @@ impl Chat {
                 git_add_del: (0, 0),
                 git_refresh_gen: 0,
                 git_files_root: PathBuf::new(),
-                commit_pick: std::collections::HashSet::new(),
                 git_changes_tree: true,
                 git_tree_seeded: std::collections::HashSet::new(),
                 git_commit_input: {

@@ -347,10 +347,10 @@ impl Chat {
             .map(PathBuf::from)
             .collect();
         self.restore_tree_state(&root);
-        // ④ 旧根的选中/标记/变更勾选集全部失效（那些行都在别的项目里）
+        // ④ 旧根的选中/标记全部失效（那些行都在别的项目里）；变更勾选
+        // 已派生自暂存区（2026-12-30），无本地集可清
         self.ws.tree_selected = None;
         self.ws.tree_marked.clear();
-        self.ws.commit_pick.clear();
         // 搜索域同样随旧根作废：结果相对路径挂新根会指错文件（083 随
         // 树根走，2026-12-02 解绑补漏）
         self.search_invalidate_root(cx);

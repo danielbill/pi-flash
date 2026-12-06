@@ -282,6 +282,21 @@ pub fn git_unstage(cwd: &Path, path: &Path) -> Result<(), String> {
     run_git_checked(cwd, &["reset", "-q", "HEAD", "--", &path.to_string_lossy()]).map(|_| ())
 }
 
+/// Unstage a set of paths in one `git reset` invocation（目录三态勾选/批量
+/// 取消勾选用；单文件走 [`git_unstage`]）。
+pub fn git_unstage_many(cwd: &Path, paths: &[PathBuf]) -> Result<(), String> {
+    if paths.is_empty() {
+        return Ok(());
+    }
+    let owned: Vec<String> = paths
+        .iter()
+        .map(|p| p.to_string_lossy().to_string())
+        .collect();
+    let mut args: Vec<&str> = vec!["reset", "-q", "HEAD", "--"];
+    args.extend(owned.iter().map(|s| s.as_str()));
+    run_git_checked(cwd, &args).map(|_| ())
+}
+
 /// Commit the staged changes with a validated message.
 pub fn git_commit(cwd: &Path, message: &str) -> Result<(), String> {
     let msg = message.trim();

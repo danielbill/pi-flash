@@ -162,9 +162,8 @@ pub(crate) struct WsUi {
     /// 数据唯一消费方就是文件树）
     pub(crate) git_files_root: PathBuf,
     pub(crate) git_error: Option<String>,
-    /// 「只看变更」视图常驻勾选集：集合 = 已勾选待提交文件（行点选切换；
-    /// Commit 时一次 git add 后提交已暂存，成功即清空）
-    pub(crate) commit_pick: std::collections::HashSet<PathBuf>,
+    /// 「只看变更」视图勾选集已退役（2026-12-30）：勾选改派生自真实
+    /// git 暂存区（GitFile.staged），与 039 diff 页同源联动
     /// 「只看变更」视图形态（pi-flash-onu1）：true = Tree（目录聚合树，
     /// 默认）/ false = List（021 二改的扁平表）。头行切换钮 toggle。
     pub(crate) git_changes_tree: bool,

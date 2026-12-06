@@ -192,8 +192,10 @@ pub(crate) fn files_view(
                     }),
             );
             // 全选框：贴统计行尾（切换钮让位后仍贴右缘），与下方勾选列对齐
-            //（头行/行同 px(12) 右内距）；点选 = 全选/全不选切换
-            let all_picked = chat.ws.commit_pick.len() == n;
+            //（头行/行同 px(12) 右内距）；点选 = 全选/全不选切换。
+            // 勾选 = 真实 git 暂存区（与 039 diff 页同源）
+            let all_picked =
+                !chat.ws.git_files.is_empty() && chat.ws.git_files.iter().all(|f| f.staged);
             let weak_all = weak.clone();
             head = head.child(
                 div()
@@ -202,15 +204,7 @@ pub(crate) fn files_view(
                     .child(crate::ui::kit::checkbox_xl(all_picked))
                     .on_click(move |_, _, cx| {
                         let _ = weak_all.update(cx, |c, cx| {
-                            if c.ws.commit_pick.len() == c.ws.git_files.len()
-                                && !c.ws.git_files.is_empty()
-                            {
-                                c.ws.commit_pick.clear();
-                            } else {
-                                c.ws.commit_pick =
-                                    c.ws.git_files.iter().map(|f| f.path.clone()).collect();
-                            }
-                            cx.notify();
+                            c.diff_stage_all(!all_picked, cx);
                         });
                     }),
             );
