@@ -144,6 +144,21 @@
     `Unknown options: --, --C`），旗标静默丢弃 → adapter 回落全局
     mcp.json（全 disabled）→ 会话勾选的 server 连不上而菜单态照常显示。
     回归测试：spawn.rs `mcp_config_flag_maps_to_pair_shape_without_dashes`。
+  - **项目 server 信任门陷阱（2026-12-04 真机回归，ghzw 被 `approval-required` 封禁）**：
+    adapter ≥7.0 的 `applyProjectServerTrust`（`dist/project-server-trust.js`）在
+    项目文件（`.mcp.json`/`.pi/mcp.json`）定义的 server 上加一道哈希门：按
+    **合并后定义**（全局+快照+项目按字段叠加的最终形状）算 sha256，与
+    `~/.pi/agent/mcp-project-approvals.json` 的批准记录比对。快照把开关位
+    `disabled:false` 合进定义 ⇒ 哈希必与「裸定义」时代的历史批准失配；而
+    RPC 会话 `ctx.mode !== "tui"` ⇒ `interactive=false`，审批框永远弹不出，
+    可信项目下一律落 `"approval-required"` 分支封禁（`"untrusted"` = 项目
+    本身不受信，另一回事）。旧批准记录不是没生效，是哈希对不上且无法交互
+    补批。修复：快照落盘成功即同传 `--mcp-project-servers allow`
+    （adapter 原生旗标，`registerFlag("mcp-project-servers")`，仅本进程；
+    `allowUnapproved` 仍要求 `projectTrusted`，不受信项目照样封，信任边界
+    不变）——用户在 PF 会话菜单勾选即知情同意。wire 陷阱同池化口径：
+    spawn_params 需把该旗标也译成 unknownFlags 成对数组。旧批准文件 PF
+    **勿手写**：哈希键是 adapter 私有合并形状，手补必失配。
 
 ## 1.7.0 升级复核（2026-11-30，npm tarball dist diff）
 

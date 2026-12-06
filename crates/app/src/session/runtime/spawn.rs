@@ -221,6 +221,12 @@ impl SessionRuntime {
             // ——配方的“全局关但点选”的 server 能连上，且**不往用户项目里
             // 落 `.pi/mcp.json`**（实测：写 enabled:true 无效，adapter 只认
             // 自己的 disabled）。
+            // 2026-12-04 回归补丁：合并后定义含 `disabled:false`，而 adapter
+            // 项目 server 信任门按**合并后定义**算哈希 ⇒ 与历史批准记录（裸
+            // 定义）失配；可信项目 + RPC 非交互（无法弹审批框）下一律
+            // "approval-required" 封禁。快照落盘成功即同传
+            // `--mcp-project-servers allow`（仅本进程）：会话菜单勾选即知情
+            // 同意；项目不受信时仍按 "untrusted" 封禁，信任边界不变。
             let mut enable: Vec<String> = Vec::new();
             let mut disable: Vec<String> = Vec::new();
             // 写**完整**开关表（选中 disabled:false / 未选中 disabled:true）：
@@ -249,6 +255,8 @@ impl SessionRuntime {
                             ));
                             extra.push("--mcp-config".into());
                             extra.push(path.to_string_lossy().into_owned());
+                            extra.push("--mcp-project-servers".into());
+                            extra.push("allow".into());
                         }
                         Err(e) => crate::tasks::tasks_log(&format!(
                             "会话 MCP 快照写入失败（{e}），退回 denylist 口径"
@@ -520,6 +528,9 @@ fn spawn_params(cwd: &Path, extra: &[String], envs: &[(String, String)]) -> serd
     use serde_json::json;
     let mut p = json!({ "cwd": cwd.to_string_lossy() });
     let mut extensions: Vec<String> = Vec::new();
+    // adapter 私有旗标统一走 unknownFlags 成对数组（见 --mcp-config 分支
+    // 注释）；多条旗标累积成对数组，禁止整表覆盖。
+    let mut unknown_flags: Vec<Vec<String>> = Vec::new();
     let mut i = 0;
     while i < extra.len() {
         let flag = extra[i].as_str();
@@ -562,16 +573,17 @@ fn spawn_params(cwd: &Path, extra: &[String], envs: &[(String, String)]) -> serd
                 }
                 i += 2;
             }
-            "--mcp-config" => {
+            "--mcp-config" | "--mcp-project-servers" => {
                 // pi 本体 applyExtensionFlagValues 把该可迭代按 `[名, 值]`
                 // **成对解构**（solo 路径 parseArgs 把 `--x` 去连字符存 Map）。
                 // mux 无 CLI 解析，这里必须手造成对数组且名字去掉 `--`
-                // （pi-mcp-adapter registerFlag("mcp-config") 的注册键）——
+                // （pi-mcp-adapter registerFlag("mcp-config")/
+                // registerFlag("mcp-project-servers") 的注册键）——
                 // 曾发扁平 ["--mcp-config", v]：解构出 "-"/首字符当名字，
                 // 旗标落 unknown 被丢弃，adapter 回落全局 mcp.json（全关）
                 // ⇒ 共车会话内勾选 MCP 静默失效（2026-12-03 真机回归）。
                 if let Some(v) = value {
-                    p["unknownFlags"] = json!([["mcp-config", v]]);
+                    unknown_flags.push(vec![flag.trim_start_matches('-').to_string(), v.clone()]);
                 }
                 i += 2;
             }
@@ -598,6 +610,9 @@ fn spawn_params(cwd: &Path, extra: &[String], envs: &[(String, String)]) -> serd
             _ => i += 1,
         }
     }
+    if !unknown_flags.is_empty() {
+        p["unknownFlags"] = json!(unknown_flags);
+    }
     if !extensions.is_empty() {
         p["extensions"] = json!(extensions);
     }
@@ -619,15 +634,26 @@ mod tests {
     fn mcp_config_flag_maps_to_pair_shape_without_dashes() {
         let p = spawn_params(
             std::path::Path::new("D:/proj"),
-            &["--mcp-config".into(), "D:/tmp/mcp/s1.json".into()],
+            &[
+                "--mcp-config".into(),
+                "D:/tmp/mcp/s1.json".into(),
+                // 2026-12-04 回归：快照落盘必同传 project-servers allow，
+                // 否则合并定义哈希与历史批准失配 ⇒ 可信项目 RPC 会话被
+                // "approval-required" 封禁（见 spawn 装配处注释）。
+                "--mcp-project-servers".into(),
+                "allow".into(),
+            ],
             &[],
         );
         let flags = p["unknownFlags"].as_array().expect("unknownFlags 数组");
-        assert_eq!(flags.len(), 1, "一个 flag = 一对 [名, 值]");
+        assert_eq!(flags.len(), 2, "两条旗标各一对，且不互相整表覆盖");
         let pair = flags[0].as_array().expect("成对（数组套数组）");
         assert_eq!(pair.len(), 2);
         assert_eq!(pair[0], serde_json::json!("mcp-config"), "名字去掉 --");
         assert_eq!(pair[1], serde_json::json!("D:/tmp/mcp/s1.json"));
+        let pair2 = flags[1].as_array().expect("成对（数组套数组）");
+        assert_eq!(pair2[0], serde_json::json!("mcp-project-servers"));
+        assert_eq!(pair2[1], serde_json::json!("allow"));
         // mux 透传给 extensionFlagValues 后 for-of 逐对解构必须命中：
         // 形状上等价于 pi solo 路径 parseArgs 产出的 Map 条目。
     }
