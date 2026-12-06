@@ -3,37 +3,55 @@
 095-1 异步任务系统：让长命令**脱离当前轮**跑，结束时由 PF 的事件总线唤醒模型——
 不是让模型在 `bash` 里写 `sleep` 循环等结果。
 
-## 工具面（三件，**刻意没有 wait_task，也没有读输出工具**）
+## bash 接管（zcode `auto_on_timeout` 等价物，2026-12-06 终版）
+
+**执行权在 harness，不在模型**：本扩展注册同名 `bash` 覆盖内置（官方支持，
+无警告），只注入 `operations.exec`——shell 解析/环境/截断/`BashToolDetails`/
+renderer 全部仍由内置实现负责，我们只接管「等多久」。
+
+- **前台等待恒 120s**（zcode `DEFAULT_BASH_TIMEOUT_MS`）。预算内完成 → 与内置
+  逐字一致的输出；预算耗尽 → **不杀进程**，转后台 + 立即返回回执，退出时照常
+  唤醒模型（`runner.arm()` 摘掉静默位）。
+- **`timeout` 参数 = 任务总时长上限**，不是耐心值。声明 `> 120s` = 模型自己说了
+  「这不是快命令」→ **派发即转后台**，不空等 120s。
+- **abort 也转后台**：中止的是等待，不是命令（zcode 同向）。
+- 回执整份换 `backgroundReceipt()`（旧 `run_async` 那套话术 + 已产出尾巴），模型
+  看到的东西与历史完全一致，零迁移成本。
+- 应急开关：`PI_FLASH_BASH_BUDGET=0` 不注册覆盖（回落内置 bash）；正数覆盖预算秒数。
+- `run_async` 工具**已删除**（2026-12-06）：后台化是 harness 的内部行为，两个都
+  能跑命令的出口只会诱发误选（模型曾把它当等待器用）。
+
+## 工具面（两件，**刻意没有 wait_task，也没有读输出工具**）
 
 | 工具 | 语义 |
 |---|---|
-| `run_async(command, description?, timeoutMs?)` | spawn 后台任务，立即返回 `taskId` + 输出文件路径 |
+| `bash`（接管） | 预算内同步返回真实结果；超预算 → 转后台，回 `taskId` + 输出文件路径 |
 | `query_tasks(status?, running_only?, includeTerminal?, limit?)` | registry 内存快照（状态/耗时/退出码/输出大小）；`running_only=1` 只回 running；单次上限 20 行（最近优先） |
 | `stop_task(taskId)` | 先标 `stopped` 再杀整棵进程树 |
 
 没有 `wait_task`：等待是 runtime 的 promise，不是模型的时间片。给出 wait 工具，
 模型就会把它当 `sleep` 用，阻塞语义原地复活。
 
-没有读输出工具：输出文件路径随 run_async 结果返回，模型用自带 `read` 工具读尾巴
-即可（zcode `TaskOutput` DEPRECATED 同向；2026-11-29 用户拍板减工具面）。
+没有读输出工具：回执带输出文件路径，模型用自带 `read` 工具读尾巴即可
+（zcode `TaskOutput` DEPRECATED 同向；2026-11-29 用户拍板减工具面）。
 
 ## 前台 sleep 守卫（照 zcode，T2）
 
 `pi.on("tool_call")` 在 `bash` 执行前拦「第一个顶层元素是 `sleep N`（N ≥ 25s）」的
 前台命令，返回 `{block: true, reason}`——进程根本不启动。拒绝文案指向
-`run_async`（until 循环 / 直接后台跑），并明确禁止「拆成小 sleep 绕过」。
+bash 的 until 循环（会被自动转后台），并明确禁止「拆成小 sleep 绕过」。
 
-- 阈值 `FOREGROUND_SLEEP_MIN_SECONDS = 25` 与 `run_async` 描述**读同一常量**；
+- 阈值 `FOREGROUND_SLEEP_MIN_SECONDS = 25` 独立于前台预算常量（两个数不能混）；
 - 只查第一个顶层元素（`echo a; sleep 30` 放行）、`<25s` 放行、`cmd`/`legacy-shell`
   方言放行、后台不可用放行——自限与 zcode 一致，不做额外花样。
 - 这是 zcode 那唯一一道硬闸的逐字同构版本（`bash-semantics.ts:335-385`）。
 
-## 闸门清单（两道：sleep + 前台预算）
+## 闸门清单（一道硬闸 + 一套接管）
 
-| 闸 | 判据 | 与 zcode 的关系 |
+| 层 | 判据 | 与 zcode 的关系 |
 |---|---|---|
-| sleep | 首顶层元素是裸 `sleep N`，N ≥ 25 | **完全相同**（阈值/放行面/文案结构均照抄） |
-| 前台预算 | 显式 `timeout > 120s` | 翻译 `auto_on_timeout`：zcode 到 120s 预算**转后台**，pi 只能阻塞到点**被杀**，所以派发前拒绝并指向 `run_async` |
+| sleep 闸 | 首顶层元素是裸 `sleep N`，N ≥ 25 → block | **完全相同**（阈值/放行面/文案结构均照抄） |
+| bash 接管 | 前台等待 120s 后转后台（非拦截） | `auto_on_timeout` 等价物：到位就转后台，模型零感知 |
 
 **两个数不能混**（2026-12-06 两轮复盘，真机各栽一次）：
 
@@ -41,9 +59,10 @@
   曾把它套到 `timeout` 参数上（>25 一律拦）→ 误伤 `cargo test`+`timeout:120` 这类
   zcode 默认预算内的正当用法，更制造出「模型退守写 `timeout:15`」的数学边界
   （Goodhart），随后演化成 echo 空转毛病。
-- 120s 才是预算（zcode `DEFAULT_BASH_TIMEOUT_MS`）。一度把预算闸也删了（极端版
-  「只留 sleep 闸」）→ 模型立刻改成前台 `bash` + `timeout: 240` 阻塞跑
-  capture.py：**比空转更贵**，阻塞 turn 四分钟且到点被 kills、活全白干。
+- 120s 才是预算（zcode `DEFAULT_BASH_TIMEOUT_MS`），现在是**等待上限**，由接管
+  实现，不再是参数闸。曾经既拦过 `timeout>25` 也拦过 `timeout>120`：后者在真机
+  里 `bash capture.py`（**不带 timeout**）照样阻塞几分钟，闸根本没参手——这条
+  死路是「参数级闸只能拦声明，拦不住模型不写参数」的最终证据。
 
 **已删的闸（不再复活）**：裸 echo 空转闸——无界枚举（`true`/`pwd`/`date`/`:`/`printf`
 换原语即绕过）+ 可绕性高（无 running 上下文就放行），zcode 也没有此闸：
@@ -51,18 +70,17 @@
 
 ## 等待协议全局节（第四层引导，2026-12-06 zcode 对齐档1）
 
-三道闸只拦已发生的伪等待；动机消解靠引导。`before_agent_start` 向
+硬闸只拦已发生的伪等待；动机消解靠引导。`before_agent_start` 向
 `systemPromptOptions.sections` 注入 `background_wait` 节（`wait-protocol.ts`）：
 从第 1 个 turn 就告诉模型——结束回合=挂起等闹钟（唤醒必达）、timeout 是
-击杀上限不是等待时长、无操作原语等不到任何东西、等待条件用 run_async
-until-loop、未收到通知前不要预测/编造后台结果。pi 对 sections 自带 diffing，
+时长上限不是等待时长、无操作原语等不到任何东西、等待条件用 bash until-loop
+（会被自动转后台）、未收到通知前不要预测/编造后台结果。pi 对 sections 自带 diffing，
 每 turn 重设同一文本零成本幂等；刻意不走 `systemPrompt` 返回路径（整段替换
 打爆提示词缓存）。
 
-复查不落地的决策：zcode 式「timeout 参数改写/摘除」不可行——pi 的 bash
-**无默认击杀上限**（不传 timeout 就不设 timer），摘除会让挂死命令永久挂起；
-而 ≥25s 显式 timeout 已被闸②拦、裸 echo+timeout 已被闸③拦，可误读路径已
-全覆盖，拦+教优于静默改写。
+落地形态：zcode 式「timeout 改写」不在提示词层做（pi 的 bash **无默认击杀
+上限**，摘除 timeout 会让挂死命令永久挂起），而是**接管执行权**——同一个
+120s 预算，到点转后台而不是杀，模型连 timeout 都不用写。
 
 ## 落点（与 PF 侧同规则，两侧各自算、不传参）
 
@@ -89,7 +107,7 @@ Rust 侧对应 `pi_link::paths::agent_task_ledger_path` / `agent_task_output_dir
 ## 开关与分发
 
 - 开发旗标键 `taskrunner`（`PI_FLASH_TASKRUNNER=0` 可强关），**默认开**（0.8.0
-  正式开放）：T1 骨架阶段曾默认关，导致真机首装看不到 `run_async` 等工具。
+  正式开放）：T1 骨架阶段曾默认关，导致真机首装看不到后台工具。
 - 分发 = 随包 `extensions/pf-taskrunner`，必须在 `scripts/release.sh` 的
   `SHIP_EXTS` 登记（漏登记 = 静默缺席，0.5.0 实录）。
 - shell 解析照 pi 自己口径（`docs/shell-aliases.md`）：Windows 依次找 Git Bash

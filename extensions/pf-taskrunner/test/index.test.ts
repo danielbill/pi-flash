@@ -3,8 +3,9 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import pfTaskrunner from "../src/index.ts";
+import pfTaskrunner, { taskrunnerDiagnostics } from "../src/index.ts";
 import { resetShellCache } from "../src/shell.ts";
+import type { TaskRunner } from "../src/runner.ts";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { makeTmpDir, nodeDelayedEcho, nodeEcho, nodeFail, waitFor } from "./helpers.ts";
 
@@ -16,6 +17,8 @@ interface FakePi {
 	notices: string[];
 	noticeLevels: string[];
 	commands: Map<string, { description: string }>;
+	/** 本实例的 TaskRunner：agent 侧已无启动后台任务的工具，测试走这条诊断缝 */
+	runner: TaskRunner;
 }
 
 function mountFakePi(): FakePi {
@@ -27,6 +30,7 @@ function mountFakePi(): FakePi {
 		notices: [],
 		noticeLevels: [],
 		commands: new Map(),
+		runner: null as unknown as TaskRunner,
 	};
 	const pi = {
 		registerTool: (def: never) => {
@@ -47,6 +51,8 @@ function mountFakePi(): FakePi {
 		},
 	};
 	pfTaskrunner(pi as never);
+	assert.ok(taskrunnerDiagnostics.runner, "extension must publish its runner");
+	fake.runner = taskrunnerDiagnostics.runner;
 	return fake;
 }
 
@@ -64,17 +70,18 @@ function ctxOf(dir: string, idle = true, fake?: FakePi): ExtensionContext {
 	} as unknown as ExtensionContext;
 }
 
-test("入口注册三件工具 + 两个会话钩子，没有 wait / 读输出工具", () => {
+test("入口注册两件工具（执行交给 bash 接管）+ 两个会话钩子，没有 wait / 读输出工具", () => {
 	const fake = mountFakePi();
-	assert.deepEqual([...fake.tools.keys()].sort(), ["query_tasks", "run_async", "stop_task"]);
+	assert.deepEqual([...fake.tools.keys()].sort(), ["query_tasks", "stop_task"]);
+	assert.ok(fake.runner, "扩展必须发布 runner（bash 接管走它；测试从这里起任务）");
 	assert.ok(fake.hooks.has("session_start"));
 	assert.ok(fake.hooks.has("session_shutdown"));
 	assert.ok(fake.commands.has("pf-task-stop"), "行内停止钮依赖 /pf-task-stop 扩展命令");
 	for (const name of fake.tools.keys()) assert.ok(!/wait/i.test(name), name);
-	assert.match(fake.tools.get("run_async")?.description ?? "", /You are notified when the task exits/);
+	assert.match(fake.tools.get("query_tasks")?.description ?? "", /that bash moved to the background/);
 });
 
-test("tool_call 钩子：sleep 30 被 block，报错指向 run_async", () => {
+test("tool_call 钩子：sleep 30 被 block，报错指向 bash until-loop", () => {
 	const fake = mountFakePi();
 	const hook = fake.hooks.get("tool_call");
 	assert.ok(hook);
@@ -84,7 +91,7 @@ test("tool_call 钩子：sleep 30 被 block，报错指向 run_async", () => {
 	};
 	assert.equal(blocked.block, true);
 	assert.match(blocked.reason ?? "", /Blocked: standalone sleep 30\./);
-	assert.match(blocked.reason ?? "", /call run_async/);
+	assert.match(blocked.reason ?? "", /until-loop in bash/);
 
 	// 阈值以下 / 非 bash 工具 / 非字符串输入：一律放行
 	assert.equal(hook({ toolName: "bash", input: { command: "sleep 20" } }, ctxOf(process.cwd())), undefined);
@@ -92,24 +99,22 @@ test("tool_call 钩子：sleep 30 被 block，报错指向 run_async", () => {
 	assert.equal(hook({ toolName: "bash", input: {} }, ctxOf(process.cwd())), undefined);
 });
 
-test("tool_call 钩子：前台 timeout 超 120s 预算被 block（真机 capture.py 240s），≤120 放行", () => {
+test("tool_call 钩子：timeout:240 不再被拦（参数闸已删，改由 bash 接管转后台）", () => {
+	// 2026-12-06 第三轮：参数级预算闸解决不了真机问题——模型第二次调用直接
+	// 不写 timeout，闸一条都不触发，turn 照样阻塞（真机实景）。现由
+	// bash-override 接管执行权：到 120s 真转后台，与模型怎么写无关。
 	const fake = mountFakePi();
 	const hook = fake.hooks.get("tool_call");
 	assert.ok(hook);
 
-	// zcode 到 120s 预算转后台；pi 到点是杀进程（活白干），只能派发前拒。
-	const blocked = hook(
-		{ toolName: "bash", input: { command: "python scripts/capture.py . test --out frames", timeout: 240 } },
-		ctxOf(process.cwd()),
-	) as { block?: boolean; reason?: string };
-	assert.equal(blocked.block, true);
-	assert.match(blocked.reason ?? "", /240s timeout, over the 120s foreground budget/);
-	assert.match(blocked.reason ?? "", /run_async/);
-
-	// 预算内（zcode 默认 120s）是正当前台：不误伤 cargo test + timeout:120
+	assert.equal(
+		hook(
+			{ toolName: "bash", input: { command: "python scripts/capture.py . test --out frames", timeout: 240 } },
+			ctxOf(process.cwd()),
+		),
+		undefined,
+	);
 	assert.equal(hook({ toolName: "bash", input: { command: "cargo test", timeout: 120 } }, ctxOf(process.cwd())), undefined);
-	assert.equal(hook({ toolName: "bash", input: { command: "npm run build", timeout: 90 } }, ctxOf(process.cwd())), undefined);
-	// 缺省 timeout / 非 bash 工具：不管
 	assert.equal(hook({ toolName: "bash", input: { command: "cargo check" } }, ctxOf(process.cwd())), undefined);
 	assert.equal(hook({ toolName: "read", input: { command: "x", timeout: 240 } }, ctxOf(process.cwd())), undefined);
 });
@@ -118,7 +123,7 @@ test("tool_call 钩子：裸 echo 不再拦（空转闸已删，与 zcode 同构
 	// 2026-12-06：空转闸是无界枚举的可绕词法闸（true/pwd/date/printf 换个原语就过），
 	// zcode 也没有这道闸——它的 echo 同样瞬回，伪等待无收益靠循环结构+提示词治理。
 	// 真机场景原样钉住：wait-capture3 + timeout:15 现在放行，引导交给
-	// before_agent_start 的 background_wait 节与 run_async guideline。
+	// before_agent_start 的 background_wait 节与 bash 接管 guideline。
 	const fake = mountFakePi();
 	const hook = fake.hooks.get("tool_call");
 	assert.ok(hook);
@@ -152,13 +157,7 @@ test("session_start 打开台账；shutdown(quit) 全杀并落 settled", async (
 		const fake = mountFakePi();
 		const ctx = ctxOf(dir);
 		await fake.hooks.get("session_start")?.({ type: "session_start", reason: "startup" }, ctx);
-		const run = fake.tools.get("run_async");
-		assert.ok(run);
-		const result = (await run.execute("call", { command: nodeDelayedEcho("slow", 30_000) }, undefined, undefined, ctx)) as {
-			content: Array<{ text: string }>;
-		};
-		const taskId = /Started (task_\S+)/.exec(result.content[0]?.text ?? "")?.[1];
-		assert.ok(taskId, result.content[0]?.text);
+		const { taskId } = fake.runner.start({ command: nodeDelayedEcho("slow", 30_000), cwd: dir, sessionFile: join(dir, "sess.jsonl") });
 
 		await fake.hooks.get("session_shutdown")?.({ type: "session_shutdown", reason: "quit" }, ctx);
 
@@ -177,13 +176,7 @@ test("结算发 task-completion custom message：display:false、appendEntry + t
 		const fake = mountFakePi();
 		const ctx = ctxOf(dir, true, fake);
 		await fake.hooks.get("session_start")?.({ type: "session_start", reason: "startup" }, ctx);
-		const run = fake.tools.get("run_async");
-		assert.ok(run);
-		const result = (await run.execute("call", { command: nodeEcho("done") }, undefined, undefined, ctx)) as {
-			content: Array<{ text: string }>;
-		};
-		const taskId = /Started (task_\S+)/.exec(result.content[0]?.text ?? "")?.[1];
-		assert.ok(taskId);
+		const { taskId } = fake.runner.start({ command: nodeEcho("done"), cwd: dir, sessionFile: join(dir, "sess.jsonl") });
 
 		await waitFor(() => fake.messages.length === 1);
 		const sent = fake.messages[0];
@@ -207,16 +200,8 @@ test("toast 主标签 = description（任务列表同款），级别跟终态走
 		const fake = mountFakePi();
 		const ctx = ctxOf(dir, true, fake);
 		await fake.hooks.get("session_start")?.({ type: "session_start", reason: "startup" }, ctx);
-		const run = fake.tools.get("run_async");
-		assert.ok(run);
 		// 带 description：toast 用 description，不出现 taskId
-		await run.execute(
-			"call",
-			{ command: nodeEcho("done"), description: "回归测试任务" },
-			undefined,
-			undefined,
-			ctx,
-		);
+		fake.runner.start({ command: nodeEcho("done"), description: "回归测试任务", cwd: dir, sessionFile: join(dir, "sess.jsonl") });
 		await waitFor(() => fake.notices.length === 1);
 		const toast = fake.notices[0] ?? "";
 		assert.match(toast, /后台任务完成/);
@@ -227,13 +212,7 @@ test("toast 主标签 = description（任务列表同款），级别跟终态走
 
 		// 失败任务：title 带停因 + error 级别（PF 红色 danger 框——2026-12 用户报：
 		// 失败也弹成功框）
-		await run.execute(
-			"call",
-			{ command: nodeFail("boom"), description: "失败回归任务" },
-			undefined,
-			undefined,
-			ctx,
-		);
+		fake.runner.start({ command: nodeFail("boom"), description: "失败回归任务", cwd: dir, sessionFile: join(dir, "sess.jsonl") });
 		await waitFor(() => fake.notices.length === 2);
 		const failedToast = fake.notices[1] ?? "";
 		assert.match(failedToast, /后台任务结束（failed）/);
@@ -241,7 +220,7 @@ test("toast 主标签 = description（任务列表同款），级别跟终态走
 		assert.equal(fake.noticeLevels[1], "error");
 
 		// 不带 description：退回 taskId（向后兼容）
-		await run.execute("call", { command: nodeEcho("done") }, undefined, undefined, ctx);
+		fake.runner.start({ command: nodeEcho("done"), cwd: dir, sessionFile: join(dir, "sess.jsonl") });
 		await waitFor(() => fake.notices.length === 3);
 		assert.match(fake.notices[2] ?? "", /task_[0-9a-f-]{8,}/);
 	} finally {
@@ -255,9 +234,7 @@ test("流式中结算走 steer，不抢当前轮", async () => {
 		const fake = mountFakePi();
 		const ctx = ctxOf(dir, false, fake);
 		await fake.hooks.get("session_start")?.({ type: "session_start", reason: "startup" }, ctx);
-		const run = fake.tools.get("run_async");
-		assert.ok(run);
-		await run.execute("call", { command: nodeEcho("done") }, undefined, undefined, ctx);
+		fake.runner.start({ command: nodeEcho("done"), cwd: dir, sessionFile: join(dir, "sess.jsonl") });
 
 		await waitFor(() => fake.messages.length === 1);
 		assert.deepEqual(fake.messages[0].options, { deliverAs: "steer" });
@@ -272,13 +249,7 @@ test("shutdown(reload) 不杀任务：后台可脱离 turn，不可脱离 sessio
 		const fake = mountFakePi();
 		const ctx = ctxOf(dir);
 		await fake.hooks.get("session_start")?.({ type: "session_start", reason: "startup" }, ctx);
-		const run = fake.tools.get("run_async");
-		assert.ok(run);
-		const result = (await run.execute("call", { command: nodeDelayedEcho("slow", 30_000) }, undefined, undefined, ctx)) as {
-			content: Array<{ text: string }>;
-		};
-		const taskId = /Started (task_\S+)/.exec(result.content[0]?.text ?? "")?.[1];
-		assert.ok(taskId);
+		const { taskId } = fake.runner.start({ command: nodeDelayedEcho("slow", 30_000), cwd: dir, sessionFile: join(dir, "sess.jsonl") });
 
 		await fake.hooks.get("session_shutdown")?.({ type: "session_shutdown", reason: "reload" }, ctx);
 		const query = (await fake.tools.get("query_tasks")?.execute("q", { status: "running" }, undefined, undefined, ctx)) as {
@@ -299,13 +270,7 @@ test("重启后台账重放：历史任务可查询（命令来自 started 行�
 		const first = mountFakePi();
 		const ctx = ctxOf(dir);
 		await first.hooks.get("session_start")?.({ type: "session_start", reason: "startup" }, ctx);
-		const run = first.tools.get("run_async");
-		assert.ok(run);
-		const res = (await run.execute("c", { command: nodeEcho("hist"), description: "历史" }, undefined, undefined, ctx)) as {
-			content: Array<{ text: string }>;
-		};
-		const taskId = /Started (task_\S+)/.exec(res.content[0]?.text ?? "")?.[1];
-		assert.ok(taskId);
+		const { taskId } = first.runner.start({ command: nodeEcho("hist"), description: "历史", cwd: dir, sessionFile: join(dir, "sess.jsonl") });
 		// 等结算行落盘（退出事件异步；轮询台账而不是猜时长）
 		const ledger = join(dir, "sess.tasks.jsonl");
 		await waitFor(() => readFileSync(ledger, "utf8").includes('"settled"'), 10_000);
@@ -329,22 +294,13 @@ test("query_tasks：running_only=1 只回 running；默认上限 20 行（最近
 		const fake = mountFakePi();
 		const ctx = ctxOf(dir);
 		await fake.hooks.get("session_start")?.({ type: "session_start", reason: "startup" }, ctx);
-		const run = fake.tools.get("run_async");
-		assert.ok(run);
 
 		// 1 个活任务 + 21 个秒退任务：默认查询应只回最近 20 行，running_only 只回活的那条
-		const slow = (await run.execute("c", { command: nodeDelayedEcho("slow", 30_000) }, undefined, undefined, ctx)) as {
-			content: Array<{ text: string }>;
-		};
-		const runningId = /Started (task_\S+)/.exec(slow.content[0]?.text ?? "")?.[1];
-		assert.ok(runningId);
+		const { taskId: runningId } = fake.runner.start({ command: nodeDelayedEcho("slow", 30_000), cwd: dir, sessionFile: join(dir, "sess.jsonl") });
 
 		const quickIds: string[] = [];
 		for (let i = 0; i < 21; i++) {
-			const res = (await run.execute("c", { command: nodeEcho(`q${i}`) }, undefined, undefined, ctx)) as {
-				content: Array<{ text: string }>;
-			};
-			quickIds.push(/Started (task_\S+)/.exec(res.content[0]?.text ?? "")?.[1] ?? "");
+			quickIds.push(fake.runner.start({ command: nodeEcho(`q${i}`), cwd: dir, sessionFile: join(dir, "sess.jsonl") }).taskId);
 		}
 		// 等 21 个秒退任务全部结算（轮询台账 settled 行数，不猜时长）
 		const ledger = join(dir, "sess.tasks.jsonl");

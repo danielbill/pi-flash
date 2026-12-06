@@ -85,3 +85,38 @@ export function readTail(path: string, maxBytes = OUTPUT_TAIL_MAX_BYTES): TailRe
 		closeSync(fd);
 	}
 }
+
+export interface DeltaRead {
+	/** 从 `offset` 开始新写入的原始字节（可能空）。 */
+	buffer: Buffer;
+	/** 下次读的起点（总等于本次 end，即使 buffer 为空）。 */
+	next: number;
+}
+
+/**
+ * 按字节偏移读增量 —— 前台 bash 接管时把子进程输出实时喂回内置累积器用
+ * （`bash-override.ts`）。
+ *
+ * 只读不删、单次最多 `maxBytes`：调用方（150ms 定时器）追不上时宁可晚一拍，
+ * 也不把大产出拉进内存。UTF-8 跨块边界交给调用方的 `StringDecoder` 处理，
+ * 这里只回原始字节（切在多字节字符中间是正常的）。
+ */
+export function readDelta(path: string, offset: number, maxBytes = 256 * 1024): DeltaRead {
+	let size = 0;
+	try {
+		size = statSync(path).size;
+	} catch {
+		return { buffer: Buffer.alloc(0), next: offset };
+	}
+	if (size <= offset || maxBytes <= 0) return { buffer: Buffer.alloc(0), next: Math.max(offset, size) };
+	const start = Math.max(0, offset);
+	const len = Math.min(size - start, maxBytes);
+	const fd = openSync(path, "r");
+	try {
+		const buf = Buffer.allocUnsafe(len);
+		const read = readSync(fd, buf, 0, len, start);
+		return { buffer: buf.subarray(0, read), next: start + read };
+	} finally {
+		closeSync(fd);
+	}
+}

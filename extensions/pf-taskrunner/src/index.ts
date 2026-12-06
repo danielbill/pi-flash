@@ -19,16 +19,26 @@
 
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
-import { DEFAULT_TIMEOUT_MS } from "./constants.ts";
+import { DEFAULT_TIMEOUT_MS, FOREGROUND_BUDGET_MS } from "./constants.ts";
+import { registerBashOverride, type BashOverrideSdk } from "./bash-override.ts";
 import { TaskRunner } from "./runner.ts";
 import { isPosixShell, resolveShell } from "./shell.ts";
-import { evaluateForegroundBudget, evaluateForegroundSleep } from "./sleep-guard.ts";
+import { evaluateForegroundSleep } from "./sleep-guard.ts";
 import { buildToolDefs } from "./tools.ts";
 import type { TaskSnapshot, TaskStatus } from "./types.ts";
 import { attachWaitProtocol } from "./wait-protocol.ts";
 
 const TASK_COMPLETION_TYPE = "task-completion";
 const TASK_SETTLED_ENTRY = "task-settled";
+
+/**
+ * 诊断/测试缝：扩展之外拿到本实例的 `TaskRunner`。
+ *
+ * agent 侧已经没有「启动后台任务」的工具（run_async 已并入 bash 接管），
+ * 而通知链路（settle → appendEntry/notify/sendMessage）仍需有地方起一个任务——
+ * 这在测试与真机排障里是唯一入口，不想为它保留一个隐藏工具。
+ */
+export const taskrunnerDiagnostics: { runner: TaskRunner | null } = { runner: null };
 
 /** toast 主标签软裁剪：toast 固定 500px 可换行，这里只防超长描述失控。 */
 const TOAST_LABEL_CHARS = 80;
@@ -82,9 +92,32 @@ function sessionFileOf(ctx: ExtensionContext): string | undefined {
 	return (ctx.sessionManager as unknown as { sessionFile?: string }).sessionFile;
 }
 
+/**
+ * 前台等待预算（ms）：`PI_FLASH_BASH_BUDGET` 可覆盖——`0` 在调用处直接禁用接管，
+ * 正数是秒数（QA/调试用小预算验转后台路径）。
+ */
+function budgetMsFromEnv(): number {
+	const raw = process.env.PI_FLASH_BASH_BUDGET;
+	if (raw === undefined || raw.trim() === "") return FOREGROUND_BUDGET_MS;
+	const seconds = Number(raw);
+	if (!Number.isFinite(seconds) || seconds <= 0) return FOREGROUND_BUDGET_MS;
+	return Math.round(seconds * 1000);
+}
+
+/** 运行时取 pi SDK（`createBashToolDefinition`）——失败就回落到内置 bash。 */
+async function loadBashOverrideSdk(): Promise<BashOverrideSdk | null> {
+	try {
+		return (await import("@earendil-works/pi-coding-agent")) as unknown as BashOverrideSdk;
+	} catch {
+		return null;
+	}
+}
+
 export default function pfTaskrunner(pi: ExtensionAPI): void {
 	let notifySettled: ((snap: TaskSnapshot) => void) | null = null;
+	let bashOverrideDone = false;
 	const runner = new TaskRunner({ onSettled: (snap) => notifySettled?.(snap), defaultTimeoutMs: DEFAULT_TIMEOUT_MS });
+	taskrunnerDiagnostics.runner = runner;
 
 	for (const def of buildToolDefs(runner)) {
 		pi.registerTool({
@@ -131,37 +164,53 @@ export default function pfTaskrunner(pi: ExtensionAPI): void {
 	// 而不是靠词法闸堆拦截面（这条教训见下方删闸注释）。
 	attachWaitProtocol(pi);
 
-	// 095-1 §4.5：前台 bash 硬拦截，两道闸（均为 zcode 语义的忠实翻译）：
-	// ① sleep 闸——zcode 拦前台 `sleep ≥25s`，本仓逐字同构；
-	// ② 预算闸——zcode 到 120s 预算就 `auto_on_timeout` 转后台（turn 释放、
-	//    活继续）；pi 无此能力（到点直接杀），所以声明超预算的前台调用必须
-	//    在派发前拒并指向 run_async。阈值是 zcode 的 `DEFAULT_BASH_TIMEOUT_MS`
-	//    120s，**不是** sleep 闸的 25s。
+	// 095-1 §4.5（硬闸）——只留一道：zcode 同款的「前台 sleep ≥ 25s 拦」。
 	//
-	// 两个数不能混（2026-12-06 两轮复盘）：
-	// - 25s 若套到 timeout 参数上 → 误伤 `cargo test`+`timeout:120` 正当用法，
-	//   且制造「模型退守写 timeout:15」的 Goodhart 边界（echo 毛病的前因）；
-	// - 120s 预算闸若删掉 → 模型改成前台 `timeout:240` 阻塞，比空转更贵：
-	//   阻塞 turn 四分钟、到点被杀活白干（真机实录 water-world capture.py）。
+	// 这里的进化史值得留着：参数级闸全部死在这条规律上——**闸只能拦「声明」，
+	// 拦不住模型不写参数**。
+	// - 「显式 timeout > 25s 拦」：把 zcode 只用于 sleep 的 25s 误套到 timeout
+	//   参数上，既误伤 `cargo test`+timeout:120，又制造了「退守写 timeout:15」
+	//   的 Goodhart 边界（空转 echo 的前因）；已删。
+	// - 「裸 echo 空转拦」：无界枚举（true/pwd/date/:/printf 换原语即绕过）+ 无
+	//   running 上下文即放行；zcode 根本没这道闸；已删。
+	// - 「显式 timeout > 120s 拦」：真机里 `bash capture.py`（**不带 timeout**）
+	//   照样阻塞 turn 几分钟——闸根本没参手。已删，改由 bash-override 接管
+	//   执行权（到预算真转后台，与模型怎么写无关）。
 	//
-	// 已删的一道：裸 echo 空转闸——无界枚举（true/pwd/date/:/printf 换原语即
-	// 绕过）+ 可绕性高，zcode 也没这道闸（伪等待无收益靠循环结构+提示词治理）。
+	// 所以等待的治理现在分两层：提示词（background_wait 节 + bash 转后台回执）
+	// 管动机，bash 接管管事实，sleep 闸管那个 zcode 也拦的特例。
 	pi.on("tool_call", (event) => {
 		if (event.toolName !== "bash") return;
 		const command = (event.input as { command?: unknown } | undefined)?.command;
 		if (typeof command !== "string") return;
 		const sleepVerdict = evaluateForegroundSleep(command, {
 			posixShell: isPosixShell(resolveShell()),
-			// run_async 由本扩展自己注册（4.1），后台出口恒可用；
+			// bash 接管恒可用（注册失败或应急开关关掉时才有回落）；
 			// 留参数是为了将来执行端口受限时有地方落放行条件。
 			backgroundAvailable: true,
 		});
 		if (sleepVerdict) return { block: true, reason: sleepVerdict.reason };
-		const budgetVerdict = evaluateForegroundBudget((event.input as { timeout?: unknown }).timeout);
-		if (budgetVerdict) return { block: true, reason: budgetVerdict.reason };
 	});
 
 	pi.on("session_start", async (_event, ctx) => {
+		// bash 接管（zcode auto_on_timeout 等价物）：与模型写法无关地释放 turn。
+		// 注册只需一次；`PI_FLASH_BASH_BUDGET=0` 为紧急回落开关（不注册 = 内置行为）。
+		if (!bashOverrideDone && process.env.PI_FLASH_BASH_BUDGET !== "0") {
+			const sdk = await loadBashOverrideSdk();
+			if (sdk) {
+				try {
+					registerBashOverride(pi as unknown as { registerTool: (d: Record<string, unknown>) => void }, {
+						runner,
+						sdk,
+						budgetMs: budgetMsFromEnv(),
+						sessionFileOf: (inner) => sessionFileOf(inner as ExtensionContext),
+					});
+					bashOverrideDone = true;
+				} catch {
+					// 注册失败不影响其余工具：内置 bash 继续用（只是没有转后台）
+				}
+			}
+		}
 		// 重放开账本（幂等）：进程重启后内存 registry 为空，历史终态从台账重建；
 		// 上一轮遗留 running 保持原样，等 PF 探活判 lost（扩展没有可信的存活视图）。
 		try {

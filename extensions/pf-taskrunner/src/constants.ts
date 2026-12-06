@@ -31,9 +31,17 @@ export const MAX_QUERY_ROWS = 20;
  *  25s 是 zcode 拦前台 sleep 的口径，只作用于 sleep 命令；120s 才是预算。
  *
  *  pi 没有「超时转后台」（zcode `bash.ts:239` `mode:"auto_on_timeout"`），只有
- *  两种结局：阻塞到底，或到点被杀（活白干）。所以声明超预算的前台调用必须在
- *  派发前拒绝并指向 run_async——这是 zcode auto_on_timeout 在 pi 上的等价物。 */
-export const FOREGROUND_TIMEOUT_BUDGET_SECONDS = 120;
+ *  两种结局：阻塞到底，或到点被杀（活白干）。所以本仓把 bash 接管过来自己做转后台
+ *  （`bash-override.ts`）——即 zcode auto_on_timeout 在 pi 上的等价物。 */
+export const FOREGROUND_BUDGET_SECONDS = 120;
+
+/** 前台等待预算（毫秒）——与上面同源，唯一真源。 */
+export const FOREGROUND_BUDGET_MS = FOREGROUND_BUDGET_SECONDS * 1000;
+
+// 2026-12-06 终版：上面这个数**不再是拦截阈值**，而是真实等待上限——
+// `bash-override.ts` 接管内置 bash，到点把命令转后台（进程不死、输出继续落盘）
+// 并立刻把 turn 还给模型，等价于 zcode `mode:"auto_on_timeout"`。参数级预算闸
+// 已删：闸只能拦「声明」，模型不写 timeout 就绕过；只有接管执行权才算数。
 
 /** 前台 sleep 拦截阈值（25s）——与 run_async 的 description/guideline 同源。
  *  2026-12-06 复盘：zcode 的 25s **只作用于 `sleep` 命令**（它从不拦 timeout

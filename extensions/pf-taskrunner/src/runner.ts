@@ -31,6 +31,10 @@ export interface StartOptions {
 	timeoutMs?: number;
 	/** 测试注入 shell（默认按 pi 口径解析）。 */
 	shell?: string;
+	/** 缺省 true。前台 bash 接管（bash-override）传 false：预算内已把结果内联
+	 *  交给模型，结算时再发唤醒消息等于每条快命令多烧一个 turn；超预算时调用方
+	 *  先 `arm(taskId)` 再返回，后续结算照常唤醒。 */
+	notifyOnSettle?: boolean;
 }
 
 type Intent = "stop" | "timeout";
@@ -44,6 +48,9 @@ export class TaskRunner {
 	#intents = new Map<string, Intent>();
 	#tickers = new Map<string, NodeJS.Timeout>();
 	#timeouts = new Map<string, NodeJS.Timeout>();
+	/** 静默集：前台接管的 running 任务，结算时不发唤醒消息。 */
+	#silent = new Set<string>();
+	#waiters = new Map<string, Array<(snap: TaskSnapshot) => void>>();
 	#onSettled?: (snap: TaskSnapshot) => void;
 	#defaultTimeoutMs: number | null;
 
@@ -118,6 +125,7 @@ export class TaskRunner {
 		});
 		this.#children.set(taskId, handle.child);
 		this.#startedMono.set(taskId, monotonicMs());
+		if (options.notifyOnSettle === false) this.#silent.add(taskId);
 		this.#ledger?.appendStarted(snap);
 
 		handle.child.on("exit", (code, signal) => this.#onExit(taskId, code, signal));
@@ -190,8 +198,12 @@ export class TaskRunner {
 		if (!changed || !snapshot) return;
 		this.#clearTimers(taskId);
 		this.#ledger?.appendSettled(snapshot);
-		const claimed = this.registry.claimNotify(taskId);
 		this.#children.delete(taskId);
+		this.#resolveWaiters(taskId, snapshot);
+		// 前台接管在预算内已把结果内联交付，不再发唤醒消息（否则每条快命令
+		// 都会额外触发一个 turn）；超预算时调用方已 `arm()` 摘除静默位。
+		if (this.#silent.delete(taskId)) return;
+		const claimed = this.registry.claimNotify(taskId);
 		if (claimed) {
 			try {
 				this.#onSettled?.(snapshot);
@@ -212,6 +224,39 @@ export class TaskRunner {
 
 	query(filter: TaskFilter = {}): TaskSnapshot[] {
 		return this.registry.all(filter);
+	}
+
+	/** 单任务结算等待（前台 bash 接管用）。已终态立即 resolve。 */
+	wait(taskId: string): Promise<TaskSnapshot> {
+		const snap = this.registry.get(taskId);
+		if (!snap) return Promise.reject(new Error(`unknown taskId: ${taskId}`));
+		if (isTerminalStatus(snap.status)) return Promise.resolve(snap);
+		return new Promise((resolve) => {
+			const list = this.#waiters.get(taskId) ?? [];
+			list.push(resolve);
+			this.#waiters.set(taskId, list);
+		});
+	}
+
+	/** 前台预算耗尽→转后台：摘掉静默位，后续结算照常唤醒模型。
+	 *  返回 false = 已在终态（调用方应按「正常完成」交付，而非转后台）。 */
+	arm(taskId: string): boolean {
+		this.#silent.delete(taskId);
+		const snap = this.registry.get(taskId);
+		return !!snap && !isTerminalStatus(snap.status);
+	}
+
+	#resolveWaiters(taskId: string, snapshot: TaskSnapshot): void {
+		const list = this.#waiters.get(taskId);
+		if (!list) return;
+		this.#waiters.delete(taskId);
+		for (const resolve of list) {
+			try {
+				resolve(snapshot);
+			} catch {
+				/* 单个 waiter 失败不阻塞其余 */
+			}
+		}
 	}
 
 	get(taskId: string): TaskSnapshot | undefined {

@@ -9,11 +9,10 @@
  * 重设同一文本是零成本幂等操作；刻意不走 `systemPrompt` 返回路径——那会
  * 整段替换提示词打爆缓存（docs/extensions.md「Prefer changing sections」）。
  *
- * 顺带记录一个不落地的决策：zcode 式「timeout 改写/摘除」经复查不可行——
- * pi 的 bash 无默认击杀上限（`resolveTimeoutMs(undefined) → undefined`，
- * 不设 timer），摘掉 timeout 会让挂死命令永久挂起；而 ≥25s 显式 timeout
- * 已被闸②拦、裸 echo+timeout 已被闸③拦，timeout 可被误读为等待时长的
- * 路径已全覆盖。拦+教优于静默改写。
+ * 顺带记录两个已落地的决策：① zcode 式「timeout 改写/摘除」仍不采纳（pi 原无
+ * 默认击杀上限，摘掉会让挂死命令永久挂起）——现在由 `bash-override.ts` 接管
+ * 执行权从根上解决；② 本节文案里的「后台出口」已从 run_async 改为 bash 接管
+ * （run_async 工具已删除，后台化是 harness 的内部行为）。
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -23,10 +22,11 @@ export const WAIT_SECTION_TAG = "background_wait";
 
 /** 节正文（模型可读，英文与 pi 系统提示词同语）。改动会触发一次 patch，别频繁动。 */
 export const WAIT_SECTION_TEXT = [
-	"Background tasks (run_async, background subagents) wake you on completion; the notification is guaranteed and arrives as a new turn (steered into the current turn while you are still streaming).",
+	"Background work (a bash command the harness moved to the background, background subagents) wakes you on completion; the notification is guaranteed and arrives as a new turn (steered into the current turn while you are still streaming).",
+	"You never wait for a command yourself: bash returns the result when it is quick, and past its foreground budget the harness moves it to the background and hands the turn back to you with a task id.",
 	"Ending your turn while background work runs is a suspend-with-alarm, not an abandonment — it is the correct way to wait.",
-	"Never fake a wait in the foreground: long standalone sleeps are blocked, and instant no-op commands (bare echo, true, pwd, date) wait for nothing; the bash timeout parameter is a kill-cap, not a sleep duration.",
-	"To wait on a condition, run an until-loop via run_async (e.g. `until <check>; do sleep 2; done`). Do not substitute other no-op commands to pass time.",
+	"Never fake a wait in the foreground: long standalone sleeps are blocked, and instant no-op commands (bare echo, true, pwd, date) wait for nothing; the bash timeout parameter is a duration cap, not a sleep duration.",
+	"To wait on a condition, use an until-loop in bash (e.g. `until <check>; do sleep 2; done`) — the harness backgrounds it for you. Do not substitute other no-op commands to pass time.",
 	"If the user asks about pending background work before its notification arrives, say it is still running — never predict or fabricate results.",
 ].join(" ");
 

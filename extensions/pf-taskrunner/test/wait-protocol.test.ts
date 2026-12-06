@@ -24,7 +24,7 @@ test("等待协议全局节：文案点名结束回合/挂起等闹钟/击杀上
 	assert.match(WAIT_SECTION_TEXT, /arrives as a new turn/);
 	assert.match(WAIT_SECTION_TEXT, /suspend-with-alarm/);
 	assert.match(WAIT_SECTION_TEXT, /correct way to wait/);
-	assert.match(WAIT_SECTION_TEXT, /kill-cap, not a sleep duration/);
+	assert.match(WAIT_SECTION_TEXT, /duration cap, not a sleep duration/);
 	assert.match(WAIT_SECTION_TEXT, /bare echo, true, pwd, date/);
 	assert.match(WAIT_SECTION_TEXT, /until-loop/);
 	assert.match(WAIT_SECTION_TEXT, /never predict or fabricate/);

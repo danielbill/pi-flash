@@ -1,19 +1,21 @@
 /**
- * 三件工具（095-1 §4.1）—— **刻意没有 wait_task，也没有读输出的工具**。
+ * 两件工具（095-1 §4.1 终版）—— 后台化已不是工具，而是 **bash 接管的内部行为**
+ * （`bash-override.ts`）：agent 侧只剩「执行 + 查询」。
  *
- * 「等待」是 runtime 的 promise，不是模型的时间片：run_async 立即返回，退出事件
- * 推回来唤醒模型。模型一旦拿到 wait 工具就会把它当 sleep 用，阻塞语义原地复活
- * （zcode 的 `run_in_background` 与 pi 的 subagent 同为 dispatch-and-return）。
- * 读输出同理不设工具：输出文件路径随 run_async 结果返回，模型用自带 `read`
- * 工具读尾巴即可（zcode `TaskOutput` DEPRECATED 同向，2026-11-29 用户拍板减工具面）。
+ * - 执行：`bash`（注册同名工具覆盖内置）。预算内同步返回真实结果；超预算 /
+ *   声明超预算 → 转后台，回执沿用旧 run_async 那套提示（started / 输出路径 /
+ *   结束回合=挂起等闹钟）。
+ * - 查询：`query_tasks`；停止：`stop_task`（与 PF 面板停止钮同一实现）。
  *
- * 描述里的政策句（「不要用短 sleep 轮询」「until 循环交给本工具」）不是装饰：
- * 它是模型决定用哪件工具的第一触点；T2 的 sleep 守卫会把同一政策做成硬拦截。
+ * 为何删 run_async（2026-12-06 对齐 zcode）：它是「手动后台化」，接管后同一件
+ * 事自动发生；两个都能跑命令的出口只会诱发误选（模型曾把它当等待器用，
+ * echo 毛病的前因）。等待仍不提供工具（一旦有 wait 工具就会被当 sleep 用），
+ * 输出也不设读工具（自带 `read` 读文件即可）。
  */
 
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 
-import { DEFAULT_TIMEOUT_MS, FOREGROUND_SLEEP_MIN_SECONDS, MAX_QUERY_ROWS } from "./constants.ts";
+import { DEFAULT_TIMEOUT_MS, MAX_QUERY_ROWS } from "./constants.ts";
 import type { TaskRunner } from "./runner.ts";
 import { isTerminalStatus, type TaskSnapshot } from "./types.ts";
 
@@ -87,63 +89,11 @@ export interface ToolDef {
 }
 
 export function buildToolDefs(runner: TaskRunner): ToolDef[] {
-	const runAsync: ToolDef = {
-		name: "run_async",
-		label: "Run Async",
-		description:
-			`Run a shell command in the background and return immediately. Use this for anything that takes longer than ${FOREGROUND_SLEEP_MIN_SECONDS} seconds or duration is uncertain (builds, test suites, dev servers, log tailing) and for waiting on a condition: \`run_async('until grep -q ready build.log; do sleep 2; done')\`. You are notified when the task exits. Output goes to a file (never into this conversation) — read that file with the read tool for progress and query_tasks for status; do not poll with short sleeps.`,
-		promptSnippet: "Start a long command in the background; you are notified when it exits",
-		promptGuidelines: [
-			`Tasks that take more than ${FOREGROUND_SLEEP_MIN_SECONDS} seconds or duration is uncertain (builds, test suites, waiting on conditions) always run asynchronously via run_async and never block the main conversation — that includes foreground sleeps ≥${FOREGROUND_SLEEP_MIN_SECONDS}s and sleep-poll loops: start it and end your turn, the completion notification wakes you.`,
-			"Do not check progress in a tight loop or immediately after starting a task; the exit notification is guaranteed, so query_tasks and reading the output file are for on-demand inspection only.",
-			"Never pass time with no-op calls — bare echo returns instantly and the bash timeout parameter is a kill-cap, not a sleep; looping them burns turns while waiting for nothing. When only the wait remains, end your turn: the notification wakes you.",
-		],
-		parameters: {
-			type: "object",
-			properties: {
-				command: { type: "string", description: "Shell command (bash syntax) to run in the background." },
-				description: { type: "string", description: "Short human label for the task list, e.g. \"cargo test -p pi-link\"." },
-				timeoutMs: { type: "number", description: `Optional hard limit; the task is killed and marked killed when exceeded. Omitted: ${DEFAULT_TIMEOUT_MS / 60_000}-minute default.` },
-			},
-			required: ["command"],
-		},
-		exposure: "direct",
-		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
-			const command = String(params.command ?? "");
-			if (!command.trim()) return fail("run_async: `command` is required");
-			const timeoutMs = typeof params.timeoutMs === "number" && params.timeoutMs > 0 ? params.timeoutMs : undefined;
-			try {
-				const snap = runner.start({
-					command,
-					description: typeof params.description === "string" ? params.description : undefined,
-					cwd: ctx?.cwd ?? process.cwd(),
-					sessionFile: ctx ? sessionFileOf(ctx) : undefined,
-					timeoutMs,
-					shell: process.env.PF_TASKRUNNER_SHELL?.trim() || undefined,
-				});
-				return ok(
-					[
-						`Started ${snap.taskId} (pid ${snap.pid ?? "?"}, ${snap.shell}) — running in background; you will be notified when it exits (status + duration, failure and kill included).`,
-						`command: ${shortCommand(snap.command, 200)}`,
-						`output: ${snap.outputPath}`,
-						`timeout: ${timeoutMs === undefined ? `${DEFAULT_TIMEOUT_MS / 60_000} min (default)` : fmtDuration(timeoutMs)} — auto-stopped and notified on expiry.`,
-						// 回执是模型决定「下一步干什么」的瞬时位置，必须给路而不只给禁令：
-						// 旧文案只写「别查状态」不说该做什么，模型于是自己发明 echo 空转
-						// （035/095-1 echo 毛病的根源）。结束回合 = 挂起等闹钟，唤醒必达。
-						"The wake cannot be missed: it arrives as a new turn (or steers into the current one) — so end your turn now and do real work, or just wait. There is nothing you can call to pass the time; no-op calls (echo, true, short sleeps) wait for nothing and only burn turns. Use query_tasks or read the output file on demand, never in a poll loop.",
-					].join("\n\n"),
-				);
-			} catch (error) {
-				return fail(`run_async failed: ${error instanceof Error ? error.message : String(error)}`);
-			}
-		},
-	};
-
 	const queryTasks: ToolDef = {
 		name: "query_tasks",
 		label: "Query Tasks",
 		description:
-			"List background tasks started with run_async: status, elapsed, exit code, output size. Returns the 20 most recent tasks (cap). Pass running_only=1 to list only still-running tasks. In-memory snapshot, microsecond-cheap — but it is still polling if you call it in a loop; wait for the notification instead.",
+			"List tasks that bash moved to the background: status, elapsed, exit code, output size. Returns the 20 most recent tasks (cap). Pass running_only=1 to list only still-running tasks. In-memory snapshot, microsecond-cheap — but it is still polling if you call it in a loop; wait for the notification instead.",
 		promptSnippet: "List background tasks and their status",
 		parameters: {
 			type: "object",
@@ -196,7 +146,7 @@ export function buildToolDefs(runner: TaskRunner): ToolDef[] {
 		promptSnippet: "Stop a running background task",
 		parameters: {
 			type: "object",
-			properties: { taskId: { type: "string", description: "Task id from run_async / query_tasks." } },
+			properties: { taskId: { type: "string", description: "Task id from a backgrounded bash call / query_tasks." } },
 			required: ["taskId"],
 		},
 		exposure: "direct",
@@ -221,9 +171,35 @@ export function buildToolDefs(runner: TaskRunner): ToolDef[] {
 		},
 	};
 
-	return [runAsync, queryTasks, stopTask];
+	return [queryTasks, stopTask];
 }
 
 export function toolNames(): string[] {
-	return ["run_async", "query_tasks", "stop_task"];
+	return ["query_tasks", "stop_task"];
+}
+
+/**
+ * 转后台回执（旧 run_async 那套提示的原样迁移，2026-12-06）：bash 接管后只有
+ * 「转后台」这一支用它，模型看到的话术与历史一致，零迁移成本。
+ *
+ * 回执是模型决定「下一步干什么」的瞬时位置，必须给路而不只给禁令：旧文案
+ * 只写「别查状态」不说该做什么，模型于是自己发明 echo 空转（035/095-1 的根因）。
+ * 结束回合 = 挂起等闹钟，唤醒必达。
+ */
+export function backgroundReceipt(
+	snap: TaskSnapshot,
+	opts: { timeoutMs?: number; tail?: string; foregroundSeconds?: number } = {},
+): ToolTextResult {
+	const lines = [
+		`Started ${snap.taskId} (pid ${snap.pid ?? "?"}, ${snap.shell}) — running in background; you will be notified when it exits (status + duration, failure and kill included).`,
+		`command: ${shortCommand(snap.command, 200)}`,
+		`output: ${snap.outputPath}`,
+		`timeout: ${opts.timeoutMs === undefined ? `${DEFAULT_TIMEOUT_MS / 60_000} min (default)` : fmtDuration(opts.timeoutMs)} — auto-stopped and notified on expiry.`,
+	];
+	const tail = opts.tail?.trim();
+	if (tail) lines.push(`already produced (first ${opts.foregroundSeconds ?? 0}s):\n${tail}`);
+	lines.push(
+		"The wake cannot be missed: it arrives as a new turn (or steers into the current one) — so end your turn now and do real work, or just wait. There is nothing you can call to pass the time; no-op calls (echo, true, short sleeps) wait for nothing and only burn turns. Use query_tasks or read the output file on demand, never in a poll loop.",
+	);
+	return ok(lines.join("\n\n"));
 }

@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { FOREGROUND_SLEEP_MIN_SECONDS } from "../src/constants.ts";
-import { FOREGROUND_TIMEOUT_BUDGET_SECONDS } from "../src/constants.ts";
-import { evaluateForegroundBudget, evaluateForegroundSleep, splitTopLevel } from "../src/sleep-guard.ts";
+import { FOREGROUND_BUDGET_SECONDS } from "../src/constants.ts";
+import { evaluateForegroundSleep, splitTopLevel } from "../src/sleep-guard.ts";
 
 const block = (command: string) =>
 	evaluateForegroundSleep(command, { posixShell: true });
@@ -31,7 +31,7 @@ test("描述格式照 zcode：standalone / followed by", () => {
 		"sleep 30 followed by: echo done",
 	);
 	assert.match(block("sleep 30")?.reason ?? "", /^Blocked: standalone sleep 30\./);
-	assert.match(block("sleep 30")?.reason ?? "", /run_async with an until-loop/);
+	assert.match(block("sleep 30")?.reason ?? "", /use an until-loop in bash/);
 	assert.match(
 		block("sleep 30")?.reason ?? "",
 		/Do not chain shorter sleeps to work around this block\./,
@@ -99,39 +99,17 @@ test("空命令/纯注释放行", () => {
 	assert.ok(allow("# a\n# b\n"));
 });
 
-test("预算闸：显式 timeout > 120s 拦，≤120 放行（zcode DEFAULT_BASH_TIMEOUT_MS）", () => {
-	// 真机实录：water-world capture.py 前台配 timeout:240 → 阻塞 turn 四分钟
-	// 且到点被杀活白干。zcode 到 120s 预算会 auto_on_timeout 转后台，pi 不能，
-	// 所以只能派发前拒绝并指向 run_async。
-	assert.equal(FOREGROUND_TIMEOUT_BUDGET_SECONDS, 120);
-	assert.equal(evaluateForegroundBudget(240)?.seconds, 240);
-	assert.equal(evaluateForegroundBudget(121)?.seconds, 121);
-	// 预算内是正当前台阻塞（zcode 默认预算），不得误伤
-	assert.equal(evaluateForegroundBudget(120), null);
-	assert.equal(evaluateForegroundBudget(30), null);
-	assert.equal(evaluateForegroundBudget(25), null);
-	// 缺省 / 非法值：交 pi 原生报错，不当信号
-	assert.equal(evaluateForegroundBudget(undefined), null);
-	assert.equal(evaluateForegroundBudget("240"), null);
-	assert.equal(evaluateForegroundBudget(0), null);
-	assert.equal(evaluateForegroundBudget(-5), null);
-	assert.equal(evaluateForegroundBudget(Number.NaN), null);
-	assert.equal(evaluateForegroundBudget(Number.POSITIVE_INFINITY), null);
-});
-
-test("预算闸文案：点名击杀上限语义 + 给 run_async 具体写法", () => {
-	const reason = evaluateForegroundBudget(240)?.reason ?? "";
-	assert.match(reason, /240s timeout, over the 120s foreground budget/);
-	assert.match(reason, /kill-cap, not a patience setting/);
-	assert.match(reason, /work lost/);
-	assert.match(reason, /run_async\(\{ command:/);
-});
-
-test("闸门面：sleep + 预算两道硬闸；空转闸不得复活", async () => {
+test("闸门面：只剩 sleep 一道硬闸；预算闸、空转闸不得复活", async () => {
+	// 2026-12-06 终版：参数级闸全部删除。预算闸只能拦「声明」，模型不写
+	// timeout 就绕过（真机那个 `bash capture.py` 就没写），现在由
+	// bash-override 接管执行权、到预算真转后台。
 	const mod = await import("../src/sleep-guard.ts");
 	assert.equal("evaluateForegroundSleep" in mod, true);
-	assert.equal("evaluateForegroundBudget" in mod, true);
+	assert.equal("evaluateForegroundBudget" in mod, false, "预算闸应已删除（接管取代拦截）");
+	assert.equal("evaluateForegroundTimeout" in mod, false);
 	assert.equal("evaluateNoopWait" in mod, false, "空转闸不应复活（无界枚举 + 可绕）");
+	// 预算数字仍是 120（zcode DEFAULT_BASH_TIMEOUT_MS），只是用途变成等待上限
+	assert.equal(FOREGROUND_BUDGET_SECONDS, 120);
 });
 
 test("splitTopLevel：保留引号内分隔符，深度内不切", () => {

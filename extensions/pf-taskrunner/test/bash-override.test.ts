@@ -1,0 +1,182 @@
+import assert from "node:assert/strict";
+import { join } from "node:path";
+import { test } from "node:test";
+
+import {
+	createForegroundOperations,
+	detachReceipt,
+} from "../src/bash-override.ts";
+import { TaskRunner } from "../src/runner.ts";
+import { isTerminalStatus } from "../src/types.ts";
+import { makeTmpDir, nodeDelayedEcho, nodeEcho, nodeFail, waitFor } from "./helpers.ts";
+
+function runnerFor(dir: string): TaskRunner {
+	const runner = new TaskRunner();
+	runner.ensureSession(join(dir, "sess.jsonl"));
+	return runner;
+}
+
+test("预算内完成：退出码透传、输出实时回灌，且不发结算唤醒", async () => {
+	const { dir, cleanup } = makeTmpDir();
+	try {
+		const runner = runnerFor(dir);
+		const ops = createForegroundOperations({
+			runner,
+			sessionFile: join(dir, "sess.jsonl"),
+			budgetMs: 20_000,
+			pollMs: 20,
+		});
+		const chunks: string[] = [];
+		const result = await ops.exec(nodeEcho("fast-ok"), dir, {
+			onData: (buf) => chunks.push(buf.toString("utf8")),
+		});
+		assert.equal(result.exitCode, 0);
+		assert.equal(ops.state.detachedTaskId, null, "预算内不得转后台");
+		assert.ok(chunks.join("").includes("fast-ok"), `输出应回灌给内置累积器，实际：${chunks.join("")}`);
+		const snap = runner.get(ops.state.lastTaskId ?? "");
+		assert.equal(snap?.status, "completed");
+		// 前台接管的静默位：结果已内联交付，不 claim 通知（否则每条快命令多烧一个 turn）
+		assert.equal(snap?.notified, false);
+	} finally {
+		cleanup();
+	}
+});
+
+test("超预算：不杀进程，返回转后台标记，结算时照常唤醒", async () => {
+	const { dir, cleanup } = makeTmpDir();
+	try {
+		const runner = runnerFor(dir);
+		const ops = createForegroundOperations({
+			runner,
+			sessionFile: join(dir, "sess.jsonl"),
+			budgetMs: 400,
+			pollMs: 20,
+		});
+		const started = Date.now();
+		const result = await ops.exec(nodeDelayedEcho("late", 1500), dir, { onData: () => {} });
+		const waited = Date.now() - started;
+		assert.equal(result.exitCode, 0);
+		assert.ok(waited < 1200, `应在预算附近返回，实际等了 ${waited}ms`);
+		const taskId = ops.state.detachedTaskId;
+		assert.ok(taskId, "预算耗尽必须给出 taskId");
+		assert.equal(runner.get(taskId)?.status, "running", "转后台后进程必须还活着");
+		// 转后台前已 arm：结算时不能再被静默位吞掉
+		await waitFor(() => {
+			const now = runner.get(taskId);
+			return !!now && isTerminalStatus(now.status);
+		});
+		assert.equal(runner.get(taskId)?.status, "completed");
+		assert.equal(runner.get(taskId)?.notified, true, "转后台的任务必须发唤醒");
+	} finally {
+		cleanup();
+	}
+});
+
+test("abort 不丢活：转后台继续跑", async () => {
+	const { dir, cleanup } = makeTmpDir();
+	try {
+		const runner = runnerFor(dir);
+		const ops = createForegroundOperations({
+			runner,
+			sessionFile: join(dir, "sess.jsonl"),
+			budgetMs: 20_000,
+			pollMs: 20,
+		});
+		const controller = new AbortController();
+		setTimeout(() => controller.abort(), 100);
+		const result = await ops.exec(nodeDelayedEcho("after-abort", 1200), dir, {
+			onData: () => {},
+			signal: controller.signal,
+		});
+		assert.equal(result.exitCode, 0);
+		const taskId = ops.state.detachedTaskId;
+		assert.ok(taskId, "abort 后应转后台");
+		assert.equal(runner.get(taskId)?.status, "running", "abort 中止的是等待，不是命令");
+		runner.stop(taskId);
+	} finally {
+		cleanup();
+	}
+});
+
+test("非零退出码透传给内置结果组装", async () => {
+	const { dir, cleanup } = makeTmpDir();
+	try {
+		const runner = runnerFor(dir);
+		const ops = createForegroundOperations({
+			runner,
+			sessionFile: join(dir, "sess.jsonl"),
+			budgetMs: 20_000,
+			pollMs: 20,
+		});
+		const result = await ops.exec(nodeFail("boom"), dir, { onData: () => {} });
+		assert.equal(result.exitCode, 3);
+		assert.equal(ops.state.detachedTaskId, null);
+	} finally {
+		cleanup();
+	}
+});
+
+test("runner 不可用（无 session 文件）时回落 fallback", async () => {
+	const { dir, cleanup } = makeTmpDir();
+	try {
+		const runner = new TaskRunner(); // 未 ensureSession → start 抛错
+		let fallbackCalls = 0;
+		const ops = createForegroundOperations({
+			runner,
+			sessionFile: undefined,
+			budgetMs: 20_000,
+			fallback: async () => {
+				fallbackCalls += 1;
+				return { exitCode: 7 };
+			},
+		});
+		const result = await ops.exec("echo hi", dir, { onData: () => {} });
+		assert.equal(result.exitCode, 7);
+		assert.equal(fallbackCalls, 1);
+		assert.equal(ops.state.detachedTaskId, null);
+	} finally {
+		cleanup();
+	}
+});
+
+test("转后台回执：整份换成 run_async 话术（Started/输出路径/结束回合）+ 已产出尾巴", async () => {
+	const { dir, cleanup } = makeTmpDir();
+	try {
+		const runner = runnerFor(dir);
+		const ops = createForegroundOperations({ runner, sessionFile: join(dir, "sess.jsonl"), budgetMs: 300, pollMs: 20 });
+		await ops.exec(nodeDelayedEcho("tail-marker", 5_000), dir, { onData: () => {} });
+		assert.ok(ops.state.detachedTaskId);
+		const receipt = detachReceipt(runner, ops.state);
+		assert.ok(receipt);
+		const text = receipt.content.map((c) => c.text).join("\n");
+		assert.match(text, new RegExp(`Started ${ops.state.detachedTaskId}`));
+		assert.match(text, /running in background; you will be notified when it exits/);
+		assert.match(text, /output: /);
+		assert.match(text, /end your turn now/);
+		assert.match(text, /never in a poll loop/);
+		// 尾巴可选：前 300ms 无输出时不出 already produced 段（不硬造空段）
+		assert.doesNotMatch(text, /already produced \(first 0s\):\s*$/);
+		runner.stop(ops.state.detachedTaskId!);
+	} finally {
+		cleanup();
+	}
+});
+
+test("声明 timeout 超前台预算：派发即转后台，不空等", async () => {
+	const { dir, cleanup } = makeTmpDir();
+	try {
+		const runner = runnerFor(dir);
+		const ops = createForegroundOperations({ runner, sessionFile: join(dir, "sess.jsonl"), pollMs: 20 });
+		const started = Date.now();
+		const result = await ops.exec(nodeDelayedEcho("late", 3_000), dir, { onData: () => {}, timeout: 240 });
+		const elapsed = Date.now() - started;
+		assert.equal(result.exitCode, 0);
+		assert.ok(ops.state.detachedTaskId, "必须已转后台");
+		assert.equal(ops.state.lastForegroundSeconds, 0);
+		assert.equal(ops.state.lastTimeoutMs, 240_000);
+		assert.ok(elapsed < 1_500, `应即时返回，实测 ${elapsed}ms`);
+		runner.stop(ops.state.detachedTaskId!);
+	} finally {
+		cleanup();
+	}
+});

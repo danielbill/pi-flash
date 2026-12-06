@@ -56,6 +56,15 @@
   `before_agent_start` 向 sections 注入 `background_wait` 节（结束回合=挂起等闹钟/timeout 是击杀
   上限/无操作原语等不到东西），pi sections 自带 diffing 幂等零成本；timeout 参数改写复查不落地
   （pi bash 无默认击杀上限，摘除=挂死永久挂起，闸②③已覆盖全部误读路径）。扩展单测 75 全绿。
+- 2026-12-06 pf-taskrunner **bash 接管**（终版，用户令「bash 命令应该由 harness 接管，然后
+  转后台，并直接返回 agent 可以休息了」）：扩展注册同名 `bash` 覆盖内置，只注入
+  `operations.exec` —— 前台等待恒 120s，预算内逐字透传内置结果，超预算**不杀进程**转后台
+  并立即返回（回执照旧 run_async 话术 + 已产出尾巴），abort 同样转后台；`timeout` 参数改为
+  任务总时长上限（> 120s 派发即转后台）。**删 `run_async` 工具**，工具面剩
+  `query_tasks`/`stop_task`。理由：参数级闸只能拦「声明」，真机 `bash capture.py`（不带
+  timeout）照样阻塞 4 分钟——闸零触发。应急开关 `PI_FLASH_BASH_BUDGET`（0=回落内置）。
+  扩展单测 76 全绿（新增转后台回执/派发即转后台/静默位用例，index 测试改走
+  `taskrunnerDiagnostics.runner` 起任务）。
 - 2026-12-06 pf-taskrunner 空转闸（用户报「echo 毛病又犯」）：run_async 派发后模型用裸
   echo+timeout:15 空转循环等通知（sleep/timeout 两词法闸教出的边界退守，同一病根第四变异）；
   `evaluateNoopWait` 拦等待语境裸 echo（有 running 任务或带显式 timeout 才拦，零误伤），
