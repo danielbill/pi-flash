@@ -246,6 +246,38 @@ fn empty_row(text: &str) -> AnyElement {
 /// 空白列 20（原 stop 钮列收窄回收，见模块头），行 items_center 全部
 /// 垂直居中；行高 = 自持公式（[`row_h`]：标题行 + 副行 + 两行间距 +
 /// 上下留白）。
+/// 标题单行整形：取首行 + 按**显示宽度预算**截断（超长补 …）。
+///
+/// 为什么不只靠 `.single_line()`：`docs/agents/gpui.md` 记的同一面板前车之鉴
+/// ——gpui 的省略要拿到确定的实测宽度，长命令在 flex 列里并不总能拿到，
+/// 结果要么换行撑破固定行高、要么整个只剩「…」。这里先把文本钳到「一行装得下」
+/// 的字符预算（ASCII 计 1、CJK 计 2，同 markdown 表格的显示宽度口径），
+/// 布局层再叠 `.w_full().single_line()` 做残留兵。
+fn row_title(raw: &str) -> String {
+    let first = raw.lines().next().unwrap_or("").trim();
+    let budget = title_units();
+    let mut used = 0usize;
+    let mut out = String::new();
+    for c in first.chars() {
+        let w = if (c as u32) > 0x2e80 { 2 } else { 1 };
+        if used + w > budget {
+            out.push('…');
+            return out;
+        }
+        used += w;
+        out.push(c);
+    }
+    out
+}
+
+/// 标题列能装下的显示宽度单位数：面板宽 − 行左右留白 − 状态列 − 尾列 − 两个间距，
+/// 再除「平均字宽 ≈ 0.6 字号」（比例字体的经验值；守住不越界即可）。
+fn title_units() -> usize {
+    let col = PANEL_W - space::SP6 * 2. - DOT_COL - STOP_COL - space::SP4 * 2.;
+    let em = f32::from(crate::appearance::ui_size(crate::appearance::UI_BASE));
+    (col / (em * 0.6)).floor().max(8.) as usize
+}
+
 fn row(
     r: &PanelRow,
     ix: usize,
@@ -274,10 +306,9 @@ fn row(
         } else {
             t.text_dim
         }))
-        // 标题单行截断（2026-12-06 用户令）：宽度 = 组件宽（w_full），超出才截。
-        // 两个坑都踩过：无 w_full → 文本 leaf 无确定宽，truncate 拿 0 宽只剩
-        // 「…」；无 min_w_0 → flex 里 nowrap 文本把自身撑宽、截断永不触发
-        .min_w_0()
+        // 单行省略（2026-12-06 用户令）：命令可能很长，换行会把行高撑炸、画进
+        // 相邻行。坑见 docs/agents/gpui.md：flex_col 里的省略文本必须 w_full，
+        // 否则子 div 被测成 0 宽、只渲染「…」
         .w_full()
         .single_line()
         .when(clickable, move |d| {
@@ -306,7 +337,9 @@ fn row(
                     });
                 })
         })
-        .child(SharedString::from(r.title.clone()));
+        // 标题单行（2026-12-06 用户令）：先用字符预算整形，再用 w_full+single_line
+        // 兜住布局（双保险：gpui 的省略依赖实测宽度，长命令靠它不总是可靠）
+        .child(SharedString::from(row_title(&r.title)));
 
     // 副行：运行时长左对齐 + 状态右对齐（2026-12 用户令，与 2026-11-30
     // 「状态定宽 [`STATUS_COL`]、时长随列」互换），文字一律正常灰（色已
@@ -368,8 +401,6 @@ fn row(
         // uniform_list 的行是 fit-content：不写 w_full 分隔线只有内容宽
         .w_full()
         .h(px(row_h()))
-        // 兕底：行内容超出固定行高直接裁剪，不许画进相邻行（长标题重叠教训）
-        .overflow_hidden()
         // 左 12 内容留白；右 12 = 滚动条让位
         .pl(px(space::SP6))
         .pr(px(space::SP6))
@@ -419,6 +450,28 @@ fn row(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn title_fits_one_line() {
+        // 短标题原样
+        assert_eq!(row_title("cargo check -p app"), "cargo check -p app");
+        // 首行有效，不带换行
+        assert_eq!(row_title("  git status\n第二行"), "git status");
+        // 超预算截断补 …（CJK 计 2，单位数减半）
+        let long = "字".repeat(200);
+        let out = row_title(&long);
+        assert!(out.ends_with('…'));
+        let units: usize = out
+            .chars()
+            .map(|c| if (c as u32) > 0x2e80 { 2 } else { 1 })
+            .sum();
+        assert!(units <= title_units(), "{units} > {}", title_units());
+        // ASCII 长命令同样封顶
+        let cmd = "cd /d/ai_workspace && grep -rn foobar . | head -20 ".repeat(10);
+        let out = row_title(&cmd);
+        assert!(out.chars().count() <= title_units() + 1);
+        assert!(out.ends_with('…'));
+    }
 
     #[test]
     fn menu_geometry_matches_the_spec() {
