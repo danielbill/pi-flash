@@ -1,6 +1,6 @@
 ![pi-flash 封面](docs/images/pf-cover.png)
 
-Pi Flash ： Pi在Windows上的极速 Shell ！
+Pi Flash ： Pi在Windows上的极速 Shell。
 界面简洁大方操作流畅，轻量化的文件管理和编辑，自定义子代理，异步任务、定时任务执行，以及完善的插件管理
 
 需要 Node.js ≥ 22.19
