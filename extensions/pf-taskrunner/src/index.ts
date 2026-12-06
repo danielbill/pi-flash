@@ -85,7 +85,7 @@ function completionContent(snap: TaskSnapshot): string {
 	const exit = snap.exitCode === undefined || snap.exitCode === null ? "" : ` exit=${snap.exitCode}`;
 	const dur = snap.durationMs === undefined ? "" : ` ${(snap.durationMs / 1000).toFixed(1)}s`;
 	const out = snap.outputPath ? `\nOutput: ${snap.outputPath}` : "";
-	return `Background task ${snap.taskId} ${snap.status}${exit}${dur}.${out}\nRead the output file above for the tail; query_tasks for status.`;
+	return `Background task ${snap.taskId} ${snap.status}${exit}${dur}.${out}\nRead the output file above for the tail; query_async_bash_task for status.`;
 }
 
 function sessionFileOf(ctx: ExtensionContext): string | undefined {

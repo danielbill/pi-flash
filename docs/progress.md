@@ -66,7 +66,7 @@
   未声明默认同值，到上限杀整棵进程树 + 结算通知；**声明再长也不跳过 5s 前台等待**——
   真机 session `01a24b3e` 发现模型给 `grep`/`sed` 写 `timeout:15`，早期「声明>预算即派发转
   后台」把快命令全丢后台，已修）。**删 `run_async` 工具**，工具面剩
-  `query_tasks`/`stop_task`。理由：参数级闸只能拦「声明」，真机 `bash capture.py`（不带
+  `query_async_bash_task`/`stop_task`。理由：参数级闸只能拦「声明」，真机 `bash capture.py`（不带
   timeout）照样阻塞 4 分钟——闸零触发。应急开关 `PI_FLASH_BASH_BUDGET`（0=回落内置）。
   扩展单测 80 全绿（新增转后台回执/预算到点转后台/锅盖钳制/快命令+timeout:15 不误丢后台/
   面板净屏（hidden 不写台账）/静默位用例，index 测试改走 `taskrunnerDiagnostics.runner` 起任务）。

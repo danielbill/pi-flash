@@ -24,6 +24,7 @@
  *    与模型写不写 `timeout` 无关——声明再长也只等这 5s，到点转后台。
  */
 
+import { rmSync } from "node:fs";
 import { StringDecoder } from "node:string_decoder";
 
 import { FOREGROUND_BUDGET_MS, FOREGROUND_BUDGET_SECONDS, MAX_TASK_TIMEOUT_MS } from "./constants.ts";
@@ -155,11 +156,17 @@ export class ForegroundOperations {
 		ticker.unref?.();
 		try {
 			const outcome = await raceOutcome(runner.wait(snap.taskId), budgetMs, options.signal);
+			// 先把最后一段增量读完再判结局：结算（＃finish）已把 hidden 摘下，
+			// 输出文件由这里删，否则 pump 会读空。
 			pump();
-			if (outcome.kind === "settled") return { exitCode: exitCodeOf(outcome.snap) };
+			if (outcome.kind === "settled") {
+				discardOutput(snap);
+				return { exitCode: exitCodeOf(outcome.snap) };
+			}
 			// 预算耗尽 / abort：**不杀进程**，摘掉静默位后转后台，退出时照常唤醒。
 			if (!runner.arm(snap.taskId)) {
 				const latest = runner.get(snap.taskId) ?? snap;
+				discardOutput(latest);
 				return { exitCode: exitCodeOf(latest) };
 			}
 			this.state.detachedTaskId = snap.taskId;
@@ -173,6 +180,15 @@ export class ForegroundOperations {
 /** 便捷构造（index.ts 与测试共用）。 */
 export function createForegroundOperations(deps: ForegroundOpsDeps): ForegroundOperations {
 	return new ForegroundOperations(deps);
+}
+
+/** 预算内完成的前台命令：结果已内联，输出文件不留给面板/磁盘（零留痕）。 */
+function discardOutput(snap: TaskSnapshot): void {
+	try {
+		rmSync(snap.outputPath, { force: true });
+	} catch {
+		/* 删不掉不影响结果 */
+	}
 }
 
 /**

@@ -150,7 +150,7 @@ test("rotate：running 的子代理组恒保留，settled 的子代理组按 cap
 	}
 });
 
-test("runner.ensureSession 只把 shell 行恢复进 registry（子代理行不进 query_tasks）", () => {
+test("runner.ensureSession 只把 shell 行恢复进 registry（子代理行不进 query_async_bash_task）", () => {
 	const { dir, cleanup } = makeTmpDir();
 	try {
 		const session = join(dir, "p.jsonl");

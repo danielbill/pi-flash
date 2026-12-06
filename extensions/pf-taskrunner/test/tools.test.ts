@@ -29,10 +29,10 @@ function defsFor(dir: string) {
 }
 
 test("工具面就是两件（执行交给 bash 接管），刻意没有 wait_* 与读输出工具", () => {
-	assert.deepEqual(toolNames(), ["query_tasks", "stop_task"]);
+	assert.deepEqual(toolNames(), ["query_async_bash_task", "stop_task"]);
 	const { defs } = defsFor(makeTmpDir().dir);
 	assert.equal(defs.length, 2);
-	assert.ok(!defs.some((d) => /wait|read|async/i.test(d.name)));
+	assert.ok(!defs.some((d) => /wait|read|poll|status_list/i.test(d.name)));
 	for (const def of defs) assert.equal(def.exposure, "direct");
 });
 
@@ -63,14 +63,14 @@ test("转后台回执沿用 run_async 话术：给路不只给禁令（单块 \\
 		assert.match(text, /already produced \(first 120s\):\npartial-out/);
 		// PF 渲染把多 text 块/单换行黏成一段，必须用空行分段
 		assert.match(text, /\n\n/);
-		assert.doesNotMatch(text, /query_tasks for status/);
+		assert.doesNotMatch(text, /query_async_bash_task for status/);
 		runner.stopAll();
 	} finally {
 		cleanup();
 	}
 });
 
-test("query_tasks 全链路：bash 起任务 → 查询 → 输出文件可读（真实子进程）", async () => {
+test("query_async_bash_task 全链路：bash 起任务 → 查询 → 输出文件可读（真实子进程）", async () => {
 	const { dir, cleanup } = makeTmpDir();
 	try {
 		const { runner, find, start, ctx } = defsFor(dir);
@@ -79,7 +79,7 @@ test("query_tasks 全链路：bash 起任务 → 查询 → 输出文件可读�
 			const now = runner.get(snap.taskId);
 			return !!now && now.status !== "running";
 		});
-		const query = await find("query_tasks").execute("call-2", {}, undefined, undefined, ctx);
+		const query = await find("query_async_bash_task").execute("call-2", {}, undefined, undefined, ctx);
 		const queryText = query.content.map((c) => c.text).join("\n");
 		assert.match(queryText, /tool-hello|echo/);
 		assert.match(queryText, /completed/);
@@ -124,15 +124,15 @@ test("stop_task：运行中 → stopped；已完成 → 明确告知 nothing to 
 	}
 });
 
-test("query_tasks 支持状态过滤与 limit 上限", async () => {
+test("query_async_bash_task 支持状态过滤与 limit 上限", async () => {
 	const { dir, cleanup } = makeTmpDir();
 	try {
 		const { runner, find, start, ctx } = defsFor(dir);
 		const a = start(nodeEcho("a"));
 		await waitFor(() => runner.get(a.taskId)?.status === "completed");
-		const onlyRunning = await find("query_tasks").execute("c2", { status: "running" }, undefined, undefined, ctx);
+		const onlyRunning = await find("query_async_bash_task").execute("c2", { status: "running" }, undefined, undefined, ctx);
 		assert.match(onlyRunning.content.map((c) => c.text).join("\n"), /No tasks match/);
-		const capped = await find("query_tasks").execute("c3", { limit: 999 }, undefined, undefined, ctx);
+		const capped = await find("query_async_bash_task").execute("c3", { limit: 999 }, undefined, undefined, ctx);
 		assert.match(capped.content.map((c) => c.text).join("\n"), /snapshot only/);
 	} finally {
 		cleanup();

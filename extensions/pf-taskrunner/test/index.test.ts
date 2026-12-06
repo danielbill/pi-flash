@@ -72,13 +72,13 @@ function ctxOf(dir: string, idle = true, fake?: FakePi): ExtensionContext {
 
 test("入口注册两件工具（执行交给 bash 接管）+ 两个会话钩子，没有 wait / 读输出工具", () => {
 	const fake = mountFakePi();
-	assert.deepEqual([...fake.tools.keys()].sort(), ["query_tasks", "stop_task"]);
+	assert.deepEqual([...fake.tools.keys()].sort(), ["query_async_bash_task", "stop_task"]);
 	assert.ok(fake.runner, "扩展必须发布 runner（bash 接管走它；测试从这里起任务）");
 	assert.ok(fake.hooks.has("session_start"));
 	assert.ok(fake.hooks.has("session_shutdown"));
 	assert.ok(fake.commands.has("pf-task-stop"), "行内停止钮依赖 /pf-task-stop 扩展命令");
 	for (const name of fake.tools.keys()) assert.ok(!/wait/i.test(name), name);
-	assert.match(fake.tools.get("query_tasks")?.description ?? "", /that bash moved to the background/);
+	assert.match(fake.tools.get("query_async_bash_task")?.description ?? "", /that bash moved to the background/);
 });
 
 test("tool_call 钩子：sleep 30 被 block，报错指向 bash until-loop", () => {
@@ -161,7 +161,7 @@ test("session_start 打开台账；shutdown(quit) 全杀并落 settled", async (
 
 		await fake.hooks.get("session_shutdown")?.({ type: "session_shutdown", reason: "quit" }, ctx);
 
-		const query = (await fake.tools.get("query_tasks")?.execute("q", {}, undefined, undefined, ctx)) as {
+		const query = (await fake.tools.get("query_async_bash_task")?.execute("q", {}, undefined, undefined, ctx)) as {
 			content: Array<{ text: string }>;
 		};
 		assert.match(query.content.map((c) => c.text).join("\n"), new RegExp(`${taskId}\\s+stopped`));
@@ -252,7 +252,7 @@ test("shutdown(reload) 不杀任务：后台可脱离 turn，不可脱离 sessio
 		const { taskId } = fake.runner.start({ command: nodeDelayedEcho("slow", 30_000), cwd: dir, sessionFile: join(dir, "sess.jsonl") });
 
 		await fake.hooks.get("session_shutdown")?.({ type: "session_shutdown", reason: "reload" }, ctx);
-		const query = (await fake.tools.get("query_tasks")?.execute("q", { status: "running" }, undefined, undefined, ctx)) as {
+		const query = (await fake.tools.get("query_async_bash_task")?.execute("q", { status: "running" }, undefined, undefined, ctx)) as {
 			content: Array<{ text: string }>;
 		};
 		assert.match(query.content.map((c) => c.text).join("\n"), new RegExp(taskId));
@@ -277,7 +277,7 @@ test("重启后台账重放：历史任务可查询（命令来自 started 行�
 
 		const second = mountFakePi();
 		await second.hooks.get("session_start")?.({ type: "session_start", reason: "startup" }, ctx);
-		const query = (await second.tools.get("query_tasks")?.execute("q", {}, undefined, undefined, ctx)) as {
+		const query = (await second.tools.get("query_async_bash_task")?.execute("q", {}, undefined, undefined, ctx)) as {
 			content: Array<{ text: string }>;
 		};
 		const text = query.content.map((c) => c.text).join("\n");
@@ -288,7 +288,7 @@ test("重启后台账重放：历史任务可查询（命令来自 started 行�
 	}
 });
 
-test("query_tasks：running_only=1 只回 running；默认上限 20 行（最近优先）", async () => {
+test("query_async_bash_task：running_only=1 只回 running；默认上限 20 行（最近优先）", async () => {
 	const { dir, cleanup } = makeTmpDir();
 	try {
 		const fake = mountFakePi();
@@ -306,7 +306,7 @@ test("query_tasks：running_only=1 只回 running；默认上限 20 行（最近
 		const ledger = join(dir, "sess.tasks.jsonl");
 		await waitFor(() => (readFileSync(ledger, "utf8").match(/"settled"/g) ?? []).length >= 21, 15_000);
 
-		const all = (await fake.tools.get("query_tasks")?.execute("q", {}, undefined, undefined, ctx)) as {
+		const all = (await fake.tools.get("query_async_bash_task")?.execute("q", {}, undefined, undefined, ctx)) as {
 			content: Array<{ text: string }>;
 		};
 		// 首行反轮询提醒 + 1 行表头 + 最多 20 行任务
@@ -318,7 +318,7 @@ test("query_tasks：running_only=1 只回 running；默认上限 20 行（最近
 		assert.doesNotMatch(allText, new RegExp(quickIds[0]));
 		assert.match(allText, new RegExp(quickIds[20]));
 
-		const runningOnly = (await fake.tools.get("query_tasks")?.execute("q", { running_only: 1 }, undefined, undefined, ctx)) as {
+		const runningOnly = (await fake.tools.get("query_async_bash_task")?.execute("q", { running_only: 1 }, undefined, undefined, ctx)) as {
 			content: Array<{ text: string }>;
 		};
 		assert.equal(runningOnly.content.length, 3); // 反轮询提醒 + 表头 + 唯一的 running 行

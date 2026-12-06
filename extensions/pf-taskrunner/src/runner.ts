@@ -9,7 +9,7 @@
  * 台账仍是视图/恢复的事实源；扩展不直接碰 PF（095-1 §3）。
  */
 
-import { mkdirSync, rmSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { randomUUID } from "node:crypto";
 import type { ChildProcess } from "node:child_process";
@@ -100,7 +100,7 @@ export class TaskRunner {
 		this.#ledger.load();
 		for (const snap of this.#ledger.replay()) {
 			// carrier 过滤（决策 #22）：同一张流水上还有子代理行（taskId = sub:*），
-			// 它们归 pf-subagents 记账，不进 shell registry ——否则模型 query_tasks
+			// 它们归 pf-subagents 记账，不进 shell registry ——否则模型 query_async_bash_task
 			// 会看到一堆空命令幽灵任务。
 			if (snap.carrier !== "shell") continue;
 			// 重放出来的 running 是「上一进程留下的待裁决」：保持 running，等 PF 探活
@@ -206,17 +206,9 @@ export class TaskRunner {
 		});
 		if (!changed || !snapshot) return;
 		this.#clearTimers(taskId);
-		if (this.#hidden.delete(taskId)) {
-			// 预算内完成的前台命令：结果已内联交付，台账与输出文件都不留痕
-			// （面板只应有真正的后台任务）。
-			try {
-				rmSync(snapshot.outputPath, { force: true });
-			} catch {
-				/* 删不掉不影响结果 */
-			}
-		} else {
-			this.#ledger?.appendSettled(snapshot);
-		}
+		// hidden（前台接管且未转后台）：不落 settled 行（压根没写 started）。输出
+		// 文件不在这里删——调用方还要 pump 最后一段增量，删文件交给它。
+		if (!this.#hidden.delete(taskId)) this.#ledger?.appendSettled(snapshot);
 		this.#children.delete(taskId);
 		this.#resolveWaiters(taskId, snapshot);
 		// 前台接管在预算内已把结果内联交付，不再发唤醒消息（否则每条快命令

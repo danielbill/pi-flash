@@ -5,7 +5,7 @@
  * - 执行：`bash`（注册同名工具覆盖内置）。预算内同步返回真实结果；超预算 /
  *   声明超预算 → 转后台，回执沿用旧 run_async 那套提示（started / 输出路径 /
  *   结束回合=挂起等闹钟）。
- * - 查询：`query_tasks`；停止：`stop_task`（与 PF 面板停止钮同一实现）。
+ * - 查询：`query_async_bash_task`；停止：`stop_task`（与 PF 面板停止钮同一实现）。
  *
  * 为何删 run_async（2026-12-06 对齐 zcode）：它是「手动后台化」，接管后同一件
  * 事自动发生；两个都能跑命令的出口只会诱发误选（模型曾把它当等待器用，
@@ -90,7 +90,7 @@ export interface ToolDef {
 
 export function buildToolDefs(runner: TaskRunner): ToolDef[] {
 	const queryTasks: ToolDef = {
-		name: "query_tasks",
+		name: "query_async_bash_task",
 		label: "Query Tasks",
 		description:
 			"List tasks that bash moved to the background: status, elapsed, exit code, output size. Returns the 20 most recent tasks (cap). Pass running_only=1 to list only still-running tasks. In-memory snapshot, microsecond-cheap — but it is still polling if you call it in a loop; wait for the notification instead.",
@@ -146,7 +146,7 @@ export function buildToolDefs(runner: TaskRunner): ToolDef[] {
 		promptSnippet: "Stop a running background task",
 		parameters: {
 			type: "object",
-			properties: { taskId: { type: "string", description: "Task id from a backgrounded bash call / query_tasks." } },
+			properties: { taskId: { type: "string", description: "Task id from a backgrounded bash call / query_async_bash_task." } },
 			required: ["taskId"],
 		},
 		exposure: "direct",
@@ -175,7 +175,7 @@ export function buildToolDefs(runner: TaskRunner): ToolDef[] {
 }
 
 export function toolNames(): string[] {
-	return ["query_tasks", "stop_task"];
+	return ["query_async_bash_task", "stop_task"];
 }
 
 /**
@@ -197,7 +197,7 @@ export function backgroundReceipt(
 		`Started ${snap.taskId} (pid ${snap.pid ?? "?"}, ${snap.shell}) — running in background; you will be notified when it exits (status + duration, failure and kill included).`,
 		// 2026-12-06 用户定版：「结束回合等唤醒」提到第二段——先讲清怎么等，
 		// 再给任务身份（命令/输出文件/上限）。
-		"The wake cannot be missed: it arrives as a new turn (or steers into the current one) — so end your turn now and do real work, or just wait. There is nothing you can call to pass the time; no-op calls (echo, true, short sleeps) wait for nothing and only burn turns. Use query_tasks or read the output file on demand, never in a poll loop.",
+		"The wake cannot be missed: it arrives as a new turn (or steers into the current one) — so end your turn now and do real work, or just wait. There is nothing you can call to pass the time; no-op calls (echo, true, short sleeps) wait for nothing and only burn turns. Use query_async_bash_task or read the output file on demand, never in a poll loop.",
 		`command: ${shortCommand(snap.command, 200)}`,
 		`output: ${snap.outputPath}`,
 		`timeout: ${opts.timeoutMs === undefined ? `${DEFAULT_TIMEOUT_MS / 60_000} min (default)` : fmtDuration(opts.timeoutMs)} — auto-stopped and notified on expiry.`,
