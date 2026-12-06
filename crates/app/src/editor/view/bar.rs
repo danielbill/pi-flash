@@ -86,11 +86,16 @@ pub(super) fn file_nav_bar(
     }
 
     // 右侧操作区：handler 声明的按钮序列（023/024：默认仅搜索，md 加预览）。
-    // 对齐 caption 格网（2026-10-14）：容器无 gap 无右距，每钮自占 42px 格
-    // （与 titlebar 窗口控制同宽同贴缘），search/eye 中心线 = 21/63px，与
-    // close/max 上下垂直对齐
+    // 排列方式对齐 fn_bar 右侧插件 icon（2026-12 用户令）：钮盒 32×32 +
+    // gap(20) + 组尾 mr(10)，配合行 pr(8) —— 墨迹右缘距栏右缘 8+10+4 = 22px、
+    // 相邻中心距 52px，与 session_fn_bar 右侧几何完全同轨
     let ed_for_focus = chat.ws.file_cache.get(path).and_then(|f| f.editor.clone());
-    let mut right = div().flex_shrink_0().flex().items_center();
+    let mut right = div()
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .gap(px(20.))
+        .mr(px(10.));
     // 二进制占位 tab 无编辑器：search/eye 都是死钮，整列不渲染
     if !chat.ws.file_cache.get(path).is_some_and(|f| f.binary) {
         for btn in kind.toolbar() {
@@ -121,8 +126,9 @@ pub(super) fn file_nav_bar(
                 .items_center()
                 .gap(px(8.))
                 // 左距 23：与 topbar 会话 tab icon 墨迹对齐（同 session_fn_bar，
-                // 两栏视觉同步）
+                // 两栏视觉同步）；右距 8 同 fn_bar 栏 pr，右锚 = 组尾 mr(10)
                 .pl(px(23.))
+                .pr(px(8.))
                 .child(crumbs)
                 .child(div().flex_1())
                 .child(right),
@@ -146,44 +152,36 @@ pub(super) fn file_nav_bar(
 pub(super) fn eye_button(weak: &gpui::WeakEntity<Chat>, source_mode: bool) -> gpui::AnyElement {
     let t = T();
     let weak_eye = weak.clone();
-    // 42px 定位格（与 caption_button 同宽）：内部保留 24px 圆角命中区做
-    // hover 底色，视觉语言不变，仅列位对齐窗口控制
+    // 32×32 钮盒同 fn_bar 插件 icon（rounded 6 / hover 盒底 / icon 24 居中，
+    // 2026-12 用户令：排列方式对齐 fn_bar 右侧，弃 42px 格网）
     div()
-        .w(px(42.))
-        .h(px(32.))
+        .id("fv-eye")
+        .size(px(32.))
         .flex()
         .items_center()
         .justify_center()
-        .child(
-            div()
-                .id("fv-eye")
-                .size(px(24.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(5.))
-                .cursor_pointer()
-                .hover(|s| s.bg(rgb(t.bg_hover)))
-                .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                    let _ = weak_eye.update(cx, |c, cx| {
-                        if let Some(p) = c.active_file_path() {
-                            if let Some(ft) = c.ws.file_cache.get_mut(&p) {
-                                ft.md_source = !source_mode;
-                            }
-                            // 切到源码态即聚焦编辑器（渲染帧消费）
-                            if !source_mode {
-                                c.ws.pending_focus_file = Some(p);
-                            }
-                        }
-                        cx.notify();
-                    });
-                })
-                .child(icon(
-                    if source_mode { "eye" } else { "eye-off" },
-                    crate::ui::tokens::icon::LG,
-                    t.text_muted,
-                )),
-        )
+        .rounded(px(6.))
+        .cursor_pointer()
+        .hover(|s| s.bg(rgb(t.bg_hover)))
+        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+            let _ = weak_eye.update(cx, |c, cx| {
+                if let Some(p) = c.active_file_path() {
+                    if let Some(ft) = c.ws.file_cache.get_mut(&p) {
+                        ft.md_source = !source_mode;
+                    }
+                    // 切到源码态即聚焦编辑器（渲染帧消费）
+                    if !source_mode {
+                        c.ws.pending_focus_file = Some(p);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .child(icon(
+            if source_mode { "eye" } else { "eye-off" },
+            24.,
+            t.text_muted,
+        ))
         .into_any_element()
 }
 
@@ -192,31 +190,23 @@ pub(super) fn search_button(
     ed: Option<gpui::Entity<gpui_component::input::InputState>>,
 ) -> gpui::AnyElement {
     let t = T();
-    // 42px 定位格同 eye_button：search 中心线贴 close（距右缘 21px）
+    // 32×32 钮盒同 eye_button / fn_bar 插件 icon：search 墨迹右缘距栏右缘 22px
     div()
-        .w(px(42.))
-        .h(px(32.))
+        .id("fv-search")
+        .size(px(32.))
         .flex()
         .items_center()
         .justify_center()
-        .child(
-            div()
-                .id("fv-search")
-                .size(px(24.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(5.))
-                .cursor_pointer()
-                .hover(|s| s.bg(rgb(t.bg_hover)))
-                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                    if let Some(ed) = &ed {
-                        ed.update(cx, |s, scx| s.focus(window, scx));
-                        window.dispatch_action(Box::new(gpui_component::input::Search), cx);
-                    }
-                })
-                .child(icon("search", crate::ui::tokens::icon::LG, t.text_muted)),
-        )
+        .rounded(px(6.))
+        .cursor_pointer()
+        .hover(|s| s.bg(rgb(t.bg_hover)))
+        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+            if let Some(ed) = &ed {
+                ed.update(cx, |s, scx| s.focus(window, scx));
+                window.dispatch_action(Box::new(gpui_component::input::Search), cx);
+            }
+        })
+        .child(icon("search", 24., t.text_muted))
         .into_any_element()
 }
 
