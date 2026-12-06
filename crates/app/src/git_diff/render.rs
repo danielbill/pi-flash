@@ -185,15 +185,33 @@ pub(crate) fn page(
                     chat.ws.diff_files.is_empty(),
                     move |c, cx| c.diff_stage_all(!all_checked, cx),
                 ))
-                .child(crate::ui::kit::config_button(
-                    "gd-commit",
-                    weak,
-                    &tr("git.commit"),
-                    Btn::Primary,
-                    true,
-                    staged_count == 0,
-                    |c, cx| c.diff_open_commit_row(cx),
-                )),
+                // 提交&推送：定宽 80px + 暂存计数 (n)（b93213e2 曾误删
+                // count，2026-12-29 用户指出补回；config_button 不可定宽，
+                // 走 git_panel.rs 旧钮同款 button_base 自拼，字号 10 防折行）
+                .child({
+                    let commit_label = if staged_count > 0 {
+                        format!("{}({staged_count})", tr("git.commit"))
+                    } else {
+                        tr("git.commit").to_string()
+                    };
+                    let weak_commit = weak.clone();
+                    button_base("gd-commit", BtnSize::Md, BtnVariant::Primary)
+                        // 定宽 80px（用户定稿）；Md 默认内距挤 5 字标签，收窄 SP3
+                        .w(px(80.))
+                        .px(px(space::SP3))
+                        .text_size(crate::appearance::ui_size(10.))
+                        .when(staged_count == 0, |s| s.opacity(0.5))
+                        .on_mouse_down(gpui::MouseButton::Left, {
+                            let disabled = staged_count == 0;
+                            move |_: &gpui::MouseDownEvent, _w, cx| {
+                                if disabled {
+                                    return;
+                                }
+                                let _ = weak_commit.update(cx, |c, cx| c.diff_open_commit_row(cx));
+                            }
+                        })
+                        .child(SharedString::from(commit_label))
+                }),
         )
         // ---- Commit 录入行（Zed CommitModal 同位简版；展开时出现）----
         .children(commit_open.then(|| commit_row(chat, window, cx, t)))
