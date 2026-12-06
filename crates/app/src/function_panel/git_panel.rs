@@ -147,7 +147,7 @@ impl Chat {
                     input.update(app, |ti, cx| ti.set_value(String::new(), cx));
                 });
                 // 已入库：git_files/diff_files 双刷新后暂存区自然清空，
-                // 勾选态与 diff 页统计行同步消失（与 diff_commit_staged 对齐）
+                // 勾选态与 diff 页统计行同步消失（与 diff 页勾选口径对齐）
                 self.refresh_git(cx);
                 self.refresh_diff(cx);
                 // 提交即推：commit 落库后后台 push 所有已提交内容，失败

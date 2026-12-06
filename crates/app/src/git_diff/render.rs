@@ -14,13 +14,11 @@ use std::rc::Rc;
 
 use super::{DiffRow, DiffRowKind, URow, diff_line_h};
 use crate::Chat;
-use crate::appearance::theme::{Theme, rgba_a, theme as T};
+use crate::appearance::theme::{rgba_a, theme as T};
 use crate::i18n::tr;
 use crate::session::diff::CellKind;
 use crate::ui::kit::Btn;
 use crate::ui::tokens::{checkbox, radius, space};
-
-use crate::ui::{BtnSize, BtnVariant, button_base};
 
 /// 行号列几何——照 Zed `Editor::gutter_dimensions` 口径（与 search/results.rs
 /// 同一公式）：号码区 = ch_advance × max(位数,4)，左右 padding 各 1ch。
@@ -41,7 +39,7 @@ impl Gutter {
 /// `min_line_number_digits`（Zed 默认 4）
 const MIN_LINE_NUMBER_DIGITS: usize = 4;
 
-fn gutter_from_widest(widest: u64, cx: &gpui::App) -> Gutter {
+fn gutter_from_widest(widest: u64, window: &gpui::Window) -> Gutter {
     let digits = {
         let mut n = widest;
         let mut d = 1;
@@ -49,27 +47,42 @@ fn gutter_from_widest(widest: u64, cx: &gpui::App) -> Gutter {
             n /= 10;
             d += 1;
         }
-        d.max(MIN_LINE_NUMBER_DIGITS)
+        d
     };
+    // 2026-12-30 用户令：行号列宽**对齐编辑器 numline**——gpui-component
+    // CodeEditor layout_line_numbers（vendor input/element.rs）逐值复刻：
+    // 位槽数 = max(位数+1, 5)（≤9999 行恒 5 位槽）；左 1ch 右 4ch；宽度
+    // 全用 shape_line 量（同 API 同舍入），字体字号同 file_font 槽位（与
+    // 编辑器同源），不再用 ch_advance/ch_width 近似
+    let len = (digits + 1).max(MIN_LINE_NUMBER_DIGITS + 1);
     let font = crate::appearance::file_font();
-    let font_id = cx
-        .text_system()
-        .resolve_font(&gpui::font(font.family.clone()));
+    let gfont = gpui::font(font.family.clone());
     let size = px(font.size);
-    let ch_adv = f32::from(
-        cx.text_system()
-            .ch_advance(font_id, size)
-            .unwrap_or(px(font.size * 0.6)),
-    );
-    let ch_w = f32::from(
-        cx.text_system()
-            .ch_width(font_id, size)
-            .unwrap_or(px(ch_adv)),
-    );
+    let shape_w = |s: &str| -> f32 {
+        f32::from(
+            window
+                .text_system()
+                .shape_line(
+                    s.to_string().into(),
+                    size,
+                    &[gpui::TextRun {
+                        len: s.len(),
+                        font: gfont.clone(),
+                        color: gpui::black(),
+                        background_color: None,
+                        underline: None,
+                        strikethrough: None,
+                    }],
+                    None,
+                )
+                .width,
+        )
+    };
+    let ch = shape_w("0");
     Gutter {
-        num_w: (ch_adv * digits as f32).round(),
-        left: ch_w.round(),
-        right: ch_w.round(),
+        num_w: shape_w(&"0".repeat(len)),
+        left: ch,
+        right: ch * 4.,
     }
 }
 
@@ -78,16 +91,13 @@ pub(crate) fn page(
     chat: &mut Chat,
     weak: &WeakEntity<Chat>,
     window: &mut Window,
-    cx: &mut Context<Chat>,
+    _cx: &mut Context<Chat>,
 ) -> AnyElement {
     let t = T();
     // 行号宽只在 refresh_diff 落地时算一次（ws.diff_gutter_widest），
     // 渲染帧只读标量——原每帧全扫 O(总行数)，滚动持续重扫
-    let gutter = gutter_from_widest(chat.ws.diff_gutter_widest, cx);
+    let gutter = gutter_from_widest(chat.ws.diff_gutter_widest, window);
     // +a−b 统计已并入 git_stat_line（topbar 左侧，2026-12-30）
-    let staged_count = chat.ws.diff_files.iter().filter(|f| f.staged).count();
-    let all_checked = staged_count == chat.ws.diff_files.len() && !chat.ws.diff_files.is_empty();
-    let commit_open = chat.ws.diff_commit_open;
     let all_folded = !chat.ws.diff_files.is_empty()
         && chat
             .ws
@@ -107,7 +117,6 @@ pub(crate) fn page(
     let is_empty = rows.is_empty();
 
     let weak_fold = weak.clone();
-    let weak_stage_all = weak.clone();
     let weak_rows = weak.clone();
 
     div()
@@ -118,20 +127,30 @@ pub(crate) fn page(
         .flex_col()
         .bg(rgb(t.bg))
         .text_color(rgb(t.text))
-        // ---- 工具条（2026-12-29 定案：高 40px；折叠全部 | 变更数 | 全部暂存 | 提交&推送）----
+        // ---- 工具条（2026-12-30 二简：高 40px；统计 | 弹簧 | 折叠全部）----
+        // 用户定稿：右侧「全部勾选/提交&推送」与录入框全删——diff 页只剩
+        // 看与勾选，提交通道在文件树侧（git_commit_staged）；
+        // 「折叠全部」钉右端；两侧 padding 10px
         .child(
             div()
                 .flex_shrink_0()
                 .h(px(40.))
                 .flex()
                 .items_center()
-                // 右侧三组件（统计/全部勾选/提交&推送）间距 20px（用户定稿；
-                // 折叠钮与右组之间是 flex_1 弹簧，gap 对它们无视觉影响）
                 .gap(px(20.))
-                .px(px(space::SP4))
+                .px(px(10.))
                 .border_b_1()
                 .border_color(rgb(t.border))
-                // 折叠全部/展开全部（全部已折叠时翻转）
+                // git 统计行（⎇ branch | n 个文件 +a −b）＝与文件树头行
+                // 共用 git_panel::git_stat_line（2026-12-30 定稿复用），置顶左侧
+                .children(
+                    crate::function_panel::git_panel::git_stat_line(chat, t)
+                        .map(|sl| sl.flex_shrink_0().into_any_element()),
+                )
+                // 弹簧：统计钉左、折叠钔钉右（2026-12-30 二简：录入框也删
+                // 了——提交通道不在 diff 页，文件树侧 git_commit_staged 同款）
+                .child(div().flex_1())
+                // 折叠全部/展开全部（全部已折叠时翻转）——用户定稿挪右端
                 .child(crate::ui::kit::config_button(
                     "gd-collapse-all",
                     &weak_fold,
@@ -144,60 +163,8 @@ pub(crate) fn page(
                     true,
                     chat.ws.diff_files.is_empty(),
                     |c, cx| c.diff_collapse_all(cx),
-                ))
-                // git 统计行（⎇ branch | n 个文件 +a −b）＝与文件树头行
-                // 共用 git_panel::git_stat_line（2026-12-30 定稿复用），
-                // 紧随折叠钮（容器 gap 20 即用户要求的 20px 间距）
-                .children(
-                    crate::function_panel::git_panel::git_stat_line(chat, t)
-                        .map(|sl| sl.flex_shrink_0().into_any_element()),
-                )
-                .child(div().flex_1())
-                // 全部勾选/全部取消（2 态翻转；文案用「勾选」不用「暂存」
-                // ——用户 2026-12-29 定案；底层仍是真实 git 暂存区）
-                .child(crate::ui::kit::config_button(
-                    "gd-stage-all",
-                    &weak_stage_all,
-                    &tr(if all_checked {
-                        "git_diff.uncheck_all"
-                    } else {
-                        "git_diff.check_all"
-                    }),
-                    Btn::Secondary,
-                    true,
-                    chat.ws.diff_files.is_empty(),
-                    move |c, cx| c.diff_stage_all(!all_checked, cx),
-                ))
-                // 提交&推送：定宽 80px + 暂存计数 (n)（b93213e2 曾误删
-                // count，2026-12-29 用户指出补回；config_button 不可定宽，
-                // 走 git_panel.rs 旧钮同款 button_base 自拼，字号 10 防折行）
-                .child({
-                    let commit_label = if staged_count > 0 {
-                        format!("{}({staged_count})", tr("git.commit"))
-                    } else {
-                        tr("git.commit").to_string()
-                    };
-                    let weak_commit = weak.clone();
-                    button_base("gd-commit", BtnSize::Md, BtnVariant::Primary)
-                        // 最小宽 80px，带 (n) 时按需拓宽（用户定稿）；字号 10 防折行
-                        .min_w(px(80.))
-                        .px(px(space::SP3))
-                        .text_size(crate::appearance::ui_size(10.))
-                        .when(staged_count == 0, |s| s.opacity(0.5))
-                        .on_mouse_down(gpui::MouseButton::Left, {
-                            let disabled = staged_count == 0;
-                            move |_: &gpui::MouseDownEvent, _w, cx| {
-                                if disabled {
-                                    return;
-                                }
-                                let _ = weak_commit.update(cx, |c, cx| c.diff_open_commit_row(cx));
-                            }
-                        })
-                        .child(SharedString::from(commit_label))
-                }),
+                )),
         )
-        // ---- Commit 录入行（Zed CommitModal 同位简版；展开时出现）----
-        .children(commit_open.then(|| commit_row(chat, window, cx, t)))
         // ---- 行列表（可变行高 gpui::list；空态占位同 vlist 口径）----
         .child(if is_empty {
             div()
@@ -231,67 +198,6 @@ pub(crate) fn page(
                 )
                 .into_any_element()
         })
-        .into_any_element()
-}
-
-/// Commit 录入行：输入框 + 提交钮（Enter = on_submit 已在 boot 装配）。
-fn commit_row(
-    chat: &mut Chat,
-    window: &mut Window,
-    cx: &mut Context<Chat>,
-    t: &'static Theme,
-) -> AnyElement {
-    let focused = chat
-        .ws
-        .diff_commit_input
-        .read(cx)
-        .has_inner()
-        .then(|| chat.ws.diff_commit_input.read(cx).focus_handle_in(cx))
-        .is_some_and(|h| h.is_focused(window));
-    // 暂存计数 (n)：与 topbar 提交&推送钮同款（用户 2026-12-29 定稿）
-    let staged_count = chat.ws.diff_files.iter().filter(|f| f.staged).count();
-    div()
-        .flex_shrink_0()
-        .flex()
-        .items_center()
-        .gap(px(space::SP3))
-        .px(px(space::SP4))
-        .py(px(space::SP2))
-        .border_b_1()
-        .border_color(rgb(t.border))
-        .bg(rgb(t.bg_panel))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .border_1()
-                .rounded(px(radius::CTRL))
-                .border_color(rgb(if focused { t.accent } else { t.border }))
-                .px(px(space::SP3))
-                .py(px(space::SP1))
-                .child(chat.ws.diff_commit_input.clone()),
-        )
-        .child(
-            button_base("gd-commit-btn", BtnSize::Md, BtnVariant::Primary)
-                .text_size(crate::appearance::ui_size(10.))
-                .flex()
-                .items_center()
-                .on_mouse_down(
-                    gpui::MouseButton::Left,
-                    cx.listener(|this, _: &gpui::MouseDownEvent, _w, cx| {
-                        // 按钮路径不在输入框 update 栈内，read 安全（git
-                        // 面板提交钮同款；Enter 路径由 boot 的 on_submit
-                        // 走参数传值，禁 read——gpui.md:183 双租约）
-                        let msg = this.ws.diff_commit_input.read(cx).value().to_string();
-                        this.diff_commit_staged(&msg, cx);
-                    }),
-                )
-                .child(SharedString::from(if staged_count > 0 {
-                    format!("{}({staged_count})", tr("git.commit"))
-                } else {
-                    tr("git.commit").to_string()
-                })),
-        )
         .into_any_element()
 }
 
@@ -330,7 +236,11 @@ fn header_row(f: &super::UDiffFile, is_collapsed: bool, weak: WeakEntity<Chat>) 
     let path = f.path.clone();
     let name_start = path.rfind('/').map(|i| i + 1).unwrap_or(0);
     let name: SharedString = path[name_start..].to_string().into();
-    let dir: SharedString = path[..name_start].trim_end_matches('/').to_string().into();
+    // 目录段带尾斜杠（2026-12-30 用户定稿：与文件树面板目录段一致，
+    // 灰色小字；颜色在 card_header sub 上统一调）；首端补一个空格——
+    // 面板是名字+空格+目录一段文本，card_header 名字/目录是两个子件
+    // （gap 2px），再补一个字面空格才是用户要的间距
+    let dir: SharedString = format!(" {}", &path[..name_start]).into();
 
     // 折叠切换（内条 open 与收展钮 toggle 同行为）
     let weak_a = weak.clone();
@@ -421,23 +331,31 @@ fn header_row(f: &super::UDiffFile, is_collapsed: bool, weak: WeakEntity<Chat>) 
             .into_any_element(),
     );
 
-    card_header(
-        format!("gd-{path}"),
-        name,
-        dir,
-        left,
-        right,
-        is_collapsed,
-        HeaderCallbacks {
-            open: Rc::new(move |cx| {
-                let _ = weak_a.update(cx, |c, cx| c.diff_toggle_collapse(&path_a, cx));
-            }),
-            toggle: Rc::new(move |cx| {
-                let _ = weak_b.update(cx, |c, cx| c.diff_toggle_collapse(&path_b, cx));
-            }),
-        },
-        t,
-    )
+    // 两侧边距 10px（2026-12-30 用户验收）：共用件 card_header 自带 p(4)
+    // 内环，包裹层 px(6) → 可见 border 框恰在 10px。必须用 px 不能用
+    // mx：w_full + margin 在 flex 行里宽度=100%+12 溢出，右 margin 被
+    // overflow 吃掉 → 右边贴边、左右不对称（2026-12-30 踩坑）
+    div()
+        .w_full()
+        .px(px(6.))
+        .child(card_header(
+            format!("gd-{path}"),
+            name,
+            dir,
+            left,
+            right,
+            is_collapsed,
+            HeaderCallbacks {
+                open: Rc::new(move |cx| {
+                    let _ = weak_a.update(cx, |c, cx| c.diff_toggle_collapse(&path_a, cx));
+                }),
+                toggle: Rc::new(move |cx| {
+                    let _ = weak_b.update(cx, |c, cx| c.diff_toggle_collapse(&path_b, cx));
+                }),
+            },
+            t,
+        ))
+        .into_any_element()
 }
 
 /// @@ 带：淡蓝底 + 等宽小字（Zed hunk 头同位；保留原文，含行号信息）。

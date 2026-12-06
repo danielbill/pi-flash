@@ -25,7 +25,6 @@ use std::sync::Arc;
 use gpui::{Context, prelude::*};
 
 use crate::Chat;
-use crate::i18n::tr;
 use crate::services::git::{self, GitStatus};
 use crate::session::diff::CellKind;
 
@@ -388,24 +387,6 @@ impl Chat {
         .detach();
     }
 
-    /// 展开工具条 Commit 录入行（Zed CommitModal 同位简版）。
-    pub(crate) fn diff_open_commit_row(&mut self, cx: &mut Context<Self>) {
-        if self.ws.diff_commit_open {
-            self.ws.diff_commit_open = false;
-            cx.notify();
-            return;
-        }
-        self.ws.diff_commit_open = true;
-        let input = self.ws.diff_commit_input.clone();
-        input.update(cx, |ti, cx| ti.focus_soon(cx));
-        cx.notify();
-    }
-
-    pub(crate) fn diff_close_commit_row(&mut self, cx: &mut Context<Self>) {
-        self.ws.diff_commit_open = false;
-        cx.notify();
-    }
-
     /// 折叠/展开全部文件头（工具条「折叠全部」钮：全部已折叠时变展开）。
     pub(crate) fn diff_collapse_all(&mut self, cx: &mut Context<Self>) {
         let all_folded = !self.ws.diff_files.is_empty()
@@ -422,51 +403,6 @@ impl Chat {
         }
         self.rebuild_diff_rows();
         cx.notify();
-    }
-
-    /// 提交并推送（2026-12-29 定案对齐 038-1）：提交暂存区成功后后台
-    /// push 所有已提交内容，失败 toast（`git.push_failed`）。on_submit
-    /// 路径进来时**禁 read 输入框**（gpui.md:183 双租约），消息由回调
-    /// 参数传入，清空走 defer。
-    pub(crate) fn diff_commit_staged(&mut self, msg: &str, cx: &mut Context<Self>) {
-        let Some(root) = self.ws.tree_root.clone() else {
-            return;
-        };
-        let msg = msg.trim().to_string();
-        if msg.is_empty() {
-            self.set_status(tr("git_diff.commit_empty").to_string(), cx);
-            return;
-        }
-        self.ws.diff_commit_open = false;
-        // 串行锁（同 diff_stage_file）：提交与勾选写不并发
-        let write_lock = self.ws.git_write_lock.clone();
-        cx.spawn(async move |this, cx| {
-            let res = cx
-                .background_spawn(async move {
-                    let _g = write_lock.lock().unwrap_or_else(|e| e.into_inner());
-                    git::git_commit(&root, &msg)
-                })
-                .await;
-            let _ = this.update(cx, |chat, cx| match res {
-                Ok(()) => {
-                    let input = chat.ws.diff_commit_input.clone();
-                    cx.defer(move |app| {
-                        input.update(app, |ti, cx| ti.set_value(String::new(), cx));
-                    });
-                    chat.set_status(tr("git_diff.committed").to_string(), cx);
-                    chat.refresh_git(cx);
-                    chat.refresh_diff(cx);
-                    // 提交即推（同 038-1 链）：后台 push 所有已提交内容，
-                    // 失败由 git_push_branch toast 提示
-                    chat.git_push_branch(cx);
-                    cx.notify();
-                }
-                Err(e) => {
-                    chat.set_status(e, cx);
-                }
-            });
-        })
-        .detach();
     }
 
     /// 数据/折叠集变化后重建展平行表（行数变，同步 splice 重测）。

@@ -391,7 +391,9 @@ pub(crate) fn card_header(
                                 .text_ellipsis()
                                 .font_family(font.family.clone())
                                 .text_size(px(font.size))
-                                .text_color(rgb(t.text_muted))
+                                // 灰色小字：text_faint（面板目录段同色，
+                                // 2026-12-30 用户定稿）
+                                .text_color(rgb(t.text_faint))
                                 .child(sub),
                         ),
                 )

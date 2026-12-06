@@ -210,9 +210,6 @@ pub(crate) struct WsUi {
     pub(crate) diff_target: Option<PathBuf>,
     /// 后台取 diff 中（空态区分「计算中/无变更」）
     pub(crate) diff_loading: bool,
-    /// 工具条 Commit 展开的提交信息录入行（Zed CommitModal 同位简版）
-    pub(crate) diff_commit_open: bool,
-    pub(crate) diff_commit_input: gpui::Entity<TextInput>,
 }
 
 impl Chat {
