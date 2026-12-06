@@ -124,8 +124,8 @@ export class ForegroundOperations {
 				command,
 				cwd,
 				sessionFile: this.#deps.sessionFile,
-				// 前台接管的任务在面板里也看得见（长命令从此可见，而不是隐形阻塞）。
-				description: "foreground bash",
+				// 不写 description：PF 面板的标题回落用 command 全文（点击看全文），
+				// 早前写固定的「foreground bash」导致一堆同名条目分不清谁是谁。
 				// 预算内结果内联交付，结算时不再发唤醒消息（否则每条快命令多烧一个 turn）。
 				notifyOnSettle: false,
 				// 转后台之前不写台账/不出现在任务面板（否则每条 grep 都挂一个

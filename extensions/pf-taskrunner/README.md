@@ -26,6 +26,8 @@ renderer 全部仍由内置实现负责，我们只接管「等多久」。
 - **面板不洗屏**：前台命令转后台之前**不写台账**（`hidden: true`），预算内完成就地销
   输出文件；只有真转后台才补写 `started` 行入账。任务面板只应有真正的后台任务——
   早前每条 `grep`/`sed` 都挂一张「foreground bash 已完成」卡片。
+- **面板标题 = 命令本体**：前台接管不传 `description`，PF 面板回落用 `command`（点击
+  看全文），不再是一堆同名「foreground bash」分不清谁是谁。
 - 回执整份换 `backgroundReceipt()`（旧 `run_async` 那套话术 + 已产出尾巴），模型
   看到的东西与历史完全一致，零迁移成本。
 - 应急开关：`PI_FLASH_BASH_BUDGET=0` 不注册覆盖（回落内置 bash）；正数覆盖预算秒数。
