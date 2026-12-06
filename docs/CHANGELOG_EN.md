@@ -2,6 +2,39 @@
 
 All notable changes to released versions live here; see `docs/CHANGELOG规范.md` for the format.
 
+## [0.9.2] - 2026-12-06
+
+Highlights of this release:
+1. Uncommitted-changes diff page: click an entry in the file tree's "changes only" view to open a singleton diff page and jump to it, with red/green line rendering; interactions aligned with Zed.
+2. Agent idle chime: a short single tone at turn end when background work is still running; the full double-tone finish chime remains when nothing is running.
+3. Fixed session-level MCP selection silently failing (pooled-spawn regression) and other issues.
+
+### Install & Update
+
+```bash
+npm install -g pi-flash@latest   # same command for first install and updates
+pi-flash
+```
+
+Requires Node.js ≥ 22.19. Alternatively, download the portable zip, unzip and double-click `pi-flash.exe`. Windows x64 only.
+
+### New
+- Uncommitted-changes diff page (039): git diff HEAD snapshot → single-column equal-height rows (red/green background, white text); binary entries fall back to a pre-built placeholder shell, untracked files synthesize an all-+ hunk; single entry point = clicking an entry in the file tree's "changes only" view opens a singleton tab and locates it, directory entries navigate there too (collapse/expand stays on the arrow); ↑↓ hunk navigation; topbar trimmed to "Collapse all | change count | Stage all | Commit & Push" with the stat line moved next to the collapse button. (206e2fe1, 6ec116f9, 8b396084, 90141e61)
+- Unified checkbox model (039): file-tree checkboxes = the real git staging area, same-sourced with the diff page; the Stage-all button is 2-state (check all / uncheck all); optimistic flip on check/select-all — the checkbox turns in the same frame with zero lag, reconciled when git finishes in the background (Zed optimistic pending-snapshot scheme). (c1afb206, f95f5a36, 546210ca)
+- Commit & Push (039): the commit button becomes "Commit & Push" with a staged count (n); commit success pushes in the background, failures toast; the commit guard no longer stays silent — separate toasts for missing message / nothing checked. (b93213e2, 47b86921, 5b29b16b, 2b69a4f6)
+- Git performance (039, Zed scheme port): diff gutter computed once at landing; in-flight refresh_git/diff merged with dirty re-refresh; a serialized lock for git writes prevents index.lock conflicts; directory tri-state check reduced from O(files×depth). (d09d0d61)
+- Agent idle chime: at turn end, if the session still has background tasks/subagents running, a short single tone (E5) signals "idle but work pending"; with nothing in the background the original double-tone finish chime plays. (4ba4c9c1, b70cbbbe)
+- Non-repo directories: the file tree's Git panel entry is disabled (grayed out); refresh_git probes for a repo first and short-circuits. (183515cf)
+
+### Bug fixes
+- Session-level MCP selection silently failing (048/043, real-machine regression after pooled spawn became default on 2026-12-03): pooled spawn_params sent unknownFlags as a flat array, which pi dropped during pairwise destructuring, falling back to the global mcp.json (all disabled); now sends paired arrays aligned with solo parseArgs, with a regression test. (b2c8e3e3)
+- File-tree project dropdown checkmark compared against cwd: the check now compares against the view tree root (tree_root); with tree/cwd decoupled there is no more misjudgment. (43bd10cc)
+- Checkboxes rendered blurry at 125%/150% zoom: vendored gpui wheel deltas now converge to the device-pixel grid, so 1px strokes no longer straddle cells and get AA-blurred. (6c5eb92c)
+
+### Improvements
+- Tool definition panel's left list now grouped into four sections: Pi Core (pi built-ins, incl. codemode/tool_search) / Pi-Flash (PF-mounted, incl. schedule_task/session_recall) / Pi-Ext (pi extensions) / Mcp (external gateway, mcp__*), alphabetical within each group; group headers are centered labels between soft divider lines. (cb55a0e0, adcdfb49)
+- fn_bar panel tail stop column narrowed by 30px; running-state text replaced with a stop button. (472bf6fe)
+- Topbar indicator spacing fine-tuned: divider→first icon 16px, slot gap 11→10. (63f83e86, 4e48d949)
 ## [0.9.1] - 2026-12-05
 
 Highlights of this release:

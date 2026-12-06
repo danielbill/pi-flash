@@ -2,6 +2,41 @@
 
 所有对外发布的版本变化记录于此，格式见 `docs/CHANGELOG规范.md`。
 
+## [0.9.2] - 2026-12-06
+
+本次更新核心：
+新增未提交变更 diff 页
+
+1、未提交变更 diff 页：文件树「只看变更」点条目即开单例 diff 页并定位，红绿行渲染、交互对齐 Zed；
+2、agent 空闲提示音：有后台任务在跑时轮终响短促单音，彻底无后台仍响收工双音；
+3、修复会话级 MCP 勾选静默失效（共车回归）等若干问题。
+
+### 安装与更新
+
+```bash
+npm install -g pi-flash@latest   # 首次安装与更新同命令
+pi-flash
+```
+
+需要 Node.js ≥ 22.19。也可直接下载 zip 绿色包，解压后双击 `pi-flash.exe` 即用。仅提供 Windows x64 版本。
+
+### 新增
+- 未提交变更 diff 页（039）：git diff HEAD 快照 → 单列等高行渲染（红绿底白字）；binary 条目预建档壳兜底、untracked 合成全+行；入口唯一 = 文件树「只看变更」点条目开单例 tab 并定位，目录条目点击同样直达（折叠展开保留在箭头）；↑↓ hunk 导航；topbar 精简为「折叠全部 | 变更数 | 全部暂存 | 提交&推送」，统计行移至折叠钮旁。(206e2fe1, 6ec116f9, 8b396084, 90141e61)
+- 勾选模型统一（039）：文件树勾选 = 真实 git 暂存区，与 diff 页同源联动；全部暂存钮 2 态（全部勾选/全部取消）；勾选/全选乐观翻转——点击同帧生效零迟滞，git 后台跑完对账（Zed 乐观 pending 快照方案）。(c1afb206, f95f5a36, 546210ca)
+- 提交&推送（039）：提交钮升级「提交&推送」带暂存计数 (n)，commit 成功后台 push、失败 toast；提交 guard 不再静默——无提交信息/无勾选各有 toast 提示。(b93213e2, 47b86921, 5b29b16b, 2b69a4f6)
+- Git 性能优化（039，Zed 方案移植）：diff gutter 落地期算一次；refresh_git/diff 在途合并 + dirty 补刷；git 写操作串行锁防 index.lock 冲突；目录三态勾选降 O(files×depth)。(d09d0d61)
+- agent 空闲提示音：轮终时若该会话仍有后台任务/子代理在跑，响短促单音（E5）提示「空闲但还有活」；彻底无后台任务仍响原双音收工音。(4ba4c9c1, b70cbbbe)
+- 无仓库目录：文件树 Git 面板入口置灰禁用，refresh_git 先探仓库短路。(183515cf)
+
+### 修复
+- 会话级 MCP 勾选静默失效（048/043，2026-12-03 共车默认开后真机回归）：池化 spawn_params 的 unknownFlags 曾发扁平数组，pi 侧逐对解构丢弃后回落全局 mcp.json（全 disabled）；改发对数组对齐 solo parseArgs，附回归测试。(b2c8e3e3)
+- 文件树项目下拉勾选误挂 cwd：勾选判断改比视图树根 tree_root，树/cwd 解绑后不再误判。(43bd10cc)
+- 125%/150% 缩放下 checkbox 竖排发虚：vendor gpui 滚轮增量收敛到设备像素格点，1px 描边不再跨格 AA 发虚。(6c5eb92c)
+
+### 改进
+- 工具定义面板左列表四栏分组：按 Pi Core（pi 内置能力，含 codemode/tool_search）/ Pi-Flash（PF 挂载，含 schedule_task/session_recall）/ Pi-Ext（pi 扩展）/ Mcp（外部接入网关，mcp__*）归类、组内字母序，分组头为两侧软线夹居中标签。(cb55a0e0, adcdfb49)
+- fn_bar 面板行尾 stop 列收窄 30px 回收；运行中状态文字换 stop 钮。(472bf6fe)
+- topbar 指示区间距微调：竖线→首 icon 16px、槽间 gap 11→10。(63f83e86, 4e48d949)
 ## [0.9.1] - 2026-12-05
 
 本次更新核心：
