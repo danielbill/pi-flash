@@ -471,15 +471,11 @@ fn changes_row(
                 }),
         );
         let dp = row.path.clone();
-        let weak_fold = weak.clone();
+        let weak_open = weak.clone();
+        // 039（2026-12-29 定案）：点目录条目 = 打开 diff 页（定位到目录
+        // 内首个变更文件）；勾选只在三态 checkbox 本身（上方 chg-tri）
         el = el.on_click(move |_, _, cx| {
-            let _ = weak_fold.update(cx, |c, cx| {
-                if !c.ws.expanded_dirs.remove(&dp) {
-                    c.ws.expanded_dirs.insert(dp.clone());
-                }
-                c.rebuild_tree();
-                cx.notify();
-            });
+            let _ = weak_open.update(cx, |c, cx| c.open_git_diff_tab(Some(dp.clone()), cx));
         });
         return el
             .child(super::rows::tree_right_click(&weak, &row))

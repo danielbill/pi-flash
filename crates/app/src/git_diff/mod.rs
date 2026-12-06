@@ -159,7 +159,8 @@ impl Chat {
                 chat.ws.diff_files = Arc::new(files);
                 chat.ws.diff_add_del = (total_add, total_del);
                 chat.rebuild_diff_rows();
-                // 一次性定位：滚到目标文件头并清旗标
+                // 一次性定位：滚到目标文件头并清旗标（target 也可以是
+                // 目录——文件树点目录条目时定位到目录内首个变更文件）
                 if let Some(target) = chat.ws.diff_target.take() {
                     let ix = chat.ws.diff_rows.iter().position(|r| {
                         r.kind == DiffRowKind::Header
@@ -167,7 +168,7 @@ impl Chat {
                                 .ws
                                 .diff_files
                                 .get(r.file)
-                                .is_some_and(|f| root.join(&f.path) == target)
+                                .is_some_and(|f| root.join(&f.path).starts_with(&target))
                     });
                     if let Some(ix) = ix {
                         vlist::scroll_handle(LIST_ID)
