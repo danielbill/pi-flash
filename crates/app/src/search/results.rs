@@ -284,16 +284,19 @@ fn render_block(
 ///
 /// 会话查询（`search/sessions.rs`）复用同一个 [`card_header`]，保证两种结果
 /// 面板的组头一模一样（用户 2026-10-21：会话查询「根据文件查询的界面改造」）。
-pub(super) struct HeaderCallbacks {
-    pub(super) open: Rc<dyn Fn(&mut gpui::App)>,
-    pub(super) toggle: Rc<dyn Fn(&mut gpui::App)>,
+pub(crate) struct HeaderCallbacks {
+    pub(crate) open: Rc<dyn Fn(&mut gpui::App)>,
+    pub(crate) toggle: Rc<dyn Fn(&mut gpui::App)>,
 }
 
-pub(super) fn card_header(
+/// `left`/`right`：收展钮之后 / 右端的自定义槽（039 git_diff 文件头复用
+/// 本件时，左塞暂存 checkbox、右塞统计 + Open File；搜索/会话查询传 None）。
+pub(crate) fn card_header(
     id: String,
     title: SharedString,
     sub: SharedString,
-    tail: Option<&'static str>,
+    left: Option<AnyElement>,
+    right: Option<AnyElement>,
     collapsed: bool,
     cb: HeaderCallbacks,
     t: &'static Theme,
@@ -360,6 +363,8 @@ pub(super) fn card_header(
                             t.text_dim,
                         )),
                 )
+                // 左槽（checkbox 等；自带 stop_propagation）
+                .children(left)
                 // 标题 + 副标题（Zed 的 `gap_0p5` = 2px，整块 flex_1）
                 .child(
                     div()
@@ -390,16 +395,8 @@ pub(super) fn card_header(
                                 .child(sub),
                         ),
                 )
-                .when_some(tail, |d, label| {
-                    d.child(
-                        div()
-                            .flex_shrink_0()
-                            .font_family(crate::appearance::panel_font().family)
-                            .text_size(crate::appearance::ui_size(11.))
-                            .text_color(rgb(t.text_dim))
-                            .child(SharedString::from(label)),
-                    )
-                }),
+                // 右槽（统计 / 徽标 / 按钮）
+                .children(right),
         )
         .into_any_element()
 }
@@ -429,7 +426,16 @@ fn header_row(
         block_ix.to_string(),
         name,
         dir,
-        block.path_only.then(|| tr("search.path_match")),
+        None,
+        block.path_only.then(|| {
+            div()
+                .flex_shrink_0()
+                .font_family(crate::appearance::panel_font().family)
+                .text_size(crate::appearance::ui_size(11.))
+                .text_color(rgb(t.text_dim))
+                .child(SharedString::from(tr("search.path_match")))
+                .into_any_element()
+        }),
         collapsed,
         HeaderCallbacks {
             open: Rc::new(move |cx| open(block_ix, 1, None, cx)),

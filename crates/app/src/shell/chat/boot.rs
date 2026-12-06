@@ -94,6 +94,7 @@ impl Chat {
                 md_preview_focus: cx.focus_handle(),
                 diff_files: std::sync::Arc::new(Vec::new()),
                 diff_rows: std::sync::Arc::new(Vec::new()),
+                diff_list_state: gpui::ListState::new(0, gpui::ListAlignment::Top, px(1000.)),
                 diff_add_del: (0, 0),
                 diff_refresh_gen: 0,
                 diff_files_root: PathBuf::new(),

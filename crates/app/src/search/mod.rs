@@ -22,7 +22,7 @@
 pub(crate) mod engine;
 mod panel;
 mod query;
-mod results;
+pub(crate) mod results;
 mod sessions;
 
 pub(crate) use panel::{opts_labels, view};

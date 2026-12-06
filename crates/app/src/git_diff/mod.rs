@@ -7,10 +7,11 @@
 //!
 //! 语义口径（用户定案）：
 //! - 入口唯一 = 点击「只看变更」文件条目（`open_git_diff_tab`）；
-//! - 本页 checkbox / Stage All / Unstage All = **真实 git 暂存区**（对齐
-//!   Zed）；文件树勾选提交域（`commit_pick`，勾选即暂存）保留不动——
-//!   两套并存，038-4 提交链先 reset 会清掉本页暂存，以最后操作为准；
-//! - Commit = 提交暂存区（原生 `git commit -m`，**不**自动 push）；
+//! - 本页 checkbox / Stage All = **真实 git 暂存区**（对齐 Zed）；文件树
+//!   勾选提交域（`commit_pick`，勾选即暂存）保留不动——两套并存，
+//!   038-4 提交链先 reset 会清掉本页暂存，以最后操作为准；
+//! - Commit = 提交暂存区并推送（2026-12-29 定案：先 commit 再后台
+//!   push 所有已提交内容，失败 toast）；
 //! - 一期渲染 = 红绿底白字，无语法高亮、无行内折叠 hunk。
 
 mod parse;
@@ -27,16 +28,17 @@ use crate::Chat;
 use crate::i18n::tr;
 use crate::services::git::{self, GitStatus};
 use crate::session::diff::CellKind;
-use crate::ui::vlist;
 
-/// vlist 句柄表 id（跨帧复用，gpui.md 滚动纪律）
-const LIST_ID: &'static str = "git-diff-list";
-/// 统一行高：文件头/@@ 带/diff 行同高（vlist 等高契约）
-pub(crate) const DIFF_ROW_H: f32 = 26.;
+/// diff 行高 = 文件字体一行（Zed 同款；文件头卡更高，list 可变行高）
+pub(crate) fn diff_line_h() -> f32 {
+    (crate::appearance::file_font().size * 1.5).round()
+}
 
-/// 单列 diff 行：双行号（旧/新）+ 文本。
+/// 单列 diff 行：双行号（旧/新）+ 文本。渲染只用新行号（2026-12-29
+/// 单列化），old_no 保留给解析单测与未来 Split 双栏样式。
 #[derive(Debug, Clone)]
 pub(crate) struct ULine {
+    #[allow(dead_code)]
     pub(crate) old_no: Option<u64>,
     pub(crate) new_no: Option<u64>,
     pub(crate) kind: CellKind,
@@ -171,8 +173,10 @@ impl Chat {
                                 .is_some_and(|f| root.join(&f.path).starts_with(&target))
                     });
                     if let Some(ix) = ix {
-                        vlist::scroll_handle(LIST_ID)
-                            .scroll_to_item_strict(ix, gpui::ScrollStrategy::Top);
+                        chat.ws.diff_list_state.scroll_to(gpui::ListOffset {
+                            item_ix: ix,
+                            offset_in_item: gpui::px(0.),
+                        });
                     }
                 }
                 cx.notify();
@@ -268,9 +272,28 @@ impl Chat {
         cx.notify();
     }
 
-    /// 提交暂存区（原生 `git commit -m`；不自动 push——自动推是文件树
-    /// 「提交&推送」链的语义）。on_submit 路径进来时**禁 read 输入框**
-    /// （gpui.md:183 双租约），消息由回调参数传入，清空走 defer。
+    /// 折叠/展开全部文件头（工具条「折叠全部」钮：全部已折叠时变展开）。
+    pub(crate) fn diff_collapse_all(&mut self, cx: &mut Context<Self>) {
+        let all_folded = !self.ws.diff_files.is_empty()
+            && self
+                .ws
+                .diff_files
+                .iter()
+                .all(|f| self.ws.diff_collapsed.contains(&f.path));
+        self.ws.diff_collapsed.clear();
+        if !all_folded {
+            for f in self.ws.diff_files.iter() {
+                self.ws.diff_collapsed.insert(f.path.clone());
+            }
+        }
+        self.rebuild_diff_rows();
+        cx.notify();
+    }
+
+    /// 提交并推送（2026-12-29 定案对齐 038-1）：提交暂存区成功后后台
+    /// push 所有已提交内容，失败 toast（`git.push_failed`）。on_submit
+    /// 路径进来时**禁 read 输入框**（gpui.md:183 双租约），消息由回调
+    /// 参数传入，清空走 defer。
     pub(crate) fn diff_commit_staged(&mut self, msg: &str, cx: &mut Context<Self>) {
         let Some(root) = self.ws.tree_root.clone() else {
             return;
@@ -294,6 +317,9 @@ impl Chat {
                     chat.set_status(tr("git_diff.committed").to_string(), cx);
                     chat.refresh_git(cx);
                     chat.refresh_diff(cx);
+                    // 提交即推（同 038-1 链）：后台 push 所有已提交内容，
+                    // 失败由 git_push_branch toast 提示
+                    chat.git_push_branch(cx);
                     cx.notify();
                 }
                 Err(e) => {
@@ -304,48 +330,9 @@ impl Chat {
         .detach();
     }
 
-    /// hunk 导航（工具条 ↑↓）：从 vlist 滚动位推当前视口顶行，找上/下一条
-    /// @@ 带，strict Top 定位。禁手写偏移（gpui.md 滚动纪律）。
-    pub(crate) fn diff_nav_hunk(&mut self, dir: isize, cx: &mut Context<Self>) {
-        let rows = self.ws.diff_rows.clone();
-        let files = self.ws.diff_files.clone();
-        let is_hunk = |r: &DiffRow| match &r.kind {
-            DiffRowKind::Row(ix) => files
-                .get(r.file)
-                .and_then(|f| f.rows.get(*ix))
-                .is_some_and(|u| matches!(u, URow::Hunk(_))),
-            DiffRowKind::Header => false,
-        };
-        let hunk_ixs: Vec<usize> = rows
-            .iter()
-            .enumerate()
-            .filter(|(_, r)| is_hunk(r))
-            .map(|(ix, _)| ix)
-            .collect();
-        let top = {
-            let y = vlist::scroll_handle(LIST_ID)
-                .0
-                .borrow()
-                .base_handle
-                .offset()
-                .y;
-            f32::from(-y) / DIFF_ROW_H
-        };
-        let jump = if dir > 0 {
-            // 下一条：视口顶行（不含）之后的第一个 @@ 带
-            hunk_ixs.into_iter().find(|&ix| (ix as f32) > top + 0.5)
-        } else {
-            hunk_ixs.into_iter().rev().find(|&ix| (ix as f32) < top)
-        };
-        let Some(ix) = jump else {
-            return;
-        };
-        vlist::scroll_handle(LIST_ID).scroll_to_item_strict(ix, gpui::ScrollStrategy::Top);
-        cx.notify();
-    }
-
-    /// 数据/折叠集变化后重建展平行表。
+    /// 数据/折叠集变化后重建展平行表（行数变，同步 splice 重测）。
     fn rebuild_diff_rows(&mut self) {
+        let old = self.ws.diff_rows.len();
         let mut v = Vec::new();
         for (fi, f) in self.ws.diff_files.iter().enumerate() {
             v.push(DiffRow {
@@ -362,7 +349,9 @@ impl Chat {
                 });
             }
         }
+        let new = v.len();
         self.ws.diff_rows = Arc::new(v);
+        self.ws.diff_list_state.splice(0..old, new);
     }
 }
 

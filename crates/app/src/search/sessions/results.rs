@@ -120,6 +120,7 @@ pub(super) fn results(chat: &mut Chat, weak: &WeakEntity<Chat>, t: &'static Them
                     group.title.clone(),
                     group.sub.clone(),
                     None,
+                    None,
                     is_collapsed,
                     HeaderCallbacks { open, toggle },
                     t,

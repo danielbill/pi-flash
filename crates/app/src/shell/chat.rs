@@ -178,6 +178,9 @@ pub(crate) struct WsUi {
     pub(crate) diff_files: std::sync::Arc<Vec<crate::git_diff::UDiffFile>>,
     /// 展平后的渲染行（文件头/@@带/diff 行）；数据或折叠集变化时重建
     pub(crate) diff_rows: std::sync::Arc<Vec<crate::git_diff::DiffRow>>,
+    /// 列表状态（可变行高：文件头卡 2 行 + diff 行 1 行，Zed 同款；
+    /// 2026-12-29 从等高 vlist 换来）
+    pub(crate) diff_list_state: gpui::ListState,
     /// 全量 +n -n 统计
     pub(crate) diff_add_del: (u64, u64),
     /// refresh_diff 请求序号（后台换入守卫，同 git_refresh_gen）
