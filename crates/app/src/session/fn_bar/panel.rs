@@ -274,11 +274,11 @@ fn row(
         } else {
             t.text_dim
         }))
-        .w_full()
-        // 标题单行截断（2026-12-06 用户令）：命令可能很长，换行会把行高撑炸
+        // 标题单行截断（2026-12-06 用户令）：命令可能很长，换行会溢出固定行高、
+        // 画进相邻行（重叠）。min_w_0 必须有：flex item 默认 min-width:auto，
+        // nowrap 长文本会把自身撑宽、截断永不触发（kit/row.rs 注释同款教训）
+        .min_w_0()
         .single_line()
-        .text_ellipsis()
-        .overflow_hidden()
         .when(clickable, move |d| {
             d.cursor_pointer()
                 .hover(|s| s.text_color(rgb(t.accent)))
@@ -367,6 +367,8 @@ fn row(
         // uniform_list 的行是 fit-content：不写 w_full 分隔线只有内容宽
         .w_full()
         .h(px(row_h()))
+        // 兕底：行内容超出固定行高直接裁剪，不许画进相邻行（长标题重叠教训）
+        .overflow_hidden()
         // 左 12 内容留白；右 12 = 滚动条让位
         .pl(px(space::SP6))
         .pr(px(space::SP6))
