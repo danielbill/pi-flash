@@ -190,14 +190,11 @@ export function backgroundReceipt(
 	snap: TaskSnapshot,
 	opts: { timeoutMs?: number; tail?: string; foregroundSeconds?: number } = {},
 ): ToolTextResult {
-	// zcode 文案同构：超过阻塞预算被转后台时，第一句必须说清「不是失败、仍在跑、
-	// 完成会叫你」；派发即转后台（声明了更长的 timeout）则直说 Started。
-	const head =
-		(opts.foregroundSeconds ?? 0) > 0
-			? `Command exceeded the ${opts.foregroundSeconds}s blocking budget and was moved to the background (ID: ${snap.taskId}, pid ${snap.pid ?? "?"}, ${snap.shell}) — it is still running; you will be notified when it exits (status + duration, failure and kill included).`
-			: `Started ${snap.taskId} (pid ${snap.pid ?? "?"}, ${snap.shell}) — running in background; you will be notified when it exits (status + duration, failure and kill included).`;
+	// 回执文案定稿（2026-12-06 用户两次拍板）：就是旧 run_async 那套，一字不改。
+	// 「超预算被转后台」这类 zcode 原文**不进回执**——模型不需要知道内部为何转后台，
+	// 它只需要 taskId + 输出路径 + 「结束回合等唤醒」。
 	const lines = [
-		head,
+		`Started ${snap.taskId} (pid ${snap.pid ?? "?"}, ${snap.shell}) — running in background; you will be notified when it exits (status + duration, failure and kill included).`,
 		`command: ${shortCommand(snap.command, 200)}`,
 		`output: ${snap.outputPath}`,
 		`timeout: ${opts.timeoutMs === undefined ? `${DEFAULT_TIMEOUT_MS / 60_000} min (default)` : fmtDuration(opts.timeoutMs)} — auto-stopped and notified on expiry.`,
