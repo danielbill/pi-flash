@@ -195,11 +195,59 @@ impl Chat {
     }
 
     /// Stage / Unstage 一个文件（真实暂存区；后台跑完 git 面与本页一起刷）。
+    /// 乐观翻转（Zed GitStore 乐观 pending 的快照版等价物）：勾选/全选
+    /// 点击瞬间先改内存 staged 并重绘（checkbox/统计 (n)/全部勾选文案
+    /// 立即变），git 子进程后台跑，完成后 refresh_git+refresh_diff 用
+    /// 真实结果对账——失败时刷新自动回滚成真相。git diff HEAD 内容与
+    /// index 无关（+a−b 不变），乐观期唯一会变的只有 staged 布尔，
+    /// 渲染必然正确。paths 空 = 全量（Stage All 链）。
+    fn optimistic_flip(&mut self, paths: &[PathBuf], stage: bool, cx: &mut Context<Self>) {
+        let all = paths.is_empty();
+        let mut diff_v = (*self.ws.diff_files).clone();
+        let mut hit = false;
+        for f in diff_v.iter_mut() {
+            // diff 页存仓库相对路径，调用方传绝对路径：后缀匹配兑容
+            let matched = all
+                || paths.iter().any(|p| {
+                    let (ps, fs) = (p.to_string_lossy(), f.path.as_str());
+                    ps.eq_ignore_ascii_case(fs) || ps.to_lowercase().ends_with(&fs.to_lowercase())
+                });
+            if matched && f.staged != stage {
+                f.staged = stage;
+                hit = true;
+            }
+        }
+        if hit {
+            self.ws.diff_files = Arc::new(diff_v);
+        }
+        // 文件树镜像（GitFile.path = 绝对路径）：同步翻，勾选列/(n) 同帧变
+        let mut ghit = false;
+        for g in self.ws.git_files.iter_mut() {
+            let matched = all
+                || paths.iter().any(|p| {
+                    let (ps, gs) = (
+                        p.to_string_lossy().to_lowercase(),
+                        g.path.to_string_lossy().to_lowercase(),
+                    );
+                    ps == gs || ps.ends_with(&gs) || gs.ends_with(&ps)
+                });
+            if matched && g.staged != stage {
+                g.staged = stage;
+                ghit = true;
+            }
+        }
+        if hit || ghit {
+            cx.notify();
+        }
+    }
+
     pub(crate) fn diff_stage_file(&mut self, path: &str, stage: bool, cx: &mut Context<Self>) {
         let Some(root) = self.ws.tree_root.clone() else {
             return;
         };
         let rel = PathBuf::from(path);
+        // 乐观先行：点击同帧翻转 UI，git 后台跑完再对账（2026-12-30）
+        self.optimistic_flip(&[rel.clone()], stage, cx);
         let cwd_err = root.clone();
         cx.spawn(async move |this, cx| {
             let res = cx
@@ -240,6 +288,8 @@ impl Chat {
         if paths.is_empty() {
             return;
         }
+        // 乐观先行（同 diff_stage_file）
+        self.optimistic_flip(&paths, stage, cx);
         cx.spawn(async move |this, cx| {
             let res = cx
                 .background_spawn(async move {
@@ -269,6 +319,8 @@ impl Chat {
         let Some(root) = self.ws.tree_root.clone() else {
             return;
         };
+        // 乐观先行（同 diff_stage_file）：全选钮点击零迟滞
+        self.optimistic_flip(&[], stage, cx);
         cx.spawn(async move |this, cx| {
             let res = cx
                 .background_spawn(async move {
