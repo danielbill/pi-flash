@@ -70,8 +70,9 @@ pub(crate) fn session_info_dialog(
         .into_any_element()
 }
 
-/// 当前选中的工具：`tool_sel` 命中就用它，否则回落列表首项（pi-web
-/// ToolDefinitionsPanel 的 selectedToolName ?? activeTools[0] 同义）。
+/// 当前选中的工具：`tool_sel` 命中就用它，否则回落分组排序后的全局首项
+/// （= 列表展示首行，pi-web ToolDefinitionsPanel 的 selectedToolName ??
+/// activeTools[0] 同义；排序口径同 `grouped_tools`）。
 fn selected_tool<'a>(
     chat: &Chat,
     tools: Option<&'a [pi_link::transcript::ToolDecl]>,
@@ -80,7 +81,7 @@ fn selected_tool<'a>(
         .tool_sel
         .as_deref()
         .and_then(|name| tools.and_then(|list| list.iter().find(|t| t.name == name)))
-        .or_else(|| tools.and_then(|list| list.first()))
+        .or_else(|| tools.and_then(pi_link::transcript::grouped_first))
 }
 
 /// 空态/未加载态文案（pi-web `.system-prompt-empty` / `.tool-definitions-empty`：

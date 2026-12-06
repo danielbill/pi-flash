@@ -7,6 +7,7 @@ use super::{empty_state, selected_tool};
 use crate::Chat;
 use crate::appearance::theme::Theme;
 use crate::i18n::{tf, tr};
+use pi_link::transcript::{ToolDecl, ToolOrigin};
 
 // ---------------------------------------------------------------------------
 // ToolDefinitionsPanel.tsx：左列表（启用中的工具名）+ 右详情（描述/参数）
@@ -134,10 +135,13 @@ fn param_fields(parameters: &serde_json::Value) -> Vec<ParamField> {
 /// 左导航位的工具列表 —— 与设置弹窗左导航同款外观（200px、nav 底、左下倒角、
 /// 行 = 11px 等宽名 + 选中 bg_selected + 左侧 2px accent 竖条），选中态存
 /// `Chat.tool_sel`（pi-web 的 selectedToolName）。
+///
+/// 三栏分组（Pi Core / Pi-Flash / Pi-Ext）+ 组内字母序，排序口径唯一来源
+/// 是 `pi_link::transcript::grouped_tools`；空组不渲染。
 pub(super) fn tool_list(
     chat: &Chat,
     weak: &gpui::WeakEntity<Chat>,
-    tools: Option<&[pi_link::transcript::ToolDecl]>,
+    tools: Option<&[ToolDecl]>,
     t: &Theme,
 ) -> gpui::AnyElement {
     let selected = selected_tool(chat, tools);
@@ -148,12 +152,19 @@ pub(super) fn tool_list(
         .overflow_y_scroll();
     match tools {
         Some(list_tools) if !list_tools.is_empty() => {
-            let mut rows: Vec<gpui::AnyElement> = Vec::new();
-            for decl in list_tools {
-                let active = selected.is_some_and(|s| s.name == decl.name);
-                rows.push(tool_row(decl, active, weak, t));
+            list = list.flex().flex_col();
+            let mut first_group = true;
+            for (origin, group) in pi_link::transcript::grouped_tools(list_tools) {
+                if group.is_empty() {
+                    continue;
+                }
+                list = list.child(group_header(origin, first_group, t));
+                first_group = false;
+                for decl in group {
+                    let active = selected.is_some_and(|s| s.name == decl.name);
+                    list = list.child(tool_row(decl, active, weak, t));
+                }
             }
-            list = list.flex().flex_col().children(rows);
         }
         Some(_) => {
             list = list.child(empty_state(tr("tool_defs.no_active_tools"), t, true));
@@ -178,10 +189,28 @@ pub(super) fn tool_list(
         .into_any_element()
 }
 
+/// 分组小标题（Pi Core / Pi-Flash / Pi-Ext）：10px semibold、dim，与工具行
+/// 左缘对齐；`first` = 首组少上边距（列表顶不空一大截）。
+fn group_header(origin: ToolOrigin, first: bool, t: &Theme) -> gpui::AnyElement {
+    div()
+        .px(px(10.))
+        .mt(px(if first { 2. } else { 12. }))
+        .mb(px(4.))
+        .text_size(crate::appearance::ui_size(10.))
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .text_color(rgb(t.text_dim))
+        .child(tr(match origin {
+            ToolOrigin::Core => "tool_defs.group_core",
+            ToolOrigin::Flash => "tool_defs.group_flash",
+            ToolOrigin::Ext => "tool_defs.group_ext",
+        }))
+        .into_any_element()
+}
+
 /// 左导航一行（设置弹窗 nav_items 同款）：选中 = bg_selected + semibold +
 /// 左侧 2px accent 竖条。
 fn tool_row(
-    decl: &pi_link::transcript::ToolDecl,
+    decl: &ToolDecl,
     active: bool,
     weak: &gpui::WeakEntity<Chat>,
     t: &Theme,
@@ -224,8 +253,8 @@ fn tool_row(
 
 /// 右列详情：描述 / 参数表。pi-web `.tool-definition-*`。
 pub(super) fn tool_detail(
-    selected: Option<&pi_link::transcript::ToolDecl>,
-    tools: Option<&[pi_link::transcript::ToolDecl]>,
+    selected: Option<&ToolDecl>,
+    tools: Option<&[ToolDecl]>,
     t: &Theme,
 ) -> gpui::AnyElement {
     let Some(decl) = selected else {

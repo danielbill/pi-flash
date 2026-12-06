@@ -138,6 +138,88 @@ pub fn segments(
     out
 }
 
+/// 工具来源三栏（PF 工具定义面板左列表分组展示用；与 token 估算的
+/// [`SystemBucket`] 是两套口径——那边按 token 成本分桶，这边按产品归属）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolOrigin {
+    /// pi 核心内置（[`CORE_TOOLS`]）+ `mcp` 网关（pi 自带，非扩展）
+    Core,
+    /// PF 宿主自有：三个宿主扩展 + plan 模式工具注入
+    Flash,
+    /// 其余 = pi 扩展 / npm 包 / MCP 网关动态注册的工具
+    Ext,
+}
+
+/// PF 宿主自有工具名名单（来源）：
+/// - `pf-subagents`（[`crate::subagents`]）：`agent` / `subagent_send` /
+///   `subagent_interrupt` / `subagent_list`
+/// - `pfctx-manager`（[`crate::pfctx_manager`]）：`pfctx_manager`
+/// - `pf-taskrunner`（[`crate::taskrunner`]）：`run_async` / `query_tasks` /
+///   `stop_task`
+/// - plan 模式扩展（app `mode::PRESENT_PLAN_TOOL`）：`present_plan`
+///
+/// 声明无来源字段，同 [`CORE_TOOLS`] 一样靠名单差集；扩展侧改名由
+/// parity 测试与 app 侧接线测试把关。
+const FLASH_TOOLS: &[&str] = &[
+    "agent",
+    "pfctx_manager",
+    "present_plan",
+    "query_tasks",
+    "run_async",
+    "stop_task",
+    "subagent_interrupt",
+    "subagent_list",
+    "subagent_send",
+];
+
+/// 单个工具名的归属判定（[`grouped_tools`] 的分桶核）。
+pub fn tool_origin(name: &str) -> ToolOrigin {
+    if name == "mcp" || CORE_TOOLS.contains(&name) {
+        ToolOrigin::Core
+    } else if FLASH_TOOLS.contains(&name) {
+        ToolOrigin::Flash
+    } else {
+        ToolOrigin::Ext
+    }
+}
+
+/// 三栏分组（顺序固定 Core / Flash / Ext，空组保留由展示层决定去留），
+/// 组内按字母序（case-insensitive，原名决胜）——PF 工具定义面板左列表
+/// 「分组 + 组内字母序」的唯一排序口径。
+pub fn grouped_tools<'a>(tools: &'a [ToolDecl]) -> Vec<(ToolOrigin, Vec<&'a ToolDecl>)> {
+    let mut groups: Vec<(ToolOrigin, Vec<&ToolDecl>)> = vec![
+        (ToolOrigin::Core, Vec::new()),
+        (ToolOrigin::Flash, Vec::new()),
+        (ToolOrigin::Ext, Vec::new()),
+    ];
+    for decl in tools {
+        let idx = match tool_origin(&decl.name) {
+            ToolOrigin::Core => 0,
+            ToolOrigin::Flash => 1,
+            ToolOrigin::Ext => 2,
+        };
+        groups[idx].1.push(decl);
+    }
+    for (_, group) in &mut groups {
+        group.sort_by(|a, b| {
+            a.name
+                .to_lowercase()
+                .cmp(&b.name.to_lowercase())
+                .then_with(|| a.name.cmp(&b.name))
+        });
+    }
+    groups
+}
+
+/// 分组排序后的全局首项（空组跳过）——面板「未选中回落列表首项」与展示
+/// 首行一致的口径。
+pub fn grouped_first<'a>(tools: &'a [ToolDecl]) -> Option<&'a ToolDecl> {
+    grouped_tools(tools)
+        .into_iter()
+        .flat_map(|(_, group)| group.into_iter())
+        .next()
+}
+
 /// 各桶的工具声明（只含有声明的桶，按 SYSTEM_BUCKETS 顺序）：文本区
 /// 「调用声明」折叠块与 [`breakdown`] 的声明 token 共用同一分桶。
 pub fn declarations(sys: &TranscriptSystem) -> Vec<(SystemBucket, Vec<ToolDecl>)> {

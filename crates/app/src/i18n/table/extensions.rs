@@ -59,6 +59,10 @@ pub(super) const TABLE: &[(&str, &str, &str, &str)] = &[
     // top panel：工具定义（pi-web tools.*）
     ("tool_defs.not_loaded", "工具定义尚未加载", "工具定義尚未載入", "Tool definitions have not loaded yet"),
     ("tool_defs.no_active_tools", "没有启用的工具", "沒有啟用的工具", "No active tools"),
+    // 左列表三栏分组（产品名，三语同形）
+    ("tool_defs.group_core", "Pi Core", "Pi Core", "Pi Core"),
+    ("tool_defs.group_flash", "Pi-Flash", "Pi-Flash", "Pi-Flash"),
+    ("tool_defs.group_ext", "Pi-Ext", "Pi-Ext", "Pi-Ext"),
     ("tool_defs.description", "描述", "描述", "Description"),
     ("tool_defs.params", "参数", "參數", "Parameters"),
     ("tool_defs.parameters", "{count} 个参数", "{count} 個參數", "{count} parameters"),
