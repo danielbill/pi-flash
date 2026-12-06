@@ -274,10 +274,11 @@ fn row(
         } else {
             t.text_dim
         }))
-        // 标题单行截断（2026-12-06 用户令）：命令可能很长，换行会溢出固定行高、
-        // 画进相邻行（重叠）。min_w_0 必须有：flex item 默认 min-width:auto，
-        // nowrap 长文本会把自身撑宽、截断永不触发（kit/row.rs 注释同款教训）
+        // 标题单行截断（2026-12-06 用户令）：宽度 = 组件宽（w_full），超出才截。
+        // 两个坑都踩过：无 w_full → 文本 leaf 无确定宽，truncate 拿 0 宽只剩
+        // 「…」；无 min_w_0 → flex 里 nowrap 文本把自身撑宽、截断永不触发
         .min_w_0()
+        .w_full()
         .single_line()
         .when(clickable, move |d| {
             d.cursor_pointer()
