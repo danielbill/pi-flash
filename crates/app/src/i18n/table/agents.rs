@@ -159,5 +159,5 @@ pub(super) const TABLE: &[(&str, &str, &str, &str)] = &[
     ("agent_task.status.cancelled", "已取消", "已取消", "Cancelled"),
     ("agent_task.status.killed", "已终止", "已終止", "Killed"),
     ("agent_task.status.stopped", "已停止", "已停止", "Stopped"),
-    ("agent_task.status.lost", "已失联", "已失聯", "Lost"),
+    ("agent_task.status.lost", "已失效", "已失效", "Lost"),
 ];
