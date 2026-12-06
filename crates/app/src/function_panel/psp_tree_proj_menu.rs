@@ -38,7 +38,10 @@ pub(crate) fn tree_proj_menu_layer(
         chat.dlg.tree_proj_menu = None;
         return div().into_any_element();
     };
-    // (名字, 路径, 是否当前)：当前态渲染期判定一次，行闭包只吃快照
+    // (名字, 路径, 是否当前)：当前态渲染期判定一次，行闭包只吃快照。
+    // 勾选比对**树根**（ws.tree_root）而非 cwd——树与 cwd 已解绑
+    // （2026-12-02），本菜单切的是树根，勾选必须跟树根走（toggle 打开时
+    // 键盘高亮落位同款判据）
     let items: Vec<(String, std::path::PathBuf, bool)> =
         chat.psp
             .projects
@@ -47,7 +50,7 @@ pub(crate) fn tree_proj_menu_layer(
                 (
                     g.name.clone(),
                     g.path.clone(),
-                    chat.ws.cwd.as_deref().is_some_and(|cur| {
+                    chat.ws.tree_root.as_deref().is_some_and(|cur| {
                         same_ws(&g.path.to_string_lossy(), &cur.to_string_lossy())
                     }),
                 )
