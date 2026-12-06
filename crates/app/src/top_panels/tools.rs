@@ -136,7 +136,7 @@ fn param_fields(parameters: &serde_json::Value) -> Vec<ParamField> {
 /// 行 = 11px 等宽名 + 选中 bg_selected + 左侧 2px accent 竖条），选中态存
 /// `Chat.tool_sel`（pi-web 的 selectedToolName）。
 ///
-/// 三栏分组（Pi Core / Pi-Flash / Pi-Ext）+ 组内字母序，排序口径唯一来源
+/// 四栏分组（Pi Core / Pi-Flash / Pi-Ext / MCP）+ 组内字母序，排序口径唯一来源
 /// 是 `pi_link::transcript::grouped_tools`；空组不渲染。
 pub(super) fn tool_list(
     chat: &Chat,
@@ -189,21 +189,39 @@ pub(super) fn tool_list(
         .into_any_element()
 }
 
-/// 分组小标题（Pi Core / Pi-Flash / Pi-Ext）：10px semibold、dim，与工具行
-/// 左缘对齐；`first` = 首组少上边距（列表顶不空一大截）。
+/// 分组小标题（Pi Core / Pi-Flash / Pi-Ext / MCP）：soft 分隔线样式——标签居中，
+/// 两侧各接一条 1px 弱边框色软线（—— Pi Core ——），容器两侧 5px 内距；
+/// `first` = 首组少上边距（列表顶不空一大截）。
 fn group_header(origin: ToolOrigin, first: bool, t: &Theme) -> gpui::AnyElement {
+    let line = || {
+        div()
+            .flex_1()
+            .h(px(1.))
+            .rounded(px(0.5))
+            .bg(gpui::rgba(crate::appearance::theme::border_alpha(t, 0x66)))
+    };
     div()
-        .px(px(10.))
+        .px(px(5.))
         .mt(px(if first { 2. } else { 12. }))
         .mb(px(4.))
-        .text_size(crate::appearance::ui_size(10.))
-        .font_weight(gpui::FontWeight::SEMIBOLD)
-        .text_color(rgb(t.text_dim))
-        .child(tr(match origin {
-            ToolOrigin::Core => "tool_defs.group_core",
-            ToolOrigin::Flash => "tool_defs.group_flash",
-            ToolOrigin::Ext => "tool_defs.group_ext",
-        }))
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .child(line())
+        .child(
+            div()
+                .flex_shrink_0()
+                .text_size(crate::appearance::ui_size(10.))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(rgb(t.text_dim))
+                .child(tr(match origin {
+                    ToolOrigin::Core => "tool_defs.group_core",
+                    ToolOrigin::Flash => "tool_defs.group_flash",
+                    ToolOrigin::Ext => "tool_defs.group_ext",
+                    ToolOrigin::Mcp => "tool_defs.group_mcp",
+                })),
+        )
+        .child(line())
         .into_any_element()
 }
 
