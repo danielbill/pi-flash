@@ -6,7 +6,6 @@ Pi Flash ： Pi在Windows上的极速 Shell ！
 需要 Node.js ≥ 22.19
 > 平台范围：**仅 Windows x64**
 
-
 ## 演示
 
 ![pi-flash 演示动画](docs/images/pf-intro.gif)
