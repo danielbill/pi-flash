@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { FOREGROUND_SLEEP_MIN_SECONDS } from "../src/constants.ts";
-import { evaluateForegroundSleep, splitTopLevel } from "../src/sleep-guard.ts";
+import { FOREGROUND_TIMEOUT_BUDGET_SECONDS } from "../src/constants.ts";
+import { evaluateForegroundBudget, evaluateForegroundSleep, splitTopLevel } from "../src/sleep-guard.ts";
 
 const block = (command: string) =>
 	evaluateForegroundSleep(command, { posixShell: true });
@@ -98,12 +99,39 @@ test("空命令/纯注释放行", () => {
 	assert.ok(allow("# a\n# b\n"));
 });
 
-test("闸门面收敛：只剩 sleep 一道硬闸（timeout 闸与空转闸均已删，钉住防复活）", async () => {
-	// 2026-12-06 与 zcode 对齐：25s 只作用于 `sleep`；timeout 只钳制不拦，
-	// 裸 echo 空转是无界枚举的可绕词法闸，zcode 也没有。等待靠提示词层治理。
+test("预算闸：显式 timeout > 120s 拦，≤120 放行（zcode DEFAULT_BASH_TIMEOUT_MS）", () => {
+	// 真机实录：water-world capture.py 前台配 timeout:240 → 阻塞 turn 四分钟
+	// 且到点被杀活白干。zcode 到 120s 预算会 auto_on_timeout 转后台，pi 不能，
+	// 所以只能派发前拒绝并指向 run_async。
+	assert.equal(FOREGROUND_TIMEOUT_BUDGET_SECONDS, 120);
+	assert.equal(evaluateForegroundBudget(240)?.seconds, 240);
+	assert.equal(evaluateForegroundBudget(121)?.seconds, 121);
+	// 预算内是正当前台阻塞（zcode 默认预算），不得误伤
+	assert.equal(evaluateForegroundBudget(120), null);
+	assert.equal(evaluateForegroundBudget(30), null);
+	assert.equal(evaluateForegroundBudget(25), null);
+	// 缺省 / 非法值：交 pi 原生报错，不当信号
+	assert.equal(evaluateForegroundBudget(undefined), null);
+	assert.equal(evaluateForegroundBudget("240"), null);
+	assert.equal(evaluateForegroundBudget(0), null);
+	assert.equal(evaluateForegroundBudget(-5), null);
+	assert.equal(evaluateForegroundBudget(Number.NaN), null);
+	assert.equal(evaluateForegroundBudget(Number.POSITIVE_INFINITY), null);
+});
+
+test("预算闸文案：点名击杀上限语义 + 给 run_async 具体写法", () => {
+	const reason = evaluateForegroundBudget(240)?.reason ?? "";
+	assert.match(reason, /240s timeout, over the 120s foreground budget/);
+	assert.match(reason, /kill-cap, not a patience setting/);
+	assert.match(reason, /work lost/);
+	assert.match(reason, /run_async\(\{ command:/);
+});
+
+test("闸门面：sleep + 预算两道硬闸；空转闸不得复活", async () => {
 	const mod = await import("../src/sleep-guard.ts");
-	assert.equal("evaluateForegroundTimeout" in mod, false, "timeout 前置闸不应复活");
-	assert.equal("evaluateNoopWait" in mod, false, "空转闸不应复活");
+	assert.equal("evaluateForegroundSleep" in mod, true);
+	assert.equal("evaluateForegroundBudget" in mod, true);
+	assert.equal("evaluateNoopWait" in mod, false, "空转闸不应复活（无界枚举 + 可绕）");
 });
 
 test("splitTopLevel：保留引号内分隔符，深度内不切", () => {

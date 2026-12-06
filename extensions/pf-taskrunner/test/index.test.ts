@@ -92,20 +92,26 @@ test("tool_call 钩子：sleep 30 被 block，报错指向 run_async", () => {
 	assert.equal(hook({ toolName: "bash", input: {} }, ctxOf(process.cwd())), undefined);
 });
 
-test("tool_call 钩子：显式 timeout 不再前置拦截（2026-12-06 复盘删闸，zcode 从不拦 timeout）", () => {
+test("tool_call 钩子：前台 timeout 超 120s 预算被 block（真机 capture.py 240s），≤120 放行", () => {
 	const fake = mountFakePi();
 	const hook = fake.hooks.get("tool_call");
 	assert.ok(hook);
-	// zcode 只做 min(输入||120s, 600s) 钳制且超时转后台，从不拒绝 timeout：
-	// `cargo test` 配 timeout:120 是默认预算内的正当用法，不得误伤。
-	assert.equal(
-		hook({ toolName: "bash", input: { command: "cargo test -p app", timeout: 1200 } }, ctxOf(process.cwd())),
-		undefined,
-	);
+
+	// zcode 到 120s 预算转后台；pi 到点是杀进程（活白干），只能派发前拒。
+	const blocked = hook(
+		{ toolName: "bash", input: { command: "python scripts/capture.py . test --out frames", timeout: 240 } },
+		ctxOf(process.cwd()),
+	) as { block?: boolean; reason?: string };
+	assert.equal(blocked.block, true);
+	assert.match(blocked.reason ?? "", /240s timeout, over the 120s foreground budget/);
+	assert.match(blocked.reason ?? "", /run_async/);
+
+	// 预算内（zcode 默认 120s）是正当前台：不误伤 cargo test + timeout:120
+	assert.equal(hook({ toolName: "bash", input: { command: "cargo test", timeout: 120 } }, ctxOf(process.cwd())), undefined);
+	assert.equal(hook({ toolName: "bash", input: { command: "npm run build", timeout: 90 } }, ctxOf(process.cwd())), undefined);
+	// 缺省 timeout / 非 bash 工具：不管
 	assert.equal(hook({ toolName: "bash", input: { command: "cargo check" } }, ctxOf(process.cwd())), undefined);
-	assert.equal(hook({ toolName: "bash", input: { command: "ls", timeout: 25 } }, ctxOf(process.cwd())), undefined);
-	// 非字符串 command（参数残缺）直接放行，交 pi 原生校验
-	assert.equal(hook({ toolName: "bash", input: { timeout: 1200 } }, ctxOf(process.cwd())), undefined);
+	assert.equal(hook({ toolName: "read", input: { command: "x", timeout: 240 } }, ctxOf(process.cwd())), undefined);
 });
 
 test("tool_call 钩子：裸 echo 不再拦（空转闸已删，与 zcode 同构只剩 sleep 闸）", () => {

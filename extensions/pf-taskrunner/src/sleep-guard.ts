@@ -26,7 +26,7 @@
  * （wait-protocol.ts 的 background_wait 节）+ run_async 出口，不在拦命令。
  */
 
-import { FOREGROUND_SLEEP_MIN_SECONDS } from "./constants.ts";
+import { FOREGROUND_SLEEP_MIN_SECONDS, FOREGROUND_TIMEOUT_BUDGET_SECONDS } from "./constants.ts";
 
 /** 超长命令不再尝试切分（zcode 同款阈值）：按整条原文匹配。 */
 const MAX_PARSED_LENGTH = 10_000;
@@ -50,6 +50,44 @@ const ADVICE =
 	"To wait for a condition, call run_async with an until-loop (e.g. run_async(\"until <check>; do sleep 2; done\")); you are notified when it exits. " +
 	"To wait for a command you started, call run_async directly. " +
 	"Do not chain shorter sleeps to work around this block.";
+
+/**
+ * 前台阻塞预算闸（zcode `auto_on_timeout` 在 pi 上的等价物，与 sleep 闸并列为
+ * 唯一两道硬闸）。
+ *
+ * 病根：pi 的 `bash` 没有「超过预算就转后台」——`timeout` 参数是**击杀上限**，
+ * 到点进程被杀、干活全白（zcode 到点是转后台继续跑）。模型给一个截图脚本配
+ * `timeout: 240` 就是拿 turn 换 4 分钟阻塞，还赌它 4 分钟内能完（真机实录：
+ * water-world capture.py 240s）。所以声明超预算的后台化候选必须在派发前拒。
+ *
+ * 阈值取 zcode 的真实预算 `DEFAULT_BASH_TIMEOUT_MS`（120s）——**不是** sleep 闸的
+ * 25s（25s 在 zcode 只用于拦 `sleep` 命令；把它套到 `timeout` 参数上是我此前的
+ * 误读，既误伤 `cargo test`+`timeout:120` 这类正当用法，又制造了「退守写
+ * timeout:15」的 Goodhart 边界）。
+ *
+ * 自限：缺省 timeout 不拦（快命令都不传，无法预知时长）；非数字/≤0 交 pi 原生
+ * 报错；≤120s 不拦（zcode 默认预算内的前台阻塞是正当的）。
+ */
+export interface ForegroundBudgetVerdict {
+	/** 超预算的显式 timeout 值（秒）。 */
+	seconds: number;
+	/** 回给模型的完整拒绝文字（含正确写法）。 */
+	reason: string;
+}
+
+export function evaluateForegroundBudget(timeout: unknown): ForegroundBudgetVerdict | null {
+	if (typeof timeout !== "number" || !Number.isFinite(timeout) || timeout <= 0) return null;
+	// 有意的宽限：恰好等于预算的不拦（与 zcode 一致，120s 是允许值）。
+	if (timeout <= FOREGROUND_TIMEOUT_BUDGET_SECONDS) return null;
+	return {
+		seconds: timeout,
+		reason:
+			`Blocked: this foreground \`bash\` call declares a ${timeout}s timeout, over the ${FOREGROUND_TIMEOUT_BUDGET_SECONDS}s foreground budget. ` +
+			"The bash timeout parameter is a kill-cap, not a patience setting: the turn blocks for up to that long and then the process is killed, work lost. " +
+			"Run long or unpredictable-duration work with run_async instead (it survives across turns, and you are notified when it exits): " +
+			'run_async({ command: "<the same command>", description: "<what it does>" }).',
+	};
+}
 
 /**
  * 判定一条 `bash` 命令是否该被拦。返回 `null` = 放行。

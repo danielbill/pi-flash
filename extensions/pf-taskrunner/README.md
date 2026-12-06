@@ -26,41 +26,28 @@
 - 阈值 `FOREGROUND_SLEEP_MIN_SECONDS = 25` 与 `run_async` 描述**读同一常量**；
 - 只查第一个顶层元素（`echo a; sleep 30` 放行）、`<25s` 放行、`cmd`/`legacy-shell`
   方言放行、后台不可用放行——自限与 zcode 一致，不做额外花样。
+- 这是 zcode 那唯一一道硬闸的逐字同构版本（`bash-semantics.ts:335-385`）。
 
-## 空转闸（第三道，2026-12 真机 echo 毛病）
-
-sleep/timeout 两道词法闸把模型教会了「边界退守」：run_async 派发后改用
-`bash echo wait-captureN` + `timeout: 15` 空转循环等通知（echo 瞬回，timeout 是
-击杀上限不是等待时长）——病从命令文本升级到行为：瞬时无副作用原语在等待语境
-里烧 turn。`evaluateNoopWait` 拦「单个顶层元素的裸 echo（无重定向/管道/命令
-替换）× 等待语境（有 running 任务，或调用带显式 timeout）」，报错点名正确做法
-（结束回合等唤醒）并把替代原语（true/pwd/date/短 sleep）一并禁掉，防继续打地鼠。
-
-- 无等待语境的裸 echo（多半是测工具）放行，零误伤；
-- `echo > f`、`echo | tee`、`cd x && echo`、`echo $(date)` 有真实副作用，放行；
-- `/bin/echo`、`true`/`pwd` 等其他原语 v1 不拦（靠教学文案点名，不无限加关键词）。
-
-## 闸门清单（就一道：sleep）
+## 闸门清单（两道：sleep + 前台预算）
 
 | 闸 | 判据 | 与 zcode 的关系 |
 |---|---|---|
-| sleep | 首顶层元素是裸 `sleep N`，N ≥ 25 | **完全相同**（阈值、放行面、文案结构均照抄） |
+| sleep | 首顶层元素是裸 `sleep N`，N ≥ 25 | **完全相同**（阈值/放行面/文案结构均照抄） |
+| 前台预算 | 显式 `timeout > 120s` | 翻译 `auto_on_timeout`：zcode 到 120s 预算**转后台**，pi 只能阻塞到点**被杀**，所以派发前拒绝并指向 `run_async` |
 
-**已删的两道闸（2026-12-06，用户追问「为什么还需要空转闸」后清掉）**：
+**两个数不能混**（2026-12-06 两轮复盘，真机各栽一次）：
 
-1. **timeout 前置闸**（显式 `timeout > 25s` 一律拦）：把 zcode 的 25s **误套到 timeout 参数**上。
-   核对源码（`bash-timeout-policy.ts` / `bash-semantics.ts:340`）：25s 只用于 `describeBlockedForegroundSleep`
-   拦 `sleep` 命令；zcode 对 timeout **从不拦截**，只做 `resolveBashTimeoutMs = min(输入 || 120s, 600s)`
-   钳制，且**超时转后台而非失败**（`bash.ts:239` `mode: "auto_on_timeout"`）。该闸误伤
-   `cargo test` + `timeout:120` 这类 zcode 默认预算内的正当用法，而且是「模型退守写 `timeout:15`」的
-   数学源头（Goodhart 边界）——echo 毛病的直接前因。
-2. **空转闸**（等待语境里的裸 `echo`）：**无界枚举**（`true`/`pwd`/`date`/`:`/`printf` 换个原语就绕过）、
-   **可绕性高**（无 running 上下文即放行，写成 `echo x` 不带 timeout 就拦不住）。zcode 没有此闸——
-   它的 echo 一样瞬回，伪等待无收益是靠**循环结构 + 提示词治理**，不靠拦命令。永远加不完的词法闸
-   只会持续教模型「门在哪里」。
+- 25s 是 zcode 拦前台 **sleep 命令** 的口径（`bash-semantics.ts:340`），**不是预算**。
+  曾把它套到 `timeout` 参数上（>25 一律拦）→ 误伤 `cargo test`+`timeout:120` 这类
+  zcode 默认预算内的正当用法，更制造出「模型退守写 `timeout:15`」的数学边界
+  （Goodhart），随后演化成 echo 空转毛病。
+- 120s 才是预算（zcode `DEFAULT_BASH_TIMEOUT_MS`）。一度把预算闸也删了（极端版
+  「只留 sleep 闸」）→ 模型立刻改成前台 `bash` + `timeout: 240` 阻塞跑
+  capture.py：**比空转更贵**，阻塞 turn 四分钟且到点被 kills、活全白干。
 
-**结论**：拦截面收回 zcode 同款单道 sleep 闸；等待的引导全在提示词层
-（`wait-protocol.ts` 的 `background_wait` 节 + `run_async` guideline）与后台出口本身。
+**已删的闸（不再复活）**：裸 echo 空转闸——无界枚举（`true`/`pwd`/`date`/`:`/`printf`
+换原语即绕过）+ 可绕性高（无 running 上下文就放行），zcode 也没有此闸：
+它的 echo 一样瞬回，伪等待无收益靠**循环结构 + 提示词**治理，不靠拦命令。
 
 ## 等待协议全局节（第四层引导，2026-12-06 zcode 对齐档1）
 

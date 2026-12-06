@@ -32,6 +32,12 @@
   `docs/调研/pi-扩展生态对接调研.md`。
 
 ## 里程碑索引
+- 2026-12-06 **恢复前台预算闸**（真机打回，第三轮）：删预算闸是过度修正——模型立刻改成前台
+  `bash` + `timeout: 240` 阻塞跑 capture.py，**比空转更贵**（阻塞 turn 四分钟 + 到点被杀活白干）。
+  阈值恢复为 zcode 的 `DEFAULT_BASH_TIMEOUT_MS = 120s`，**不是** sleep 闸的 25s（两件事：25s 只作用于
+  sleep 命令，120s 才是前台阻塞预算）。zcode 到 120s 会 `auto_on_timeout` 转后台，pi 没有该能力，
+  「派发前拒绝并指向 run_async」就是等价物。现两道硬闸（sleep + 预算）+ 回执出路 + 等待协议节。
+  测 71 绿。
 - 2026-12-06 **run_async 回执补出路**：派发回执是模型决定「下一步干什么」的瞬时位置，旧文案只写禁令
   （「别查状态 / 别 sleep-poll」）不说该做什么，模型于是自己发明 echo 空转（echo 毛病的动机源）。
   改为 zcode 式收敛行 + 明确出路：「end your turn now and do real work, or just wait. There is nothing

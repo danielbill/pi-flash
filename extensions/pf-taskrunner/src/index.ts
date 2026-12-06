@@ -22,7 +22,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { DEFAULT_TIMEOUT_MS } from "./constants.ts";
 import { TaskRunner } from "./runner.ts";
 import { isPosixShell, resolveShell } from "./shell.ts";
-import { evaluateForegroundSleep } from "./sleep-guard.ts";
+import { evaluateForegroundBudget, evaluateForegroundSleep } from "./sleep-guard.ts";
 import { buildToolDefs } from "./tools.ts";
 import type { TaskSnapshot, TaskStatus } from "./types.ts";
 import { attachWaitProtocol } from "./wait-protocol.ts";
@@ -131,21 +131,21 @@ export default function pfTaskrunner(pi: ExtensionAPI): void {
 	// 而不是靠词法闸堆拦截面（这条教训见下方删闸注释）。
 	attachWaitProtocol(pi);
 
-	// 095-1 §4.5：前台 `sleep` 硬闸（与 zcode 完全同构：单道 validateInput 级拦截）。
-	// pi 的 `bash` 同步阻塞，这里在工具真正执行前挡住「写出来的等」，并在报错
-	// 里给正确写法（until-loop / run_async / 结束回合）。子代理与主会话同进程
-	// 同扩展，天然一起拦。
+	// 095-1 §4.5：前台 bash 硬拦截，两道闸（均为 zcode 语义的忠实翻译）：
+	// ① sleep 闸——zcode 拦前台 `sleep ≥25s`，本仓逐字同构；
+	// ② 预算闸——zcode 到 120s 预算就 `auto_on_timeout` 转后台（turn 释放、
+	//    活继续）；pi 无此能力（到点直接杀），所以声明超预算的前台调用必须
+	//    在派发前拒并指向 run_async。阈值是 zcode 的 `DEFAULT_BASH_TIMEOUT_MS`
+	//    120s，**不是** sleep 闸的 25s。
 	//
-	// 已删的两道闸（2026-12-06 复盘，均为对 zcode 的误读或堆砌）：
-	// ① 「显式 timeout > 25s 也拦」——25s 在 zcode 只作用于 `sleep` 命令，其
-	//    timeout 从不拦截（只 min(输入||120s,600s) 钳制 + 超时转后台）；该闸误伤
-	//    `cargo test` + timeout:120 这类正当用法，且是「模型退守写 timeout:15」
-	//    的数学源头（Goodhart 边界）；
-	// ② 「裸 echo 空转」——无界枚举（true/pwd/date/`:`/printf 换个原语就绕过）、
-	//    无 running 上下文即可放行（可绕性高），zcode 根本没有此闸：它的 echo 也
-	//    瞬回，伪等待无收益是靠循环结构 + 提示词治理，不靠拦命令。
-	// 结论：等待引导留在提示词层（background_wait 节 + run_async guideline），
-	// 拦截面收回到 zcode 同款的单道 sleep 闸。
+	// 两个数不能混（2026-12-06 两轮复盘）：
+	// - 25s 若套到 timeout 参数上 → 误伤 `cargo test`+`timeout:120` 正当用法，
+	//   且制造「模型退守写 timeout:15」的 Goodhart 边界（echo 毛病的前因）；
+	// - 120s 预算闸若删掉 → 模型改成前台 `timeout:240` 阻塞，比空转更贵：
+	//   阻塞 turn 四分钟、到点被杀活白干（真机实录 water-world capture.py）。
+	//
+	// 已删的一道：裸 echo 空转闸——无界枚举（true/pwd/date/:/printf 换原语即
+	// 绕过）+ 可绕性高，zcode 也没这道闸（伪等待无收益靠循环结构+提示词治理）。
 	pi.on("tool_call", (event) => {
 		if (event.toolName !== "bash") return;
 		const command = (event.input as { command?: unknown } | undefined)?.command;
@@ -157,6 +157,8 @@ export default function pfTaskrunner(pi: ExtensionAPI): void {
 			backgroundAvailable: true,
 		});
 		if (sleepVerdict) return { block: true, reason: sleepVerdict.reason };
+		const budgetVerdict = evaluateForegroundBudget((event.input as { timeout?: unknown }).timeout);
+		if (budgetVerdict) return { block: true, reason: budgetVerdict.reason };
 	});
 
 	pi.on("session_start", async (_event, ctx) => {

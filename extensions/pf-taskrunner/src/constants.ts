@@ -25,6 +25,16 @@ export const SETTLED_ROTATE_CAP = 200;
 /** `query_tasks` 单次最多回多少行（防模型一次拉爆上下文；只回最近 N 条）。 */
 export const MAX_QUERY_ROWS = 20;
 
+/** 前台 `bash` 阻塞预算（120s）——取自 zcode `DEFAULT_BASH_TIMEOUT_MS`
+ *  （`bash-timeout-policy.ts`）：它既是缺省 timeout，也是 `auto_on_timeout` 的
+ *  转后台时刻。**与 `FOREGROUND_SLEEP_MIN_SECONDS`（25s）是两个不同的数**：
+ *  25s 是 zcode 拦前台 sleep 的口径，只作用于 sleep 命令；120s 才是预算。
+ *
+ *  pi 没有「超时转后台」（zcode `bash.ts:239` `mode:"auto_on_timeout"`），只有
+ *  两种结局：阻塞到底，或到点被杀（活白干）。所以声明超预算的前台调用必须在
+ *  派发前拒绝并指向 run_async——这是 zcode auto_on_timeout 在 pi 上的等价物。 */
+export const FOREGROUND_TIMEOUT_BUDGET_SECONDS = 120;
+
 /** 前台 sleep 拦截阈值（25s）——与 run_async 的 description/guideline 同源。
  *  2026-12-06 复盘：zcode 的 25s **只作用于 `sleep` 命令**（它从不拦 timeout
  *  参数，只做 min(输入||120s,600s) 钳制 + 超时转后台）。本仓曾把它误套到
