@@ -310,9 +310,9 @@ pub(crate) fn main_column(
                 wrap
             };
             // 居中基准对称补偿（2026-12 用户令：InputPanel 距离左/右两缘
-            // 不等）：wrap 在 flex 流里被刻度条（固定 13px，shrink_0）挤去
+            // 不等）：wrap 在 flex 流里被刻度条（固定 12px，shrink_0）挤去
             // 一侧，内容列（消息列 + 胶囊 + 各居中浮层）在 wrap 内居中 →
-            // 相对会话区整体偏 13/2=6.5px。在背离刻度条一侧补同宽透明
+            // 相对会话区整体偏 12/2=6px。在背离刻度条一侧补同宽透明
             // 占位，两缘等距；消息列与胶囊一起归中，相互对齐关系不变。
             let nav_pad = div()
                 .w(px(crate::session::nav_panel::NAV_GUTTER_W))

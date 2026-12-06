@@ -1,10 +1,10 @@
-//! 会话导航面板 (033)：窗缘轮次刻度条（nav_gutter，13px 实体段居中）、
+//! 会话导航面板 (033)：窗缘轮次刻度条（nav_gutter，12px 竖条实体段居中）、
 //! 悬停摘要卡列表（nav_card + nav_summary_header）、相位工作行（phase_row：点阵+工作中+计时）。
 //! 摘要数据走 runtime 缓存（v63-3 惰性重建）。自 mod.rs 拆出（090 重构）。
 
 use super::*;
 
-/// 会话导航面板 (033)：窗缘 13px 竖条（实体段 5px 居中、两侧各 4px
+/// 会话导航面板 (033)：窗缘 12px 竖条（实体段 4px 居中、两侧各 4px
 /// 透明），屏高 75%，按「屏高 − composer
 /// 高度×50%」居中；生成算法（v63-5，2026-10-10 上限 20→10）：轮次均分
 /// 切割整条——1 轮整条弱主题色、N 轮切 N 段（flex_1 等分 + 2px 缝），10
@@ -22,7 +22,7 @@ pub(crate) use gutter::nav_gutter;
 /// chat-and-nav 在 wrap 背离刻度条一侧放同宽透明 spacer，消息列/胶囊才
 /// 相对会话区两缘等距（2026-12 用户令：InputPanel 距左刻度 > 距右功能
 /// 面板的观感即此失衡，13/2=6.5px 偏移）。
-pub(crate) const NAV_GUTTER_W: f32 = 13.;
+pub(crate) const NAV_GUTTER_W: f32 = 12.;
 /// 总结栏（v63-4 自 nav_gutter 内切抽出）：36px 固定高，滚动区之外。口径
 /// 「按我们自己设计」：N = 用户 + 助手 + 工具调用（ToolCall 块数），非 pi-web
 /// totalMessages。样式「icon 数字」四组：消息总数：用户/助手/工具，
