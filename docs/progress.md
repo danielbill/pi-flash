@@ -32,6 +32,10 @@
   `docs/调研/pi-扩展生态对接调研.md`。
 
 ## 里程碑索引
+- 2026-12-06 **run_async 回执补出路**：派发回执是模型决定「下一步干什么」的瞬时位置，旧文案只写禁令
+  （「别查状态 / 别 sleep-poll」）不说该做什么，模型于是自己发明 echo 空转（echo 毛病的动机源）。
+  改为 zcode 式收敛行 + 明确出路：「end your turn now and do real work, or just wait. There is nothing
+  you can call to pass the time; no-op calls wait for nothing and only burn turns.」测 69 绿。
 - 2026-12-06 **删空转闸**（用户追问「为什么还需要空转闸」）：裸 echo 闸是无界枚举（true/pwd/date/:/printf
   换原语即绕过）+ 可绕性高（无 running 上下文就放行），且 zcode 根本没这道闸。与 timeout 闸同一种
   Goodhart 学习：每加一个词都在教模型「门在哪里」。现 tool_call 钩子只剩**单道 sleep 闸**，与 zcode

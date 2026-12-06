@@ -123,11 +123,14 @@ export function buildToolDefs(runner: TaskRunner): ToolDef[] {
 				});
 				return ok(
 					[
-						`Started ${snap.taskId} (pid ${snap.pid ?? "?"}, ${snap.shell}) — running in background.`,
+						`Started ${snap.taskId} (pid ${snap.pid ?? "?"}, ${snap.shell}) — running in background; you will be notified when it exits (status + duration, failure and kill included).`,
 						`command: ${shortCommand(snap.command, 200)}`,
 						`output: ${snap.outputPath}`,
 						`timeout: ${timeoutMs === undefined ? `${DEFAULT_TIMEOUT_MS / 60_000} min (default)` : fmtDuration(timeoutMs)} — auto-stopped and notified on expiry.`,
-						"You will be notified when it exits (status + duration) — failure and kill included, the wake cannot be missed. Do not check status now and do not sleep-poll: query_tasks and the output file are for on-demand inspection, not for reassurance.",
+						// 回执是模型决定「下一步干什么」的瞬时位置，必须给路而不只给禁令：
+						// 旧文案只写「别查状态」不说该做什么，模型于是自己发明 echo 空转
+						// （035/095-1 echo 毛病的根源）。结束回合 = 挂起等闹钟，唤醒必达。
+						"The wake cannot be missed: it arrives as a new turn (or steers into the current one) — so end your turn now and do real work, or just wait. There is nothing you can call to pass the time; no-op calls (echo, true, short sleeps) wait for nothing and only burn turns. Use query_tasks or read the output file on demand, never in a poll loop.",
 					].join("\n\n"),
 				);
 			} catch (error) {

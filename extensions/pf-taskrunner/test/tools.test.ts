@@ -66,9 +66,13 @@ test("run_async → query_tasks 全链路；输出落文件由自带 read 工具
 		const started = run.content.map((c) => c.text).join("\n");
 		const taskId = /Started (task_\S+)/.exec(started)?.[1];
 		assert.ok(taskId, started);
-		assert.match(started, /You will be notified when it exits/);
-		assert.match(started, /the wake cannot be missed/);
-		assert.match(started, /not for reassurance/);
+		assert.match(started, /you will be notified when it exits/);
+		assert.match(started, /wake cannot be missed/i);
+		// 回执必须给出路（不只禁令）：结束回合=挂起等闹钟 + 点名无操作原语空转无益。
+		// 旧文案只写「别查状态」不说该做什么，正是 echo 毛病的动机源（095-1）。
+		assert.match(started, /end your turn now/);
+		assert.match(started, /nothing you can call to pass the time/);
+		assert.match(started, /never in a poll loop/);
 		// 默认超时兜底（pi-flash-6bxp）：返回必须带「多久后超时杀任务并通知」——未传传默认值
 		assert.match(started, /timeout: 10 min \(default\) — auto-stopped and notified on expiry/);
 		// 单块 \n\n 分行：PF 渲染把多 text 块/单换行黏成一段，空行段落断才保得住（pi-flash 渲染黏连实录）
