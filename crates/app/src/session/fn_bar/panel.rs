@@ -275,7 +275,10 @@ fn row(
             t.text_dim
         }))
         .w_full()
+        // 标题单行截断（2026-12-06 用户令）：命令可能很长，换行会把行高撑炸
         .single_line()
+        .text_ellipsis()
+        .overflow_hidden()
         .when(clickable, move |d| {
             d.cursor_pointer()
                 .hover(|s| s.text_color(rgb(t.accent)))
