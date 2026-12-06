@@ -357,6 +357,9 @@ impl Chat {
         // ⑤ git 面数据随树根换入（refresh_git 按 git_files_root 守卫清空），
         //    rebuild 先用空 git 数据同步展平新根（与 remount 同序，防残留）
         self.refresh_git(cx);
+        // diff 页同样随根作废：它带着上一棵根的相对路径（口径＝树根），
+        // 换根后旧行点勾选就会按新根错拼路径（refresh_diff 首行清空）
+        self.refresh_diff(cx);
         self.rebuild_tree();
         self.attach_fs_watch();
         self.retain_file_watches();

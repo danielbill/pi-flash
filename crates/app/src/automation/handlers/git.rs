@@ -60,8 +60,11 @@ pub(super) fn dispatch(
 
 /// stage/unstage 共用体：{"path": "..."} 单文件 或 {"all": true}（unstage
 /// 无现成全量函数，逐个 reset 已登记的 staged 文件；批量只保留最后一个
-/// 错误——更早的失败被吞，详情走 git_error 进 git 面可见）。
+/// 错误——更早的失败被吞，详情走 git_error 进 git 面可见）。仓库根取
+/// **树根**（与 git 面板/diff 页同口径；git_files 的绝对路径也是相对树根
+/// 那个仓库），cwd 只在无树时兑底。
 fn git_stage_op(chat: &mut Chat, params: &Value, stage: bool) -> Result<(), String> {
+    let root = chat.ws.tree_root.clone().or_else(|| chat.ws.cwd.clone());
     if params.get("all").and_then(Value::as_bool).unwrap_or(false) && !stage {
         let staged: Vec<PathBuf> = chat
             .ws
@@ -71,13 +74,13 @@ fn git_stage_op(chat: &mut Chat, params: &Value, stage: bool) -> Result<(), Stri
             .map(|f| f.path.clone())
             .collect();
         let mut last = Ok(());
-        if let Some(cwd) = chat.ws.cwd.as_deref() {
+        if let Some(cwd) = root.as_deref() {
             for p in staged {
                 last = crate::services::git::git_unstage(cwd, &p);
             }
         }
         last
-    } else if let Some(cwd) = chat.ws.cwd.as_deref() {
+    } else if let Some(cwd) = root.as_deref() {
         if params.get("all").and_then(Value::as_bool).unwrap_or(false) {
             crate::services::git::git_stage_all(cwd)
         } else {

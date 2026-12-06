@@ -517,9 +517,10 @@ fn changes_row(
         .pl(px(12. + row.depth as f32 * 14.))
         .pr(px(12.))
         .gap(px(7.))
-        // 行框恒挂透明占位（同 tree_row：编辑态只换色不动布局，防 1px 抖动）
-        .border_1()
-        .border_color(gpui::transparent_black())
+        // 行框：**禁止挂 border**。gpui 走 border-box，1px 边框把内容盒左右
+        // 各内缩 1px，行尾贴右缘的勾选框列就整列左移 1px（与本行目录/头行的
+        // 勾选框不在同一竖线；真机 1.5x = 2 图像 px，肉眼可见）。编辑/校验
+        // 边框改走 absolute overlay（只画不占布局），见下方 editing 分支
         .hover(|s| s.bg(rgb(t.bg_hover)))
         .text_size(crate::appearance::ui_size(11.5));
     // 缩进引导线：Zed indent_guides 行内画法（同主树 guide_lines 语义）
@@ -528,10 +529,17 @@ fn changes_row(
     }
     if let Some(e) = editing {
         // 行内改名态：输入框吃满名字区（目录段一并隐去），边框与校验
-        // 消息同 Zed 编辑行
+        // 消息同 Zed 编辑行；边框走 overlay（absolute 不入布局）——换色
+        // 零位移，同行勾选框列不受边框宽度影响
         let (border, message) = edit_chrome(&e, t);
         el = el
-            .border_color(rgb(border))
+            .child(
+                div()
+                    .absolute()
+                    .inset(px(0.))
+                    .border_1()
+                    .border_color(rgb(border)),
+            )
             .relative()
             .child(edit_input_slot(e.input.clone()))
             .children(message.map(|m| validation_note(m, border)));

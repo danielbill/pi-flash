@@ -8,6 +8,7 @@
 
 use super::{UDiffFile, ULine, URow};
 use crate::session::diff::CellKind;
+use std::path::Path;
 
 /// Parse a unified diff body into per-file single-column rows.
 /// Binary entries（`Binary files a/x and b/y differ`）记 `binary` 并留空
@@ -221,6 +222,38 @@ pub(crate) fn synth_untracked(
     f
 }
 
+/// patch 路径重定基：`git diff` 输出恒为**仓库根相对**（从子目录跑也
+/// 一样），而本页所有 path 的语义是**树根相对**（stage/unstage 直接当
+/// `git -C 树根` 的 cwd 相对路径传）。树根是仓库子目录时（例：仓库
+/// `mynotes`、树根 `mynotes/20观宏知微`）不重定基就会多一层前缀，勾选
+/// 即 `fatal: pathspec ... did not match any files`（2026-12 实测）。
+/// `cwd_prefix` = 树根相对仓库根的前缀（[`git::git_cwd_prefix`]，None =
+/// 树根即仓库根，无需动）。前缀外的条目丢弃——`git diff -- .` 本不该产生。
+pub(crate) fn rebase_to_cwd(files: &mut Vec<UDiffFile>, cwd_prefix: Option<&Path>) {
+    let Some(prefix) = cwd_prefix else {
+        return;
+    };
+    let prefix = format!(
+        "{}/",
+        prefix
+            .to_string_lossy()
+            .replace('\\', "/")
+            .trim_end_matches('/')
+    );
+    files.retain_mut(|f| match f.path.strip_prefix(&prefix) {
+        Some(rest) => {
+            f.path = rest.to_string();
+            if let Some(op) = &mut f.old_path {
+                if let Some(rest) = op.strip_prefix(&prefix) {
+                    *op = rest.to_string();
+                }
+            }
+            true
+        }
+        None => false,
+    });
+}
+
 /// `--- a/foo.rs` / `+++ b/foo.rs` → `foo.rs`；`/dev/null` 原样保留；
 /// git 对特殊字符路径会整段加引号（C-quote），一期剥引号 + 反转义
 /// `\"`/`\\` 两种常见形态。
@@ -359,5 +392,24 @@ Binary files a/logo.png and b/logo.png differ
         assert_eq!(clean_path("b/有 空格.rs\t2026-01-01"), "有 空格.rs");
         assert_eq!(clean_path("\"b/quote\\\"d.rs\""), "quote\"d.rs");
         assert_eq!(clean_path("/dev/null"), "/dev/null");
+    }
+
+    /// 树根＝仓库子目录（仓库 mynotes、树根 mynotes/20观宏知微）：patch 里的
+    /// 仓库根相对路径必须削成树根相对，否则 stage 会多一层前缀；前缀外的
+    /// 条目丢弃。树根＝仓库根（prefix None）原样不动。
+    #[test]
+    fn rebase_patch_paths_to_subdir_root() {
+        let patch = "\
+diff --git a/20观宏知微/文章/1 每日博文/x.md b/20观宏知微/文章/1 每日博文/x.md\n--- a/20观宏知微/文章/1 每日博文/x.md\n+++ b/20观宏知微/文章/1 每日博文/x.md\n@@ -1 +1,2 @@\n a\n+b\ndiff --git a/elsewhere/y.md b/elsewhere/y.md\n--- a/elsewhere/y.md\n+++ b/elsewhere/y.md\n@@ -1 +1 @@\n-a\n+b\n";
+        let mut files = parse_unified(patch);
+        assert_eq!(files.len(), 2);
+        rebase_to_cwd(&mut files, Some(Path::new("20观宏知微")));
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].path, "文章/1 每日博文/x.md");
+
+        let mut files = parse_unified(patch);
+        rebase_to_cwd(&mut files, None);
+        assert_eq!(files.len(), 2);
+        assert_eq!(files[0].path, "20观宏知微/文章/1 每日博文/x.md");
     }
 }

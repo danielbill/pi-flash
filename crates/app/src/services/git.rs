@@ -186,6 +186,28 @@ pub fn git_status_files(cwd: &Path) -> Vec<GitFile> {
     files
 }
 
+/// cwd 相对仓库根的前缀（`Some("20观宏知微")` 这类）。git 的 `diff` /
+/// `status` 输出**恒为仓库根相对**（从子目录跑也一样），重定基到 cwd 全靠
+/// 这个前缀；cwd 本身就是仓库根时返回 `None`（无需重定基）。兜底同
+/// [`git_status_files`]：常规前缀不中时 canonicalize 两边再比（8.3 短名/
+/// 大小写/斜杠形态分叉）。
+pub fn git_cwd_prefix(cwd: &Path) -> Option<PathBuf> {
+    let repo_root = run_git(cwd, &["rev-parse", "--show-toplevel"])
+        .map(|s| PathBuf::from(s.trim()))
+        .unwrap_or_else(|| cwd.to_path_buf());
+    let rel = match cwd.strip_prefix(&repo_root) {
+        Ok(rel) => rel.to_path_buf(),
+        Err(_) => match (
+            std::fs::canonicalize(cwd),
+            std::fs::canonicalize(&repo_root),
+        ) {
+            (Ok(c), Ok(r)) => c.strip_prefix(r).ok().map(PathBuf::from)?,
+            _ => return None,
+        },
+    };
+    (!rel.as_os_str().is_empty()).then_some(rel)
+}
+
 /// Total (+, -) line counts of tracked changes (numstat HEAD summary,
 /// scoped to cwd — 子目录项目不计项目外的改动).
 pub fn git_numstat(cwd: &Path) -> (u64, u64) {

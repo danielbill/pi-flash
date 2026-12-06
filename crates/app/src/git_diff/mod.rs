@@ -114,6 +114,21 @@ impl Chat {
     /// 刷新 diff 数据（后台换入，gen+root 双守卫同 refresh_git）。tab 未开
     /// 且无定位目标时跳过——fs watch 泵每 150ms 都会喊一次，别空烧子进程。
     pub(crate) fn refresh_diff(&mut self, cx: &mut Context<Self>) {
+        // 换根/根消失的清空**必须在早退之前**：tab 关着的时候切树根（点另一个
+        // 项目）原本一走早退就什么都不清，旧根的行与路径口径全留在内存；
+        // 重新打开 diff 页时要是赶在后台刷新落地前点了勾选，路径按旧根算、
+        // cwd 按新根，树根又是仓库子目录就多一层前缀 → pathspec 不匹配
+        // （2026-12 观宏知微实测：mynotes + 树根 mynotes/20观宏知微）。
+        let cur_root = self.ws.tree_root.clone().unwrap_or_default();
+        if self.ws.diff_files_root != cur_root {
+            self.ws.diff_files = Arc::new(Vec::new());
+            self.ws.diff_rows = Arc::new(Vec::new());
+            self.ws.diff_add_del = (0, 0);
+            self.ws.diff_collapsed.clear();
+            self.ws.diff_files_root = cur_root;
+            self.ws.diff_loading = false;
+            cx.notify();
+        }
         let tab_open = self
             .ws
             .panel_tabs
@@ -130,26 +145,12 @@ impl Chat {
         }
         self.ws.diff_refresh_inflight = true;
         let Some(root) = self.ws.tree_root.clone() else {
-            if !self.ws.diff_files.is_empty() {
-                self.ws.diff_files = Arc::new(Vec::new());
-                self.ws.diff_rows = Arc::new(Vec::new());
-                self.ws.diff_add_del = (0, 0);
-                self.ws.diff_files_root = PathBuf::new();
-                self.ws.diff_loading = false;
-                cx.notify();
-            }
+            // 无项目态：上面已清空
             return;
         };
         self.ws.diff_refresh_gen += 1;
         let seq = self.ws.diff_refresh_gen;
         self.ws.diff_loading = true;
-        if self.ws.diff_files_root != root {
-            // 换根瞬间清旧根痕迹
-            self.ws.diff_files = Arc::new(Vec::new());
-            self.ws.diff_rows = Arc::new(Vec::new());
-            self.ws.diff_add_del = (0, 0);
-            self.ws.diff_files_root = root.clone();
-        }
         cx.spawn(async move |this, cx| {
             let (files, _) = {
                 let root_bg = root.clone();
@@ -507,6 +508,10 @@ fn fetch_diff(root: &Path) -> (Vec<UDiffFile>, (u64, u64)) {
     };
     let status = git::git_status_files(root);
     let mut files = parse::parse_unified(&patch);
+    // patch 路径是仓库根相对，本页一律要树根相对（stage/unstage 拿它当
+    // cwd 相对路径传）：树根是仓库子目录时必须重定基，与下面 status 侧
+    // 的 strip_prefix(root) 同口径。
+    parse::rebase_to_cwd(&mut files, git::git_cwd_prefix(root).as_deref());
 
     // status 对账：staged / deleted 标记 + 收集 untracked
     let mut staged_set: Vec<String> = Vec::new();
