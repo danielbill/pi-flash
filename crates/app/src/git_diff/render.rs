@@ -41,15 +41,7 @@ impl Gutter {
 /// `min_line_number_digits`（Zed 默认 4）
 const MIN_LINE_NUMBER_DIGITS: usize = 4;
 
-fn gutter_for(files: &[super::UDiffFile], cx: &gpui::App) -> Gutter {
-    let mut widest = 1u64;
-    for f in files {
-        for r in &f.rows {
-            if let URow::Line(l) = r {
-                widest = widest.max(l.new_no.unwrap_or(0));
-            }
-        }
-    }
+fn gutter_from_widest(widest: u64, cx: &gpui::App) -> Gutter {
     let digits = {
         let mut n = widest;
         let mut d = 1;
@@ -89,7 +81,9 @@ pub(crate) fn page(
     cx: &mut Context<Chat>,
 ) -> AnyElement {
     let t = T();
-    let gutter = gutter_for(&chat.ws.diff_files, cx);
+    // 行号宽只在 refresh_diff 落地时算一次（ws.diff_gutter_widest），
+    // 渲染帧只读标量——原每帧全扫 O(总行数)，滚动持续重扫
+    let gutter = gutter_from_widest(chat.ws.diff_gutter_widest, cx);
     // +a−b 统计已并入 git_stat_line（topbar 左侧，2026-12-30）
     let staged_count = chat.ws.diff_files.iter().filter(|f| f.staged).count();
     let all_checked = staged_count == chat.ws.diff_files.len() && !chat.ws.diff_files.is_empty();

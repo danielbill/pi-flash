@@ -122,6 +122,13 @@ impl Chat {
         if !tab_open && self.ws.diff_target.is_none() {
             return;
         }
+        // 在途合并（同 refresh_git）：连发信号/定位点击只标 dirty，
+        // 落地后补一轮，不叠加全量重跑
+        if self.ws.diff_refresh_inflight {
+            self.ws.diff_refresh_dirty = true;
+            return;
+        }
+        self.ws.diff_refresh_inflight = true;
         let Some(root) = self.ws.tree_root.clone() else {
             if !self.ws.diff_files.is_empty() {
                 self.ws.diff_files = Arc::new(Vec::new());
@@ -150,12 +157,33 @@ impl Chat {
                     .await
             };
             let _ = this.update(cx, |chat, cx| {
+                // 无论过期与否先摘在途标志；期间有信号排队则补一轮
+                chat.ws.diff_refresh_inflight = false;
+                let dirty = std::mem::take(&mut chat.ws.diff_refresh_dirty);
                 if chat.ws.diff_refresh_gen != seq
                     || chat.ws.tree_root.as_deref() != Some(root.as_path())
                 {
+                    if dirty {
+                        chat.refresh_diff(cx);
+                    }
                     return;
                 }
                 chat.ws.diff_loading = false;
+                // 行号 gutter 只在此处算一次（渲染帧只读 ws.diff_gutter_widest）
+                chat.ws.diff_gutter_widest = files
+                    .iter()
+                    .map(|f| {
+                        f.rows
+                            .iter()
+                            .filter_map(|r| match r {
+                                URow::Line(l) => l.new_no,
+                                _ => None,
+                            })
+                            .max()
+                            .unwrap_or(0)
+                    })
+                    .max()
+                    .unwrap_or(0);
                 let total_add = files.iter().map(|f| f.add as u64).sum();
                 let total_del = files.iter().map(|f| f.del as u64).sum();
                 chat.ws.diff_files = Arc::new(files);
@@ -180,6 +208,10 @@ impl Chat {
                     }
                 }
                 cx.notify();
+                // 在途期间的信号合并为补刷一轮
+                if dirty {
+                    chat.refresh_diff(cx);
+                }
             });
         })
         .detach();
@@ -249,9 +281,13 @@ impl Chat {
         // 乐观先行：点击同帧翻转 UI，git 后台跑完再对账（2026-12-30）
         self.optimistic_flip(&[rel.clone()], stage, cx);
         let cwd_err = root.clone();
+        // 串行锁（Zed 唯一 keyed job 写 index）：连点 stage→unstage 排队
+        // 跑，不并发撞 index.lock
+        let write_lock = self.ws.git_write_lock.clone();
         cx.spawn(async move |this, cx| {
             let res = cx
                 .background_spawn(async move {
+                    let _g = write_lock.lock().unwrap_or_else(|e| e.into_inner());
                     if stage {
                         git::git_stage(&cwd_err, &rel)
                     } else {
@@ -290,9 +326,12 @@ impl Chat {
         }
         // 乐观先行（同 diff_stage_file）
         self.optimistic_flip(&paths, stage, cx);
+        // 串行锁（同 diff_stage_file）
+        let write_lock = self.ws.git_write_lock.clone();
         cx.spawn(async move |this, cx| {
             let res = cx
                 .background_spawn(async move {
+                    let _g = write_lock.lock().unwrap_or_else(|e| e.into_inner());
                     if stage {
                         git::git_stage_many(&root, &paths)
                     } else {
@@ -321,9 +360,12 @@ impl Chat {
         };
         // 乐观先行（同 diff_stage_file）：全选钮点击零迟滞
         self.optimistic_flip(&[], stage, cx);
+        // 串行锁（同 diff_stage_file）
+        let write_lock = self.ws.git_write_lock.clone();
         cx.spawn(async move |this, cx| {
             let res = cx
                 .background_spawn(async move {
+                    let _g = write_lock.lock().unwrap_or_else(|e| e.into_inner());
                     if stage {
                         git::git_stage_all(&root)
                     } else {
@@ -395,9 +437,14 @@ impl Chat {
             return;
         }
         self.ws.diff_commit_open = false;
+        // 串行锁（同 diff_stage_file）：提交与勾选写不并发
+        let write_lock = self.ws.git_write_lock.clone();
         cx.spawn(async move |this, cx| {
             let res = cx
-                .background_spawn(async move { git::git_commit(&root, &msg) })
+                .background_spawn(async move {
+                    let _g = write_lock.lock().unwrap_or_else(|e| e.into_inner());
+                    git::git_commit(&root, &msg)
+                })
                 .await;
             let _ = this.update(cx, |chat, cx| match res {
                 Ok(()) => {

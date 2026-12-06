@@ -219,29 +219,39 @@ pub(crate) fn changes_list_view(
             .map(|f| f.path.clone())
             .collect(),
     );
-    // 目录行三态勾选（038-4）：逐目录预算（子树全选 ✓ / 部分 − / 空），
-    // 渲染期查表零重算
+    // 目录行三态勾选（038-4）：一次遍历变更文件沿祖先目录累加计数
+    // O(files×depth)（原逐目录×全文件 starts_with 是 O(目录×文件)，
+    // 大变更集每次重绘数万次路径比较）；渲染期查表零重算
     let dir_tri: std::sync::Arc<std::collections::HashMap<PathBuf, (bool, bool)>> = {
-        let mut m = std::collections::HashMap::new();
-        for r in rows.iter().filter(|r| r.is_dir) {
-            let mut n = 0usize;
-            let mut got = 0usize;
-            for f in &chat.ws.git_files {
-                if f.path.starts_with(&r.path) {
-                    n += 1;
-                    if staged_set.contains(&f.path) {
-                        got += 1;
-                    }
+        // 每个祖先目录 -> (子树变更文件数, 已暂存数)
+        let mut cnt: std::collections::HashMap<PathBuf, (usize, usize)> =
+            std::collections::HashMap::new();
+        for f in &chat.ws.git_files {
+            let staged = staged_set.contains(&f.path);
+            let mut dir = f.path.parent().map(|p| p.to_path_buf());
+            while let Some(d) = dir {
+                let e = cnt.entry(d.clone()).or_insert((0, 0));
+                e.0 += 1;
+                if staged {
+                    e.1 += 1;
                 }
+                dir = d.parent().map(|p| p.to_path_buf());
             }
-            let st = match (got, n) {
-                (0, _) => (false, false),
-                (p, tot) if p == tot => (true, false),
-                _ => (false, true),
-            };
-            m.insert(r.path.clone(), st);
         }
-        std::sync::Arc::new(m)
+        rows.iter()
+            .filter(|r| r.is_dir)
+            .filter_map(|r| {
+                cnt.get(&r.path).map(|&(n, got)| {
+                    let st = match (got, n) {
+                        (0, _) => (false, false),
+                        (p, tot) if p == tot => (true, false),
+                        _ => (false, true),
+                    };
+                    (r.path.clone(), st)
+                })
+            })
+            .collect::<std::collections::HashMap<_, _>>()
+            .into()
     };
     div()
         .flex_1()

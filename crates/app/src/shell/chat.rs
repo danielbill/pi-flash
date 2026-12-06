@@ -157,6 +157,11 @@ pub(crate) struct WsUi {
     /// refresh_git（9rk0 后台化）的请求序号：后台结果落地时校验仍是最新
     /// 一次请求，陈旧结果作废
     pub(crate) git_refresh_gen: u64,
+    /// 9rk0 在途合并（Zed keyed-job skip 同款 git_store.rs:10153-10165）：
+    /// 已有在途刷新时只标 dirty，落地后补一轮——泵连发/快速勾选不再
+    /// 叠加空烧子进程
+    pub(crate) git_refresh_inflight: bool,
+    pub(crate) git_refresh_dirty: bool,
     /// git_files 是哪个树根的数据（9rk0 后台化换入窗口里防串项目；
     /// 2026-12-02 起随 ws.tree_root 走——038-2 废除独立 git 面板后，git
     /// 数据唯一消费方就是文件树）
@@ -184,6 +189,16 @@ pub(crate) struct WsUi {
     pub(crate) diff_add_del: (u64, u64),
     /// refresh_diff 请求序号（后台换入守卫，同 git_refresh_gen）
     pub(crate) diff_refresh_gen: u64,
+    /// 同上：refresh_diff 在途合并（同 git_refresh_inflight）
+    pub(crate) diff_refresh_inflight: bool,
+    pub(crate) diff_refresh_dirty: bool,
+    /// diff 内容行最大行号（refresh 落地时算一次，渲染帧只读——原
+    /// gutter_for 每帧全扫 O(总行数)，滚动持续重扫；Zed 在数据构建期
+    /// 算好标量，editor/git.rs:2934-2947 布局期只查可见行）
+    pub(crate) diff_gutter_widest: u64,
+    /// git 写操作串行锁（Zed 唯一 keyed job 写 index，git_store.rs:8908）：
+    /// stage/unstage/commit 全走这把锁，快速连点不再并发撞 index.lock
+    pub(crate) git_write_lock: std::sync::Arc<std::sync::Mutex<()>>,
     /// diff 数据属于哪个树根（防串项目）
     pub(crate) diff_files_root: PathBuf,
     /// 已折叠的文件头（键 = 文件相对路径；默认全展开，Zed 同款）

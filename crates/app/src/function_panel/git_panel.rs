@@ -127,6 +127,10 @@ impl Chat {
             return false;
         }
         let msg = msg.trim().to_string();
+        // 串行锁：主线程提交等待后台 stage/unstage 写完再动手，防并发
+        // 撞 index.lock（Zed 唯一 keyed job 写 index 同语义）
+        let write_lock = self.ws.git_write_lock.clone();
+        let _write_g = write_lock.lock().unwrap_or_else(|e| e.into_inner());
         let ok = match git::git_commit(&root, &msg) {
             Ok(()) => {
                 self.ws.git_error = None;
@@ -162,6 +166,13 @@ impl Chat {
     /// 与 cwd 解绑，纯浏览别的项目也能看到它的变更/徽章）。换入守卫比对
     /// git_files_root + tree_root，防串根。
     pub(crate) fn refresh_git(&mut self, cx: &mut Context<Self>) {
+        // 在途合并（Zed keyed-job skip 同款）：已有后台刷新在跑时只标
+        // dirty，落地回调里补一轮——连发信号/泵空烧不再叠加子进程
+        if self.ws.git_refresh_inflight {
+            self.ws.git_refresh_dirty = true;
+            return;
+        }
+        self.ws.git_refresh_inflight = true;
         self.ws.git_refresh_gen += 1;
         let seq = self.ws.git_refresh_gen;
         // 无树根：清空 git 面（无工作区即无状态），照常走换入守卫
@@ -187,9 +198,15 @@ impl Chat {
                 )
                 .await;
             let _ = this.update(cx, |chat, cx| {
+                // 无论过期与否先摘在途标志；期间有信号排队则补一轮
+                chat.ws.git_refresh_inflight = false;
+                let dirty = std::mem::take(&mut chat.ws.git_refresh_dirty);
                 if chat.ws.git_refresh_gen != seq
                     || chat.ws.tree_root.as_deref() != Some(root.as_path())
                 {
+                    if dirty {
+                        chat.refresh_git(cx);
+                    }
                     return;
                 }
                 chat.ws.git_files = files;
@@ -218,6 +235,10 @@ impl Chat {
                 // 2026-12-30 勾选改派生自暂存区，无本地集可积累，块退役
                 chat.rebuild_tree();
                 cx.notify();
+                // 在途期间的信号合并为补刷一轮（Zed coalesce 同语义）
+                if dirty {
+                    chat.refresh_git(cx);
+                }
             });
         })
         .detach();
