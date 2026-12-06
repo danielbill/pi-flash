@@ -102,6 +102,7 @@ pub(crate) fn overlay(
         anchor,
         bar,
         &rows,
+        None,
     );
     // 压测仪器（PI_FLASH_PERF 门控）：打开态每帧一次；关闭态在上面的
     // 早退里，零开销

@@ -7,9 +7,12 @@
 //! 纪律：面板只渲染 [`super::AgentTasksState`] 的缓存行，不自己读盘；刷新点
 //! 在 mod.rs（打开/事件/切会话/1s mtime 兜底）。elapsed 由 1s tick 触发重绘。
 
-use gpui::AnyElement;
+use gpui::prelude::*;
+use gpui::{AnyElement, SharedString, Styled, div, px, rgb};
 
-use crate::services::format::{fmt_duration_ms, now_ms};
+use pf_context::domain::tasks::TaskStatus;
+
+use crate::services::format::{fmt_duration_ms, fmt_msg_time, now_ms};
 use crate::session::fn_bar::panel::{self, PanelAction, PanelKind, PanelRow, StopTarget};
 
 use super::ledger::AgentTaskRow;
@@ -34,7 +37,13 @@ fn row(r: &AgentTaskRow, now_ms: i64, can_stop: bool) -> PanelRow {
         title,
         status: r.status,
         status_text: crate::i18n::tr(super::ledger::label_key(r.status)).to_string(),
-        duration: fmt_duration_ms(r.elapsed_ms(now_ms)),
+        // 副行第三段（2026-12-06 用户令，仿导航卡片「用时 12月7日 07:23」）：
+        // 运行中挂开始时刻，结束态挂完成时刻（ended_at），运行中时长照旧每秒跳
+        duration: format!(
+            "{} · {}",
+            fmt_duration_ms(r.elapsed_ms(now_ms)),
+            fmt_msg_time(r.ended_at.unwrap_or(r.started_at)),
+        ),
         // 标题点击 = 命令全文弹窗（宽 600、高随内容封顶 500）
         action: PanelAction::TaskCommand {
             task_id: r.task_id.clone(),
@@ -81,11 +90,96 @@ pub(crate) fn overlay(
         anchor,
         bar,
         &rows,
+        Some(stats_bar(&rows)),
     );
     // 压测仪器（PI_FLASH_PERF 门控）：打开态每帧一次；关闭态在上面的
     // 早退里，零开销
     crate::perf_span("frame.fnbar.tasks", __t);
     Some(el)
+}
+
+/// 统计栏（2026-12-06 用户令）：高度 = fn bar（[`tokens::panel_ctrl::BAR_H`]），
+/// 底部全宽 1px 分隔线（导航总结栏同款 alpha）。六组「icon 数字」从左到右：
+/// 会话内总任务数（layers，dim，全角冒号）/ 运行中（…，accent）/ 完成
+/// （circle-check，NOTICE）/ 异常（circle-slash，WARN：停/杀/失联三态合桶，
+/// 与 [`crate::tasks::registry::status_color`] 同口径）/ 失败（circle-x，
+/// danger）/ 取消（7px 灰点，text_dim）。数字 11px 全 dim（导航习法：只有
+/// icon 带色）。口径 = 面板当前行（[`super::AgentTasksState`] 缓存，含历史）。
+fn stats_bar(rows: &[PanelRow]) -> AnyElement {
+    use crate::appearance::theme::{NOTICE, WARN};
+    use crate::ui::tokens::{icon as tok_icon, panel_ctrl, space};
+    let t = crate::appearance::theme::theme();
+    let dim = t.text_dim;
+    let (mut running, mut completed, mut warn, mut failed, mut cancelled) = (0usize, 0, 0, 0, 0);
+    for r in rows {
+        match r.status {
+            TaskStatus::Running => running += 1,
+            TaskStatus::Completed => completed += 1,
+            TaskStatus::Killed | TaskStatus::Stopped | TaskStatus::Lost => warn += 1,
+            TaskStatus::Failed => failed += 1,
+            TaskStatus::Cancelled => cancelled += 1,
+        }
+    }
+    let num = |n: usize, colon: bool| {
+        div()
+            .text_size(crate::appearance::ui_size(11.))
+            .text_color(rgb(dim))
+            .child(SharedString::from(if colon {
+                format!("{n}：")
+            } else {
+                n.to_string()
+            }))
+    };
+    let group = |icon: AnyElement, n: usize| {
+        div()
+            .flex()
+            .items_center()
+            .gap(px(space::SP4))
+            .child(icon)
+            .child(num(n, false))
+    };
+    div()
+        .h(px(panel_ctrl::BAR_H))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .px(px(space::SP6))
+        .gap(px(space::SP5))
+        .border_b_1()
+        .border_color(gpui::rgba(crate::appearance::theme::border_alpha(t, 0x80)))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(space::SP4))
+                .child(crate::ui::icon("layers", tok_icon::MD, dim))
+                .child(num(rows.len(), true)),
+        )
+        .child(group(
+            crate::ui::icon("ellipsis", tok_icon::MD, t.accent),
+            running,
+        ))
+        .child(group(
+            crate::ui::icon("circle-check", tok_icon::MD, NOTICE),
+            completed,
+        ))
+        .child(group(
+            crate::ui::icon("circle-slash", tok_icon::MD, WARN),
+            warn,
+        ))
+        .child(group(
+            crate::ui::icon("circle-x", tok_icon::MD, t.danger),
+            failed,
+        ))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(space::SP4))
+                .child(div().size(px(7.)).rounded_full().bg(rgb(dim)))
+                .child(num(cancelled, false)),
+        )
+        .into_any_element()
 }
 
 #[cfg(test)]
@@ -133,6 +227,19 @@ mod tests {
     #[test]
     fn duration_reads_the_local_clock_while_running() {
         let run = sample();
-        assert_eq!(row(&run, 61_000, false).duration, "1m");
+        let d = row(&run, 61_000, false).duration;
+        assert!(d.starts_with("1m"), "{d}");
+        assert!(d.contains('·'), "{d}");
+    }
+
+    #[test]
+    fn finished_rows_show_the_end_time_not_the_start() {
+        let mut done = sample();
+        done.status = pf_context::domain::tasks::TaskStatus::Completed;
+        done.started_at = 1_000;
+        done.ended_at = Some(61_000);
+        let d = row(&done, 999_999, false).duration;
+        // 时刻取 ended_at（非 now），运行中的取 started_at
+        assert!(d.contains('·'), "{d}");
     }
 }

@@ -162,6 +162,9 @@ pub(crate) fn overlay(
     anchor: Option<crate::PillAnchor>,
     bar: Option<gpui::Bounds<gpui::Pixels>>,
     rows: &[PanelRow],
+    // 顶部统计栏（2026-12-06 用户令，任务面板专属）：Some 时卡片变
+    // flex_col = 统计栏 + 裸列表（vlist 壳关闭、卡片自画边框，避免接缝双线）
+    stats: Option<AnyElement>,
 ) -> AnyElement {
     let t = crate::appearance::theme::theme();
     let vp = window.viewport_size();
@@ -190,12 +193,22 @@ pub(crate) fn overlay(
             rows.len(),
             row_h(),
             VListHeight::Capped(MAX_H),
-            true,
+            stats.is_none(), // 统计栏在场时卡片自画壳，列表裸装（否则接缝双线）
             true,
             "",
             None,
             move |ix, _window, _cx| row(&rows[ix], ix, &weak_rows, t),
         )
+    };
+    let has_stats = stats.is_some();
+    let body = match stats {
+        Some(stats) => div()
+            .flex()
+            .flex_col()
+            .child(stats)
+            .child(body)
+            .into_any_element(),
+        None => body,
     };
 
     // 卡片壳：vlist 自带描边/圆角/滚动条，外层只给绝对定位 + 投影 + 底色
@@ -209,6 +222,8 @@ pub(crate) fn overlay(
             .w(panel_w)
             // 与 vlist 壳同圆角（列表壳只画边框不画底色，圆角对齐才不夹缝）
             .rounded(px(radius::CTRL))
+            // 统计栏在场：卡片自画壳（vlist 壳已关，见 body 装配处）
+            .when(has_stats, |d| d.border_1().border_color(rgb(t.border)))
             .bg(rgb(t.bg))
             .font_family(crate::appearance::panel_font().family.clone())
             .text_size(crate::appearance::ui_size(font::FN_BAR))
