@@ -108,7 +108,12 @@ scripts/release.sh <v> tmp/release-notes-<v>.md
 ### 3.2 发布包人工验收（所有者执行；八步全绿之后、ship.sh 之前）
 
 验收对象 = `dist/pi-flash-<v>-win32-x64.zip`（即将上传的那份）。
-验收前 agent 把新包解压到 `D:\下载\pi-flash`（dist zip 解至 `D:\下载`，zip 根自带 `pi-flash/` 包装目录，落地即该目录），
+验收前 agent 把新包解压到 `D:\下载\pi-flash`（dist zip 解至 `D:\下载`，zip 根自带 `pi-flash/` 包装目录，落地即该目录）。
+**解压命令（Git Bash 下 `tar` 是 GNU tar，不识 zip 会报 "This does not look like a tar archive"，必须用 System32 bsdtar 全路径）**：
+
+```bash
+/c/Windows/System32/tar.exe -xf dist/pi-flash-<v>-win32-x64.zip -C "D:/下载"
+```
 所有者直接运行该目录包内 `pi-flash.exe`，由所有者验证本版改动是否生效。
 
 - 通过 → `touch dist/MANUAL-OK-<v>`（ship.sh 前置校验认此标记；release.sh 重跑会清掉标记，重打包即重验）
