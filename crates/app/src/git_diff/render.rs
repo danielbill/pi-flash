@@ -131,7 +131,9 @@ pub(crate) fn page(
                 .h(px(40.))
                 .flex()
                 .items_center()
-                .gap(px(space::SP3))
+                // 右侧三组件（统计/全部勾选/提交&推送）间距 20px（用户定稿；
+                // 折叠钮与右组之间是 flex_1 弹簧，gap 对它们无视觉影响）
+                .gap(px(20.))
                 .px(px(space::SP4))
                 .border_b_1()
                 .border_color(rgb(t.border))
@@ -196,8 +198,8 @@ pub(crate) fn page(
                     };
                     let weak_commit = weak.clone();
                     button_base("gd-commit", BtnSize::Md, BtnVariant::Primary)
-                        // 定宽 80px（用户定稿）；Md 默认内距挤 5 字标签，收窄 SP3
-                        .w(px(80.))
+                        // 最小宽 80px，带 (n) 时按需拓宽（用户定稿）；字号 10 防折行
+                        .min_w(px(80.))
                         .px(px(space::SP3))
                         .text_size(crate::appearance::ui_size(10.))
                         .when(staged_count == 0, |s| s.opacity(0.5))
@@ -265,6 +267,8 @@ fn commit_row(
         .has_inner()
         .then(|| chat.ws.diff_commit_input.read(cx).focus_handle_in(cx))
         .is_some_and(|h| h.is_focused(window));
+    // 暂存计数 (n)：与 topbar 提交&推送钮同款（用户 2026-12-29 定稿）
+    let staged_count = chat.ws.diff_files.iter().filter(|f| f.staged).count();
     div()
         .flex_shrink_0()
         .flex()
@@ -301,7 +305,11 @@ fn commit_row(
                         this.diff_commit_staged(&msg, cx);
                     }),
                 )
-                .child(SharedString::from(tr("git.commit"))),
+                .child(SharedString::from(if staged_count > 0 {
+                    format!("{}({staged_count})", tr("git.commit"))
+                } else {
+                    tr("git.commit").to_string()
+                })),
         )
         .into_any_element()
 }
