@@ -50,6 +50,8 @@ test("转后台回执沿用 run_async 话术：给路不只给禁令（单块 \\
 		assert.match(text, /end your turn now/);
 		assert.match(text, /nothing you can call to pass the time/);
 		assert.match(text, /never in a poll loop/);
+		// 段落顺序定版（2026-12-06 用户定）：唤醒说明紧跟 Started，任务身份在后
+		assert.ok(text.indexOf("The wake cannot be missed") < text.indexOf("command:"), "唤醒说明必须在第二段");
 		// 声明了 timeout 就报声明值；未声明报默认上限（任务必然结算、通知必达）
 		assert.match(text, /timeout: 4m00s — auto-stopped and notified on expiry/);
 		const immediate = backgroundReceipt(start(nodeEcho("x"))).content[0]?.text ?? "";
