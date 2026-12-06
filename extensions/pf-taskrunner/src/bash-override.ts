@@ -18,7 +18,8 @@
  *
  * 两个语义定死（写进工具 guideline，模型第一触点就知道）：
  * 1. `timeout` 参数 = **任务总时长上限**（前台等待 + 后台运行），不再是「耐心值」；
- * 2. 前台等待上限恒为 120s，与模型写不写 `timeout` 无关。
+ * 2. 前台等待上限恒为 15s（zcode assistant-mode blocking budget），与模型写不写
+ *    `timeout` 无关；声明了更长的 timeout 则连这 15s 都不等，派发即转后台。
  */
 
 import { StringDecoder } from "node:string_decoder";
@@ -101,7 +102,7 @@ export class ForegroundOperations {
 		const baseBudget = this.#deps.budgetMs ?? FOREGROUND_BUDGET_MS;
 		const pollMs = this.#deps.pollMs ?? 150;
 		// 模型声明的 `timeout` = 任务总时长上限。声明超过前台预算 = 它自己已经
-		// 说了「这不是快命令」——那就派发即转后台，不必先空等 120s。
+		// 说了「这不是快命令」——那就派发即转后台，不必先空等阻塞预算。
 		const capMs = this.#deps.capMsFor
 			? this.#deps.capMsFor(options.timeout)
 			: options.timeout === undefined
@@ -126,7 +127,9 @@ export class ForegroundOperations {
 		}
 		this.state.lastTaskId = snap.taskId;
 		this.state.lastTimeoutMs = capMs;
-		this.state.lastForegroundSeconds = Math.round(budgetMs / 1000);
+		// 向上取整：300ms 也是「被占用了 1s」，别在回执里报 0s（zcode 文案区分
+		// 「超预算转后台」与「派发即转后台」就是靠这个数 > 0）。
+		this.state.lastForegroundSeconds = budgetMs > 0 ? Math.ceil(budgetMs / 1000) : 0;
 
 		// 输出流式回灌：文件是唯一缓冲（大产出不进内存），内置累积器照旧截断。
 		let offset = 0;

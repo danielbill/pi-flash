@@ -9,11 +9,15 @@
 无警告），只注入 `operations.exec`——shell 解析/环境/截断/`BashToolDetails`/
 renderer 全部仍由内置实现负责，我们只接管「等多久」。
 
-- **前台等待恒 120s**（zcode `DEFAULT_BASH_TIMEOUT_MS`）。预算内完成 → 与内置
-  逐字一致的输出；预算耗尽 → **不杀进程**，转后台 + 立即返回回执，退出时照常
-  唤醒模型（`runner.arm()` 摘掉静默位）。
-- **`timeout` 参数 = 任务总时长上限**，不是耐心值。声明 `> 120s` = 模型自己说了
-  「这不是快命令」→ **派发即转后台**，不空等 120s。
+- **前台等待恒 15s**（zcode `ASSISTANT_BLOCKING_BUDGET_MS = 15_000`，assistant-mode
+  阻塞预算：主会话必须始终可响应）。预算内完成 → 与内置逐字一致的输出；预算耗尽 →
+  **不杀进程**，转后台 + 立即返回回执（首句照 zcode：「Command exceeded the 15s
+  blocking budget and was moved to the background (ID: …)」），退出时照常唤醒模型
+  （`runner.arm()` 摘掉静默位）。
+  注意别跟 120s 混：`DEFAULT_BASH_TIMEOUT_MS = 120s` 是 zcode bash 自己的 timeout
+  缺省值（CLI 里兼作前台 deadline），拿它当阻塞窗口 = 每条长命令白占 turn 两分钟。
+- **`timeout` 参数 = 任务总时长上限**，不是耐心值。声明 `> 15s` = 模型自己说了
+  「这不是快命令」→ **派发即转后台**，连 15s 都不空等。
 - **abort 也转后台**：中止的是等待，不是命令（zcode 同向）。
 - 回执整份换 `backgroundReceipt()`（旧 `run_async` 那套话术 + 已产出尾巴），模型
   看到的东西与历史完全一致，零迁移成本。

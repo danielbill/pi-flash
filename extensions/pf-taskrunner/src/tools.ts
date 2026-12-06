@@ -190,8 +190,14 @@ export function backgroundReceipt(
 	snap: TaskSnapshot,
 	opts: { timeoutMs?: number; tail?: string; foregroundSeconds?: number } = {},
 ): ToolTextResult {
+	// zcode 文案同构：超过阻塞预算被转后台时，第一句必须说清「不是失败、仍在跑、
+	// 完成会叫你」；派发即转后台（声明了更长的 timeout）则直说 Started。
+	const head =
+		(opts.foregroundSeconds ?? 0) > 0
+			? `Command exceeded the ${opts.foregroundSeconds}s blocking budget and was moved to the background (ID: ${snap.taskId}, pid ${snap.pid ?? "?"}, ${snap.shell}) — it is still running; you will be notified when it exits (status + duration, failure and kill included).`
+			: `Started ${snap.taskId} (pid ${snap.pid ?? "?"}, ${snap.shell}) — running in background; you will be notified when it exits (status + duration, failure and kill included).`;
 	const lines = [
-		`Started ${snap.taskId} (pid ${snap.pid ?? "?"}, ${snap.shell}) — running in background; you will be notified when it exits (status + duration, failure and kill included).`,
+		head,
 		`command: ${shortCommand(snap.command, 200)}`,
 		`output: ${snap.outputPath}`,
 		`timeout: ${opts.timeoutMs === undefined ? `${DEFAULT_TIMEOUT_MS / 60_000} min (default)` : fmtDuration(opts.timeoutMs)} — auto-stopped and notified on expiry.`,

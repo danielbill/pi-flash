@@ -44,15 +44,21 @@ test("转后台回执沿用 run_async 话术：给路不只给禁令（单块 \\
 		const receipt = backgroundReceipt(snap, { timeoutMs: 240_000, tail: "partial-out", foregroundSeconds: 120 });
 		const text = receipt.content.map((c) => c.text).join("\n");
 		assert.equal(receipt.isError, undefined);
-		assert.match(text, new RegExp(`Started ${snap.taskId}`));
-		assert.match(text, /running in background; you will be notified when it exits/);
+		assert.match(text, new RegExp(`Command exceeded the 120s blocking budget`));
+		assert.match(text, new RegExp(`ID: ${snap.taskId}`));
+		assert.match(text, /it is still running/);
+		assert.match(text, /it is still running; you will be notified when it exits/);
 		assert.match(text, /wake cannot be missed/i);
 		assert.match(text, /end your turn now/);
 		assert.match(text, /nothing you can call to pass the time/);
 		assert.match(text, /never in a poll loop/);
 		// 声明了 timeout 就报声明值；未声明报默认上限（任务必然结算、通知必达）
 		assert.match(text, /timeout: 4m00s — auto-stopped and notified on expiry/);
-		assert.match(backgroundReceipt(start(nodeEcho("x"))).content[0]?.text ?? "", /timeout: 10 min \(default\)/);
+		const immediate = backgroundReceipt(start(nodeEcho("x"))).content[0]?.text ?? "";
+		assert.match(immediate, /timeout: 10 min \(default\)/);
+		// 派发即转后台（声明的 timeout 超预算）：head 用 Started，不说「exceeded」
+		assert.match(immediate, /^Started task_/);
+		assert.doesNotMatch(immediate, /exceeded/);
 		// 转后台时把已产出尾巴带上，模型不必先读文件
 		assert.match(text, /already produced \(first 120s\):\npartial-out/);
 		// PF 渲染把多 text 块/单换行黏成一段，必须用空行分段

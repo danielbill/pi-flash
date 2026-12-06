@@ -149,8 +149,9 @@ test("转后台回执：整份换成 run_async 话术（Started/输出路径/结
 		const receipt = detachReceipt(runner, ops.state);
 		assert.ok(receipt);
 		const text = receipt.content.map((c) => c.text).join("\n");
-		assert.match(text, new RegExp(`Started ${ops.state.detachedTaskId}`));
-		assert.match(text, /running in background; you will be notified when it exits/);
+		assert.match(text, /Command exceeded the 1s blocking budget/);
+		assert.match(text, new RegExp(`ID: ${ops.state.detachedTaskId}`));
+		assert.match(text, /it is still running; you will be notified when it exits/);
 		assert.match(text, /output: /);
 		assert.match(text, /end your turn now/);
 		assert.match(text, /never in a poll loop/);

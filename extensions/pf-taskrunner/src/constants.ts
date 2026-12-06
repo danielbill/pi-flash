@@ -25,15 +25,23 @@ export const SETTLED_ROTATE_CAP = 200;
 /** `query_tasks` 单次最多回多少行（防模型一次拉爆上下文；只回最近 N 条）。 */
 export const MAX_QUERY_ROWS = 20;
 
-/** 前台 `bash` 阻塞预算（120s）——取自 zcode `DEFAULT_BASH_TIMEOUT_MS`
- *  （`bash-timeout-policy.ts`）：它既是缺省 timeout，也是 `auto_on_timeout` 的
- *  转后台时刻。**与 `FOREGROUND_SLEEP_MIN_SECONDS`（25s）是两个不同的数**：
- *  25s 是 zcode 拦前台 sleep 的口径，只作用于 sleep 命令；120s 才是预算。
+/** 前台 `bash` 阻塞预算（15s）——2026-12-06 用户拍板：对齐 zcode 的
+ *  **assistant-mode blocking budget**（`bash-model-content.ts:13`
+ *  `ASSISTANT_BLOCKING_BUDGET_MS = 15_000`，文案：「Command exceeded the
+ *  assistant-mode blocking budget (15s) and was moved to the background」）。
+ *
+ *  三个数各司其职，别混：
+ *  - 15s = **助手这一轮愿意被 bash 占住的时间**（本常量）。zcode 的定位就是
+ *    「主会话必须始终可响应」：超过 15s 不算失败，而是转后台 + 唤醒。
+ *  - 120s = zcode `DEFAULT_BASH_TIMEOUT_MS`，那是 **bash 自己的 timeout 缺省值**
+ *    （`bash-timeout-policy.ts:7`），在纯 CLI 里是「前台杀/转后台」的 deadline；
+ *    我们不再拿它当阻塞窗口——否则一条 5 分钟命令白占 turn 两分钟。
+ *  - 25s = `FOREGROUND_SLEEP_MIN_SECONDS`，只作用于 `sleep` 命令的拦截，别处不用。
  *
  *  pi 没有「超时转后台」（zcode `bash.ts:239` `mode:"auto_on_timeout"`），只有
  *  两种结局：阻塞到底，或到点被杀（活白干）。所以本仓把 bash 接管过来自己做转后台
- *  （`bash-override.ts`）——即 zcode auto_on_timeout 在 pi 上的等价物。 */
-export const FOREGROUND_BUDGET_SECONDS = 120;
+ *  （`bash-override.ts`）。 */
+export const FOREGROUND_BUDGET_SECONDS = 15;
 
 /** 前台等待预算（毫秒）——与上面同源，唯一真源。 */
 export const FOREGROUND_BUDGET_MS = FOREGROUND_BUDGET_SECONDS * 1000;
@@ -43,7 +51,7 @@ export const FOREGROUND_BUDGET_MS = FOREGROUND_BUDGET_SECONDS * 1000;
 // 并立刻把 turn 还给模型，等价于 zcode `mode:"auto_on_timeout"`。参数级预算闸
 // 已删：闸只能拦「声明」，模型不写 timeout 就绕过；只有接管执行权才算数。
 
-/** 前台 sleep 拦截阈值（25s）——与 run_async 的 description/guideline 同源。
+/** 前台 sleep 拦截阈值（25s）——与 sleep 闸的拒绝文案同源（run_async 已删）。
  *  2026-12-06 复盘：zcode 的 25s **只作用于 `sleep` 命令**（它从不拦 timeout
  *  参数，只做 min(输入||120s,600s) 钳制 + 超时转后台）。本仓曾把它误套到
  *  `bash` 的显式 timeout 上（timeout>25 也拦），既误伤 `cargo test`+timeout:120
