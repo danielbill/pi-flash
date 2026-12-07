@@ -10,6 +10,13 @@
 
 use super::ledger::{AgentStatus, AgentTaskRow};
 
+/// 探活连续失败容错窗：连续这么多拍假才翻 Lost。
+/// 2026-12-07 事故：活任务（bash 存活 59s、正常 settle）被瞬时翻失两次，
+/// 重读又恢复 running——判定在 5s 内假→真→假振荡，探针本身不可能振荡，
+/// 触发源是瞬时环境扰动（时钟阶跃/AV/调度抖动等，未定）。单拍假不再直接翻，
+/// 真死任务的显示代价只是延迟 ~3s。
+const PROBE_FAIL_GRACE: u32 = 3;
+
 /// 对运行中的行做 pid 探活，返回被判 lost 的条数。
 pub(crate) fn apply(rows: &mut [AgentTaskRow]) -> usize {
     let mut lost = 0;
@@ -21,11 +28,27 @@ pub(crate) fn apply(rows: &mut [AgentTaskRow]) -> usize {
             .pid
             .map(|pid| pi_link::proc_alive::pid_alive_since(pid, row.started_at))
             .unwrap_or(false);
-        if !alive {
-            row.status = AgentStatus::Lost;
-            row.pid = None;
-            lost += 1;
+        if alive {
+            row.probe_fails = 0;
+            continue;
         }
+        row.probe_fails += 1;
+        if row.probe_fails < PROBE_FAIL_GRACE {
+            // 容错窗内：保持 running，继续观察
+            continue;
+        }
+        // 诊断：翻转时把探活各环节细节一并落日志（正常运行零额外开销）
+        let detail = row
+            .pid
+            .map(|pid| pi_link::proc_alive::pid_alive_since_detail(pid, row.started_at))
+            .unwrap_or_else(|| "pid=None".into());
+        pf_context::log(
+            "agent_tasks",
+            &format!("orphan flip: task={} {detail}", row.task_id),
+        );
+        row.status = AgentStatus::Lost;
+        row.pid = None;
+        lost += 1;
     }
     lost
 }
@@ -49,17 +72,32 @@ mod tests {
             exit_code: None,
             output_path: None,
             output_bytes: 0,
+            probe_fails: 0,
         }
     }
 
     #[test]
-    fn dead_or_missing_pid_turns_lost() {
+    fn dead_or_missing_pid_turns_lost_after_grace() {
         let mut rows = vec![row("dead", Some(4_000_000)), row("nopid", None)];
+        // 容错窗内：前两拍失败不翻
+        assert_eq!(apply(&mut rows), 0);
+        assert_eq!(apply(&mut rows), 0);
+        assert!(rows.iter().all(|r| r.status == AgentStatus::Running));
+        // 连续第 PROBE_FAIL_GRACE 拍假才翻
         assert_eq!(apply(&mut rows), 2);
-        assert!(
-            rows.iter()
-                .all(|r| r.status == AgentStatus::Lost && r.pid.is_none())
-        );
+        assert!(rows.iter().all(|r| r.status == AgentStatus::Lost));
+    }
+
+    #[test]
+    fn transient_probe_failure_recovers() {
+        // 对死 pid 失败一拍（计数累积），换活 pid 后应清零恢复
+        let mut rows = vec![row("t", Some(4_000_000))];
+        assert_eq!(apply(&mut rows), 0);
+        assert_eq!(rows[0].probe_fails, 1);
+        rows[0].pid = Some(std::process::id());
+        assert_eq!(apply(&mut rows), 0);
+        assert_eq!(rows[0].probe_fails, 0);
+        assert_eq!(rows[0].status, AgentStatus::Running);
     }
 
     #[test]

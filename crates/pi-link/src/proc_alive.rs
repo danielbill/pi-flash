@@ -13,6 +13,49 @@
 //!   标成 lost，也好过永远显示「运行中」骗人；
 //! - 探活只用于**视图裁决**，绝不改写台账（扩展是台账唯一写者）。
 
+/// 诊断版：返回与 [`pid_alive_since`] 同判定的结果 + 各环节细节（只在裁决翻转时打日志用）。
+pub fn pid_alive_since_detail(pid: u32, started_at_ms: i64) -> String {
+    let mut parts = vec![format!("pid={pid} started_at={started_at_ms}")];
+    if !pid_alive(pid) {
+        parts.push("pid_alive=false".into());
+        return parts.join(" ");
+    }
+    parts.push("pid_alive=true".into());
+    #[cfg(windows)]
+    {
+        const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+        use windows_sys::Win32::Foundation::{CloseHandle, FILETIME};
+        use windows_sys::Win32::System::Threading::{GetProcessTimes, OpenProcess};
+        unsafe {
+            let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if handle == 0 {
+                parts.push("open2=null".into());
+                return parts.join(" ");
+            }
+            let zero = || FILETIME {
+                dwLowDateTime: 0,
+                dwHighDateTime: 0,
+            };
+            let (mut creation, mut exit, mut kernel, mut user) = (zero(), zero(), zero(), zero());
+            let ok = GetProcessTimes(handle, &mut creation, &mut exit, &mut kernel, &mut user);
+            CloseHandle(handle);
+            let ft_ms = |f: &FILETIME| {
+                (((f.dwHighDateTime as i64) << 32) | f.dwLowDateTime as i64) / 10_000
+                    - 11_644_473_600_000
+            };
+            let c = ft_ms(&creation);
+            parts.push(format!(
+                "times_ok={ok} creation={c} delta={} gate={}",
+                c - started_at_ms,
+                c <= started_at_ms
+            ));
+        }
+    }
+    #[cfg(not(windows))]
+    parts.push("non-windows: alive".into());
+    parts.join(" ")
+}
+
 /// pid 是否存活。`pid == 0` 恒 false（台账里 0 = 没记到 pid）。
 pub fn pid_alive(pid: u32) -> bool {
     if pid == 0 {

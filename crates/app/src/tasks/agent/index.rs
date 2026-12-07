@@ -621,10 +621,17 @@ mod tests {
         );
         assert_eq!(count_by_shell(&idx, &s), 1);
         // 模拟「进程死了但台账没写 settled」：把缓存行 pid 换成死号
-        // （4_000_000，orphan.rs 同款死值）。签名未变，靠常驻行探活纠偏。
+        // （4_000_000，orphan.rs 同款死值）。签名未变，靠常驻行探活纠偏；
+        // 容错窗：连续 PROBE_FAIL_GRACE 拍假才翻（活任务瞬时探活假不误标）
         let e = idx.map.get_mut(&s).unwrap();
         e.rows[0].pid = Some(4_000_000);
         let out = idx.tick(std::slice::from_ref(&s), PROBE_MS * 2, false);
+        assert!(!out.any(), "容错窗内保持 running，静默无通知");
+        assert_eq!(count_by_shell(&idx, &s), 1);
+        let out = idx.tick(std::slice::from_ref(&s), PROBE_MS * 3, false);
+        assert!(!out.any());
+        assert_eq!(count_by_shell(&idx, &s), 1);
+        let out = idx.tick(std::slice::from_ref(&s), PROBE_MS * 4, false);
         assert!(out.count_changed && out.rows_changed);
         assert_eq!(count_by_shell(&idx, &s), 0);
     }
@@ -671,15 +678,19 @@ mod tests {
         assert_eq!(count_by_shell(&idx, &s), 0);
     }
 
-    /// 死 pid 的 started 行首拍即被裁决（读路径就过 orphan::apply）：
-    /// 行留下（面板要看），但计数绝不点亮
+    /// 死 pid 的 started 行过完容错窗才被裁决（读路径就过 orphan::apply）：
+    /// 行留下（面板要看），窗内短暂点亮，窗口一过计数绝不点亮
     #[test]
-    fn dead_pid_never_flags() {
+    fn dead_pid_flags_only_after_grace() {
         let dir = tmpdir("dead");
         let s = session_with_ledger(&dir, "f", &started_line("t1", 4_000_000));
         let mut idx = AgentTaskIndex::default();
         let out = idx.tick(std::slice::from_ref(&s), PROBE_MS, false);
-        assert!(!out.count_changed, "死任务不该点亮 psp/topbar");
+        assert!(out.count_changed, "首拍在容错窗内：短暂点亮");
+        assert_eq!(count_by_shell(&idx, &s), 1);
+        idx.tick(std::slice::from_ref(&s), PROBE_MS * 2, false);
+        let out = idx.tick(std::slice::from_ref(&s), PROBE_MS * 3, false);
+        assert!(out.count_changed && out.rows_changed, "第 3 拍翻 Lost");
         assert_eq!(count_by_shell(&idx, &s), 0);
         assert_eq!(total_running_by_shell(&idx), 0);
         assert_eq!(idx.rows_of(&s).len(), 1); // 视图留 Lost 行
@@ -766,10 +777,13 @@ mod tests {
             idx.tick(std::slice::from_ref(&listed), PROBE_MS, false)
                 .count_changed
         );
+        // 容错窗内死 pid 行短暂点亮，过窗（连续 3 拍）后裁决归零
+        idx.tick(std::slice::from_ref(&listed), PROBE_MS * 2, false);
+        idx.tick(std::slice::from_ref(&listed), PROBE_MS * 3, false);
         assert_eq!(count_by_shell(&idx, &stale), 0); // 死 pid 裁决，不点亮
         assert!(idx.observed.contains(&stale)); // 但进了观察圈
         stash_baseline(vec![]); // 空基线不炸不覆盖
-        idx.tick(std::slice::from_ref(&listed), PROBE_MS * 2, false);
+        idx.tick(std::slice::from_ref(&listed), PROBE_MS * 4, false);
     }
 
     /// 聚合视图派生：entries() 给出全部非空投影（唯一数据面）

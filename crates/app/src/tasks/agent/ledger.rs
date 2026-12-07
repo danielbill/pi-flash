@@ -69,6 +69,10 @@ pub(crate) struct AgentTaskRow {
     pub exit_code: Option<i64>,
     pub output_path: Option<String>,
     pub output_bytes: u64,
+    /// 探活连续失败计数（纯内存容错窗，2026-12-07 事故：活任务探活瞬时假→
+    /// 真→假振荡，单拍失败即翻 Lost 会误标「已失效」；连续
+    /// `PROBE_FAIL_GRACE` 拍假才翻，真死任务只延迟 ~3s）
+    pub probe_fails: u32,
     // 子代理行的 childId/childSessionFile/label/profile/depth 落盘但不建模
     //（v1 只统一统计，面板/卡片不消费；要读时再加字段，不留死字段）
 }
@@ -170,6 +174,7 @@ fn parse(text: &str) -> Vec<AgentTaskRow> {
                         .and_then(|x| x.as_str())
                         .map(str::to_string),
                     output_bytes: 0,
+                    probe_fails: 0,
                 };
                 match index.get(task_id) {
                     Some(&ix) => rows[ix] = row,
@@ -214,6 +219,7 @@ fn parse(text: &str) -> Vec<AgentTaskRow> {
                             exit_code: None,
                             output_path: None,
                             output_bytes: 0,
+                            probe_fails: 0,
                         });
                         rows.len() - 1
                     }
@@ -339,6 +345,7 @@ mod tests {
                 exit_code: Some(0),
                 output_path: None,
                 output_bytes: 0,
+                probe_fails: 0,
             });
         }
         all.push(AgentTaskRow {
@@ -354,6 +361,7 @@ mod tests {
             exit_code: None,
             output_path: None,
             output_bytes: 0,
+            probe_fails: 0,
         });
         let shaped = shape(all);
         assert_eq!(shaped.len(), HISTORY_LIMIT + 1);
