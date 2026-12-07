@@ -70,7 +70,7 @@ pub(crate) struct AgentTaskRow {
     pub output_path: Option<String>,
     pub output_bytes: u64,
     /// 探活连续失败计数（纯内存容错窗，2026-12-07 事故：活任务探活瞬时假→
-    /// 真→假振荡，单拍失败即翻 Lost 会误标「已失效」；连续
+    /// 真→假振荡，单拍失败即翻 Lost 会误标「失联」；连续
     /// `PROBE_FAIL_GRACE` 拍假才翻，真死任务只延迟 ~3s）
     pub probe_fails: u32,
     // 子代理行的 childId/childSessionFile/label/profile/depth 落盘但不建模
