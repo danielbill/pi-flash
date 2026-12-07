@@ -179,7 +179,7 @@ pub(super) fn eye_button(weak: &gpui::WeakEntity<Chat>, source_mode: bool) -> gp
         })
         .child(icon(
             if source_mode { "eye" } else { "eye-off" },
-            24.,
+            crate::ui::tokens::icon::LG,
             t.text_muted,
         ))
         .into_any_element()
@@ -206,7 +206,7 @@ pub(super) fn search_button(
                 window.dispatch_action(Box::new(gpui_component::input::Search), cx);
             }
         })
-        .child(icon("search", 24., t.text_muted))
+        .child(icon("search", crate::ui::tokens::icon::LG, t.text_muted))
         .into_any_element()
 }
 
