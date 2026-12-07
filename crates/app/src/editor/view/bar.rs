@@ -87,14 +87,15 @@ pub(super) fn file_nav_bar(
 
     // 右侧操作区：handler 声明的按钮序列（023/024：默认仅搜索，md 加预览）。
     // 排列方式对齐 fn_bar 右侧插件 icon（2026-12 用户令）：钮盒 32×32 +
-    // gap(20) + 组尾 mr(10)，配合行 pr(8) —— 墨迹右缘距栏右缘 8+10+4 = 22px、
-    // 相邻中心距 52px，与 session_fn_bar 右侧几何完全同轨
+    // 组尾 mr(10)，配合行 pr(8) —— 墨迹右缘距栏右缘 8+10+4 = 22px，与
+    // session_fn_bar 右侧起画点同轨。盒间 gap(6)：LG 18 icon 在盒内每侧内缩
+    // 7，墨迹净距 = 6+7+7 = 20px（2026-12-06 用户令：视觉距离 20）
     let ed_for_focus = chat.ws.file_cache.get(path).and_then(|f| f.editor.clone());
     let mut right = div()
         .flex_shrink_0()
         .flex()
         .items_center()
-        .gap(px(20.))
+        .gap(px(6.))
         .mr(px(10.));
     // 二进制占位 tab 无编辑器：search/eye 都是死钮，整列不渲染
     if !chat.ws.file_cache.get(path).is_some_and(|f| f.binary) {
