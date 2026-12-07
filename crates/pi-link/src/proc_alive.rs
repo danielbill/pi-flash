@@ -47,7 +47,7 @@ pub fn pid_alive_since_detail(pid: u32, started_at_ms: i64) -> String {
             parts.push(format!(
                 "times_ok={ok} creation={c} delta={} gate={}",
                 c - started_at_ms,
-                c <= started_at_ms
+                c <= started_at_ms + CREATION_SLACK_MS
             ));
         }
     }
@@ -86,10 +86,18 @@ pub fn pid_alive(pid: u32) -> bool {
     }
 }
 
-/// pid 是否存活且**进程创建时间不晚于 `started_at_ms`**——PID 复用防线：
-/// 台账行的宿主（pi 进程）创建必然早于任务落账（先启动后跑任务）；若该
-/// pid 现在指向的进程创建于落账之后，必是宿主死后系统把号复用给了新进程。
+/// pid 是否存活且**进程创建时间不晚于 `started_at_ms` 加时钟容差**——PID 复用
+/// 防线：台账行的宿主（pi 进程）创建必然早于任务落账（先启动后跑任务）；若
+/// 该 pid 现在指向的进程创建于落账之后，必是宿主死后系统把号复用给了新进程。
 /// 拿不到创建时间（权限/已死）按死算，口径同 [`pid_alive`]。
+///
+/// 时钟容差 [`CREATION_SLACK_MS`]：2026-12-07 真机事故（活任务被误判失联）
+/// 最可疑触发源——`created ≤ startedAt` 在「spawn→落账」仅相差几 ms 的窗口内
+/// 被一次微小系统时钟回拨击穿（Hyper-V/VM 宿主会静默校正客机时钟），门被
+/// 击穿后每拍探活全败，直到 settled 收口。真实 PID 复用的创建时间晚于落账
+/// 几秒到几小时，1.5s 容差不损失复用防线。
+const CREATION_SLACK_MS: i64 = 1_500;
+
 pub fn pid_alive_since(pid: u32, started_at_ms: i64) -> bool {
     if !pid_alive(pid) {
         return false;
@@ -119,7 +127,7 @@ pub fn pid_alive_since(pid: u32, started_at_ms: i64) -> bool {
                 (((f.dwHighDateTime as i64) << 32) | f.dwLowDateTime as i64) / 10_000
                     - 11_644_473_600_000
             };
-            ft_ms(&creation) <= started_at_ms
+            ft_ms(&creation) <= started_at_ms + CREATION_SLACK_MS
         }
     }
     #[cfg(not(windows))]
