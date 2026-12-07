@@ -166,11 +166,11 @@ fn stats_bar(rows: &[PanelRow]) -> AnyElement {
                 .child(num(rows.len(), true, dim)),
         )
         // 运行中 = circle-play（2026-12-06 用户令，只用于统计栏；列表行
-        // 运行中仍不画 icon）
+        // 运行中仍不画 icon）。色不用主题色，随总数 icon 同 dim（复令）
         .child(group(
-            crate::ui::icon("circle-play", tok_icon::MD, t.accent),
+            crate::ui::icon("circle-play", tok_icon::MD, dim),
             running,
-            t.accent,
+            dim,
         ))
         .child(group(
             crate::ui::icon("circle-check", tok_icon::MD, NOTICE),
