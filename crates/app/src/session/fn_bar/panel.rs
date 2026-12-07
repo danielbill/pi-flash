@@ -361,7 +361,8 @@ fn row(
     // 前置到点列）；时长可能为空（子代理快照重建无起点）。运行中
     // （2026-12 用户令）：右缘不再显示「运行中」文字，原位换 stop 钮
     // （与原 stop 列同一扩展命令实现）；钮盒 22 高于副行行高，由行上下
-    // 留白兜住、行无裁切。运行中但无停止目标（扩展没装等）回退显文字。
+    // 留白兜住、行无裁切。完成/运行中不显状态文字（2026-12-06 用户令：
+    // 只解释异常态），运行中无停止目标时右缘留空
     let running = r.status == TaskStatus::Running;
     let mut meta = div().relative().flex().items_center().w_full();
     if !r.duration.is_empty() {
@@ -375,9 +376,10 @@ fn row(
         );
     }
     let stop_in_meta = running && r.stop.is_some();
-    if !stop_in_meta {
+    if !stop_in_meta && !running && r.status != TaskStatus::Completed {
         meta = meta.child(
-            // ml_auto 推到行尾 = 右对齐
+            // ml_auto 推到行尾 = 右对齐。只显异常态（2026-12-06 用户令：
+            // 完成/运行中不用解释，两面板同规）；运行中右缘留给 stop 钮
             div()
                 .ml_auto()
                 .text_size(meta_fs)
@@ -386,7 +388,7 @@ fn row(
                 .text_color(rgb(t.text_faint))
                 .child(SharedString::from(r.status_text.clone())),
         );
-    } else {
+    } else if stop_in_meta {
         let stop = r.stop.clone().unwrap();
         meta = meta.child(
             // 绝对定位贴副行右缘（= 原状态文字右对齐位）；top/bottom 0
