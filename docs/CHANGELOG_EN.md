@@ -2,6 +2,41 @@
 
 All notable changes to released versions live here; see `docs/CHANGELOG规范.md` for the format.
 
+## [0.9.3] - 2026-12-07
+
+Highlights of this release:
+A conceptual rework of background-task execution — bash is now taken over by PF, with run_async moving to the back seat: bash commands that exceed the foreground budget automatically turn into background tasks, and the Agent keeps its autonomy over running tasks asynchronously.
+
+1. bash commands are now taken over by PF and no longer block the turn: short foreground waits over budget automatically turn into background tasks; the agent ends its turn and suspends until woken; the system prompt injects wait-protocol teaching (the background_wait section + a sleep hard gate that blocks and teaches); the previous anti-echo gate is removed.
+2. The task panel and subagent panel gain a top stats bar; row subtitles become "started at <time> · took <duration>".
+3. Task panel titles now show the command itself, single-line truncated when long; editor nav bar and a batch of UI polish.
+
+### Install & Update
+
+```bash
+npm install -g pi-flash@latest   # same command for first install and updates
+pi-flash
+```
+
+Requires Node.js ≥ 22.19. Alternatively, download the portable zip, unzip and double-click `pi-flash.exe`. Windows x64 only.
+
+### New
+- bash takes over execution (095-1, the equivalent of zcode auto_on_timeout): foreground commands over budget (default 10s) automatically turn into background tasks, with the receipt calling out "end your turn and wait for the wake-up" instead of blocking the turn forever; the system prompt globally injects the background_wait wait-protocol section — ending the turn = suspending until the alarm (wake-up guaranteed, steerable mid-stream), timeout is a kill ceiling not a wait duration, no-op primitives (echo/true/pwd/date) never receive anything, conditional waits use an until-loop, never predict background results without receiving a notification; a ≥25s sleep in a waiting context is hard-blocked with a teaching error; total task duration is capped at 600s. (ea873baa, 6fcd9fad, fe5fb048, 2f4b5c5a)
+- New bash parameter to_async_timer: self-tunes the foreground wait ceiling (10–20s, default 15s, 0 = go async immediately); PI_FLASH_BUDGET no longer falls back to the default when unset. (e2fb5a79, 49b203de, 575de1d0)
+- Task panel top stats bar: grouped counts at a glance; the running group follows the total icon in dim gray instead of theme color. (ec42b7f2, 4e26ec03, 8bc5f33a)
+- Subagent panel gets the same stats bar and time row; replay rows gain a start time (≈ dispatch time). (4d3b3e12, 14fab560)
+
+### Bug fixes
+- Task panel no longer flooded by foreground bash: the ledger is no longer written before a foreground command turns background. (4b8d8547)
+- Background task output files are deleted later, fixing the task event pump reading empty. (81bc0a60)
+- Task panel titles blown up by long commands: now single-line, clamped to one row by display-width budget. (81670c47, 4161cfa2, 6cbd4477, cb7ad635)
+- Task panel rows no longer show status text for completed/running states — only abnormal states get explained; the right edge stays empty when running without a stop target. (6c1590b6)
+
+### Improvements
+- Task panel titles show the command itself instead of a uniform "foreground bash". (0b51534f)
+- Task/subagent panel subtitles become "started at <time> · took <duration>", whole-second durations without decimals; ledger rotation now retries on transient EPERM rename failures. (20deb067, 9c22a824)
+- Lost task status wording refined: 「已失联」→「已失效」("out of contact" → "no longer valid"). (234711f5)
+- Editor nav-bar right buttons aligned with fn_bar right-edge geometry: eye/search icons back to LG 18, box gap 20→6 (20px ink clearance). (25fb3f3d, 3e390709, 213c1b61)
 ## [0.9.2] - 2026-12-06
 
 Highlights of this release:
