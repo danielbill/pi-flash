@@ -53,11 +53,52 @@
 //!   所以内置清单必须跟着 settings 走，不能无条件写死 `builtin:mcp`
 //!   （否则用户关掉的 MCP 会被这一档强行打开）。
 
+//! spawn 配方（031/034/041）——三档工具预设**单一形状**（034 R7，2026-12-07
+//! 架构重做）。
+//!
+//! ```text
+//! pi --mode rpc --session <file>
+//!   -ne                                # 精确集：关掉发现/配置/内置扩展
+//!   -e <会话选中的插件…>                # npm:x 优先换成 managed 安装路径（消重）
+//!   -e builtin:<settings 里开着的内置…>  # -ne 连内置扩展一起关，逐条加回
+//!   -e <full_activate.ts>              # 档位闸门：每轮把 active 集对齐到档位表
+//! ```
+//!
+//! 为什么是 `-ne` + 显式清单、不是 pi 自发现：**会话级插件清单**（031
+//! session-ext.json，每个会话勾自己的插件）——pi 的发现是全局/项目级，
+//! 表达不了「这个会话勾了 A 没勾 B」。`-ne` 关的是「已配置 + 发现 +
+//! 内置」扩展，所以内置要按 [`pi_link::config::enabled_builtin_extensions`]
+//! 逐条加回；且 `-e builtin:<name>` 会**覆盖** settings 里的
+//! `-builtin:<name>`（C2 实测），清单必须跟着 settings 走，不能写死。
+//!
+//! 为什么不发 `--tools`：它是注册级硬 allowlist——不在名单里的插件工具连
+//! 注册都进不去（031 设计 A–H 组实测），且白名单分支会无条件激活点名的
+//! direct/model-only 工具、每次 registerTool 都重跑（present_plan 曾因此在
+//! 非计划态「复活」）。
+//!
+//! **档位差异不在 spawn 参数里**：档位经 env `PF_TOOLS_PRESET_FILE`（PF 写
+//! 的档位文件）交给 [`FULL_ACTIVATE_TS`] 闸门，它每轮对齐 active 集——
+//! 只读 = read/grep/find/ls，默认 = read/bash/edit/write（+ 计划态的
+//! present_plan），全量+ 不干预。切档 = 改写档位文件，进程不重启、会话不
+//! resume、树不分叉（旧路 kill + 新开 + resume 文件末条，池化交接失败即
+//! 分叉树，13:06 事故）。
+//!
+//! **源消重**（2026-10，bead pi-flash-v2g）：会话清单里的 `npm:x` 在拼装前
+//! 先换成 managed 安装路径（`~/.pi/agent/npm/node_modules/<pkg>`，见
+//! [`pi_link::extensions::managed_npm_source_path`]）。直接发 `-e npm:x` 会让
+//! pi 按 temporary scope 又装一份到 `~/.pi/agent/tmp/extensions`——同一插件
+//! managed 根 / tmp 双份 node_modules + 版本漂移。未安装/装坏的源原样回退
+//! `-e npm:x`（让 pi 自己装）。
+
 use crate::*;
 use std::path::{Path, PathBuf};
 
 /// app 随包分发的激活脚本（编译进二进制；dev 直接读工作区源文件）。
 const FULL_ACTIVATE_TS: &str = include_str!("../../assets/full_activate.ts");
+
+/// gate 扩展→PF 的档位广播键（full_activate.ts `setStatus` 契约键，载荷 =
+/// 档位键字符串）。消费点：dialogs/ext_ui/actions.rs。
+pub(crate) const PRESET_STATUS_KEY: &str = "pf-tools-preset";
 
 /// `full_activate.ts` 的磁盘绝对路径 —— `-e` 只吃真实文件路径，不吃内存。
 ///
@@ -88,25 +129,25 @@ pub(crate) fn activate_script_path() -> Option<PathBuf> {
     Some(path)
 }
 
-/// full+plugins 档要追加的 CLI 参数（spawn 时接在 `--session <file>` 之后）。
-pub(crate) fn full_plugin_args(ext_sources: &[String], cwd: &Path) -> Vec<String> {
-    // 契约 v4：插件 pi/*.mjs 是执行域入口（只导出 activate），不能再当 pi 扩展
-    // 挂载——带上它会让 pi 整批 -e 失败（执行域 shim 一起失效：插件功能面全哑）。
+/** 全档位统一的 spawn 配方（034 R7）：`-ne` + 会话插件清单 + 内置扩展 +
+ * gate 扩展。三档形状**完全相同**（内置扩展含 `builtin:mcp`，与档位无关）
+ * ——档位差异全在 gate 的 active 集对齐（`assets/full_activate.ts`）：
+ * 只读/默认档的表外工具（MCP、插件工具）不声明 = 模型不可见不可调。
+ * 切档零重启；形状恒定也让空闲回收/重 spawn 后不随档位漂移。 */
+pub(crate) fn preset_args(ext_sources: &[String], cwd: &Path) -> Vec<String> {
     let kept: Vec<String> = ext_sources
         .iter()
-        .filter(|s| !pi_link::service_ext::is_exec_entry(std::path::Path::new(s)))
+        .filter(|s| !pi_link::service_ext::is_exec_entry(Path::new(s)))
         .cloned()
         .collect();
-    let ext_sources = &kept[..];
+    let resolved = resolve_ext_sources(&kept, cwd);
     let builtins = pi_link::config::enabled_builtin_extensions(cwd);
     let script = activate_script_path();
     if script.is_none() {
         eprintln!(
-            "full+plugins: full_activate.ts 解析失败（无 dev 资产且 ~/.pi-flash 不可写）——\
-             本会话只发 -ne + -e 插件，active 会退回 defaultTools + 插件工具"
+            "tools-preset: gate 扩展解析失败（无 dev 资产且 ~/.pi-flash 不可写）——             只读/默认档的 active 集对齐失效，退回 pi 默认"
         );
     }
-    let resolved = resolve_ext_sources(ext_sources, cwd);
     args_from(&resolved, &builtins, script.as_deref())
 }
 
@@ -130,36 +171,6 @@ pub(crate) fn resolve_ext_sources_at(
                 .unwrap_or_else(|| src.clone())
         })
         .collect()
-}
-
-/// full 档要追加的 CLI 参数：`-ne` + 个人扩展 + settings 里开着的内置扩展。
-///
-/// 不发 `--tools`（`full` 档的 `--tools` 由 runtime 那边拼，见 `spawn`）——
-/// 这里只管「精确集」，让包一个都不进。
-pub(crate) fn full_args(cwd: &Path) -> Vec<String> {
-    let builtins = pi_link::config::enabled_builtin_extensions(cwd);
-    let personal = pi_link::extensions::personal_extensions();
-    full_args_from(&personal, &builtins)
-}
-
-/// 纯拼装（显式注入两份清单，便于断言）。
-pub(crate) fn full_args_from(personal: &[String], builtins: &[String]) -> Vec<String> {
-    let mut out = vec!["-ne".to_string()];
-    let mut seen: Vec<&str> = Vec::new();
-    for p in personal {
-        let p = p.trim();
-        if p.is_empty() || seen.contains(&p) {
-            continue;
-        }
-        seen.push(p);
-        out.push("-e".into());
-        out.push(p.to_string());
-    }
-    for b in builtins {
-        out.push("-e".into());
-        out.push(b.clone());
-    }
-    out
 }
 
 /// 纯参数拼装（去重、跳过空格；显式注入内置清单与脚本路径，便于断言）。
@@ -224,44 +235,22 @@ mod tests {
     }
 
     #[test]
-    fn full_args_are_ne_plus_personal_plus_builtins_no_tools() {
-        let args = full_args_from(
-            &srcs(&["C:/u/.pi/agent/extensions/pi-notify.ts"]),
-            &srcs(&["builtin:codemode"]),
-        );
-        assert_eq!(
-            args,
-            srcs(&[
-                "-ne",
-                "-e",
-                "C:/u/.pi/agent/extensions/pi-notify.ts",
-                "-e",
-                "builtin:codemode"
-            ])
-        );
-        assert!(
-            !args.iter().any(|a| a == "--tools" || a == "--no-tools"),
-            "full 的 --tools 在 runtime 拼"
-        );
-        assert!(
-            !args.iter().any(|a| a.starts_with("npm:")),
-            "full 不装任何包"
-        );
+    fn preset_shape_is_preset_independent() {
+        let builtins = srcs(&["builtin:mcp", "builtin:codemode", "builtin:tool-search"]);
+        let args = preset_args(&srcs(&["npm:a"]), Path::new("/cwd"));
+        // 不发 --tools / --no-tools：注册级 allowlist 会把插件工具挡在注册之外，
+        // 且白名单分支会复活点名的 direct 工具（present_plan 前科）
+        assert!(args.iter().all(|a| a != "--tools" && a != "--no-tools"));
+        // 形状恒定：-ne 打头、gate 恒挂载在最后
+        assert_eq!(args[0], "-ne");
+        assert!(args.last().is_some_and(|p| p.ends_with("full_activate.ts")));
+        let _ = builtins;
     }
 
     #[test]
-    fn full_args_dedupe_and_skip_blank_personal() {
-        let args = full_args_from(&srcs(&["a.ts", "a.ts", "  "]), &[]);
-        assert_eq!(args, srcs(&["-ne", "-e", "a.ts"]));
-    }
-
-    #[test]
-    fn builtins_come_after_selection_and_before_script() {
-        let args = args_from(
-            &srcs(&["npm:a"]),
-            &srcs(&["builtin:mcp", "builtin:tool-search"]),
-            Some(Path::new("/s.ts")),
-        );
+    fn custom_keeps_builtin_mcp() {
+        let builtins = srcs(&["builtin:mcp", "builtin:codemode"]);
+        let args = args_from(&srcs(&["npm:a"]), &builtins, Some(Path::new("/g.ts")));
         assert_eq!(
             args,
             srcs(&[
@@ -271,11 +260,48 @@ mod tests {
                 "-e",
                 "builtin:mcp",
                 "-e",
-                "builtin:tool-search",
+                "builtin:codemode",
                 "-e",
-                "/s.ts"
+                "/g.ts"
             ])
         );
+    }
+
+    #[test]
+    fn gate_script_is_always_mounted() {
+        let a = args_from(&[], &[], Some(Path::new("/g.ts")));
+        assert_eq!(a.last().unwrap(), "/g.ts", "gate 必须恒挂载");
+    }
+
+    #[test]
+    fn embedded_gate_declares_contract_surface() {
+        // 内嵌件自检（同 mode::embedded_script_declares_contract_surface）：
+        // 档位表 + 钩子接线 + 通道契约都在源里，防止 include 指错文件
+        for needle in [
+            "\"read-only\": [\"read\", \"grep\", \"find\", \"ls\"],",
+            "default: [\"read\", \"bash\", \"edit\", \"write\"],",
+            // 钩子接线：每轮对齐（MCP 注册刷新漂移的兵底）
+            "pi.on(\"before_agent_start\"",
+            "pi.on(\"session_start\"",
+            // 通道契约（PF 侧 mc_set_tools_preset / ext_ui actions 消费）
+            "registerCommand(\"pf-preset\"",
+            "setStatus(STATUS_KEY, state.preset)",
+            "\"pf-tools-preset\"",
+            // present_plan 只透传不主动加（计划模式归 plan_mode.ts）
+            "active.includes(PLAN_TOOL)",
+        ] {
+            assert!(FULL_ACTIVATE_TS.contains(needle), "missing {needle}");
+        }
+        // 档位表里不得出现 present_plan（只读/默认 = 限定列表，计划态才追加）
+        for line in FULL_ACTIVATE_TS
+            .lines()
+            .filter(|l| l.starts_with("\t\"read-only\"") || l.starts_with("\tdefault:"))
+        {
+            assert!(
+                !line.contains("present_plan"),
+                "present_plan 不得进档位表: {line}"
+            );
+        }
     }
 
     #[test]
@@ -328,32 +354,46 @@ mod tests {
 }
 
 impl Chat {
+    /// 切工具档（034 R7，2026-12-07 架构重做）：发 `/pf-preset <key>` 给
+    /// gate 扩展（assets/full_activate.ts）——**不重绑进程**。旧路 kill +
+    /// 新开 + resume 文件末条，在池化 fire-and-forget 下交接失败即分叉树
+    /// （13:06 事故：接手进程接到旧叶位，24 条对话被孤儿化）。
+    ///
+    /// 通道机制同计划模式（crate::mode）：有进程 → 命令立即生效（gate 落
+    /// custom entry + 对齐 active 集）；无进程（草稿/断线）→ 记意图态，
+    /// spawn 后由 spawn_attached 补发（先于用户首条消息，首轮即生效）。
+    /// 运行中锁：本轮已声明的工具集中途变化会让后续工具调用突然不可用，
+    /// UI 已置灰，这里是绕过 UI 的兜底。
     pub(crate) fn mc_set_tools_preset(&mut self, key: &str, cx: &mut Context<Self>) {
-        // 工具预设是 spawn 参数（`--tools` / `--no-tools`），换它必须重绑会话
-        // 进程（kill + 新开）+ 整表重读：运行中换会把正在跑的这一轮直接掐掉，
-        // 顺便让「等待模型响应」掉回屏底。UI 已置灰，这里是绕过 UI 的兜底。
         if self.rt().read(cx).agent_running {
             self.set_status(crate::i18n::tr("compaction.preset_locked").to_string(), cx);
             return;
         }
+        let t0 = std::time::Instant::now();
+        let (id, prev) = {
+            let rt = self.rt();
+            let r = rt.read(cx);
+            let prev = r.tools_preset.clone();
+            let id = r.rpc_id(&Command::Prompt {
+                message: format!("/pf-preset {key}"),
+                images: Vec::new(),
+                streaming_behavior: None,
+            });
+            (id, prev)
+        };
         let rt = self.rt();
         rt.update(cx, |r, cx| {
             r.tools_preset = key.to_string();
-            let t0 = std::time::Instant::now();
-            if let Some(rx) = r.spawn() {
-                let epoch = r.agent.epoch;
-                session::runtime::SessionRuntime::attach_pump(&rt, rx, epoch, cx);
+            match id {
+                Some(id) => r.preset_cmd_inflight = Some((id, prev)),
+                None => r.preset_sync_pending = true,
             }
-            // 热路径实测（切工具档 = 用户最常点的手势之一）：正常应只是个位
-            // 数毫秒的装配；几百 ms 以上去查多路复用的 close 等表/进程 spawn。
+            // 热路径实测：只发一条 RPC 命令（无进程/无重绑）
             pi_link::client::ext_trace(&format!(
-                "[perf] preset rebind key={key} spawn={:?}",
+                "[perf] preset switch key={key} cmd={:?} (no respawn)",
                 t0.elapsed()
             ));
-            r.rpc(&Command::GetMessages);
-            r.refresh_anchors();
-            r.refresh_state();
-            // 状态行与胶囊同文案（full+）
+            // 状态行与胶囊同文案
             let label = r.tool_preset_label();
             r.status = crate::i18n::tf("tools.preset_rebound", &[("k", label)]);
             cx.emit(session::runtime::SessionEvent::Changed);

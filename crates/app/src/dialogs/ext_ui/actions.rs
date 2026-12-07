@@ -113,6 +113,30 @@ impl Chat {
                     cx.notify();
                 }
             }
+            // 034 R7 档位广播（同上：不入状态带，只投影 runtime record）：gate
+            // 扩展 session_start/切档后广播当前档位键——重启后 runtime 默认
+            // custom，会话里存的可能是只读，以广播为准。草稿同步窗口期同
+            // plan：与意图不同的广播忽略。
+            ExtUiMethod::SetStatus {
+                ref status_key,
+                ref status_text,
+            } if status_key == crate::session::tools_recipe::PRESET_STATUS_KEY => {
+                if let Some(key) = status_text
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|k| !k.is_empty())
+                {
+                    self.rt().update(cx, |r, cx| {
+                        if r.preset_sync_pending && key != r.tools_preset {
+                            return;
+                        }
+                        r.preset_sync_pending = false;
+                        r.tools_preset = key.to_string();
+                        cx.emit(session::runtime::SessionEvent::Changed);
+                    });
+                    cx.notify();
+                }
+            }
             ExtUiMethod::SetStatus {
                 status_key,
                 status_text,

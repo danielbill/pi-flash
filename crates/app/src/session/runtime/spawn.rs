@@ -111,89 +111,30 @@ impl SessionRuntime {
         if ext_changed {
             self.ext_sources = healed_ext;
         }
-        match self.tools_preset.as_str() {
-            // spawn-arg tool selection (pi-web uses in-process
-            // setActiveToolsByName; the RPC surface has no live switch).
-            // "configured" sends nothing — pi resolves settings.json
-            // defaultTools exactly like the CLI does.
-            "chat-only" => extra.push("--no-tools".into()),
-            "read-only" => {
-                extra.push("--tools".into());
-                // present_plan 必须点名（031-1）：--tools 是注册级 allowlist，
-                // 不点名的扩展工具连注册都进不去
-                extra.push(format!(
-                    "read,grep,find,ls,{}",
-                    crate::mode::PRESENT_PLAN_TOOL
-                ));
-            }
-            "default" => {
-                extra.push("--tools".into());
-                // pfctx_manager 同 agent 口径：挂了才点名（allowlist 指向
-                // 不存在的注册工具没有意义；001-4 自我调试开关）
-                let pfctx = if crate::services::workspace::agent_self_debug() {
-                    ",pfctx_manager"
-                } else {
-                    ""
-                };
-                extra.push(format!(
-                    "read,bash,edit,write{pfctx},{}",
-                    crate::mode::PRESENT_PLAN_TOOL
-                ));
-            }
-            // full：内置 7 件（--tools）+ agent（045 subagent，模块运行时
-            // 开关开着才点名——allowlist 指向不存在的注册工具没有意义）
-            // + 精确集（-ne + 个人扩展 + 内置扩展）⇒ 插件一个不装 ⇒
-            // 系统提示词零插件注入（041 §1.3）
-            "full" => {
-                extra.push("--tools".into());
-                // present_plan 同上（031-1 注册级 allowlist 点名）；
-                // schedule_task（046-S6）仅在端点在位时点名（与 env 注入
-                // 同门：task 会话 / 端点未起不点名——指向永不注册的工具
-                // 没有意义）
-                let sched = if self.session_type != Some("task")
-                    && crate::services::task_endpoint::spawn_env().is_some()
-                {
-                    ",schedule_task"
-                } else {
-                    ""
-                };
-                let mut tools = if crate::services::workspace::subagent_module_active() {
-                    format!(
-                        "bash,read,edit,write,grep,find,ls,agent,{}{sched}",
-                        crate::mode::PRESENT_PLAN_TOOL
-                    )
-                } else {
-                    format!(
-                        "bash,read,edit,write,grep,find,ls,{}{sched}",
-                        crate::mode::PRESENT_PLAN_TOOL
-                    )
-                };
-                // 001-4：自我调试开着才点名 pfctx_manager（同 agent 口径）
-                if crate::services::workspace::agent_self_debug() {
-                    tools = tools.replace(
-                        &format!(",{}", crate::mode::PRESENT_PLAN_TOOL),
-                        &format!(",pfctx_manager,{}", crate::mode::PRESENT_PLAN_TOOL),
-                    );
-                }
-                extra.push(tools);
-                extra.extend(crate::session::tools_recipe::full_args(&self.cwd));
-            }
-            // 自定义（原 full+plugins）：不发 --tools（注册级 allowlist 会把
-            // 插件工具挡在注册之外），走 -ne + 逐条 -e + full_activate.ts
-            "custom" => {
-                // tc6：ext_sources 同过注册过滤（创建/rebind 链路可能带回
-                // 已停用插件的残留源）
-                let ext_sources: Vec<String> = {
-                    let mut v = self.ext_sources.clone();
-                    v.retain(|src| ext_source_allowed(src, &ledger));
-                    v
-                };
-                extra.extend(crate::session::tools_recipe::full_plugin_args(
-                    &ext_sources,
-                    &self.cwd,
-                ));
-            }
-            _ => {}
+        // 工具档位（034 R7，2026-12-07 架构重做）：三档**单一 spawn 形状**，
+        // 不再按档位发 `--tools` / `--no-tools` 差异参数——旧路每次切档 =
+        // kill + 新开 + resume 文件末条，池化 fire-and-forget 下交接失败即
+        // 分叉树（13:06 事故）。档位是会话状态：gate 扩展
+        // （assets/full_activate.ts，全档位恒挂载）把 active 集对齐到档位表，
+        // 切档 = `/pf-preset <key>` 命令——进程不重启、会话不 resume、树
+        // 不分叉（pi-web 同款 in-process setActiveToolsByName）。
+        //
+        // 配方 = 全量+ 档原配方对三档统一生效：`-ne` 精确集 + 会话级插件
+        // 清单（031 session-ext：清单按会话保存，pi 自发现是全局/项目级、
+        // 表达不了「这个会话勾了 A 没勾 B」，所以必须 PF 显式拼）+ 内置扩展
+        // + gate。只读/默认档下插件与 MCP 照常装载（会话级开关是插件的，
+        // 不是档位的），但 gate 只声明档位表内的工具——MCP/插件工具对模型
+        // 不可见不可调（用户裁决 2026-12-07：只读/默认不得读 MCP）。
+        {
+            let ext_sources: Vec<String> = {
+                let mut v = self.ext_sources.clone();
+                v.retain(|src| ext_source_allowed(src, &ledger));
+                v
+            };
+            extra.extend(crate::session::tools_recipe::preset_args(
+                &ext_sources,
+                &self.cwd,
+            ));
         }
         // 外部委派面与 `agent` 撞车（2026-11-08 真机）：billion-context 扩展会注册
         // `acp_delegate` / `_wait` / `_cancel`（默认异步 + runId，与 PF 的

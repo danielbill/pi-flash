@@ -95,6 +95,27 @@ impl SessionRuntime {
             cx.notify();
             return true;
         }
+        // 034 R7 防哑弹：/pf-preset 同机制——disposition 非 handled（gate
+        // 扩展装载失败，pi 把它当普通消息发给模型）= 回滚乐观档位 + toast。
+        if command == "prompt"
+            && self
+                .preset_cmd_inflight
+                .as_ref()
+                .is_some_and(|(pid, _)| pid == &id)
+        {
+            let (_, prev) = self.preset_cmd_inflight.take().unwrap();
+            let handled = success
+                && data
+                    .as_ref()
+                    .and_then(pi_link::protocol::prompt_disposition)
+                    == Some("handled");
+            if !handled {
+                self.tools_preset = prev;
+                self.notify_toast(tr("plan.ext_unavailable").to_string(), cx);
+            }
+            cx.notify();
+            return true;
+        }
         if command == "prompt" && self.flush_in_flight.as_ref().is_some_and(|f| f.id == id) {
             // 090 flush 关联（queue.rs flush_local_queue）：队首/打断槽
             // 消息以 Prompt{None} 发出后的回执。success = pi 接受并开跑

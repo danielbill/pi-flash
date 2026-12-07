@@ -124,5 +124,5 @@ pub(super) const TABLE: &[(&str, &str, &str, &str)] = &[
     ("mcp.save_failed", "MCP 保存失败: {e}", "MCP 保存失敗: {e}", "MCP save failed: {e}"),
     ("mcp.saved_next_session", "已保存，对新会话生效", "已保存，對新會話生效", "Saved, takes effect on new sessions"),
     ("mcp.select", "选择 MCP", "選擇 MCP", "Select MCP"),
-    ("tools.preset_rebound", "工具预设: {k} (会话进程已重绑)", "工具預設: {k} (會話進程已重綁)", "Tool preset: {k} (session process rebound)"),
+    ("tools.preset_rebound", "工具预设: {k}", "工具預設: {k}", "Tool preset: {k}"),
 ];

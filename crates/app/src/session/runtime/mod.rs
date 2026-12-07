@@ -373,6 +373,12 @@ pub(crate) struct SessionRuntime {
     /// 给扩展——spawn 后由 spawn_attached 补发 `/plan on|off`；期间广播里
     /// 与意图相反的值被忽略（防 session_start 的 false 覆盖用户勾选）。
     pub plan_sync_pending: bool,
+    /// 034 R7 防哑弹：/pf-preset 命令的在途回执（id, 乐观翻转前的档位键）
+    /// ——disposition 非 handled 时回滚 + toast；handled 时真值以广播为准。
+    pub preset_cmd_inflight: Option<(String, String)>,
+    /// 034 R7 草稿意图窗口：无进程时切的档位尚未同步给 gate 扩展——spawn
+    /// 后由 spawn_attached 补发 `/pf-preset <key>`。
+    pub preset_sync_pending: bool,
 
     /// (下标, 点亮时刻) — 复制 pill 的「已复制」反馈（032 恢复）：下标对
     /// 用户栏是 msg_ix、对 agent 轮栏是轮头 start_ix（两者互不重叠）。
@@ -524,6 +530,8 @@ impl SessionRuntime {
             plan_pending: None,
             plan_cmd_inflight: None,
             plan_sync_pending: false,
+            preset_cmd_inflight: None,
+            preset_sync_pending: false,
 
             pending_locate: None,
 
@@ -641,6 +649,20 @@ impl SessionRuntime {
                         streaming_behavior: None,
                     });
                     self.plan_sync_pending = false;
+                }
+                // 034 R7：草稿期切的档位在此兑现——同理先于用户首条消息。
+                // 活会话（非草稿）不走这里：gate 的 session_start 从 custom
+                // entry 恢复档位并广播，PF 的 tools_preset 以广播为准
+                // （重启后 runtime 默认 custom，会话里存的可能是只读）。
+                self.preset_cmd_inflight = None;
+                if self.preset_sync_pending {
+                    let key = self.tools_preset.clone();
+                    let _ = self.rpc(&pi_link::protocol::Command::Prompt {
+                        message: format!("/pf-preset {key}"),
+                        images: Vec::new(),
+                        streaming_behavior: None,
+                    });
+                    self.preset_sync_pending = false;
                 }
                 let epoch = self.agent.epoch;
                 Self::attach_pump(&this, rx, epoch, cx);

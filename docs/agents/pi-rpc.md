@@ -218,7 +218,10 @@ futures-timer Windows 实现与管道句柄交互）。**后继在本仓等待 p
 
 ### ⚠ 同 sid 重绑：关闭回执必须在 demux 摘表（2026-12-07，切工具档卡 2s）
 
-- 场景：切工具档 / 换模型 / MCP 重绑都走 `spawn`，池路径同 `sid` 重入
+- **前提已变**：2026-12-07 晚架构重做后**切工具档不再走 spawn**（档位 = 会话
+  entry，gate 扩展运行期 `setActiveTools`，见 031「工具预设档位」）。本节
+  仍适用于换模型 / MCP 重绑 / 会话插件清单变更等同 sid 重绑路径。
+- 场景：换模型 / MCP 重绑都走 `spawn`，池路径同 `sid` 重入
   `PoolHandle::session_new`。mux 收到 `session_new` 时若 `sessions.has(sid)`
   立即回 `already exists`，所以池侧必须「先 close、等旧实例从表里消失、
   再 new」。
