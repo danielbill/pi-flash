@@ -404,7 +404,27 @@ pub(crate) struct SessionRuntime {
 }
 
 impl SessionRuntime {
+    /// 从持久快照还原本会话 MCP 名单（完整开关表，选中 disabled:false）。
+    /// 无快照/空表 → None（回落全局口径）；排序稳定使 spawn 侧
+    /// enable/disable 拆分与日志可预期。
+    fn restore_session_mcp(key: &str) -> Option<Vec<String>> {
+        let path = pi_link::paths::session_mcp_config_file(key)?;
+        let switches = pi_link::mcp::read_session_switches(&path);
+        if switches.is_empty() {
+            return None;
+        }
+        let mut list: Vec<String> = switches
+            .into_iter()
+            .filter(|(_, on)| *on)
+            .map(|(name, _)| name)
+            .collect();
+        list.sort();
+        Some(list)
+    }
+
     pub(crate) fn new(key: String, cwd: PathBuf, file: Option<PathBuf>) -> Self {
+        // 先取（key 随后被 move 进 Self）：见 session_mcp_servers 字段处注释。
+        let restored_mcp = Self::restore_session_mcp(&key);
         // 会话级扩展清单：**绑定会话的独立数组**（用户定稿）。全局 settings
         // 启用集只在「新会话创建」时**复制**为初始清单（之后两者互不跟随，
         // 设置页改动不影响已存在的会话）；台账里存的是该会话自选的清单，
@@ -511,7 +531,12 @@ impl SessionRuntime {
             // 默认档 = full+（full 内置 + 会话扩展清单）；旧 pi-web 的
             // "configured"（什么都不发、让 pi 自己算）已按 034 决定移除
             tools_preset: "custom".into(),
-            session_mcp_servers: None,
+            // 快照恢复（pi-flash-8krp 后续）：镜像是内存态，PF 重启清零后
+            // resume 会话 spawn 不带 --mcp-config，MCP 挂载与胶囊计数双丢
+            // （真机：picker 勾态读持久快照显示 1/2，胶囊回落全局计数 [0]）。
+            // 快照自描述（选中/未选中全列），直接还原名单；草稿/任务会话
+            // 无快照 → None（任务配方在 tasks/run.rs 覆盖）。
+            session_mcp_servers: restored_mcp,
             ext_sources,
             pending_ext_sources: None,
             spawned_mounts: Vec::new(),
