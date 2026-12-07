@@ -6,7 +6,11 @@
 //   A 启动态（plan off）声明里无 present_plan（session_start sync）
 //   B setActiveTools 加/摘在命令 handler 里生效
 //   C /plan off 后声明被摘（plan_mode /plan handler OFF 路径 sync）
+//   C2 注册刷新（registerTool→refreshTools，MCP 连接期同路径）不复活声明
+//     （2026-12-05 真因回归：白名单分支无条件激活 direct 点名工具；
+//      exposure:"deferred" 修后此路封死）
 //   D /plan on 后声明被加回（ON 路径 sync）
+//   D2 注册刷新不误杀已声明态
 //   F 手工会话文件冷恢复（enabled=true）→ 声明保留
 // 无模型依赖。用法: node "test/031-计划模式/probe-plan-tool-exposure.mjs"
 import { spawn } from "node:child_process";
@@ -144,6 +148,20 @@ try {
 	});
 	check("C /plan off 路径 sync（OFF）", true);
 
+	// C2：注册刷新（registerTool→refreshTools）不得复活 present_plan
+	// （2026-12-05 真因回归：白名单分支无条件激活 direct 点名工具；
+	// exposure:"deferred" 修后此路封死。probe_refresh_tool 不在 --tools
+	// 名单里不进注册表，但 refreshTools 仍会重跑白名单分支）
+	id = a.send({ type: "prompt", message: "/probe-refresh" });
+	await until("/probe-refresh response", () => a.responses.get(id));
+	id = a.send({ type: "prompt", message: "/probe-tools" });
+	await until("C2 /probe-tools response", () => a.responses.get(id));
+	await until("C2 刷新后声明仍无 present_plan", () => {
+		const p = lastProbe(a.events);
+		return Array.isArray(p) && !p.includes("present_plan");
+	});
+	check("C2 注册刷新不复活（plan off）", true);
+
 	// D：/plan on → plan_mode 自身 sync 加回
 	id = a.send({ type: "prompt", message: "/plan on" });
 	await until("/plan on response", () => a.responses.get(id));
@@ -155,6 +173,17 @@ try {
 		return Array.isArray(p) && p.includes("present_plan");
 	});
 	check("D /plan on 路径 sync（ON）", true);
+
+	// D2：注册刷新不误杀——计划态已声明的 present_plan 刷新后仍在
+	id = a.send({ type: "prompt", message: "/probe-refresh" });
+	await until("/probe-refresh(2) response", () => a.responses.get(id));
+	id = a.send({ type: "prompt", message: "/probe-tools" });
+	await until("D2 /probe-tools response", () => a.responses.get(id));
+	await until("D2 刷新后声明仍含 present_plan", () => {
+		const p = lastProbe(a.events);
+		return Array.isArray(p) && p.includes("present_plan");
+	});
+	check("D2 注册刷新不误杀（plan on）", true);
 
 	const errsA = extErrors(a.events);
 	check("活进程无扩展错误", errsA.length === 0, JSON.stringify(errsA));

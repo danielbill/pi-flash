@@ -50,4 +50,23 @@ export default function probeToolsExtension(pi) {
 			emit(ctx);
 		},
 	});
+	pi.registerCommand("probe-refresh", {
+		description: "probe: registerTool (simulates MCP connect-time registration refresh)",
+		handler: async (_args, ctx) => {
+			try {
+				pi.registerTool({
+					name: "probe_refresh_tool",
+					label: "probe refresh",
+					description: "probe: registration refresh trigger",
+					parameters: { type: "object", properties: {}, required: [] },
+					async execute() {
+						return { content: [{ type: "text", text: "ok" }] };
+					},
+				});
+			} catch {
+				/* 让 emit 报态，驱动侧超时即败 */
+			}
+			emit(ctx);
+		},
+	});
 }

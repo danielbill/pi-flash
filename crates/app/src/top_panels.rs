@@ -29,7 +29,15 @@ pub(crate) fn session_info_dialog(
     t: &Theme,
     cx: &App,
 ) -> gpui::AnyElement {
-    let sys = chat.rt().read(cx).sys.clone();
+    // 031-1 面板口径（2026-12-05）：present_plan 只在计划模式开时出现。
+    // sys.tools 是 transcript 重放的声明态——历史会话在计划态运行过会留
+    // toolsAdded 残留；transcript 不改写（磁盘是事实），展示侧过滤
+    // （mode::hide_plan_tool_when_off，计划开 = 无操作）。
+    let (mut sys, plan_on) = {
+        let rt = chat.rt();
+        (rt.read(cx).sys.clone(), rt.read(cx).plan_enabled)
+    };
+    crate::mode::hide_plan_tool_when_off(&mut sys, plan_on);
     let title = match kind {
         TopPanel::System => tr("session.system_prompt"),
         TopPanel::Tools => tr("system_prompt.tool_definitions"),

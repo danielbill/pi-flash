@@ -92,6 +92,22 @@ pub(crate) fn mount_args() -> Vec<String> {
     }
 }
 
+/// 工具定义面板投影过滤（2026-12-05 用户口径：「只有选择了计划模式，才
+/// 出现 present plan」）。`sys.tools` 来自 transcript 重放（声明态），历史
+/// 会话在计划态跑过会留 toolsAdded 残留；transcript 本身不改写（磁盘是
+/// 事实），面板展示侧按当前计划态摘除。计划开 = 无操作。
+pub(crate) fn hide_plan_tool_when_off(
+    sys: &mut Option<pi_link::transcript::TranscriptSystem>,
+    plan_enabled: bool,
+) {
+    if plan_enabled {
+        return;
+    }
+    if let Some(s) = sys.as_mut() {
+        s.tools.retain(|t| t.name != PRESENT_PLAN_TOOL);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -119,6 +135,34 @@ mod tests {
     }
 
     #[test]
+    fn hide_plan_tool_when_off_three_states() {
+        let mk = |name: &str| pi_link::transcript::ToolDecl {
+            name: name.to_string(),
+            description: String::new(),
+            parameters: serde_json::Value::Null,
+        };
+        // 计划关：摘 present_plan，其余保序
+        let mut off = Some(pi_link::transcript::TranscriptSystem {
+            tools: vec![mk("read"), mk("present_plan"), mk("bash")],
+            ..Default::default()
+        });
+        hide_plan_tool_when_off(&mut off, false);
+        let names: Vec<String> = off.unwrap().tools.into_iter().map(|t| t.name).collect();
+        assert_eq!(names, ["read", "bash"]);
+        // 计划开：原样保留
+        let mut on = Some(pi_link::transcript::TranscriptSystem {
+            tools: vec![mk("present_plan")],
+            ..Default::default()
+        });
+        hide_plan_tool_when_off(&mut on, true);
+        assert_eq!(on.unwrap().tools.len(), 1);
+        // 无 system 消息（未加载）：不 panic
+        let mut none = None;
+        hide_plan_tool_when_off(&mut none, false);
+        assert!(none.is_none());
+    }
+
+    #[test]
     fn embedded_script_declares_contract_surface() {
         // 内嵌件自检：三命令 + 工具 + 状态键都在源里（防止 include 指错文件）
         for needle in [
@@ -126,6 +170,9 @@ mod tests {
             "registerCommand(\"plan-approve\"",
             "registerCommand(\"plan-reject\"",
             "registerTool(",
+            // 2026-12-05 真因修复钉死：deferred 才能档住注册刷新（registerTool→
+            // refreshTools 白名单分支）对 direct 点名工具的无条件复活
+            "exposure: \"deferred\",",
             "pf-plan",
             "present_plan",
             "session_start",

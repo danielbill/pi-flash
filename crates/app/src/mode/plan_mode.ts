@@ -5,10 +5,15 @@
  *
  * - 无工具集切换/无快照（裁决 2）：内置工具集始终是原选项，计划模式只靠
  *   tool_call 硬闸把写操作打回（裁决 3），批准 = 仅清除计划状态。
- *   唯一例外（2026-11-09 用户裁决）：present_plan 的**模型声明**随计划态
- *   收放——只在计划态 declared（syncToolExposure）；注册仍恒在（--tools
- *   白名单点名是注册前提，白名单分支会无条件激活点名工具，所以声明态
- *   只能由本扩展 setActiveTools 主动收放，handler guard 仍在兜底）。
+ *   唯一例外（2026-11-09 用户裁决，2026-12-05 机制修订）：present_plan 的
+ *   **模型声明**随计划态收放——只在计划态 declared。注册恒在靠 --tools
+ *   点名，但白名单分支会无条件激活 direct/model-only 的点名工具
+ *   （defaultActive:false 救不了），且每次 registerTool（MCP 连接期逐个
+ *   注册）都触发 refreshTools 重跑该分支——已摘的声明会「复活」。所以
+ *   工具用 exposure:"deferred" 注册（永不自动激活、setActiveTools 仍可
+ *   声明），声明态唯一开关是本扩展 syncToolExposure（session_start /
+ *   /plan handler / 批准 / before_agent_start 每轮自愈四处调用），
+ *   handler guard 仍在兜底。
  * - 拦截面（裁决 6）：edit/write 一律 block；bash 按只读白名单
  *   （官方 plan-mode 示例 isSafeCommand 同款 + git 只读子集）；
  *   其余非白名单工具（含 MCP/子代理）一律 block。
@@ -119,10 +124,13 @@ export default function planModeExtension(pi: ExtensionAPI): void {
 		ctx.sessionManager.appendCustomEntry(ENTRY_TYPE, { enabled: planEnabled });
 	}
 
-	/** present_plan 声明态跟随计划态（2026-11-09 用户裁决）。只在有差时调用
-	 * setActiveTools（它每调一次都重建系统提示词，无条件调用 = 每轮提示词
-	 * 缓存失效）。RPC 命令 handler 里实测可用（探针 probe-plan-tool-exposure
-	 * 2026-11-09；appendEntry 的 unbound 前科不适用于这对 API）。 */
+	/** present_plan 声明态跟随计划态（2026-11-09 用户裁决）。工具以
+	 * exposure:"deferred" 恒注册（--tools 点名）但注册/刷新**永不**自动激活
+	 * ——本函数是声明态唯一开关（deferred 对 setActiveTools 仍可声明）。
+	 * 只在有差时调用 setActiveTools（它每调一次都重建系统提示词，无条件
+	 * 调用 = 每轮提示词缓存失效）。RPC 命令 handler 里实测可用（探针
+	 * probe-plan-tool-exposure 2026-11-09；appendEntry 的 unbound 前科
+	 * 不适用于这对 API）。 */
 	function syncToolExposure(pi: ExtensionAPI): void {
 		try {
 			const active = pi.getActiveTools();
@@ -168,6 +176,10 @@ export default function planModeExtension(pi: ExtensionAPI): void {
 
 	// ---- 每轮提醒（仅在计划态；背景任务触发的 run 不重复注入）----
 	pi.on("before_agent_start", async (event) => {
+		// 自愈漂移（2026-12-05）：/tree、分支恢复、tool_search 载入等把
+		// active 集改写后，每轮开跑前重新对齐计划态。有差才调 = 无差零成本
+		// （不重建系统提示词）。须在提前返回之前——off 态也要摘残留。
+		syncToolExposure(pi);
 		if (!planEnabled || event.messageType !== "user") return;
 		return {
 			message: {
@@ -210,6 +222,12 @@ When the plan is complete (and only then), call the '${PLAN_TOOL}' tool with the
 		defineTool({
 			name: PLAN_TOOL,
 			label: "Present plan",
+			// deferred（2026-12-05 真因修复）：恒注册（--tools 点名）但**永不**
+			// 被注册刷新自动激活——direct/model-only 会被 _refreshToolRegistry
+			// 白名单分支无条件复活，MCP 连接期逐个 registerTool 即触发。
+			// 声明态唯一开关是 syncToolExposure；deferred 对 setActiveTools
+			// 仍可声明（_isActivatable 放行非 MCP 名）。
+			exposure: "deferred",
 			description:
 				"Present your implementation plan for user review. Only available in plan mode. " +
 				"Call it when the plan is complete after discussing with the user; the user will approve or reject.",
