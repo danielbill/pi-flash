@@ -105,6 +105,11 @@ export default function planModeExtension(pi: ExtensionAPI): void {
 	let planEnabled = false;
 	let pendingPlan: string | null = null;
 	let pendingFeedback = "";
+	// 关闭告知（2026-12-07）：/plan off 对模型是静默的——ACTIVE 提醒被 context
+	// 钩子过滤后，上下文里只剩上一轮 assistant 自己说的「计划态叠加」，模型
+	// 会顺着惯性续写「仍在计划模式」（用户实测复现）。关闭后首轮注入一行
+	// OFF 锚点，与 gate 切档告知同机制（一次性，context 钩子同名单过滤）。
+	let pendingOffNotice = false;
 	let resolvePending: ((
 		verdict: "approved" | "rejected" | "feedback" | "aborted",
 	) => void) | null = null;
@@ -180,7 +185,19 @@ export default function planModeExtension(pi: ExtensionAPI): void {
 		// active 集改写后，每轮开跑前重新对齐计划态。有差才调 = 无差零成本
 		// （不重建系统提示词）。须在提前返回之前——off 态也要摘残留。
 		syncToolExposure(pi);
-		if (!planEnabled || event.messageType !== "user") return;
+		if (event.messageType !== "user") return;
+		if (!planEnabled) {
+			if (!pendingOffNotice) return;
+			pendingOffNotice = false;
+			return {
+				message: {
+					customType: CONTEXT_TYPE,
+					display: false,
+					content: `[PF PLAN MODE OFF]
+Plan mode is no longer active. The ${PLAN_TOOL} tool has been removed. Your earlier turns were in plan mode; from this turn on, restrictions are lifted unless stated otherwise.`,
+				},
+			};
+		}
 		return {
 			message: {
 				customType: CONTEXT_TYPE,
@@ -251,6 +268,7 @@ When the plan is complete (and only then), call the '${PLAN_TOOL}' tool with the
 				broadcast(ctx);
 				if (verdict === "approved") {
 					planEnabled = false;
+					pendingOffNotice = true;
 					persist(ctx);
 					syncToolExposure(pi); // 批准即退出计划态 → 声明随收
 					broadcast(ctx);
@@ -303,6 +321,7 @@ When the plan is complete (and only then), call the '${PLAN_TOOL}' tool with the
 			const arg = (args ?? "").trim().toLowerCase();
 			const next = arg === "on" ? true : arg === "off" ? false : !planEnabled;
 			if (next !== planEnabled) {
+				if (!next) pendingOffNotice = true;
 				planEnabled = next;
 				if (!planEnabled) settle("rejected"); // 关闭时若有挂起等待，先放行
 				persist(ctx);
@@ -352,6 +371,7 @@ When the plan is complete (and only then), call the '${PLAN_TOOL}' tool with the
 		planEnabled = false;
 		pendingPlan = null;
 		pendingFeedback = "";
+		pendingOffNotice = false;
 		resolvePending = null;
 		try {
 			const entries = ctx.sessionManager.getEntries() as Array<{
