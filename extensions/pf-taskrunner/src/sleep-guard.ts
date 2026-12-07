@@ -183,8 +183,8 @@ function parseSleepElement(element: string): ParsedSleep | null {
 	return { seconds, rest: tokens.slice(2).map(unquote) };
 }
 
-/** 词法：保留引号内的空格，其余按空白切（足够喂给 `sleep N` 判定）。 */
-function tokenize(element: string): string[] {
+/** 词法：保留引号内的空格，其余按空白切（足够喂给 `sleep N` 判定）。noop-wait 复用。 */
+export function tokenize(element: string): string[] {
 	const out: string[] = [];
 	let buf = "";
 	let quote: '"' | "'" | null = null;
@@ -229,8 +229,8 @@ function tokenize(element: string): string[] {
 	return out;
 }
 
-/** 去重定向：`> f`、`2>f`、`&> f`、`2>&1`、`< f`、`<<EOF` 都不影响「命令是什么」。 */
-function stripRedirections(tokens: string[]): string[] {
+/** 去重定向：`> f`、`2>f`、`&> f`、`2>&1`、`< f`、`<<EOF` 都不影响「命令是什么」。noop-wait 复用。 */
+export function stripRedirections(tokens: string[]): string[] {
 	const out: string[] = [];
 	let i = 0;
 	while (i < tokens.length) {
@@ -261,7 +261,7 @@ function stripRedirections(tokens: string[]): string[] {
 	return out;
 }
 
-function unquote(token: string): string {
+export function unquote(token: string): string {
 	if (token.length >= 2) {
 		const first = token[0];
 		const last = token[token.length - 1];

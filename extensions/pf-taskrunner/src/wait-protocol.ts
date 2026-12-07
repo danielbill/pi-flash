@@ -26,6 +26,7 @@ export const WAIT_SECTION_TEXT = [
 	"You never wait for a command yourself: bash returns the result when it is quick, and past its foreground budget the harness moves it to the background and hands the turn back to you with a task id.",
 	"Ending your turn while background work runs is a suspend-with-alarm, not an abandonment — it is the correct way to wait.",
 	"Never fake a wait in the foreground: long standalone sleeps are blocked, and instant no-op commands (bare echo, true, pwd, date) wait for nothing; the bash timeout parameter is a duration cap, not a sleep duration.",
+	"No-op ticks while background tasks run gain nothing and are tracked: the first two echo the teaching note inline, and from the third consecutive tick the command is blocked — the only way to wait is ending your turn.",
 	"To wait on a condition, use an until-loop in bash (e.g. `until <check>; do sleep 2; done`) — the harness backgrounds it for you. Do not substitute other no-op commands to pass time.",
 	"If the user asks about pending background work before its notification arrives, say it is still running — never predict or fabricate results.",
 ].join(" ");

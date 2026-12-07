@@ -1,0 +1,122 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { NOOP_TICK_BLOCK_AT } from "../src/constants.ts";
+import {
+	classifyNoopTick,
+	noopBlockReason,
+	noopTickNote,
+	NoopTickTracker,
+	runningTasksSummary,
+} from "../src/noop-wait.ts";
+
+const tick = (command: string) => classifyNoopTick(command, { posixShell: true });
+const notTick = (command: string) => classifyNoopTick(command, { posixShell: true }) === null;
+
+test("常量：第 3 次连续刻度拦（先教后拦）", () => {
+	assert.equal(NOOP_TICK_BLOCK_AT, 3);
+});
+
+test("分类：echo 变体全是刻度（真机 01a24f51 实录形态）", () => {
+	assert.equal(tick("echo"), "echo");
+	assert.equal(tick("echo ."), "echo .");
+	assert.equal(tick("echo wait-for-tests"), "echo wait-for-tests");
+	assert.equal(tick("echo 'waiting for tests'"), "echo 'waiting for tests'");
+	assert.equal(tick(`echo "x"`), `echo "x"`);
+});
+
+test("分类：其余无信息增益原语", () => {
+	assert.ok(tick("printf x"));
+	assert.ok(tick("true"));
+	assert.ok(tick("false"));
+	assert.ok(tick(":"));
+	assert.ok(tick("pwd"));
+	assert.ok(tick("date"));
+	assert.ok(tick("hostname"));
+	assert.ok(tick("whoami"));
+	assert.ok(tick("sleep 3"), "<25s 的 sleep 是 sleep 闸放行的残余，也是刻度");
+	assert.ok(tick("sleep 24.9"));
+	assert.ok(tick("echo . > /dev/null"), "重定向剥掉后判定（自限：有副作用的 echo 理论上算）");
+	assert.ok(tick("  echo .  "), "首尾空白归一");
+	assert.ok(tick("# waiting\necho ."), "注释先剥");
+});
+
+test("分类：产生外部状态信息的命令永不判刻度", () => {
+	assert.ok(notTick("ls"));
+	assert.ok(notTick("grep -rn foo src/"));
+	assert.ok(notTick("cat out.txt"));
+	assert.ok(notTick("git status --porcelain"));
+	assert.ok(notTick("cargo test"));
+	assert.ok(notTick("echo a; ls"), "混了真工作的多元素命令不算");
+	assert.ok(notTick("echo a && grep x f"));
+});
+
+test("分类：边界放行（自限）", () => {
+	assert.ok(notTick("sleep 25s"), "带单位不认（与 sleep 闸同口径）");
+	assert.ok(notTick("sleep .5"), "`.5` 不认");
+	assert.ok(notTick("/bin/echo x"), "路径前缀不认");
+	assert.ok(tick("ECHO x"), "首词大小写归一：bash 里瞬时报错同样是空转");
+});
+
+test("分类：非 Bash 方言 / 空命令 / 超长命令放行", () => {
+	assert.equal(classifyNoopTick("echo .", { posixShell: false }), null);
+	assert.equal(tick(""), null);
+	assert.equal(tick("   "), null);
+	assert.equal(tick("# only a comment"), null);
+	assert.equal(tick("echo " + "x".repeat(10_001)), null);
+});
+
+test("台账：第 1–2 次放行、第 3 次拦、非刻度清零、历史封顶", () => {
+	const tracker = new NoopTickTracker();
+	const v1 = tracker.record("", "echo a");
+	assert.deepEqual({ count: v1.count, blocked: v1.blocked }, { count: 1, blocked: false });
+	const v2 = tracker.record("", "echo .");
+	assert.deepEqual({ count: v2.count, blocked: v2.blocked }, { count: 2, blocked: false });
+	const v3 = tracker.record("", "true");
+	assert.equal(v3.blocked, true);
+	assert.equal(v3.count, 3);
+	assert.deepEqual(v3.history, ["echo a", "echo .", "true"]);
+
+	tracker.reset(""); // 非刻度命令经过
+	const v4 = tracker.record("", "pwd");
+	assert.deepEqual({ count: v4.count, blocked: v4.blocked }, { count: 1, blocked: false });
+
+	for (let i = 0; i < 10; i++) tracker.record("", "echo .");
+	assert.equal(tracker.record("", "echo .").history.length <= 5, true, "历史封顶，拦文案不点名无限长");
+
+	tracker.resetAll(); // 任务结算
+	assert.equal(tracker.peek("").count, 0);
+});
+
+test("文案：注解点名命令/次数/running/出路，拦截点名历史", () => {
+	const note = noopTickNote("echo .", 2, "task_abcd1234 cargo test (1m21s)");
+	assert.match(note, /`echo \.`/);
+	assert.match(note, /tick 2/);
+	assert.match(note, /cargo test \(1m21s\)/);
+	assert.match(note, /END YOUR TURN/);
+	assert.match(note, /blocked/);
+
+	const tracker = new NoopTickTracker();
+	tracker.record("", "echo wait-for-tests");
+	tracker.record("", "echo .");
+	const v = tracker.record("", "echo .");
+	const reason = noopBlockReason("echo .", v, "task_abcd1234 cargo test (2m01s)");
+	assert.match(reason, /^Blocked: `echo \.` is your 3rd consecutive no-op/);
+	assert.match(reason, /echo wait-for-tests/);
+	assert.match(reason, /End your turn now/);
+});
+
+test("running 摘要：短 id + 单行命令 + 时长", () => {
+	const now = 1_000_000;
+	const summary = runningTasksSummary(
+		[
+			{ taskId: "task_abcd1234-0000", command: "cargo test\n--release", startedAt: now - 81_000 },
+			{ taskId: "task_efef5678-1111", command: "x".repeat(80), startedAt: now - 5_000 },
+		],
+		now,
+	);
+	assert.match(summary, /task_abcd1234 cargo test --release \(1m21s\)/);
+	assert.match(summary, /task_efef5678/);
+	assert.ok(summary.includes("…"), "长命令截断");
+	assert.equal(runningTasksSummary([], now), "");
+});

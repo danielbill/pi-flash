@@ -328,6 +328,9 @@ export interface BashOverrideDeps {
 	pollMs?: number;
 	sessionFileOf: (ctx: unknown) => string | undefined;
 	sdk: BashOverrideSdk;
+	/** 空转刻度注解（noop-wait.ts）：预算内完成的 echo/true/pwd… 在真实输出后
+	 *  追加教学注；返回 null = 不注。记账在 tool_call 钩子，这里只读不记。 */
+	annotateNoopTick?: (command: string) => string | null;
 }
 
 /**
@@ -373,7 +376,17 @@ export function registerBashOverride(pi: RegisterToolApi, deps: BashOverrideDeps
 				throw error;
 			}
 			// 转后台：整份结果换成 run_async 式回执（含已产出尾巴），不再给「半截输出」。
-			return detachReceipt(runner, ops.state) ?? result;
+			// 预算内完成：空转刻度（echo/true/pwd…）在真实输出后追加教学注（noop-wait.ts）。
+			const receipt = detachReceipt(runner, ops.state);
+			if (receipt) return receipt;
+			const command = typeof (params as { command?: unknown } | undefined)?.command === "string"
+				? (params as { command: string }).command
+				: "";
+			const tickNote = command ? deps.annotateNoopTick?.(command) : null;
+			if (!tickNote) return result;
+			const last = result.content[result.content.length - 1];
+			if (last?.type === "text") last.text = `${last.text}\n\n${tickNote}`;
+			return result;
 		},
 	});
 }

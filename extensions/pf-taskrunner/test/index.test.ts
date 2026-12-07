@@ -119,10 +119,10 @@ test("tool_call 钩子：timeout:240 不再被拦（参数闸已删，改由 bas
 	assert.equal(hook({ toolName: "read", input: { command: "x", timeout: 240 } }, ctxOf(process.cwd())), undefined);
 });
 
-test("tool_call 钩子：裸 echo 不再拦（空转闸已删，与 zcode 同构只剩 sleep 闸）", () => {
-	// 2026-12-06：空转闸是无界枚举的可绕词法闸（true/pwd/date/printf 换个原语就过），
-	// zcode 也没有这道闸——它的 echo 同样瞬回，伪等待无收益靠循环结构+提示词治理。
-	// 真机场景原样钉住：wait-capture3 + timeout:15 现在放行，引导交给
+test("tool_call 钩子：裸 echo 在无等待语境不拦（正常输出/脚本片段）", () => {
+	// 2026-12-06：空转闸是无界枚举的可绕词法闸，无 running 上下文就放行；
+	// 2026-12-07 重设后这条语义保留（noop-wait.ts：无等待语境不记不打扰），
+	// 真机场景原样钉住：wait-capture3 + timeout:15 放行，引导交给
 	// before_agent_start 的 background_wait 节与 bash 接管 guideline。
 	const fake = mountFakePi();
 	const hook = fake.hooks.get("tool_call");
@@ -130,6 +130,84 @@ test("tool_call 钩子：裸 echo 不再拦（空转闸已删，与 zcode 同构
 	assert.equal(hook({ toolName: "bash", input: { command: "echo wait-capture3", timeout: 15 } }, ctxOf(process.cwd())), undefined);
 	assert.equal(hook({ toolName: "bash", input: { command: "echo probe" } }, ctxOf(process.cwd())), undefined);
 	assert.equal(hook({ toolName: "bash", input: { command: "echo x > f.txt" } }, ctxOf(process.cwd())), undefined);
+});
+
+test("tool_call 钩子：等待语境下空转刻度先教后拦（2026-12-07 真机回归）", async () => {
+	// session 01a24f51 实录：转后台后 echo 刻度连发，连用户两次 steer 都压不住。
+	// 现在机械化：第 1–2 次放行（注解在 bash-override 结果上），第 3 次拦。
+	const { dir, cleanup } = makeTmpDir();
+	try {
+		const fake = mountFakePi();
+		const hook = fake.hooks.get("tool_call");
+		assert.ok(hook);
+		const ctx = ctxOf(dir);
+		const { taskId } = fake.runner.start({
+			command: nodeDelayedEcho("slow", 30_000),
+			cwd: dir,
+			sessionFile: join(dir, "sess.jsonl"),
+		});
+		assert.equal(fake.runner.registry.runningCount(), 1, "等待语境就位");
+
+		assert.equal(hook({ toolName: "bash", input: { command: "echo wait-for-tests" } }, ctx), undefined, "第 1 次放行");
+		assert.equal(hook({ toolName: "bash", input: { command: "echo ." } }, ctx), undefined, "第 2 次放行");
+		const blocked = hook({ toolName: "bash", input: { command: "echo ." } }, ctx) as { block: boolean; reason: string };
+		assert.equal(blocked?.block, true, "第 3 次拦");
+		assert.match(blocked.reason, /Blocked: `echo \.` is your 3rd consecutive no-op/);
+		assert.match(blocked.reason, /echo wait-for-tests/, "拦文案点名历史刻度");
+
+		// 真工作经过 → 连续性清零，下一次 echo 重新从第 1 次起算
+		assert.equal(hook({ toolName: "bash", input: { command: "ls" } }, ctx), undefined);
+		assert.equal(hook({ toolName: "bash", input: { command: "echo ." } }, ctx), undefined, "清零后重新教学");
+
+		// 后台任务结算 → 全清；无等待语境后 echo 永远放行
+		fake.runner.stop(taskId);
+		await waitFor(() => fake.runner.registry.runningCount() === 0);
+		assert.equal(hook({ toolName: "bash", input: { command: "echo ." } }, ctx), undefined, "结算后刻度台账清零");
+	} finally {
+		cleanup();
+	}
+});
+
+test("bash 接管：预算内 echo 在等待语境下结果尾部追加 noop 教学注", async () => {
+	const { dir, cleanup } = makeTmpDir();
+	try {
+		const fake = mountFakePi();
+		const ctx = ctxOf(dir, false);
+		// 内置 bash 层（exposeSessionEnvironment 默认开）要读会话环境；fake ctx 补齐
+		(ctx.sessionManager as Record<string, unknown>).getSessionId = () => "test-session";
+		(ctx.sessionManager as Record<string, unknown>).getSessionFile = () => join(dir, "sess.jsonl");
+		await fake.hooks.get("session_start")?.({ type: "session_start", reason: "startup" }, ctx);
+		const bashTool = fake.tools.get("bash");
+		assert.ok(bashTool, "SDK 可解析时 bash 接管必须注册（同名义覆盖内置）");
+
+		// 无等待语境：echo 正常执行，无注解
+		const plain = (await bashTool.execute("t1", { command: "echo ." }, undefined, undefined, ctx)) as {
+			content: Array<{ type: string; text: string }>;
+		};
+		assert.ok(!plain.content.some((c) => c.text.includes("no-op tick")), "无 running 不注");
+
+		// 等待语境：tool_call 记刻度 → bash 结果尾部带教学注（真实输出仍在）
+		const hook = fake.hooks.get("tool_call");
+		assert.ok(hook);
+		const { taskId } = fake.runner.start({
+			command: nodeDelayedEcho("slow", 30_000),
+			cwd: dir,
+			sessionFile: join(dir, "sess.jsonl"),
+		});
+		assert.equal(hook({ toolName: "bash", input: { command: "echo ." } }, ctx), undefined);
+		const annotated = (await bashTool.execute("t2", { command: "echo ." }, undefined, undefined, ctx)) as {
+			content: Array<{ type: string; text: string }>;
+		};
+		const lastText = annotated.content[annotated.content.length - 1]?.text ?? "";
+		assert.match(lastText, /\./, "echo 真实输出保留");
+		assert.match(lastText, /no-op tick 1/, "注解点名刻度次数");
+		assert.match(lastText, /END YOUR TURN/);
+
+		fake.runner.stop(taskId);
+		await waitFor(() => fake.runner.registry.runningCount() === 0);
+	} finally {
+		cleanup();
+	}
 });
 
 test("tool_call 钩子：cmd 方言放行（until 不可用）", () => {

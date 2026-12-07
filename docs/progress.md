@@ -32,6 +32,7 @@
   `docs/调研/pi-扩展生态对接调研.md`。
 
 ## 里程碑索引
+- 2026-12-07 **空转刻度守卫（noop-wait）**：echo 空转真机复发（session 01a24f51，glm-5.3-flash 连用户两次 steer 都压不住），重设为「先教后拦」：第 1–2 次刻度（echo/true/pwd/date/短 sleep…）只在真实输出后追加教学注，连续第 3 次拦（registry runningCount 真值、非刻度/结算清零、ls/grep 等永不判刻度）；详见 095-1 §4.5。测 93 绿。
 - 2026-12-06 **bash 接管 + 前台预算 10s（`to_async_timer` 10–20s 自调）**：注册同名 `bash` 替换内置，
   只注入 `operations.exec`；预算内同步返回真实输出，超预算**不杀进程**转后台并回回执（旧 run_async 原文），
   `timeout` = 任务总长上限（锅盖 600s，到点杀进程树 + 必达通知）；`hidden` 净屏（预算内完成不写台账、
@@ -718,6 +719,28 @@
 - **落位**：`CascadeTargets`/`cascade_delete_targets`（pi-link 单一真相源，
   手动删除/自动清理两消费点切换）；验收判据 `test/052-会话管理/052-级联删除-case.md`。
 - **验证**：pi-link 317/317（含场景测试+无旁文件测试）、app 651 绿，check 零新增警告。
+
+## 2026-12-07 feat(095-1)：空转刻度守卫——echo 空转复发重设（先教后拦）
+
+- **现象**：session `01a24f51` 实录——`cargo test` 转后台后模型用 `echo wait-for-tests`、
+  `echo .` 连发「等通知」，多次自称「结束本轮」后仍继续；用户英文 steer 后又 echo
+  4 连发，明说「你别没事echo」才停。提示词层教学（回执出路 + background_wait 节）
+  对弱模型已证不足，连呵斥都只能压一轮——必须机械反馈。
+- **与 2026-12-06 删闸的三点本质区别**（删闸理由全部失效）：① running 真值 =
+  bash 接管后 executor 自己的 registry（不再是启发式）；② 先教后拦（第 1–2 次注解
+  零伤害，第 3 次 demonstrated abuse 才拦，`NOOP_TICK_BLOCK_AT=3`）；③ 无界枚举
+  方向反转（漏判=回归现状，误判被形状限定压最低：只认无信息增益原语，ls/grep/cat
+  永不判刻度，只认单条简单命令，非刻度/结算清零）。
+- **落地**：新建 `extensions/pf-taskrunner/src/noop-wait.ts`（classifyNoopTick 纯函数
+  + NoopTickTracker + 注解/拦截文案 + running 摘要，复用 sleep-guard 词法三件套改为
+  导出）；`index.ts` tool_call 钩子扩展（记账/拦截/清零）+ `onSettled` 清零 +
+  `annotateNoopTick` 闭包；`bash-override.ts` 预算内完成的刻度命令尾追加教学注
+  （转后台路径回执已含出路不注）；`wait-protocol.ts` background_wait 节补拦截预告
+  句；`constants.ts` 新增 `NOOP_TICK_BLOCK_AT`。
+- **验证**：新建 `test/noop-wait.test.ts` 9 例（分类矩阵含真机形态/台账连续与封顶/
+  文案断言/摘要格式）；`index.test.ts` 新增 2 集成（等待语境先教后拦含真工作清零
+  与结算清零、真 SDK bash 注解含无 running 不注）；全套 `npm test` 93/93 绿。
+  设计记录：095-1 §4.5「空转刻度守卫」节。
 
 ## 2026-12-07 revert(子代理)：磁盘 tail 快路径 seed 撤回（2f00306f，真机无效）
 
