@@ -244,6 +244,10 @@ When the plan is complete (and only then), call the '${PLAN_TOOL}' tool with the
 			// 声明态唯一开关是 syncToolExposure；deferred 对 setActiveTools
 			// 仍可声明（_isActivatable 放行非 MCP 名）。
 			exposure: "deferred",
+			// promptSnippet（pi-flash-8krp）：无 snippet 的工具不进系统提示词
+			// `<tools>` 段（buildSystemPromptSections 硬过滤），transcript/面板
+			// 永远看不到它——计划开时 diff 落盘该行，计划关时摘声明同步删行。
+			promptSnippet: "Present your implementation plan for user review",
 			description:
 				"Present your implementation plan for user review. Only available in plan mode. " +
 				"Call it when the plan is complete after discussing with the user; the user will approve or reject.",
