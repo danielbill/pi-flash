@@ -71,7 +71,7 @@ pub(crate) fn row_h() -> f32 {
 
 /// 行内标题行与状态行的上下间距（2026-11-30 用户新增可调参数，默认 6；
 /// 改前为 0——只有 1.25 行距的自然空隙）。调大此值行高随之增长。
-pub(crate) const ROW_LINE_GAP: f32 = 6.;
+pub(crate) const ROW_LINE_GAP: f32 = 8.;
 
 /// 行上下留白（2026-11-30 用户新增可调参数，默认 10；此前无自持留白，
 /// 行高折算模型列表公式的内建 12 总留白）。调大此值行高随之增长。
@@ -499,7 +499,7 @@ mod tests {
         assert_eq!(BAR_GAP, 2.);
         assert_eq!(DOT_COL, 40.);
         assert_eq!(STOP_COL, 20.);
-        assert_eq!(ROW_LINE_GAP, 6.);
+        assert_eq!(ROW_LINE_GAP, 8.);
         assert_eq!(ROW_PAD_Y, 10.);
     }
 

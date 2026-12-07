@@ -192,13 +192,13 @@ pub(crate) fn stats_bar(rows: &[PanelRow], total_icon: &'static str) -> AnyEleme
             dim,
         ))
         .child(
-            // 取消：点与数字都用 placeholder 灰（text_faint；
-            // 2026-12-06 用户令）
+            // 取消 = circle-dashed（2026-12-07 用户令，替换 7px 灰点），
+            // icon 与数字都用 placeholder 灰（text_faint）
             div()
                 .flex()
                 .items_center()
                 .gap(px(space::SP4))
-                .child(div().size(px(7.)).rounded_full().bg(rgb(t.text_faint)))
+                .child(crate::ui::icon("circle-dashed", tok_icon::MD, t.text_faint))
                 .child(num(cancelled, false, t.text_faint)),
         )
         .into_any_element()

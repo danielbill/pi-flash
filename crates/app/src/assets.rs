@@ -204,6 +204,9 @@ assets! {
     // 095-1 任务面板统计栏运行中 icon（2026-12-06 用户令，lucide circle-play
     // 原样入资产；只用于统计栏，列表行运行中不画）
     "icons/circle-play.svg",
+    // 095-1 统计栏取消态 icon（2026-12-07 用户令，lucide circle-dashed，
+    // 替换原 7px 灰点）
+    "icons/circle-dashed.svg",
     // v64 topbar：会话标题 icon + ⋯ 菜单（系统提示词 / 工具）
     "icons/message-square-more.svg",
     // 016 topbar：置顶会话标签 icon（lucide bot-message-square）
