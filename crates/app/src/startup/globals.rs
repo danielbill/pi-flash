@@ -59,6 +59,7 @@ pub(crate) fn load_globals() -> Globals {
 
     let mut commands = pi_link::catalog::builtin_commands();
     commands.extend(cache.commands);
+    let commands = dedupe_commands(commands);
 
     let settings_path = pi_link::config::settings_path();
     // 全局目录技能（cwd 无关；无项目态 / 草稿态 `/` 菜单兜底——2026-11-17
@@ -276,6 +277,17 @@ pub(crate) fn merge_commands(globals: &mut Globals, rpc: &[SlashCommand]) -> boo
     changed
 }
 
+/// 缓存装载按 name 收敛，保留首个出现者、不打乱顺序。旧版回写曾无去重，
+/// 把基础命令刷成百余份同名条目并随装载/回写永久固化；已卸载扩展的命令
+/// 条目也会这样僵尸常驻（真机 2026-12-06：pi-notify.ts 已删，`/` 菜单仍
+/// 出 notify）。
+fn dedupe_commands(commands: Vec<SlashCommand>) -> Vec<SlashCommand> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out = commands;
+    out.retain(|c| seen.insert(c.name.clone()));
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -391,6 +403,27 @@ mod tests {
                     .subsec_nanos()
             ))
             .join("catalog-cache.json")
+    }
+
+    #[test]
+    fn dedupe_commands_keeps_first_and_order() {
+        let mk = |name: &str| SlashCommand {
+            name: name.into(),
+            description: "d".into(),
+        };
+        let out = dedupe_commands(vec![
+            mk("mcp"),
+            mk("compact"),
+            mk("mcp"),
+            mk("usage"),
+            mk("compact"),
+        ]);
+        let names: Vec<_> = out.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(
+            names,
+            ["mcp", "compact", "usage"],
+            "同名保留首个、相对顺序不变"
+        );
     }
 
     #[test]
