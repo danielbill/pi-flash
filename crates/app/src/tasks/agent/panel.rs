@@ -92,7 +92,7 @@ pub(crate) fn overlay(
         anchor,
         bar,
         &rows,
-        Some(stats_bar(&rows)),
+        Some(stats_bar(&rows, "monitor-play")),
     );
     // 压测仪器（PI_FLASH_PERF 门控）：打开态每帧一次；关闭态在上面的
     // 早退里，零开销
@@ -107,7 +107,11 @@ pub(crate) fn overlay(
 /// 与 [`crate::tasks::registry::status_color`] 同口径）/ 失败（circle-x，
 /// danger）/ 取消（7px 灰点，text_dim）。数字 11px 全 dim（导航习法：只有
 /// icon 带色）。口径 = 面板当前行（[`super::AgentTasksState`] 缓存，含历史）。
-fn stats_bar(rows: &[PanelRow]) -> AnyElement {
+/// 面板顶部统计栏（2026-12-06 用户令）：六组计数 = 总数/运行中/完成/
+/// 异常(停+杀+失联)/失败/取消；总数 icon 由调用方传（任务面板 =
+/// monitor-play，子代理面板 = bot，与 fn bar 归属钮一致），其余五组
+/// 两面板完全同构（运行中 circle-play dim、取消 placeholder 灰等）。
+pub(crate) fn stats_bar(rows: &[PanelRow], total_icon: &'static str) -> AnyElement {
     use crate::appearance::theme::{NOTICE, WARN};
     use crate::ui::tokens::{icon as tok_icon, panel_ctrl, space};
     let t = crate::appearance::theme::theme();
@@ -161,8 +165,8 @@ fn stats_bar(rows: &[PanelRow]) -> AnyElement {
                 .items_center()
                 .gap(px(space::SP4))
                 // 2026-12-06 用户令：总数 icon 换 monitor-play（与 fn bar
-                // 「后台任务」钮一致，原 layers 不达意）
-                .child(crate::ui::icon("monitor-play", tok_icon::MD, dim))
+                // 「后台任务」钮一致，原 layers 不达意）；子代理面板传 bot
+                .child(crate::ui::icon(total_icon, tok_icon::MD, dim))
                 .child(num(rows.len(), true, dim)),
         )
         // 运行中 = circle-play（2026-12-06 用户令，只用于统计栏；列表行
