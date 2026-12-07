@@ -193,8 +193,7 @@ export default function planModeExtension(pi: ExtensionAPI): void {
 				message: {
 					customType: CONTEXT_TYPE,
 					display: false,
-					content: `[PF PLAN MODE OFF]
-Plan mode is no longer active. The ${PLAN_TOOL} tool has been removed. Your earlier turns were in plan mode; from this turn on, restrictions are lifted unless stated otherwise.`,
+					content: "Plan mode is off now.",
 				},
 			};
 		}

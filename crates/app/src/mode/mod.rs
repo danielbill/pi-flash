@@ -179,8 +179,8 @@ mod tests {
             // 2026-12-07 关闭告知：/plan off 与批准都置 notice，关闭后首轮注入 OFF
             "let pendingOffNotice = false;",
             "if (!next) pendingOffNotice = true;",
-            "[PF PLAN MODE OFF]",
-            "Plan mode is no longer active.",
+            "pendingOffNotice = false;",
+            "Plan mode is off now.",
         ] {
             assert!(PLAN_MODE_TS.contains(needle), "missing {needle}");
         }

@@ -110,14 +110,14 @@ try {
 	snaps = es.filter((e) => e.type === "custom" && e.customType === "pf-probe-ctx").map((e) => e.data);
 	const last = snaps.at(-1);
 	check("C2 关计划后 context 快照 plan=0（历史提醒已过滤）", last?.plan === 0, JSON.stringify(snaps));
-	const offMsgs = es.filter((e) => e.type === "custom_message" && e.customType === "pf-plan-context" && String(e.content).startsWith("[PF PLAN MODE OFF]"));
+	const offMsgs = es.filter((e) => e.type === "custom_message" && e.customType === "pf-plan-context" && String(e.content) === "Plan mode is off now.");
 	check("C2 关闭后首轮注入恰 1 条 OFF 锚点", offMsgs.length === 1 && offMsgs[0].display === false, String(offMsgs.length));
 	check("C2 ACTIVE 提醒条数不变（关计划不注入 ACTIVE）", es.filter((e) => e.type === "custom_message" && e.customType === "pf-plan-context" && String(e.content).startsWith("[PF PLAN MODE ACTIVE]")).length === 1);
 
 	// C2b：关计划第二轮 → OFF 不重复
 	await turn("Reply with exactly: ok");
 	es = await entries();
-	check("C2b OFF 锚点一次性（第二轮不重复）", es.filter((e) => e.type === "custom_message" && e.customType === "pf-plan-context" && String(e.content).startsWith("[PF PLAN MODE OFF]")).length === 1);
+	check("C2b OFF 锚点一次性（第二轮不重复）", es.filter((e) => e.type === "custom_message" && e.customType === "pf-plan-context" && String(e.content) === "Plan mode is off now.").length === 1);
 
 	// C3：再开计划跑一轮 → 快照 plan=0（只保留当轮，不累积）
 	send({ type: "prompt", message: "/plan on" });
