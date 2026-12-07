@@ -338,9 +338,15 @@ impl SubagentLedger {
                         status: ChildStatus::from_tone(seed.tone),
                         branch_gen,
                         // 快照重建的行：起点用回放消息墙钟戳（≈派发时刻，
-                        // 2026-12-06 用户令）；时长仍用 pi 工具时长兑底
+                        // 2026-12-06 用户令）；终点 = 起点 + pi 工具时长
+                        // （duration_s = 结果到达 − 消息开始，回放已算好），
+                        // 否则面板 end−start 为负、用时栏空白
                         started_at_ms: seed.started_at_ms.unwrap_or(0),
-                        settled_at_ms: 0,
+                        settled_at_ms: {
+                            let s = seed.started_at_ms.unwrap_or(0);
+                            let e = s + seed.duration_s.unwrap_or(0) * 1000;
+                            if e > s { e } else { 0 }
+                        },
                         replay_duration_s: seed.duration_s,
                     },
                 );
