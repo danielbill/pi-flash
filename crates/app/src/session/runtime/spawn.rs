@@ -486,8 +486,8 @@ impl SessionRuntime {
                     })
                     .unwrap_or_default();
                 pi_link::client::ext_trace(&format!(
-                    "[multiplex-pool] sid={} params: exts=[{}] noExt={} model={}",
-                    self.key, exts, params["noExtensions"], params["model"]
+                    "[multiplex-pool] sid={} params: preset={} exts=[{}] noExt={} model={}",
+                    self.key, self.tools_preset, exts, params["noExtensions"], params["model"]
                 ));
             }
             let ev = self.agent.spawn_pooled_with(&self.key, &params, &envs);

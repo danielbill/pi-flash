@@ -248,12 +248,21 @@ impl SessionRuntime {
             // 也救不了且 --model 解析失败会静默回落默认模型（切错模型），
             // 一并只报错。
             let reason = error.clone().unwrap_or_else(|| "unknown".into());
+            let idle = !self.agent_running && !self.compacting;
             match stale_model_from_error(&reason) {
-                Some((provider, id)) if !self.agent_running && !self.compacting => {
+                Some((provider, id)) if idle => {
                     self.pending_model = Some((provider, id));
                     self.spawn_attached(cx); // 失败时已置 status.disconnected
                     // ensure_spawned 同口径：新进程起来先拉一次状态
                     //（首个 session_start/get_state 到达即清账 pending）
+                    self.refresh_state();
+                    self.notify_toast(tr("model.switch_stale_respawn").to_string(), cx);
+                }
+                // pi-flash-7f3d：Unknown session = sid 不在 mux 表（池换车/
+                // 重建窗口），重绑救得了；手选已在 select_model 落账，
+                // pending 缺席（异常时序）时不瞎重绑，退回裸 toast
+                _ if idle && unknown_session_error(&reason) && self.pending_model.is_some() => {
+                    self.spawn_attached(cx);
                     self.refresh_state();
                     self.notify_toast(tr("model.switch_stale_respawn").to_string(), cx);
                 }
@@ -528,9 +537,17 @@ fn stale_model_from_error(error: &str) -> Option<(String, String)> {
     Some((provider.to_string(), id.to_string()))
 }
 
+/// mux 拒绝串：sid 不在 mux 表（池换车 / 幂等重建窗口 / 会话摘除，
+/// pi-flash-7f3d 真机串「Unknown session: <会话文件路径>」）。与
+/// [`stale_model_from_error`] 不同：不携带模型信息，重绑依赖 select_model
+/// 已落的 pending_model。
+fn unknown_session_error(error: &str) -> bool {
+    error.starts_with("Unknown session")
+}
+
 #[cfg(test)]
 mod stale_model_tests {
-    use super::stale_model_from_error;
+    use super::{stale_model_from_error, unknown_session_error};
 
     #[test]
     fn parses_not_found_with_slashed_model_id() {
@@ -561,5 +578,15 @@ mod stale_model_tests {
         assert_eq!(stale_model_from_error(""), None);
         assert_eq!(stale_model_from_error("Model not found: noprov"), None);
         assert_eq!(stale_model_from_error("Model not found: /id"), None);
+    }
+
+    #[test]
+    fn unknown_session_matches_mux_rejection_prefix() {
+        // pi-flash-7f3d 真机串（mux 侧 sid 未注册拒绝）
+        assert!(unknown_session_error(
+            "Unknown session: C:\\Users\\x\\.pi\\agent\\sessions\\a.jsonl"
+        ));
+        assert!(!unknown_session_error("Model not found: zai/glm-5.3-flash"));
+        assert!(!unknown_session_error(""));
     }
 }

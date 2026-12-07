@@ -151,20 +151,31 @@ impl SessionRuntime {
     }
 
     pub(crate) fn select_model(&mut self, provider: String, id: String, cx: &mut Context<Self>) {
+        // 手选恒落账（pi-flash-7f3d）：链路上任何一环失败（进程死 / 池不
+        // Ready / mux Unknown session）都由重绑后 spawn 以 --model 兜底；
+        // 成功时 get_state 到达即清账（response.rs state 臂），不遮蔽真值
+        self.pending_model = Some((provider.clone(), id.clone()));
         if let Some(session) = &self.agent.session {
-            let _ = session.send(&Command::SetModel {
+            match session.send(&Command::SetModel {
                 provider,
                 model: id,
-            });
-        } else {
-            // draft with no process: remember the pick, spawn carries it as
-            // --model (pi-web newSessionModel parity)
-            self.pending_model = Some((provider, id));
+            }) {
+                Ok(_) => {}
+                Err(e) => {
+                    // 死进程/池不 Ready：同 stale 模型目录口径直接重绑
+                    //（此前 `let _ =` 吞掉 = 「点了没反应」事故重演）
+                    self.status = e;
+                    self.spawn_attached(cx);
+                    self.refresh_state();
+                    self.notify_toast(tr("model.switch_stale_respawn").to_string(), cx);
+                }
+            }
         }
-        // no immediate refresh_state here: pi 1.0 completes the swap
-        // asynchronously, so an eager get_state reports the PREVIOUS model —
-        // the label updates from the set_model response instead (see the
-        // set_model response arm)
+        // draft 无进程：pending_model 已落账，spawn 以 --model 带上
+        //（pi-web newSessionModel parity）。no immediate refresh_state:
+        // pi 1.0 completes the swap asynchronously, so an eager get_state
+        // reports the PREVIOUS model — the label updates from the set_model
+        // response instead (see the set_model response arm)
         cx.notify();
     }
 
