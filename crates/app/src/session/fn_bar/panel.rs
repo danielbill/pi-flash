@@ -224,7 +224,9 @@ pub(crate) fn overlay(
             .rounded(px(radius::CTRL))
             // 统计栏在场：卡片自画壳（vlist 壳已关，见 body 装配处）
             .when(has_stats, |d| d.border_1().border_color(rgb(t.border)))
-            .bg(rgb(t.bg))
+            // 背景用功能面板底色 t.nav（2026-12-07 用户令，原 t.bg）；
+            // 两面板同壳同底
+            .bg(rgb(t.nav))
             .font_family(crate::appearance::panel_font().family.clone())
             .text_size(crate::appearance::ui_size(font::FN_BAR))
             .shadow_lg()

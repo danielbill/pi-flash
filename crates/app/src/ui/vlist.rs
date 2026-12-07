@@ -128,7 +128,20 @@ pub fn vlist(
     };
 
     if !shell {
-        return list_el;
+        // 裸装也要滚动条（2026-12-07 报障：统计栏在场壳关闭后超长列表
+        // 滚动条消失）——Capped 与壳分支同构：定高 relative 包裹 + 滚动条
+        // 兄弟节点；Fill 的 wrapper 本就带，直通
+        return match fixed_h {
+            Some(h) if scrollbar => div()
+                .h(px(h))
+                .relative()
+                .child(list_el)
+                .child(super::psp_scrollbar::menu_scrollbar(
+                    &scroll.0.borrow().base_handle,
+                ))
+                .into_any_element(),
+            _ => list_el,
+        };
     }
     // 壳只画边框不画底色（2026-10-10 用户定稿：列表区不加背景）
     let mut box_ = div()
