@@ -345,20 +345,11 @@ pub(crate) fn view(
     let selected_n = items.iter().filter(|(n, _, e)| checked(n, *e)).count();
     let rows: Vec<AnyElement> = items
         .iter()
-        .map(|(name, transport, enabled)| {
+        .map(|(name, _, enabled)| {
             let name = name.clone();
             let pick = name.clone();
-            // 任务页：全局关闭的 server 标「· 全局关→任务启用」；任务会话：
-            // 未选中的标「· 关」（生效态来自会话快照）
-            let tag = match (host, *enabled) {
-                (McpHost::TaskPage, false) => {
-                    format!("{transport} · {}", crate::i18n::tr("mcp.global_off"))
-                }
-                (McpHost::Session, false) => {
-                    format!("{transport} · {}", crate::i18n::tr("mcp.off"))
-                }
-                _ => transport.clone(),
-            };
+            // 右侧不标传输/开关尾注（用户令：stdio/关都去掉），行尾留空。
+            let tag = "";
             mcp_row(
                 weak,
                 &name,
@@ -471,7 +462,9 @@ pub(crate) fn mcp_row(
                 .flex_shrink_0()
                 .text_size(ui(9.))
                 .text_color(rgb(t.text_faint))
-                .child(SharedString::from(transport.to_string())),
+                .when(!transport.is_empty(), |d| {
+                    d.child(SharedString::from(transport.to_string()))
+                }),
         )
         .into_any_element()
 }
