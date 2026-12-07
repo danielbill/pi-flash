@@ -339,10 +339,17 @@ impl Chat {
         let rt = self.rt();
         rt.update(cx, |r, cx| {
             r.tools_preset = key.to_string();
+            let t0 = std::time::Instant::now();
             if let Some(rx) = r.spawn() {
                 let epoch = r.agent.epoch;
                 session::runtime::SessionRuntime::attach_pump(&rt, rx, epoch, cx);
             }
+            // 热路径实测（切工具档 = 用户最常点的手势之一）：正常应只是个位
+            // 数毫秒的装配；几百 ms 以上去查多路复用的 close 等表/进程 spawn。
+            pi_link::client::ext_trace(&format!(
+                "[perf] preset rebind key={key} spawn={:?}",
+                t0.elapsed()
+            ));
             r.rpc(&Command::GetMessages);
             r.refresh_anchors();
             r.refresh_state();

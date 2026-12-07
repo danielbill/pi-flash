@@ -216,6 +216,23 @@ channel 等全部表面差异（bisect 到字面量仍死）。机理未明（�
 futures-timer Windows 实现与管道句柄交互）。**后继在本仓等待 pi 侧车
 事件时一律轮询形态，勿引入 block_on+select**；若复发，先退回轮询。
 
+### ⚠ 同 sid 重绑：关闭回执必须在 demux 摘表（2026-12-07，切工具档卡 2s）
+
+- 场景：切工具档 / 换模型 / MCP 重绑都走 `spawn`，池路径同 `sid` 重入
+  `PoolHandle::session_new`。mux 收到 `session_new` 时若 `sessions.has(sid)`
+  立即回 `already exists`，所以池侧必须「先 close、等旧实例从表里消失、
+  再 new」。
+- 陷阱：demux 曾在收到 `SessionClosed` 时**只转发不摘表**，表项只有
+  「消费端弃连」才摘——于是每次同 sid 重绑都白等满 2s 超时（`ext-ui.log`
+  实测 `params→spawn ok` 连续 5 次 2005ms，用户在切档手势上感知为明显
+  卡顿）。
+- 口径：`session_closed` 回执 = mux 侧 `closeSession` 已 `sessions.delete`
+  再 dispose，见回执即摘表。摘除按 `SessionSlot.generation` 比对，只摘
+  「发出 close 的那一代」（retire 后再开同会话时，迟到回执不得误摘新注册）。
+- 实测（2026-12-07）：`live_multiplex_probe` same-sid rebind 步骤
+  2005ms → 22ms。随时复核：日志 `[perf] pool session_new ... close-wait`
+  与 `[perf] preset rebind`。
+
 ## transcript 重放
 
 - 系统提示词与工具声明在 transcript 的 `role:"system"` 消息里（content 追加 + sections 补丁 + toolsAdded/Removed），重放对齐 pi-ai `utils/transcript.js`。

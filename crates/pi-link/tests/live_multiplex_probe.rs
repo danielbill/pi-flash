@@ -310,6 +310,39 @@ fn probe_pool_three_sessions_one_process() {
     assert!(resp_b.is_some(), "p-b dead after closing p-a（不该发生）");
     eprintln!("pool session_close p-a ✓（进程存活，p-b 不受影响）");
 
+    // 4b. 同 sid 重绑 = app 切工具档 / 换模型重绑的真实路径：旧实例在册
+    //     → close + 等 demux 摘表 + 重建。回归锚：回执到达必须秒醒，不能
+    //     撞满 session_new 的 2s 超时（2026-12-07 用户可感知卡顿真因）。
+    let mut rx_a2 = pool
+        .session_new("p-a", &params)
+        .expect("rebind p-a (fresh)");
+    assert!(
+        wait_for(&mut rx_a2, deadline, |env| matches!(
+            env,
+            EnvelopeIn::SessionNewDone { sid: s, ok: true, .. } if s == "p-a"
+        ))
+        .is_some(),
+        "rebind p-a (fresh) not done"
+    );
+    let t0 = Instant::now();
+    let mut rx_a3 = pool
+        .session_new("p-a", &params)
+        .expect("rebind p-a (in-place)");
+    let inplace = t0.elapsed();
+    assert!(
+        wait_for(&mut rx_a3, deadline, |env| matches!(
+            env,
+            EnvelopeIn::SessionNewDone { sid: s, ok: true, .. } if s == "p-a"
+        ))
+        .is_some(),
+        "rebind p-a (in-place) not done"
+    );
+    assert!(
+        inplace < Duration::from_millis(1500),
+        "in-place rebind 撞满 close-wait 超时（回执未摘表回归）: {inplace:?}"
+    );
+    eprintln!("pool same-sid rebind ✓ {inplace:?}（关闭回执摘表，未撞 2s 超时）");
+
     // 5. 清理：整池 shutdown（验收 WS 在任务管理器人工对账）
     pool.shutdown();
     eprintln!("ALL POOL PROBE STEPS PASSED（3 会话共 1 进程）");

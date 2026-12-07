@@ -102,11 +102,24 @@ enum PoolState {
     },
 }
 
+/// 在册会话槽位：事件通道 + 注册代号（防「关闭回执误摘同 sid 新注册」）。
+/// 代号只在 register 时前进，demux 见关闭回执时按代号比对再摘。
+#[derive(Clone)]
+struct SessionSlot {
+    tx: UnboundedSender<MultiplexEvent>,
+    generation: u64,
+}
+
 struct PoolInner {
     state: Mutex<PoolState>,
     cv: Condvar,
     /// sid → per-session 事件通道（demux 目标表）
-    sessions: Mutex<HashMap<String, UnboundedSender<MultiplexEvent>>>,
+    sessions: Mutex<HashMap<String, SessionSlot>>,
+    /// sid → 已发 close 的那代注册代号（见 [`SessionSlot::generation`]）：
+    /// 关闭回执回来时只摘「发出 close 的那一代」，同 sid 新注册不受误伤。
+    closing: Mutex<HashMap<String, u64>>,
+    /// 注册代号源（见 [`SessionSlot::generation`]）
+    next_generation: AtomicU64,
     /// 无主事件丢弃计数（sid 不在表；zed 口径 warn 丢弃的 PF 版）
     dropped: AtomicU64,
 }
@@ -198,8 +211,8 @@ impl PoolInner {
                                         Some(sid) => sid.to_string(),
                                         None => {
                                             let table = me.sessions.lock().unwrap();
-                                            for tx in table.values() {
-                                                let _ = tx.unbounded_send(
+                                            for slot in table.values() {
+                                                let _ = slot.tx.unbounded_send(
                                                     MultiplexEvent::Envelope(env.clone()),
                                                 );
                                             }
@@ -209,17 +222,30 @@ impl PoolInner {
                                 }
                                 _ => {
                                     let table = me.sessions.lock().unwrap();
-                                    for tx in table.values() {
-                                        let _ = tx
+                                    for slot in table.values() {
+                                        let _ = slot
+                                            .tx
                                             .unbounded_send(MultiplexEvent::Envelope(env.clone()));
                                     }
                                     continue;
                                 }
                             };
+                            // 关闭回执 = mux 侧实例已摘（closeSession 先
+                            // `sessions.delete` 再 dispose，回执必在摘后）。
+                            // 见回执即摘表：`session_new` 的同 sid 重绑就是等
+                            // 这张表清空——此前只在消费端弃连时才摘，重绑
+                            // 每次撞满 2s 超时（2026-12-07 实测 2005ms×5，
+                            // 切工具档/换模型卡顿真因）。代号比对：回执只摘
+                            // 自己那代注册，不误伤同 sid 的新会话。
+                            let close_ack = matches!(&env, EnvelopeIn::SessionClosed { .. });
                             let target = me.sessions.lock().unwrap().get(&sid).cloned();
                             match target {
-                                Some(tx) => {
-                                    if tx.unbounded_send(MultiplexEvent::Envelope(env)).is_err() {
+                                Some(slot) => {
+                                    if slot
+                                        .tx
+                                        .unbounded_send(MultiplexEvent::Envelope(env))
+                                        .is_err()
+                                    {
                                         // 消费端已弃（会话关了）：从表摘除，防积压
                                         me.sessions.lock().unwrap().remove(&sid);
                                     }
@@ -234,12 +260,21 @@ impl PoolInner {
                                     }
                                 }
                             }
+                            if close_ack {
+                                let closing_gen = me.closing.lock().unwrap().remove(&sid);
+                                let mut table = me.sessions.lock().unwrap();
+                                if closing_gen.is_some()
+                                    && closing_gen == table.get(&sid).map(|slot| slot.generation)
+                                {
+                                    table.remove(&sid);
+                                }
+                            }
                         }
                         Ok(MultiplexEvent::Exited { code }) => {
                             // 进程退出：广播所有在册会话，清表，池回 Idle。
                             let mut table = me.sessions.lock().unwrap();
-                            for tx in table.values() {
-                                let _ = tx.unbounded_send(MultiplexEvent::Exited { code });
+                            for slot in table.values() {
+                                let _ = slot.tx.unbounded_send(MultiplexEvent::Exited { code });
                             }
                             table.clear();
                             drop(table);
@@ -272,7 +307,8 @@ impl PoolInner {
             return Err(format!("multiplex pool: sid `{sid}` already registered"));
         }
         let (tx, rx) = unbounded::<MultiplexEvent>();
-        table.insert(sid.to_string(), tx);
+        let generation = self.next_generation.fetch_add(1, Ordering::Relaxed);
+        table.insert(sid.to_string(), SessionSlot { tx, generation });
         Ok(rx)
     }
 
@@ -323,6 +359,8 @@ pub fn pool_for(extensions: &[String], envs: &[(String, String)]) -> Result<Pool
                 state: Mutex::new(PoolState::Idle),
                 cv: Condvar::new(),
                 sessions: Mutex::new(HashMap::new()),
+                closing: Mutex::new(HashMap::new()),
+                next_generation: AtomicU64::new(1),
                 dropped: AtomicU64::new(0),
             })
         })
@@ -340,18 +378,34 @@ impl PoolHandle {
     ) -> Result<UnboundedReceiver<MultiplexEvent>, String> {
         // respawn 幂等（P2b）：app 重绑进程复用同 sid——旧实例还在册就先关
         // 再建（mux 侧同 sid 直接报 already exists）。等表摘除 = demux 已
-        // 收到 SessionClosed 回执（mux dispose 完成）；超时强摘防挂死，
-        // 残余风险（mux 侧 dispose 未完）由 session_new 报错走 Failed 重试。
+        // 收到 SessionClosed 回执（mux dispose 完成）——摘表由 demux 在回执
+        // 分支按代号完成（见 demux 注释），这里只等。超时强摘防挂死，残余
+        // 风险（mux 侧 dispose 未完）由 session_new 报错走 Failed 重试。
         if self.inner.sessions.lock().unwrap().contains_key(sid) {
-            let _ = self.session_close(sid);
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
-            while self.inner.sessions.lock().unwrap().contains_key(sid) {
-                if std::time::Instant::now() >= deadline {
-                    break;
+            let t0 = std::time::Instant::now();
+            let acked = match self.session_close(sid) {
+                Ok(()) => {
+                    let deadline = t0 + std::time::Duration::from_secs(2);
+                    while self.inner.sessions.lock().unwrap().contains_key(sid) {
+                        if std::time::Instant::now() >= deadline {
+                            break;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(10));
+                    }
+                    !self.inner.sessions.lock().unwrap().contains_key(sid)
                 }
-                std::thread::sleep(std::time::Duration::from_millis(25));
-            }
+                // 池未就绪/无进程：mux 侧无实例可关，没有回执可等。
+                Err(_) => false,
+            };
             self.inner.unregister(sid);
+            // 重绑温（切工具档/换模型的热路径）：正常应 ≤ dispose 时延；
+            // 撞满 2s 说明回执没回来（mux 卡死/摘表回归），用户能感知到卡。
+            crate::client::ext_trace(&format!(
+                "[perf] pool session_new sid={} close-wait {:?} acked={}",
+                sid.rsplit(['/', '\\']).next().unwrap_or(sid),
+                t0.elapsed(),
+                acked
+            ));
         }
         let rx = self.inner.register(sid)?;
         let session = match self.inner.ensure_ready() {
@@ -371,6 +425,21 @@ impl PoolHandle {
 
     /// 关闭会话实例（进程留给同车其他会话；N=0 不杀——P3 retire 平移）。
     pub fn session_close(&self, sid: &str) -> Result<(), String> {
+        // 先记「这代该被摘」再发 close：回执可能先于本地状态翻转到达。
+        if let Some(generation) = self
+            .inner
+            .sessions
+            .lock()
+            .unwrap()
+            .get(sid)
+            .map(|slot| slot.generation)
+        {
+            self.inner
+                .closing
+                .lock()
+                .unwrap()
+                .insert(sid.to_string(), generation);
+        }
         match &*self.inner.state.lock().unwrap() {
             PoolState::Ready(s) => s.session_close(sid),
             _ => Err("multiplex pool: process not ready".into()),

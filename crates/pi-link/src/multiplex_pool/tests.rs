@@ -29,6 +29,8 @@ fn register_rejects_duplicate_sid() {
         state: Mutex::new(PoolState::Idle),
         cv: Condvar::new(),
         sessions: Mutex::new(HashMap::new()),
+        closing: Mutex::new(HashMap::new()),
+        next_generation: AtomicU64::new(1),
         dropped: AtomicU64::new(0),
     };
     pool.register("s1").unwrap();
@@ -52,6 +54,8 @@ fn unregister_removes_target_only() {
         state: Mutex::new(PoolState::Idle),
         cv: Condvar::new(),
         sessions: Mutex::new(HashMap::new()),
+        closing: Mutex::new(HashMap::new()),
+        next_generation: AtomicU64::new(1),
         dropped: AtomicU64::new(0),
     };
     pool.register("s1").unwrap();
@@ -76,6 +80,8 @@ fn demux_routes_by_sid_and_broadcasts_controlplane() {
         state: Mutex::new(PoolState::Idle),
         cv: Condvar::new(),
         sessions: Mutex::new(HashMap::new()),
+        closing: Mutex::new(HashMap::new()),
+        next_generation: AtomicU64::new(1),
         dropped: AtomicU64::new(0),
     });
     let mut rx1 = pool.register("a").unwrap();
@@ -90,11 +96,11 @@ fn demux_routes_by_sid_and_broadcasts_controlplane() {
         ),
     });
     let tx1 = pool.sessions.lock().unwrap().get("a").cloned().unwrap();
-    tx1.unbounded_send(ev_a.clone()).unwrap();
+    tx1.tx.unbounded_send(ev_a.clone()).unwrap();
     // 广播控制面（ready）
     let ready = MultiplexEvent::Envelope(crate::protocol::EnvelopeIn::Ready { pid: Some(1) });
-    for tx in pool.sessions.lock().unwrap().values() {
-        let _ = tx.unbounded_send(ready.clone());
+    for slot in pool.sessions.lock().unwrap().values() {
+        let _ = slot.tx.unbounded_send(ready.clone());
     }
     ctl_tx
         .unbounded_send(MultiplexEvent::Exited { code: Some(0) })
@@ -133,6 +139,8 @@ fn failed_state_is_retryable() {
         }),
         cv: Condvar::new(),
         sessions: Mutex::new(HashMap::new()),
+        closing: Mutex::new(HashMap::new()),
+        next_generation: AtomicU64::new(1),
         dropped: AtomicU64::new(0),
     };
     assert!(!pool.is_ready_state());
