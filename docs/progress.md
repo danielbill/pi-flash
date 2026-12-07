@@ -733,14 +733,15 @@
   永不判刻度，只认单条简单命令，非刻度/结算清零）。
 - **落地**：新建 `extensions/pf-taskrunner/src/noop-wait.ts`（classifyNoopTick 纯函数
   + NoopTickTracker + 注解/拦截文案 + running 摘要，复用 sleep-guard 词法三件套改为
-  导出）；`index.ts` tool_call 钩子扩展（记账/拦截/清零）+ `onSettled` 清零 +
+  导出）；`index.ts` tool_call 钩子扩展（记账/拦截/清零，计数**按会话文件键控**——
+  同进程主/子代理互不合并互不清零，v2 当日补）+ `onSettled` 清零 +
   `annotateNoopTick` 闭包；`bash-override.ts` 预算内完成的刻度命令尾追加教学注
   （转后台路径回执已含出路不注）；`wait-protocol.ts` background_wait 节补拦截预告
   句；`constants.ts` 新增 `NOOP_TICK_BLOCK_AT`。
 - **验证**：新建 `test/noop-wait.test.ts` 9 例（分类矩阵含真机形态/台账连续与封顶/
-  文案断言/摘要格式）；`index.test.ts` 新增 2 集成（等待语境先教后拦含真工作清零
-  与结算清零、真 SDK bash 注解含无 running 不注）；全套 `npm test` 93/93 绿。
-  设计记录：095-1 §4.5「空转刻度守卫」节。
+  文案断言/摘要格式）；`index.test.ts` 新增 3 集成（等待语境先教后拦含真工作清零
+  与结算清零、真 SDK bash 注解含无 running 不注、主/子会话隔离计数）；全套
+  `npm test` 绿。设计记录：095-1 §4.5「空转刻度守卫」节。
 
 ## 2026-12-07 revert(子代理)：磁盘 tail 快路径 seed 撤回（2f00306f，真机无效）
 

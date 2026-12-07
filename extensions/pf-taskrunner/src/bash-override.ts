@@ -329,8 +329,9 @@ export interface BashOverrideDeps {
 	sessionFileOf: (ctx: unknown) => string | undefined;
 	sdk: BashOverrideSdk;
 	/** 空转刻度注解（noop-wait.ts）：预算内完成的 echo/true/pwd… 在真实输出后
-	 *  追加教学注；返回 null = 不注。记账在 tool_call 钩子，这里只读不记。 */
-	annotateNoopTick?: (command: string) => string | null;
+	 *  追加教学注；返回 null = 不注。记账在 tool_call 钩子，这里只读不记。
+	 *  第二参 = 调用方 ctx：注解按会话键读数（与钩子的记账键同一来源）。 */
+	annotateNoopTick?: (command: string, ctx: unknown) => string | null;
 }
 
 /**
@@ -382,7 +383,7 @@ export function registerBashOverride(pi: RegisterToolApi, deps: BashOverrideDeps
 			const command = typeof (params as { command?: unknown } | undefined)?.command === "string"
 				? (params as { command: string }).command
 				: "";
-			const tickNote = command ? deps.annotateNoopTick?.(command) : null;
+			const tickNote = command ? deps.annotateNoopTick?.(command, ctx) : null;
 			if (!tickNote) return result;
 			const last = result.content[result.content.length - 1];
 			if (last?.type === "text") last.text = `${last.text}\n\n${tickNote}`;

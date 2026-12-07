@@ -126,10 +126,11 @@ async function loadBashOverrideSdk(): Promise<BashOverrideSdk | null> {
 export default function pfTaskrunner(pi: ExtensionAPI): void {
 	let notifySettled: ((snap: TaskSnapshot) => void) | null = null;
 	let bashOverrideDone = false;
-	// 空转刻度台账（noop-wait.ts）：tool_call 钩子单点记账，结算清零；
-	// v1 单 pi 进程只挂一个焦点会话，键统一 ""（与 registry 全局口径一致）。
+	// 空转刻度台账（noop-wait.ts）：tool_call 钩子单点记账，结算清零。
+	// v2 按会话文件键控（2026-12-07 用户拍板隔离）：同进程内主会话与子代理
+	// 各记各的账，互不合并、互不清零；ctx 无 sessionFile 时退回全局键（fail-soft）。
 	const tickTracker = new NoopTickTracker();
-	const tickKey = "";
+	const FALLBACK_TICK_KEY = "";
 	const runner = new TaskRunner({
 		onSettled: (snap) => {
 			// 任务结算 = 等待语境变化（唤醒已出发）：旧刻度不再连续，全清。
@@ -142,11 +143,12 @@ export default function pfTaskrunner(pi: ExtensionAPI): void {
 
 	/** 空转刻度注解：预算内完成的 echo/true/pwd… 在真实输出后追加教学注
 	 *  （bash-override 回调；记账在 tool_call 钩子，这里只读不记）。 */
-	const annotateNoopTick = (command: string): string | null => {
+	const annotateNoopTick = (command: string, ctx: unknown): string | null => {
 		const tick = classifyNoopTick(command, { posixShell: isPosixShell(resolveShell()) });
 		if (!tick || runner.registry.runningCount() === 0) return null;
+		const key = sessionFileOf(ctx as ExtensionContext) ?? FALLBACK_TICK_KEY;
 		const runningDesc = runningTasksSummary(runner.registry.running(), Date.now());
-		return noopTickNote(tick, tickTracker.peek(tickKey).count, runningDesc);
+		return noopTickNote(tick, tickTracker.peek(key).count, runningDesc);
 	};
 
 	for (const def of buildToolDefs(runner)) {
@@ -215,10 +217,11 @@ export default function pfTaskrunner(pi: ExtensionAPI): void {
 	// 连用户两次 steer 都压不住，教学必须落在错误发生的那一刻（结果注）
 	// 并在 demonstrated abuse（连续刻度）时机械拦断循环。running 真值来自
 	// executor 自己的 registry（旧闸「无 running 上下文就放行」的启发式已死）。
-	pi.on("tool_call", (event) => {
+	pi.on("tool_call", (event, ctx) => {
 		if (event.toolName !== "bash") return;
 		const command = (event.input as { command?: unknown } | undefined)?.command;
 		if (typeof command !== "string") return;
+		const tickKey = sessionFileOf(ctx as ExtensionContext) ?? FALLBACK_TICK_KEY;
 		const posix = isPosixShell(resolveShell());
 		const sleepVerdict = evaluateForegroundSleep(command, {
 			posixShell: posix,

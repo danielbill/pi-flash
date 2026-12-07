@@ -168,6 +168,46 @@ test("tool_call 钩子：等待语境下空转刻度先教后拦（2026-12-07 �
 	}
 });
 
+test("tool_call 钩子：主会话与子代理按会话文件隔离计数（v2）", async () => {
+	// 2026-12-07 用户拍板：同进程内主会话与子代理各记各的账，互不合并互不清零。
+	const { dir, cleanup } = makeTmpDir();
+	try {
+		const fake = mountFakePi();
+		const hook = fake.hooks.get("tool_call");
+		assert.ok(hook);
+		const mkCtx = (name: string) =>
+			({
+				cwd: dir,
+				sessionManager: { sessionFile: join(dir, name) },
+				isIdle: () => true,
+				ui: { notify: () => {} },
+			}) as unknown as ExtensionContext;
+		const ctxA = mkCtx("a.jsonl");
+		const ctxB = mkCtx("b.jsonl");
+		fake.runner.start({
+			command: nodeDelayedEcho("slow", 30_000),
+			cwd: dir,
+			sessionFile: join(dir, "a.jsonl"),
+		});
+		const taskId = fake.runner.registry.running()[0]?.taskId;
+
+		// A 连 tick 两次；B 的第一次 echo 仍是自己的第 1 次（不继承 A 的连击）
+		assert.equal(hook({ toolName: "bash", input: { command: "echo x" } }, ctxA), undefined);
+		assert.equal(hook({ toolName: "bash", input: { command: "echo x" } }, ctxA), undefined);
+		assert.equal(hook({ toolName: "bash", input: { command: "echo y" } }, ctxB), undefined, "B 不继承 A 的计数");
+		// A 第 3 次拦；B 第 2 次仍放行（各自的第 3 次各自拦）
+		const blocked = hook({ toolName: "bash", input: { command: "echo x" } }, ctxA) as { block: boolean };
+		assert.equal(blocked?.block, true, "A 自己的第 3 次拦");
+		assert.equal(hook({ toolName: "bash", input: { command: "echo y" } }, ctxB), undefined, "B 独立走到自己的第 2 次");
+
+		// 收尾：先停任务等结算，再 cleanup（否则台账落盘打 ENOENT uncaughtException）
+		if (taskId) fake.runner.stop(taskId);
+		await waitFor(() => fake.runner.registry.runningCount() === 0);
+	} finally {
+		cleanup();
+	}
+});
+
 test("bash 接管：预算内 echo 在等待语境下结果尾部追加 noop 教学注", async () => {
 	const { dir, cleanup } = makeTmpDir();
 	try {
