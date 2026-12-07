@@ -89,8 +89,8 @@ pub(crate) fn render_dialogs(
 /// 2026-11-30 用户截图定案）。
 const TASK_CMD_MAX: f32 = 500.;
 
-/// 宽 600（2026-11-30 用户令；与封顶高分开两个数，各调各的）
-const TASK_CMD_W: f32 = 600.;
+/// 宽 650（2026-11-30 用户令 600；2026-12-07 加宽 50，与封顶高分开两个数，各调各的）
+const TASK_CMD_W: f32 = 650.;
 
 pub(crate) fn render_task_command(
     chat: &Chat,
@@ -111,8 +111,10 @@ pub(crate) fn render_task_command(
             // 宽 600 定宽；高随内容、max 封顶（内容少则弹窗收缩，多则正文滚动）
             .w(px(TASK_CMD_W))
             .max_h(px(TASK_CMD_MAX))
-            // relative：关闭钮绝对定位（2026-12 用户令：上/右 padding = 10）
+            // relative：关闭钮绝对定位（2026-12 用户令：上/右 padding = 10）；
+            // 居中基准上移 100px（2026-12-07 用户令，relative+负 top 偏移）
             .relative()
+            .top(px(-100.))
             .bg(rgb(t.bg_panel))
             .border_1()
             .border_color(rgb(t.border))
