@@ -108,11 +108,12 @@ pub(crate) fn render_task_command(
     let weak_close = weak.clone();
     let panel =
         div()
-            // 宽 650 定宽、窄窗由 max_w 钳到会话域（= InputPanel 宽度，
-            // 2026-12-07 用户令防走形）；高随内容、max 封顶（内容少则弹窗收缩，
+            // 宽 650 定宽、不得宽于 InputPanel（= 会话内容宽度
+            // chat_content_width()，2026-12-07 用户令，首版 max_w=100% 钳
+            // 到的是会话列宽、偏宽）；高随内容、max 封顶（内容少则弹窗收缩，
             // 多则正文滚动）
             .w(px(TASK_CMD_W))
-            .max_w(gpui::relative(1.))
+            .max_w(px(crate::services::workspace::chat_content_width()))
             .max_h(px(TASK_CMD_MAX))
             // relative：关闭钮绝对定位（2026-12 用户令：上/右 padding = 10）；
             // 居中基准上移 100px（2026-12-07 用户令，relative+负 top 偏移）
