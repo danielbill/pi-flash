@@ -337,9 +337,9 @@ impl SubagentLedger {
                         child_id: seed.child_id,
                         status: ChildStatus::from_tone(seed.tone),
                         branch_gen,
-                        // 快照重建的行：墙钟时间戳未知；时长用 pi 工具时长
-                        // 兑底（回放解码时已算好，见 [`AgentCallSeed::duration_s`]）
-                        started_at_ms: 0,
+                        // 快照重建的行：起点用回放消息墙钟戳（≈派发时刻，
+                        // 2026-12-06 用户令）；时长仍用 pi 工具时长兑底
+                        started_at_ms: seed.started_at_ms.unwrap_or(0),
                         settled_at_ms: 0,
                         replay_duration_s: seed.duration_s,
                     },
