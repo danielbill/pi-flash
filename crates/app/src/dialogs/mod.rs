@@ -108,8 +108,11 @@ pub(crate) fn render_task_command(
     let weak_close = weak.clone();
     let panel =
         div()
-            // 宽 600 定宽；高随内容、max 封顶（内容少则弹窗收缩，多则正文滚动）
+            // 宽 650 定宽、窄窗由 max_w 钳到会话域（= InputPanel 宽度，
+            // 2026-12-07 用户令防走形）；高随内容、max 封顶（内容少则弹窗收缩，
+            // 多则正文滚动）
             .w(px(TASK_CMD_W))
+            .max_w(gpui::relative(1.))
             .max_h(px(TASK_CMD_MAX))
             // relative：关闭钮绝对定位（2026-12 用户令：上/右 padding = 10）；
             // 居中基准上移 100px（2026-12-07 用户令，relative+负 top 偏移）
