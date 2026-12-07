@@ -449,6 +449,7 @@ mod tests {
             output_path: None,
             output_bytes: 0,
             probe_fails: 0,
+            first_seen_creation: None,
         }
     }
 

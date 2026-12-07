@@ -11,24 +11,40 @@
 use super::ledger::{AgentStatus, AgentTaskRow};
 
 /// 探活连续失败容错窗：连续这么多拍假才翻 Lost。
+/// 探活连续失败容错窗：连续这么多拍假才翻 Lost。
 /// 2026-12-07 事故：活任务（bash 存活 59s、正常 settle）被瞬时翻失两次，
 /// 重读又恢复 running——判定在 5s 内假→真→假振荡，探针本身不可能振荡，
 /// 触发源是瞬时环境扰动（时钟阶跃/AV/调度抖动等，未定）。单拍假不再直接翻，
 /// 真死任务的显示代价只是延迟 ~3s。
 const PROBE_FAIL_GRACE: u32 = 3;
 
-/// 对运行中的行做 pid 探活，返回被判 lost 的条数。
+/// 对运行中的行做身份探活，返回被判 lost 的条数。
+///
+/// 判定 = 内核事实相等，不对 wall clock（wall clock 对表曾被时钟回拨击穿）：
+/// - 首见：读进程内核创建时间，`≤ startedAt + 准入容差` 才锚定为该行身份
+///   （挡 PID 复用/孤儿幽灵：复用进程的创建晚于落账几秒到几小时）
+/// - 已锚定：创建时间与锚点相等 ⇒ 同一进程仍活着；不等 ⇒ pid 已被复用
+/// - 读不到（已死/句柄失败）⇒ 失联候选；wall clock 只管显示不参与判定
 pub(crate) fn apply(rows: &mut [AgentTaskRow]) -> usize {
     let mut lost = 0;
     for row in rows.iter_mut() {
         if !row.status.is_running() {
             continue;
         }
-        let alive = row
+        let verdict = row
             .pid
-            .map(|pid| pi_link::proc_alive::pid_alive_since(pid, row.started_at))
+            .and_then(|pid| pi_link::proc_alive::pid_creation_ms(pid))
+            .map(|creation| match row.first_seen_creation {
+                None => {
+                    if creation <= row.started_at + pi_link::proc_alive::CREATION_SLACK_MS {
+                        row.first_seen_creation = Some(creation); // 锚定身份
+                    }
+                    row.first_seen_creation.is_some()
+                }
+                Some(anchor) => creation == anchor,
+            })
             .unwrap_or(false);
-        if alive {
+        if verdict {
             row.probe_fails = 0;
             continue;
         }
@@ -44,7 +60,10 @@ pub(crate) fn apply(rows: &mut [AgentTaskRow]) -> usize {
             .unwrap_or_else(|| "pid=None".into());
         pf_context::log(
             "agent_tasks",
-            &format!("orphan flip: task={} {detail}", row.task_id),
+            &format!(
+                "orphan flip: task={} anchor={:?} {detail}",
+                row.task_id, row.first_seen_creation
+            ),
         );
         row.status = AgentStatus::Lost;
         row.pid = None;
@@ -73,6 +92,7 @@ mod tests {
             output_path: None,
             output_bytes: 0,
             probe_fails: 0,
+            first_seen_creation: None,
         }
     }
 
@@ -90,7 +110,7 @@ mod tests {
 
     #[test]
     fn transient_probe_failure_recovers() {
-        // 对死 pid 失败一拍（计数累积），换活 pid 后应清零恢复
+        // 对死 pid 失败一拍（计数累积），换活 pid 后应锚定身份并清零恢复
         let mut rows = vec![row("t", Some(4_000_000))];
         assert_eq!(apply(&mut rows), 0);
         assert_eq!(rows[0].probe_fails, 1);
@@ -98,6 +118,34 @@ mod tests {
         assert_eq!(apply(&mut rows), 0);
         assert_eq!(rows[0].probe_fails, 0);
         assert_eq!(rows[0].status, AgentStatus::Running);
+        // 内核身份已锚定，后续不再对 wall clock
+        assert!(rows[0].first_seen_creation.is_some());
+    }
+
+    #[test]
+    fn identity_mismatch_is_reuse_not_alive() {
+        // 锚点被手工写错（等价于 pid 被换成了别的进程）：创建时间不等 ⇒ 复用
+        let me = std::process::id();
+        let real = pi_link::proc_alive::pid_creation_ms(me).unwrap();
+        let mut rows = vec![row("t", Some(me))];
+        rows[0].first_seen_creation = Some(real + 5_000);
+        assert_eq!(apply(&mut rows), 0);
+        assert_eq!(apply(&mut rows), 0);
+        assert_eq!(apply(&mut rows), 1, "锚点失配 ≠ 活着");
+        assert_eq!(rows[0].status, AgentStatus::Lost);
+    }
+
+    #[test]
+    fn admission_rejects_post_ledger_creation() {
+        // 孤儿首见准入：进程创建晚于落账太多 ⇒ 复用幽灵，不锚定、判失联
+        // （2026-12-03 事故口径：msedge 复用 3488）
+        let mut rows = vec![row("t", Some(std::process::id()))];
+        rows[0].started_at = 0; // 1970：自身创建必晚于它
+        assert_eq!(apply(&mut rows), 0);
+        assert!(rows[0].first_seen_creation.is_none(), "拒绝锚定");
+        assert_eq!(apply(&mut rows), 0);
+        assert_eq!(apply(&mut rows), 1);
+        assert_eq!(rows[0].status, AgentStatus::Lost);
     }
 
     #[test]

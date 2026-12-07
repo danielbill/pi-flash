@@ -86,6 +86,47 @@ pub fn pid_alive(pid: u32) -> bool {
     }
 }
 
+/// pid 的内核创建时间（unix ms）。拿不到（已死/权限/时序失败）返回 None。
+/// 创建时间是进程终生的固定属性（内核快照），不受后续时钟步进影响——
+/// 同一 pid 两次读取相等即同一进程，这是比 wall clock 对表更硬的身份判据。
+pub fn pid_creation_ms(pid: u32) -> Option<i64> {
+    if !pid_alive(pid) {
+        return None;
+    }
+    #[cfg(windows)]
+    {
+        const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+        use windows_sys::Win32::Foundation::{CloseHandle, FILETIME};
+        use windows_sys::Win32::System::Threading::{GetProcessTimes, OpenProcess};
+        unsafe {
+            let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if handle == 0 {
+                return None;
+            }
+            let zero = || FILETIME {
+                dwLowDateTime: 0,
+                dwHighDateTime: 0,
+            };
+            let (mut creation, mut exit, mut kernel, mut user) = (zero(), zero(), zero(), zero());
+            let ok = GetProcessTimes(handle, &mut creation, &mut exit, &mut kernel, &mut user);
+            CloseHandle(handle);
+            if ok == 0 {
+                return None;
+            }
+            // FILETIME（100ns since 1601-01-01）→ unix ms
+            Some(
+                (((creation.dwHighDateTime as i64) << 32) | creation.dwLowDateTime as i64) / 10_000
+                    - 11_644_473_600_000,
+            )
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = pid;
+        None
+    }
+}
+
 /// pid 是否存活且**进程创建时间不晚于 `started_at_ms` 加时钟容差**——PID 复用
 /// 防线：台账行的宿主（pi 进程）创建必然早于任务落账（先启动后跑任务）；若
 /// 该 pid 现在指向的进程创建于落账之后，必是宿主死后系统把号复用给了新进程。
@@ -96,7 +137,10 @@ pub fn pid_alive(pid: u32) -> bool {
 /// 被一次微小系统时钟回拨击穿（Hyper-V/VM 宿主会静默校正客机时钟），门被
 /// 击穿后每拍探活全败，直到 settled 收口。真实 PID 复用的创建时间晚于落账
 /// 几秒到几小时，1.5s 容差不损失复用防线。
-const CREATION_SLACK_MS: i64 = 1_500;
+/// 首见准入容差：孤儿场景（PF 重启后无锚点可依）首见时，进程创建时间
+/// 不得晚于台账落账太多——真实 PID 复用的创建晚于落账几秒到几小时。
+/// 稳态判定不使用任何 wall clock（内核对内核相等），此容差只在锚定那一次生效。
+pub const CREATION_SLACK_MS: i64 = 1_500;
 
 pub fn pid_alive_since(pid: u32, started_at_ms: i64) -> bool {
     if !pid_alive(pid) {

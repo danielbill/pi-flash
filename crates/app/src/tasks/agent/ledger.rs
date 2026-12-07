@@ -73,6 +73,10 @@ pub(crate) struct AgentTaskRow {
     /// 真→假振荡，单拍失败即翻 Lost 会误标「失联」；连续
     /// `PROBE_FAIL_GRACE` 拍假才翻，真死任务只延迟 ~3s）
     pub probe_fails: u32,
+    /// 身份锚点：首见探活时读到的进程内核创建时间（纯内存）。内核快照进程
+    /// 终生不变、不受时钟步进影响，之后每拍只做内核对内核的相等比对；
+    /// wall clock 的 startedAt 只管显示（「开始于 xx:xx」/耗时），不参与判定
+    pub first_seen_creation: Option<i64>,
     // 子代理行的 childId/childSessionFile/label/profile/depth 落盘但不建模
     //（v1 只统一统计，面板/卡片不消费；要读时再加字段，不留死字段）
 }
@@ -175,6 +179,7 @@ fn parse(text: &str) -> Vec<AgentTaskRow> {
                         .map(str::to_string),
                     output_bytes: 0,
                     probe_fails: 0,
+                    first_seen_creation: None,
                 };
                 match index.get(task_id) {
                     Some(&ix) => rows[ix] = row,
@@ -220,6 +225,7 @@ fn parse(text: &str) -> Vec<AgentTaskRow> {
                             output_path: None,
                             output_bytes: 0,
                             probe_fails: 0,
+                            first_seen_creation: None,
                         });
                         rows.len() - 1
                     }
@@ -346,6 +352,7 @@ mod tests {
                 output_path: None,
                 output_bytes: 0,
                 probe_fails: 0,
+                first_seen_creation: None,
             });
         }
         all.push(AgentTaskRow {
@@ -362,6 +369,7 @@ mod tests {
             output_path: None,
             output_bytes: 0,
             probe_fails: 0,
+            first_seen_creation: None,
         });
         let shaped = shape(all);
         assert_eq!(shaped.len(), HISTORY_LIMIT + 1);
