@@ -633,9 +633,11 @@ pub(crate) fn msgs_from_tail(values: Vec<serde_json::Value>) -> Vec<Msg> {
                 custom_display: true,
                 details: None,
             }),
-            "custom" if m["customType"].as_str() == Some(crate::mode::CONTEXT_CUSTOM_TYPE) => {
-                // 031-1：计划提醒是内部指令，磁盘尾读也不进 transcript
-                //（ingest/stream 两路径同款过滤）
+            "custom"
+                if crate::session::tools_recipe::is_internal_context(m["customType"].as_str()) =>
+            {
+                // 031-1/034：计划提醒、档位告知是内部指令，磁盘尾读也不进
+                // transcript（ingest/stream 两路径同款过滤）
             }
             "custom" if is_task_completion(m["customType"].as_str()) => {
                 // 095-1：任务完成是 agent 通知，不是用户可见消息；

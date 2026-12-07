@@ -100,6 +100,19 @@ const FULL_ACTIVATE_TS: &str = include_str!("../../assets/full_activate.ts");
 /// 档位键字符串）。消费点：dialogs/ext_ui/actions.rs。
 pub(crate) const PRESET_STATUS_KEY: &str = "pf-tools-preset";
 
+/// gate 切档后首轮注入的档位告知 customType（full_activate.ts
+/// `before_agent_start` 注入）——内部指令，三个消息 ingest 点跳过渲染
+///（同 `mode::CONTEXT_CUSTOM_TYPE`）。
+pub(crate) const PRESET_CONTEXT_CUSTOM_TYPE: &str = "pf-preset-context";
+
+/// PF 内部指令 customType（不进 transcript 渲染）：计划提醒 + 档位告知。
+pub(crate) fn is_internal_context(custom_type: Option<&str>) -> bool {
+    matches!(
+        custom_type,
+        Some(crate::mode::CONTEXT_CUSTOM_TYPE) | Some(PRESET_CONTEXT_CUSTOM_TYPE)
+    )
+}
+
 /// `full_activate.ts` 的磁盘绝对路径 —— `-e` 只吃真实文件路径，不吃内存。
 ///
 /// 解析顺序（与 `pi_link::vendor::cli_path` 同机制）：
@@ -288,6 +301,11 @@ mod tests {
             "setStatus(STATUS_KEY, state.preset)",
             "\"pf-tools-preset\"",
             // present_plan 只透传不主动加（计划模式归 plan_mode.ts）
+            // 切档告知（bd gbl4）：两行文案 + 仅切档后首轮 + 历史不累积
+            "Toolset switched.",
+            "Current preset: ",
+            "customType: CONTEXT_TYPE",
+            "pi.on(\"context\"",
             "active.includes(PLAN_TOOL)",
         ] {
             assert!(FULL_ACTIVATE_TS.contains(needle), "missing {needle}");

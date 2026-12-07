@@ -77,8 +77,8 @@ impl SessionRuntime {
                 }
             }
             "custom" => {
-                // 031-1：计划提醒是内部指令（pf-plan-context），不进 transcript
-                if msg["customType"].as_str() == Some(crate::mode::CONTEXT_CUSTOM_TYPE) {
+                // 031-1/034：计划提醒、档位告知是内部指令，不进 transcript
+                if crate::session::tools_recipe::is_internal_context(msg["customType"].as_str()) {
                     return;
                 }
                 // 095-1：任务完成 custom message 只给 agent，UI 不落卡。

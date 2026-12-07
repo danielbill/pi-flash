@@ -9,6 +9,14 @@ const PRESETS: Record<string, string[]> = {
 const PLAN_TOOL = "present_plan";
 const ENTRY_TYPE = "pf-tools-preset";
 const STATUS_KEY = "pf-tools-preset";
+const CONTEXT_TYPE = "pf-preset-context";
+
+/** 档位显示名（注入文案用；与 PF 菜单档名同口径） */
+const LABELS: Record<string, string> = {
+	"read-only": "Read-only",
+	default: "Default",
+	custom: "Full+",
+};
 
 type Preset = { preset: string; restore: string[] | null };
 
@@ -29,14 +37,19 @@ type Preset = { preset: string; restore: string[] | null };
  *   注册即激活的插件/MCP 工具）；restore 为 null（从未进过限制档）则不干预。
  *
  * 通道契约（PF 消费）：
- * - PF→ext：`"/pf-preset <key>"`——切档，立即对齐 + 广播。
+ * - PF→ext：`"/pf-preset <key>"`——切档，立即对齐 + 广播 + 置首轮告知。
  * - ext→PF：`ctx.ui.setStatus("pf-tools-preset", key)` 广播当前档位。
+ * - ext→model：切档后首轮 `before_agent_start` 注入两行告知（customType
+ *   `pf-preset-context`，display:false；`context` 钩子过滤历史不累积）。
+ *   冷启动/切会话不算切换，不注入。PF 侧三个消息 ingest 点按 customType 跳过渲染。
  *
  * 为什么每轮都压：MCP 连接期逐个 registerTool 会把新 direct 工具激活进
  * active；/tree、tool_search 载入、扩展自管 setActiveTools 都会改写它。
  */
 export default function (pi: ExtensionAPI) {
 	let state: Preset = { preset: "custom", restore: null };
+	/** 切档后首轮注入的档位告知（用户定稿两行；不切不注入，注入一次即清） */
+	let pendingNotice: string | null = null;
 
 	function broadcast(ctx: ExtensionContext): void {
 		try {
@@ -98,7 +111,27 @@ export default function (pi: ExtensionAPI) {
 		broadcast(ctx);
 	});
 
-	pi.on("before_agent_start", () => applyPreset());
+	pi.on("before_agent_start", (event: { messageType?: string }) => {
+		applyPreset();
+		// 切档告知（bd pi-flash-gbl4）：档位是会话状态，模型只能从工具声明
+		// 差异间接推断——切档后首轮明说一句。工具列表不重复列（工具声明
+		// 本就在上下文里）。只注入一次，不累积。
+		if (pendingNotice && event.messageType === "user") {
+			const content = pendingNotice;
+			pendingNotice = null;
+			return { message: { customType: CONTEXT_TYPE, display: false, content } };
+		}
+		return;
+	});
+
+	// ---- 历史告知不进上下文（plan_mode.ts 同款清理）----
+	pi.on("context", async (event: { messages: unknown[] }) => {
+		return {
+			messages: event.messages.filter(
+				(m) => (m as { customType?: string }).customType !== CONTEXT_TYPE,
+			),
+		};
+	});
 
 	pi.registerCommand("pf-preset", {
 		description: "Set PF tool preset (read-only | default | custom)",
@@ -118,6 +151,7 @@ export default function (pi: ExtensionAPI) {
 			if (PRESETS[key] && !allowed()) state.restore = pi.getActiveTools();
 			state.preset = key;
 			persist(ctx);
+			pendingNotice = `Toolset switched.\nCurrent preset: ${LABELS[key] ?? key}.`;
 			if (!allowed()) {
 				// 限制档→custom：还原进限制档之前的集（含注册即激活的插件/MCP 工具）；
 				// restore 为 null = 从未进过限制档，不干预

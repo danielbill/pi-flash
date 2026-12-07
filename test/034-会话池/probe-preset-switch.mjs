@@ -310,6 +310,69 @@ try {
 		JSON.stringify(gCold),
 	);
 	await quit(d);
+
+	// ============ 阶段 5：H 切档告知注入（bd gbl4；需可用模型，同
+	// probe-plan-mode-gate 先例取 get_available_models 末项）============
+	//   H1 不切档发 prompt → transcript 无 pf-preset-context
+	//   H2 切档后发 prompt → 恰一条，内容为定稿两行、display:false
+	//   H3 同档重发 → 不再注入（一次性）
+	//   H4 冷启动重开 → 不注入（不算切换）
+	const ctxEntries = async (h) => {
+		const id = h.send({ type: "get_entries" });
+		await until("get_entries", () => h.responses.get(id));
+		const es = h.responses.get(id)?.data?.entries ?? [];
+		// pi 落盘形状：{type:"custom_message", customType, content, display}（顶层）
+		return es.filter((e) => e.type === "custom_message" && e.customType === "pf-preset-context");
+	};
+	const e = launch(["--session", sessionFile]);
+	await until("H cold start preset broadcast", () => lastPreset(e.events) !== undefined);
+	const idm = e.send({ type: "get_available_models" });
+	await until("H models list", () => e.responses.get(idm));
+	const models = e.responses.get(idm)?.data?.models ?? [];
+	if (!models.length) throw new Error("H: no available models configured");
+	const pick = models.at(-1);
+	const ids = e.send({ type: "set_model", provider: pick.provider, modelId: pick.id ?? pick.modelId });
+	await until("H set_model", () => e.responses.get(ids));
+	let turnEnds = 0;
+	e.events.push({ type: "agent_end" }); // 占位：下方计数从现有起算
+	const turnEndCount = () => e.events.filter((x) => x.type === "agent_end").length;
+	const sendPrompt = async (text) => {
+		const before = turnEndCount();
+		const id = e.send({ type: "prompt", message: text });
+		await until("H prompt response", () => e.responses.get(id), 10000);
+		if (!e.responses.get(id)?.success) throw new Error("H prompt rejected: " + e.responses.get(id)?.error);
+		await until("H agent_end", () => turnEndCount() > before, 60000);
+		await wait(300);
+	};
+	await sendPrompt("Reply with exactly: ok");
+	let notes = await ctxEntries(e);
+	check("H1 不切档不注入", notes.length === 0, JSON.stringify(notes.map((n) => n.content)));
+	await setPreset(e, "default");
+	await sendPrompt("Reply with exactly: ok");
+	notes = await ctxEntries(e);
+	check(
+		"H2 切档后首轮注入恰一条（定稿两行，display:false）",
+		notes.length === 1 && notes[0].display === false &&
+			notes[0].content === "Toolset switched.\nCurrent preset: Default.",
+		JSON.stringify(notes.map((n) => ({ d: n.display, c: n.content }))),
+	);
+	await sendPrompt("Reply with exactly: ok");
+	notes = await ctxEntries(e);
+	check("H3 同档不重复注入", notes.length === 1, String(notes.length));
+	await quit(e);
+	const f = launch(["--session", sessionFile]);
+	await until("H cold restart preset broadcast", () => lastPreset(f.events) !== undefined);
+	const idm2 = f.send({ type: "get_available_models" });
+	await until("H models list 2", () => f.responses.get(idm2));
+	const ids2 = f.send({ type: "set_model", provider: pick.provider, modelId: pick.id ?? pick.modelId });
+	await until("H set_model 2", () => f.responses.get(ids2));
+	const idf = f.send({ type: "prompt", message: "Reply with exactly: ok" });
+	await until("H cold prompt response", () => f.responses.get(idf), 10000);
+	await until("H cold agent_end", () => f.events.some((x) => x.type === "agent_end"), 60000);
+	await wait(300);
+	notes = await ctxEntries(f);
+	check("H4 冷启动不算切换，不注入", notes.length === 1, String(notes.length));
+	await quit(f);
 } catch (e) {
 	console.error("PROBE ERROR:", e?.stack ?? e);
 	results.push({ name: "probe crashed", ok: false });

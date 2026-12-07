@@ -153,9 +153,9 @@ impl SessionRuntime {
                 }
             }
             "custom" => {
-                // 031-1：计划提醒是内部指令（pf-plan-context），live 流不进
+                // 031-1/034：计划提醒、档位告知是内部指令，live 流不进
                 // transcript（重放路径 ingest.rs 同款过滤）
-                if custom_type.as_deref() == Some(crate::mode::CONTEXT_CUSTOM_TYPE) {
+                if crate::session::tools_recipe::is_internal_context(custom_type.as_deref()) {
                     return None;
                 }
                 // 095-1：任务完成 custom message 只给 agent，UI 不落卡。
