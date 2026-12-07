@@ -217,7 +217,6 @@ pub(super) const TABLE: &[(&str, &str, &str, &str)] = &[
     ("footerbar.tip.busy", "当前轮次结束后可用", "目前輪次結束後可用", "Available after the current turn"),
     ("footerbar.tip.mgr", "管理常驻插件", "管理常駐外掛", "Manage resident plugins"),
     ("footerbar.mgr.empty", "暂无申请常驻状态的插件", "暫無申請常駐狀態的外掛", "No extensions have requested status-bar residency"),
-    ("footerbar.mgr.hint", "右键移除该项", "右鍵移除該項", "Right-click an entry to remove it"),
     // -- 047 内存削减（mem.*：资源上限的逐出/超限提示，status_toast 呈现）
     ("mem.editor_tab_evicted", "已关闭最早打开的标签页「{name}」以释放内存", "已關閉最早開啟的標籤頁「{name}」以釋放記憶體", "Closed the oldest tab \"{name}\" to free memory"),
     ("mem.term_cap_reached", "终端数量已达上限（16）", "終端數量已達上限（16）", "Terminal tab limit reached (16)"),

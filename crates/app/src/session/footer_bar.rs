@@ -299,16 +299,20 @@ pub(crate) fn mgr_menu_layer(
     // 键清单 = 当前会话状态键（呈现时限窗内，034）∪ 静音键（字母序、去重）；
     // 过期条目已从条上消失，不再进管理菜单
     let muted = crate::services::workspace::ext_status_muted_keys();
-    let keys = manager_keys(
-        &chat
-            .rt()
-            .read(cx)
-            .visible_ext_status()
-            .into_iter()
-            .map(|(k, _)| k)
-            .collect::<Vec<_>>(),
-        &muted,
-    );
+    let mut keys: Vec<String> = chat
+        .rt()
+        .read(cx)
+        .visible_ext_status()
+        .into_iter()
+        .map(|(k, _)| k)
+        .collect();
+    for m in &muted {
+        if !keys.contains(m) {
+            keys.push(m.clone());
+        }
+    }
+    keys.sort();
+    keys.dedup();
 
     let rows: Vec<gpui::AnyElement> = keys
         .iter()
@@ -329,18 +333,6 @@ pub(crate) fn mgr_menu_layer(
                     let _ = weak.update(cx, |c, cx| c.toggle_ext_status_muted(k.clone(), cx));
                 }
             })
-            // 右键 = 移除这一条（静音名单 + 本会话状态数据面双删）。
-            // 扩展已卸载但静音名单里残留的“僵尸键”只靠勾选永远删不掉
-            // （取消勾选 = 静音 = 菜单无条件并回来，2026-12-06 真机：
-            // pi-notify 插件已删，菜单仍常驻 notify），必须有显式移除。
-            .on_mouse_down(MouseButton::Right, {
-                let weak = weak.clone();
-                let k = k.clone();
-                move |_, _, cx| {
-                    cx.stop_propagation();
-                    let _ = weak.update(cx, |c, cx| c.remove_ext_status_key(k.clone(), cx));
-                }
-            })
             .into_any_element()
         })
         .collect();
@@ -356,14 +348,7 @@ pub(crate) fn mgr_menu_layer(
                 .child(SharedString::from(crate::i18n::tr("footerbar.mgr.empty"))),
         );
     } else {
-        card = card.children(rows).child(
-            div()
-                .px(px(10.))
-                .py(px(6.))
-                .text_size(crate::appearance::ui_size(10.))
-                .text_color(rgb(t.text_faint))
-                .child(SharedString::from(crate::i18n::tr("footerbar.mgr.hint"))),
-        );
+        card = card.children(rows);
     }
     layer
         .child(crate::ui::overlay::stop_click(card))
@@ -371,20 +356,6 @@ pub(crate) fn mgr_menu_layer(
 }
 
 impl Chat {
-    /// 内容管理 §2：彻底移除一条状态键——静音名单与本会话数据面双删。
-    /// 勾选只管“上不上屏”，僵尸键（扩展已卸载）靠它清不出去；右键走这里。
-    pub(crate) fn remove_ext_status_key(&mut self, key: String, cx: &mut gpui::Context<Chat>) {
-        let mut muted = crate::services::workspace::ext_status_muted_keys();
-        let before = muted.len();
-        muted.retain(|m| *m != key);
-        if muted.len() != before {
-            crate::services::workspace::set_ext_status_muted_keys(muted);
-        }
-        self.rt()
-            .update(cx, |r, _| r.ext_status.retain(|(k, _, _)| *k != key));
-        cx.notify();
-    }
-
     /// 内容管理 §2：切换某插件键的常驻显示（勾选互斥表 = ext_status_muted），
     /// 落盘 ui_state；菜单保持打开（勾选实时生效）。
     pub(crate) fn toggle_ext_status_muted(&mut self, key: String, cx: &mut gpui::Context<Chat>) {
@@ -409,21 +380,6 @@ impl Chat {
     }
 }
 
-/// 管理菜单键清单 = 当前会话活键 ∪ 静音键（字母序、去重）。
-/// 静音键无条件并回是有意的：取消勾选 = 静音 = 必须仍能在菜单里重新勾上；
-/// 代价是扩展卸载后静音键成僵尸常驻，靠行内右键移除（`remove_ext_status_key`）。
-fn manager_keys(live: &[String], muted: &[String]) -> Vec<String> {
-    let mut keys: Vec<String> = live.to_vec();
-    for m in muted {
-        if !keys.contains(m) {
-            keys.push(m.clone());
-        }
-    }
-    keys.sort();
-    keys.dedup();
-    keys
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -439,17 +395,5 @@ mod tests {
         for key in ["mcp", "mcp-auth", "freeflow", "goal", ""] {
             assert_eq!(action_of(key), None, "{key} 无动作但不应被隐藏");
         }
-    }
-
-    /// 管理菜单 = 活键 ∪ 静音键：静音键必须仍可列出（否则取消勾选后再也
-    /// 勾不回来），扩展卸载后的残留键同样能被右键移除。
-    #[test]
-    fn manager_keys_unions_live_and_muted_sorted() {
-        let live = vec!["usage".to_string(), "mcp".to_string()];
-        let muted = vec!["notify".to_string(), "mcp".to_string()];
-        assert_eq!(manager_keys(&live, &muted), ["mcp", "notify", "usage"]);
-        // 去重且不重复出现
-        let dup = vec!["a".to_string()];
-        assert_eq!(manager_keys(&dup, &dup), ["a"]);
     }
 }
