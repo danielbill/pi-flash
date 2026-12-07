@@ -220,8 +220,11 @@ pub(crate) fn nav_card(
 /// 闭包逐帧刷新——免额外定时器；起点取 runtime `stream_started`
 /// （AgentStart 记录、settle/abort 清除），跨 streaming 隐藏期持续累计。
 /// 计时进位到天：天/时/分/秒自高位起只显非零段。
+/// 自动重试退避期（backoff 在场）文案切「出错，Ns 后自动重试（第 x/max 次）」
+/// 逐秒倒计——文案只写 r.status 是无渲染死字段，等待行是唯一稳定可见位。
 pub(crate) fn phase_row(
     started: std::time::Instant,
+    backoff: Option<crate::session::runtime::RetryBackoff>,
     t: &crate::appearance::theme::Theme,
 ) -> gpui::AnyElement {
     div()
@@ -232,13 +235,31 @@ pub(crate) fn phase_row(
         .text_size(crate::appearance::ui_size(13.))
         .text_color(rgb(t.text_muted))
         .child(crate::ui::working_dots(rgb(t.text_muted)))
-        .child(tr("status.working"))
         .with_animation(
             "phase-row-timer",
             Animation::new(std::time::Duration::from_millis(1000))
                 .repeat()
                 .with_fps(2.),
             move |el, _| {
+                // 文案位：退避窗在场 → 「出错，Ns 后自动重试（第 x/max 次）」
+                // 逐秒倒计（ceil 到 0 钳 1s，等 AgentStart 收窗）；否则「工作中」。
+                // 1s repeat 动画闭包逐帧重算，退避结束/清除自动切回，免额外定时器。
+                let el = if let Some(b) = backoff {
+                    let left = b
+                        .deadline
+                        .saturating_duration_since(std::time::Instant::now());
+                    let secs = left.as_secs() + u64::from(left.subsec_millis() > 0);
+                    el.child(SharedString::from(crate::i18n::tf(
+                        "status.auto_retry",
+                        &[
+                            ("secs", secs.max(1).to_string()),
+                            ("attempt", b.attempt.to_string()),
+                            ("max", b.max.to_string()),
+                        ],
+                    )))
+                } else {
+                    el.child(tr("status.working"))
+                };
                 let secs = started.elapsed().as_secs();
                 let days = secs / 86_400;
                 let hours = (secs % 86_400) / 3_600;

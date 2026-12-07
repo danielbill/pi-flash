@@ -42,6 +42,16 @@ pub(crate) struct ExtPending {
     pub req: pi_link::protocol::ExtensionUiRequest,
 }
 
+/// 自动重试退避窗快照（AutoRetryStart 装填，字段注释见
+/// `SessionRuntime::retry_backoff`）。Copy：渲染帧取值进动画闭包零开销。
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct RetryBackoff {
+    /// 退避截止时刻：倒计时 = ceil(deadline - now)，越线钳 1s 等 AgentStart
+    pub deadline: std::time::Instant,
+    pub attempt: u32,
+    pub max: u32,
+}
+
 /// 会话浮层寄存（switch_to 换手，2026-12-18 用户报障）：ask 问卷卡 /
 /// 扩展阻塞弹窗 / 计划审批弹窗的数据壳都挂 Chat 全局槽（aux/dlg），渲染
 /// 点却在各会话 chat-wrap——不寄存就跟着切会话漂到新会话窗口上；且弹窗
@@ -173,6 +183,11 @@ pub(crate) struct SessionRuntime {
     pub stream_cut: bool,
     pub stream_started: Option<std::time::Instant>,
     pub agent_running: bool,
+    /// 自动重试退避窗（AutoRetryStart..下一跳 AgentStart）：等待行文案在此
+    /// 期间切「出错，Ns 后自动重试（第 x/max 次）」——文案只写 r.status 是
+    /// 无渲染死字段（send.rs 模块注），用户唯一稳定可见的就是等待行。
+    /// AgentStart（重试真跑起来）/ 轮末 / abort / 进程退出清除。
+    pub retry_backoff: Option<RetryBackoff>,
     /// 模型流活跃窗（assistant message_start..message_end）：流看门狗只盯
     /// 这段——工具执行期的静默是常态（bash 跑几分钟无事件），不能误杀
     /// （031 卡死修复 2026-11-30，ZCode model_stream_stalled 对齐）。
@@ -453,6 +468,7 @@ impl SessionRuntime {
             interrupt_pending: None,
             stream_cut: false,
             stream_started: None,
+            retry_backoff: None,
             agent_running: false,
             model_stream_active: false,
             last_wire_activity: None,

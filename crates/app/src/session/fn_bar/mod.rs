@@ -549,7 +549,7 @@ pub(crate) fn session_list(
                                             .w_full()
                                             .max_w(px(content_w))
                                             .pt(px(2.))
-                                            .child(phase_row(started, t)),
+                                            .child(phase_row(started, rt_view.retry_backoff, t)),
                                     )
                                     .into_any_element()
                             }

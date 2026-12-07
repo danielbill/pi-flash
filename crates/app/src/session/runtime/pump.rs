@@ -120,6 +120,7 @@ pub(super) async fn consume_runtime_events(
             rt.phase_waiting = false;
             rt.phase_command = false;
             rt.streaming_content = false;
+            rt.retry_backoff = None;
             // stream_started 闩交给 settle_turn 消费（有音开关才响；用户
             // 已 abort 则闩已清，静音）
             rt.settle_turn();

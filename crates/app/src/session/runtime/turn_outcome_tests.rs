@@ -381,3 +381,78 @@ fn handled_on_flush_path_settles_command_phase(cx: &mut TestAppContext) {
         assert!(r.flush_in_flight.is_none(), "flush 关联已消化");
     });
 }
+
+/// 退避窗（retry_backoff）生命周期定义锁：AutoRetryStart 装填 → 等待行文案
+/// 源（r.status 无渲染点，窗口文案必须落在可见位）；AgentStart（重试真跑）、
+/// AgentEnd{willRetry:false}（定局不重试）、AgentSettled（轮末兑底）、
+/// abort_stream（pi abortRetry 同款，停止即取消）四处收窗。窗内
+/// agent_running 必须保持 true——停止按钮/等待行都读它。
+#[gpui::test]
+fn auto_retry_backoff_window_lifecycle(cx: &mut TestAppContext) {
+    let rt = runtime(cx);
+    feed(&rt, cx, Event::AgentStart);
+    feed(
+        &rt,
+        cx,
+        Event::AutoRetryStart {
+            attempt: 2,
+            max_attempts: 3,
+            delay_ms: 4000,
+            error_message: Some("boom".into()),
+        },
+    );
+    rt.read_with(cx, |r, _| {
+        let b = r.retry_backoff.expect("退避窗装填");
+        assert_eq!((b.attempt, b.max), (2, 3));
+        assert!(r.agent_running, "退避期轮未结束，运行态保持");
+    });
+    // 重试真跑起来：窗收，等待行回「工作中」
+    feed(&rt, cx, Event::AgentStart);
+    assert!(rt.read_with(cx, |r, _| r.retry_backoff.is_none()));
+    // 定局（不重试）：窗收
+    feed(
+        &rt,
+        cx,
+        Event::AutoRetryStart {
+            attempt: 3,
+            max_attempts: 3,
+            delay_ms: 8000,
+            error_message: None,
+        },
+    );
+    feed(&rt, cx, Event::AgentEnd { will_retry: false });
+    assert!(rt.read_with(cx, |r, _| r.retry_backoff.is_none()));
+    // 轮末兑底：窗收
+    feed(
+        &rt,
+        cx,
+        Event::AutoRetryStart {
+            attempt: 1,
+            max_attempts: 3,
+            delay_ms: 2000,
+            error_message: None,
+        },
+    );
+    feed(&rt, cx, Event::AgentSettled);
+    rt.read_with(cx, |r, _| {
+        assert!(r.retry_backoff.is_none(), "结算收窗");
+        assert!(!r.agent_running);
+    });
+    // 中止收窗（session None 只走本地复位，同真机 abortRetry 语义）
+    feed(&rt, cx, Event::AgentStart);
+    feed(
+        &rt,
+        cx,
+        Event::AutoRetryStart {
+            attempt: 1,
+            max_attempts: 3,
+            delay_ms: 2000,
+            error_message: None,
+        },
+    );
+    rt.update(cx, |r, cx| r.abort_stream(cx));
+    rt.read_with(cx, |r, _| {
+        assert!(r.retry_backoff.is_none(), "中止取消退避窗");
+        assert!(!r.agent_running);
+    });
+}

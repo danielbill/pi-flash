@@ -92,6 +92,8 @@ impl SessionRuntime {
                 // assistant 消息（MessageEnd）覆盖、由用户消息（MessageStart）
                 // 归零（见那两处注释）。
                 self.agent_running = true;
+                // 重试真跑起来：退避窗收（等待行文案切回「工作中」）
+                self.retry_backoff = None;
                 // 新一轮：工具执行记录归零（自动重发资格闸按轮重算）
                 self.turn_tool_ran = false;
                 self.model_stream_active = false;
@@ -113,6 +115,8 @@ impl SessionRuntime {
                 self.phase_command = false;
                 self.streaming_content = false;
                 self.model_stream_active = false;
+                // 轮已收：退避窗不可能再兑现
+                self.retry_backoff = None;
                 // 轮次彻底结束：残包窗口（abort..settle）关闭的兜底清除——
                 // 之后到达的流事件都属新轮，不得再并入旧 assistant
                 self.stream_cut = false;
@@ -169,6 +173,8 @@ impl SessionRuntime {
                     self.agent_running = false;
                     self.phase_waiting = false;
                     self.streaming_content = false;
+                    // 定局（不重试）：退避窗不可能再兑现
+                    self.retry_backoff = None;
                     // 同上：轮末不退役锚点（短回复继续钉在屏顶）
                     self.settle_turn();
                     // our own writer advanced the file — re-baseline so the
@@ -190,6 +196,14 @@ impl SessionRuntime {
             } => {
                 // 状态行（快照/远程端消费）报倒计时与次数；错误原文可能很长，
                 // 不进一行状态。桌面端此时按钮保持停止态、等待行照常转。
+                // 退避窗装填：等待行文案在窗口内切「出错，Ns 后自动重试」
+                // （r.status 无渲染点，等待行才是用户看得见的那一处）。
+                self.retry_backoff = Some(super::super::RetryBackoff {
+                    deadline: std::time::Instant::now()
+                        + std::time::Duration::from_millis(delay_ms),
+                    attempt,
+                    max: max_attempts,
+                });
                 let secs = (delay_ms / 1000).max(1);
                 self.status = crate::i18n::tf(
                     "status.auto_retry",

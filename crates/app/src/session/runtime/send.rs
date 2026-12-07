@@ -250,8 +250,10 @@ impl SessionRuntime {
         // 随气泡一起摘（response 异步回来）；已被投递的条目回显时正常消费。
         // 中止即「不在跑」：状态槽转圈 / composer 停止按钮都读 agent_running，
         // 若 pi 的终止事件迟到或压根不来（进程被掐），不就地复位就会永久显示
-        // 运行中——同一条「立即收起」语义
+        // 运行中——同一条「立即收起」语义。退避窗随中止取消（pi abortRetry
+        // 同款，不取消则等待行会多转一段已不存在的倒计时）
         self.agent_running = false;
+        self.retry_backoff = None;
         if let Some(s) = self.state.as_mut() {
             s.is_streaming = false;
         }
