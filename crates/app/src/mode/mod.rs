@@ -104,7 +104,21 @@ pub(crate) fn hide_plan_tool_when_off(
         return;
     }
     if let Some(s) = sys.as_mut() {
+        let before = s.tools.len();
         s.tools.retain(|t| t.name != PRESENT_PLAN_TOOL);
+        if s.tools.len() != before {
+            // tools 段保留 pi 原文（promptSnippet 短行）；计划关闭后同步从
+            // 原文里摘掉 present_plan 行（`- name:` 行首匹配，无行则不动）
+            if let Some(slot) = s.parts.iter_mut().find(|(label, _)| label == "tools") {
+                let needle = format!("- {}:", PRESENT_PLAN_TOOL);
+                slot.1 = slot
+                    .1
+                    .lines()
+                    .filter(|line| !line.starts_with(&needle))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+            }
+        }
     }
 }
 
@@ -141,14 +155,25 @@ mod tests {
             description: String::new(),
             parameters: serde_json::Value::Null,
         };
-        // 计划关：摘 present_plan，其余保序
+        // 计划关：摘 present_plan，其余保序；`<tools>` 段文本同步重写
         let mut off = Some(pi_link::transcript::TranscriptSystem {
             tools: vec![mk("read"), mk("present_plan"), mk("bash")],
+            parts: vec![(
+                "tools".to_string(),
+                "- read: \n- present_plan: \n- bash: \n\nAdditional tools may be available."
+                    .to_string(),
+            )],
             ..Default::default()
         });
         hide_plan_tool_when_off(&mut off, false);
-        let names: Vec<String> = off.unwrap().tools.into_iter().map(|t| t.name).collect();
+        let sys = off.unwrap();
+        let names: Vec<String> = sys.tools.iter().map(|t| t.name.clone()).collect();
         assert_eq!(names, ["read", "bash"]);
+        let text = &sys.parts.iter().find(|(l, _)| l == "tools").unwrap().1;
+        assert!(
+            !text.contains("present_plan"),
+            "工具摘除后 `<tools>` 文本同步重写"
+        );
         // 计划开：原样保留
         let mut on = Some(pi_link::transcript::TranscriptSystem {
             tools: vec![mk("present_plan")],

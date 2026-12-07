@@ -18,9 +18,13 @@ fn replays_sections_and_tools() {
             "toolsAdded":[{"name":"edit","description":"edit","parameters":{"type":"object"}}]}),
     ];
     let sys = transcript_system(&entries).expect("has system message");
-    // content + live sections in first-insert order; "tools" section deleted,
-    // "cwd" appended, "rules" patched in place.
-    assert_eq!(sys.prompt, "base\n\nP1\n\nR2\n\n/x");
+    // content + live sections in first-insert order; "tools" section deleted
+    // from the transcript → 补插裸名单（agent 视图恒有 tools 段）；"cwd"
+    // appended, "rules" patched in place.
+    assert_eq!(
+        sys.prompt,
+        "base\n\nP1\n\n- read\n- edit\n\nAdditional tools may be available.\n\nR2\n\n/x"
+    );
     let names: Vec<&str> = sys.tools.iter().map(|t| t.name.as_str()).collect();
     assert_eq!(names, ["read", "edit"]);
     assert_eq!(sys.tools[0].description, "read a file");
@@ -48,8 +52,67 @@ fn accepts_entries_and_reports_absent() {
         json!({"type":"message","id":"a","message":{"role":"system","sections":{"a":"A"}}}),
         json!({"type":"message","id":"b","message":{"role":"user","content":"x"}}),
     ];
-    assert_eq!(transcript_system(&entries).expect("sys").prompt, "A");
+    assert_eq!(
+        transcript_system(&entries).expect("sys").prompt,
+        "(none)\n\nAdditional tools may be available.\n\nA",
+        "无声明的 transcript 也补出 tools 段，插在自定义 section 之前"
+    );
     assert!(transcript_system(&[json!({"role":"user","content":"x"})]).is_none());
+}
+
+/// tools 段恒存在：无 tools section 的 transcript 也补出（声明空 → `(none)`）。
+#[test]
+fn tools_part_present_even_without_declarations() {
+    let entries =
+        vec![json!({"type":"message","id":"a","message":{"role":"system","sections":{"a":"A"}}})];
+    let sys = transcript_system(&entries).expect("sys");
+    let tools_part = sys
+        .parts
+        .iter()
+        .find(|(label, _)| label == "tools")
+        .map(|(_, text)| text.as_str())
+        .expect("tools part always present");
+    assert_eq!(tools_part, "(none)\n\nAdditional tools may be available.");
+}
+
+/// tools 段被 sections patch 删除后，finish 补插裸名单（无 description，
+/// snippet 数据 transcript 不暴露，不拼长文）；原文本在时保留原文不动。
+#[test]
+fn tools_part_always_present_and_replayed_from_declarations() {
+    let entries = vec![
+        json!({"role":"system","content":"base",
+        "sections":{"tools":"T-old"},
+        "toolsAdded":[
+            {"name":"read","description":"read a file","parameters":{"type":"object"}},
+            {"name":"bash","description":"run","parameters":{"type":"object"}}
+        ]}),
+        // sections.tools:null 删除快照 + 声明摘除 bash —— 剩 read
+        json!({"role":"system","sections":{"tools":null},
+            "toolsRemoved":[{"name":"bash"}]}),
+    ];
+    let sys = transcript_system(&entries).expect("sys");
+    let tools_part = sys
+        .parts
+        .iter()
+        .find(|(label, _)| label == "tools")
+        .map(|(_, text)| text.as_str())
+        .expect("tools part always present");
+    assert_eq!(tools_part, "- read\n\nAdditional tools may be available.");
+    // transcript 写过 tools 段且未被删：保留原文不动（pi 每 run diff 重写，
+    // 即最近一轮 agent 视图真容）
+    let entries = vec![
+        json!({"role":"system","sections":{"tools":"T-keep"},
+        "toolsAdded":[{"name":"edit","description":"edit","parameters":null}]}),
+        json!({"role":"system","sections":{"rules":"R"}}),
+    ];
+    let sys = transcript_system(&entries).expect("sys");
+    let tools_part = sys
+        .parts
+        .iter()
+        .find(|(label, _)| label == "tools")
+        .map(|(_, text)| text.as_str())
+        .expect("tools part");
+    assert_eq!(tools_part, "T-keep", "原文保留，不重拼");
 }
 
 /// breakdown：7 桶归属 + project_context 按路径切全局/项目。
@@ -155,6 +218,11 @@ fn segments_follow_prompt_order() {
         segs,
         vec![
             (GlobalPrompt, "base".to_string()),
+            // tools 段恒存在（无声明 → `(none)`，pi-flash-8krp）
+            (
+                SystemTools,
+                "(none)\n\nAdditional tools may be available.".to_string()
+            ),
             (Skills, "S".to_string()),
             // 前缀 "wrap " 与分隔符 "|" 各自归项目，但中间隔着全局块，
             // 三个项目段被全局块隔开：wrap / G / |P

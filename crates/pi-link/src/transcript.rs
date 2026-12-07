@@ -35,6 +35,22 @@ pub struct TranscriptSystem {
     pub parts: Vec<(String, String)>,
 }
 
+/// transcript 从未写过 `tools` section 时的补插形态：裸名单逐行（无
+/// description —— snippet 数据 transcript/RPC 均不暴露，拼 description 会把
+/// 多段长文灌进列表，面板实测乱）；仅保证 agent 视图中恒存在的段不缺席。
+pub fn render_tools_text(tools: &[ToolDecl]) -> String {
+    let lines = if tools.is_empty() {
+        "(none)".to_string()
+    } else {
+        tools
+            .iter()
+            .map(|t| format!("- {}", t.name))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    format!("{lines}\n\nAdditional tools may be available.")
+}
+
 /// 工具声明按发往模型的 wire 形态（`{name, description, input_schema}` JSON）
 /// 串接 —— 「工具声明」分类的 token 估算输入。
 pub fn tools_wire_text(tools: &[ToolDecl]) -> String {
@@ -427,12 +443,26 @@ impl TranscriptFold {
     }
 
     /// 产出当前折算态；从未见过 system 消息 → None。
+    ///
+    /// `tools` 段保留 transcript 原文（pi 每次 run 都 diff 重写，即最近一轮
+    /// agent 视图真容，行文本 = promptSnippet 短句）；仅在整段被 sections
+    /// patch 删除/从未写过时补插裸名单（[`render_tools_text`]），保证 agent
+    /// 视图中恒存在的段不缺席（pi-flash-8krp）。description 不参与拼接：
+    /// 它是多段长文，与 agent 视图的紧凑 snippet 行形态不符。
     pub fn finish(&self) -> Option<TranscriptSystem> {
         if !self.seen_system {
             return None;
         }
         let mut parts = self.parts.clone();
         parts.extend(self.sections.iter().cloned());
+        if !parts.iter().any(|(label, _)| label == "tools") {
+            let rendered = render_tools_text(&self.tools);
+            let at = parts
+                .iter()
+                .position(|(label, _)| label != "content" && label != "preamble")
+                .unwrap_or(parts.len());
+            parts.insert(at, ("tools".to_string(), rendered));
+        }
         Some(TranscriptSystem {
             prompt: parts
                 .iter()
