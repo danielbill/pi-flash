@@ -351,14 +351,10 @@ fn freq_label(chat: &Chat) -> String {
     }
 }
 
-/// 工具档显示名（runtime `tool_preset_label` 同映射：内部键 custom →
-/// full+ 档名，其余键原样。任务页嵌入态 input_area 读它出 pill 文案）
+/// 工具档显示名（runtime `tool_preset_label` 同映射，2026-12-07 起三处共用
+/// `preset_display_label`：中文档名。任务页嵌入态 input_area 读它出 pill 文案）
 pub(crate) fn tools_display(key: &str) -> String {
-    if key == "custom" {
-        tr("extensions.full").to_string()
-    } else {
-        key.to_string()
-    }
+    crate::session::menu_rows::preset_display_label(key)
 }
 
 /// 调度行（随 unit 重排；菜单槽位 popup_slot::*）。

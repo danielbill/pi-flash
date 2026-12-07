@@ -74,6 +74,21 @@ pub(crate) fn tools_preset_rows(cur: &str) -> Vec<PillRow> {
         .collect()
 }
 
+/// 工具档显示名（2026-12-07 用户令：中文界面出中文档名）：chat-only→仅聊天 /
+/// read-only→只读 / default→默认 / full→全量 / custom→全量+（extensions.full）。
+/// composer 胶囊行、runtime `tool_preset_label`、任务表单 `tools_display`
+/// 三处共用；未知键（configured 等运行态）原样返回。
+pub(crate) fn preset_display_label(key: &str) -> String {
+    match key {
+        "chat-only" => tr("thinking.chat_only").to_string(),
+        "read-only" => tr("tools.read_only").to_string(),
+        "default" => tr("tools.default").to_string(),
+        "full" => tr("tools.preset_full_name").to_string(),
+        "custom" => tr("extensions.full").to_string(),
+        other => other.to_string(),
+    }
+}
+
 /// pill 菜单行（✓槽位 + 主文案 + 右侧说明）：composer 胶囊菜单与设置页
 /// 下拉共用。`on_pick` 由调用方写入各自状态（composer 写 runtime，设置写
 /// 表单字段）；行内点击 stop_propagation，不冒泡到「点外关闭」。

@@ -88,18 +88,21 @@ pub(super) const TABLE: &[(&str, &str, &str, &str)] = &[
     ("thinking.max_reasoning", "最高强度推理", "最高強度推理", "Max reasoning"),
     ("tools.from_default_tools", "取自 settings.json 的 defaultTools", "取自 settings.json 的 defaultTools", "From settings.json defaultTools"),
     ("thinking.chat_only", "仅聊天", "僅聊天", "Chat only"),
-    ("tools.preset_readonly_count", "4 个只读内置工具", "4 個只讀內置工具", "4 read-only built-in tools"),
-    ("tools.preset_full_count", "4 个内置工具", "4 個內置工具", "4 built-in tools"),
+    ("tools.preset_readonly_count", "Pi的4个只读工具", "Pi的4個只讀工具", "Pi's 4 read-only tools"),
+    ("tools.preset_full_count", "Pi的4个内置工具", "Pi的4個內置工具", "Pi's 4 built-in tools"),
     ("thinking.all_built_in_tools", "全部内置工具", "全部內置工具", "All built-in tools"),
-    // 034/040 会话扩展清单（2026-10 改版：档名 full+、勾选即生效）
-    ("extensions.full", "full+", "full+", "full+"),
-    ("tools.preset_full_desc", "full + 自定义扩展", "full + 自訂擴展", "full + custom extensions"),
+    // 034/040 会话扩展清单（2026-10 改版：勾选即生效；2026-12-07 档名中文化
+    // 全量+/Full+，与 composer 三档菜单同源）
+    ("extensions.full", "全量+", "全量+", "Full+"),
+    // full 精确集档名（preset_display_label 用；composer 菜单已隐藏该档）
+    ("tools.preset_full_name", "全量", "全量", "Full"),
+    ("tools.preset_full_desc", "全部内置工具+自定义扩展", "全部內置工具+自訂擴展", "All built-in tools + custom extensions"),
     ("extensions.choose_extensions", "选择扩展", "選擇擴展", "Choose extensions"),
     ("extensions.builtin_all_desc", "全部内置工具，无扩展", "全部內置工具，无擴展", "All built-in tools ,no extensions"),
     ("extensions.list_next_turn", "扩展清单将在下一轮生效", "擴展清單將在下一輪生效", "The extension list takes effect on the next turn"),
     ("extensions.list_save_failed", "扩展清单保存失败: {e}", "擴展清單儲存失敗: {e}", "Failed to save the extension list: {e}"),
     // 034 扩展按钮 + 勾选菜单
-    ("extensions.only_full_preset", "扩展只能在 full+ 档勾选", "擴展只能在 full+ 檔勾選", "Extensions can only be picked in the full+ preset"),
+    ("extensions.only_full_preset", "扩展只能在全量+档勾选", "擴展只能在全量+檔勾選", "Extensions can only be picked in the Full+ preset"),
     // 040 说明 token 预览（延迟加载）
     ("tokens.prompt_size", "说明大小", "說明大小", "Prompt size"),
     ("tokens.sum", "合计：", "合計：", "Total:"),

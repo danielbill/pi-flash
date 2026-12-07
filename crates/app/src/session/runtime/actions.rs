@@ -263,10 +263,8 @@ impl SessionRuntime {
         if key.is_empty() {
             return "configured".into();
         }
-        if key == "custom" {
-            // 档名 full+；扩展数量由右边的「扩展(n)」按钮承载，不重复
-            return crate::i18n::tr("extensions.full").to_string();
-        }
-        key.to_string()
+        // 2026-12-07 用户令：档名出中文（只读/默认/全量/全量+）；扩展数量由
+        // 右边的「扩展(n)」按钮承载，不重复
+        crate::session::menu_rows::preset_display_label(key)
     }
 }
