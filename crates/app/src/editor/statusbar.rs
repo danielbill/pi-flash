@@ -71,7 +71,8 @@ pub(crate) fn editor_statusbar(chat: &Chat, path: &Path) -> AnyElement {
         .rounded_bl(bl)
         .rounded_br(br)
         .font_family(font.family)
-        .text_size(px(font.size))
+        // 字号 = 面板字号 -1（用户定夺 2026-12-08）
+        .text_size(px(font.size - 1.))
         .text_color(rgb(t.text_muted))
         .child(SharedString::from(text))
         .into_any_element()
