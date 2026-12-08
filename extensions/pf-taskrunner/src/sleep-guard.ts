@@ -21,8 +21,9 @@
  * 这是 tool_call 钩子的**唯一**一道硬闸（2026-12-06 与 zcode 完全对齐）。
  * 曾经还有两道都删了，删图与本钱教训见 index.ts tool_call 处注释：
  * 「显式 timeout>25 也拦」误把 zcode 只用于 sleep 的 25s 套到 timeout 参数，
- * 「裸 echo 空转」是无界枚举的可绕词法闸。等待的治理在提示词层
- * （wait-protocol.ts 的 background_wait 节）+ bash 的自动后台化，不在拦命令。
+ * 「裸 echo 空转」是无界枚举的可绕词法闸。等待的治理在机械层（bash 自动
+ * 后台化 + noop 刻度守卫），不在拦命令；提示词层教学（原 wait-protocol.ts
+ * 的 background_wait 节）2026-12-07 经 A/B 证实无增量，组件已删。
  */
 
 import { FOREGROUND_SLEEP_MIN_SECONDS } from "./constants.ts";

@@ -32,7 +32,6 @@ import { classifyNoopTick,
 import { evaluateForegroundSleep } from "./sleep-guard.ts";
 import { buildToolDefs } from "./tools.ts";
 import type { TaskSnapshot, TaskStatus } from "./types.ts";
-import { attachWaitProtocol } from "./wait-protocol.ts";
 
 const TASK_COMPLETION_TYPE = "task-completion";
 const TASK_SETTLED_ENTRY = "task-settled";
@@ -189,12 +188,10 @@ export default function pfTaskrunner(pi: ExtensionAPI): void {
 		},
 	});
 
-	// 095-1 §4.5 第四层（引导）：等待协议全局节——before_agent_start 向
-	// sections 注入 background_wait（结束回合=挂起等闹钟/timeout 是击杀上限/
-	// 无操作原语等不到东西），从第 1 个 turn 就对齐 zcode 的「等待所有权」
-	// 提示词位；sections 自带 diffing，幂等零成本。等待动机由这节从源头消掉，
-	// 而不是靠词法闸堆拦截面（这条教训见下方删闸注释）。
-	attachWaitProtocol(pi);
+	// 095-1 §4.5 第四层（引导）：等待协议全局节——2026-12-07 删除。A/B 实验
+	// （注入 OFF 跑真机）证实该节无增量：弱模型照犯（noop 闸拦得住）、强模型
+	// 不需要；提示词层教学对等待行为不可证增 worthwhile，机械层（bash 接管 +
+	// sleep 闸 + noop 刻度守卫）全保留。见 docs/模块设计/095-1 §4.5。
 
 	// 095-1 §4.5（硬闸）——只留一道：zcode 同款的「前台 sleep ≥ 25s 拦」。
 	//
