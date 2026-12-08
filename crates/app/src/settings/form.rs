@@ -315,12 +315,12 @@ fn two_pane(sidebar: gpui::AnyElement, detail: gpui::AnyElement) -> gpui::AnyEle
         .into_any_element()
 }
 
-/// 左导航图标档：默认 15；`plug` 光学补偿走 icon::MD(16)——墨迹仅
-/// ~13/24 宽（同 titlebar tab_icon_size 先例），与输入面板扩展钮同档
-/// 对齐（2026-12-08 用户令）。
+/// 左导航图标档：默认 15（§9 设置面板导航项档）；`plug` 光学补偿走
+/// ICON_LG(18)——非手写数：输入面板胶囊行 28 高、icon MD(16) 占比 57%，
+/// 导航行 33 高同占比换算 = 18（2026-12-08 用户令，两级：MD 16 肉眼无感）。
 fn nav_icon_size(name: &str) -> f32 {
     if name == "plug" {
-        crate::ui::tokens::icon::MD
+        crate::ui::tokens::icon::LG
     } else {
         15.
     }
