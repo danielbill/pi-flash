@@ -103,11 +103,7 @@ impl Chat {
                             // 任务页」的残留路径（pill_menu 是 app 级状态，
                             // 切视图不自动收起）
                             .filter(|row| !task_form || row.key == "custom")
-                            .map(|mut row| {
-                                // 2026-12-07 用户令：中文界面档名（只读/默认/
-                                // 全量+），说明文案对齐用户定稿（键在 i18n 表）
-                                row.label =
-                                    crate::session::menu_rows::preset_display_label(row.key);
+                            .map(|row| {
                                 let weak_row = weak_menu.clone();
                                 let key_for_rpc = row.key;
                                 crate::session::menu_rows::pill_row(

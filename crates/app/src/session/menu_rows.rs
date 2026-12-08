@@ -47,8 +47,9 @@ pub(crate) fn thinking_rows(cur: &str) -> Vec<PillRow> {
 }
 
 /// 工具预设三档表（2026-12-07 用户令：菜单收敛三档，全消费方同源）：
-/// 只读 / 默认 / 全量+。键为主文案（custom 档显示 full+ 名），右侧 = 档位
-/// 说明。`cur` = 当前预设键（profile「full+」档在子代理侧映射成 composer
+/// 只读 / 默认 / 全量+。主文案 = 中文档名（`preset_display_label`，表内
+/// 统一出显示名，消费方不许再二次加工），右侧 = 档位说明。`cur` = 当前
+/// 预设键（profile「full+」档在子代理侧映射成 composer
 /// 键 `custom` 后传入）。chat-only / full 旧档不再进任何菜单——档位本身
 /// 与 spawn 分支保留（存量会话可能停在该档，pill 照显示
 /// `preset_display_label`、可换出）。
@@ -62,12 +63,10 @@ pub(crate) fn tools_preset_rows(cur: &str) -> Vec<PillRow> {
     ROWS.iter()
         .map(|(k, desc)| PillRow {
             key: k,
-            // full+ 档显示自定义名（其余档沿用内部键）
-            label: if *k == "custom" {
-                tr("extensions.full").to_string()
-            } else {
-                (*k).to_string()
-            },
+            // 档名中文化（2026-12-07 用户令）表内统一出：只读/默认/全量+
+            // ——composer 与设置·子代理页共用，消费方禁再各自覆盖 label
+            // （上次只改 composer 消费端导致设置页露英文键，2026-12-08 修正）
+            label: preset_display_label(k),
             desc: tr(desc).to_string(),
             active: *k == cur,
         })
