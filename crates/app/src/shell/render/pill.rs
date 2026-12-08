@@ -138,8 +138,8 @@ impl Chat {
             .child({
                 // 统一定位（用户定稿）：与扩展/MCP/模型 picker 同一份
                 // `pill_anchor_edges`——按钮水平居中 + 半屏定向（上半向下弹、
-                // 下半向上弹），左右钳在视口内。InputPanel 弹出菜单行为完全
-                // 一致；卡片自身 min_w 保持内容自适应（ picker 卡是定宽）。
+                // 下半向上弹），左右钳在视口内；卡片 = picker_shell fit 壳
+                // （min_w 自适应，2026-12-08 与子代理页档位卡收口同一份壳）
                 let vp = window.viewport_size();
                 let menu_w = px(320.);
                 let pos = crate::session::picker_shell::pill_anchor_edges(
@@ -147,20 +147,7 @@ impl Chat {
                     vp,
                     menu_w,
                 );
-                div()
-                    .absolute()
-                    .left(pos.left)
-                    .when_some(pos.top, |d, top| d.top(top))
-                    .when_some(pos.bottom, |d, bottom| d.bottom(bottom))
-                    .min_w(menu_w)
-                    .rounded(px(8.))
-                    .border_1()
-                    .border_color(rgb(t.border))
-                    .bg(rgb(t.bg))
-                    .shadow_lg()
-                    .overflow_hidden()
-                    .flex()
-                    .flex_col()
+                crate::session::picker_shell::picker_card_fit(pos, menu_w, t)
                     // 内容区外围上下 PAD（同扩展菜单的头/列表外围留白节奏；
                     // 条目之间不塞 padding）
                     .pt(px(crate::session::picker_shell::PAD))

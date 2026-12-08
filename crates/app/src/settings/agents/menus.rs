@@ -6,7 +6,8 @@
 //! - 模型列表体 = [`model_menu_body`]（composer 模型菜单同一份：分组、
 //!   置顶序、五角星、✓ 槽位、过滤阈值）
 //! - ext / mcp 勾选行与头 = pi_extension_picker / mcp_picker 同款组件
-//! - **弹层壳与定位** = composer picker 同一套：`picker_card` +
+//! - **弹层壳与定位** = composer picker 同一套：`picker_card`（header/
+//!   列表型定宽卡）/ `picker_card_fit`（档位卡自适应宽）+
 //!   `pill_anchor_edges`（唯一摆放算法：按钮水平居中 + 半屏定向）+ 槽位
 //!   tracker，卡片挂 overlay 层（`shell/render/overlay.rs::overlay_stack`，
 //!   本文件只出 [`ag_menus_overlay`] 一个挂载入口）
@@ -25,7 +26,8 @@ use crate::session::model_picker::{
 };
 use crate::session::pi_extension_picker::{ext_menu_header, ext_menu_items, plugin_row};
 use crate::session::picker_shell::{
-    PAD, PillCardPos, ROW_H, capped_list, capped_list_h, empty_row, picker_card, pill_anchor_edges,
+    PAD, PillCardPos, ROW_H, capped_list, capped_list_h, empty_row, picker_card, picker_card_fit,
+    pill_anchor_edges,
 };
 
 type BoundsSlot = std::rc::Rc<std::cell::RefCell<Option<gpui::Bounds<gpui::Pixels>>>>;
@@ -371,11 +373,16 @@ pub(crate) fn ag_menus_overlay(
             });
         }
     });
+    // 卡壳：纯 pill_row 档位卡（工具/思考）= fit 壳宽随最宽行（composer
+    // 胶囊菜单同形制，英文说明不再被定宽截断/挤压），外围上下 PAD 同
+    // composer 节奏；header/列表型四卡维持定宽
+    let card = match slot {
+        1 | 2 => picker_card_fit(pos, px(menu_w), t).pt(px(PAD)).pb(px(PAD)),
+        _ => picker_card(pos, px(menu_w), t),
+    };
     Some(
         layer
-            .child(crate::ui::overlay::stop_click(
-                picker_card(pos, px(menu_w), t).child(content),
-            ))
+            .child(crate::ui::overlay::stop_click(card.child(content)))
             .into_any_element(),
     )
 }

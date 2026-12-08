@@ -78,10 +78,25 @@ pub(crate) fn pill_anchor_edges(
 /// 向上/向下弹）。调用方继续挂键盘钩子（模型 picker 的 Enter/↑/↓）并包
 /// `overlay::stop_click`、塞 header/列表。
 pub(crate) fn picker_card(pos: PillCardPos, panel_w: gpui::Pixels, t: &'static Theme) -> gpui::Div {
+    // 定宽壳 = fit 壳 + w 钳死（min_w ≤ w，渲染与旧定宽卡一致）
+    picker_card_fit(pos, panel_w, t).w(panel_w)
+}
+
+/// picker 卡壳（内容自适应版）：min_w 下限、宽随最宽行生长——composer
+/// 胶囊菜单与纯 pill_row 档位卡（子代理页工具/思考菜单）用这版：英文
+/// 说明长于定宽时，定宽卡触发行内 flex 收缩 + overflow 裁切（「宽度
+/// 不够、对齐乱」的根因），fit 卡行永远有自由空间，flex_1 垫片稳钉
+/// 说明右缘。header/列表型卡（模型/ext/mcp/技能）仍走 [`picker_card`]
+/// 定宽。
+pub(crate) fn picker_card_fit(
+    pos: PillCardPos,
+    min_w: gpui::Pixels,
+    t: &'static Theme,
+) -> gpui::Div {
     let base = div()
         .absolute()
         .left(pos.left)
-        .w(panel_w)
+        .min_w(min_w)
         .rounded(px(8.))
         .border_1()
         .border_color(rgb(t.border))
