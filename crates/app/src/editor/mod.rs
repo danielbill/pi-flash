@@ -12,6 +12,7 @@
 //!   └─ wysiwyg：Markdown 所见即所得（Live Preview，024 设计）
 //! - file_content：文件字节 ↔ 文本解码/编码（Zed file_content.rs 逐字
 //!   移植：BOM/二进制判定/chardetng 嗅探），打开与保存共用
+//! - stats：编辑器状态栏统计（x 行 y 字 z 字符，小说文稿字数口径）
 //!
 //! vendor 编辑底座见 `vendor/gpui-component/src/input/`
 //! （rope/光标/undo/IME），本域不碰内核。
@@ -19,5 +20,7 @@
 pub(crate) mod file_content;
 pub(crate) mod kind;
 pub mod markdown;
+pub(crate) mod stats;
+pub(crate) mod statusbar;
 pub(crate) mod tabs;
 pub mod view;

@@ -46,6 +46,15 @@ pub mod radius {
     pub const SHEET: f32 = 12.;
 }
 
+/// §10.8 编辑器状态栏浮层（023 fileView，Obsidian 同款；§10.8 豁免表
+/// 登记——用户定夺尺寸 2026-12-08：高 40 / 长 500 / 圆角 10）。贴底+
+/// 与控制面板相对一侧，贴窗缘的底角方、其余三角 10。
+pub mod editor_statusbar {
+    pub const W: f32 = 500.;
+    pub const H: f32 = 40.;
+    pub const R: f32 = 10.;
+}
+
 /// §5.1 文字按钮三档（高 / 水平 padding，px；字号 ui(11)/ui(12)/ui(12)）。
 pub mod btn {
     pub const SM_H: f32 = 24.;
@@ -357,6 +366,15 @@ mod tests {
                 align::ROW_PL,
             ],
             [12., 30., 18., 6., 10., 2.]
+        );
+        // §10.8 编辑器状态栏浮层（023，Obsidian 同款用户定夺尺寸）
+        assert_eq!(
+            [
+                editor_statusbar::W,
+                editor_statusbar::H,
+                editor_statusbar::R
+            ],
+            [500., 40., 10.]
         );
         // §2 渲染特例固定字号（markdown chrome）
         assert_eq!(

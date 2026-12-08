@@ -101,4 +101,9 @@ pub(super) const TABLE: &[(&str, &str, &str, &str)] = &[
     ("git_diff.open_file", "打开文件", "開啟檔案", "Open File"),
     ("git_diff.binary", "二进制文件", "二進位檔案", "Binary file"),
     ("file_tree.no_files", "暂无文件", "暫無檔案", "No files"),
+    // 023 编辑器状态栏浮层（Obsidian 同款：x 行 y 字 z 字符；
+    // 「字」= 小说文稿口径，en 无对应词取 words）
+    ("editor_statusbar.line_count", "{n} 行", "{n} 行", "{n} lines"),
+    ("editor_statusbar.word_count", "{n} 字", "{n} 字", "{n} words"),
+    ("editor_statusbar.char_count", "{n} 字符", "{n} 字元", "{n} characters"),
 ];

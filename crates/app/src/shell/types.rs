@@ -508,6 +508,9 @@ pub(crate) struct FileTab {
     /// 所得）：保存按它编码回盘，BOM 往返保持
     pub(crate) encoding: &'static encoding_rs::Encoding,
     pub(crate) has_bom: bool,
+    /// 编辑器状态栏统计快照（023）：Change 订阅整扫重算（editor/stats.rs）；
+    /// 建编辑器帧同步算一次初值（set_value 的 Change 可能不经订阅）
+    pub(crate) stats: crate::editor::stats::FileTextStats,
 }
 
 impl FileTab {
@@ -529,6 +532,7 @@ impl FileTab {
             // 打开/重载路径由 decode_text 覆写；UTF_8 是磁盘缺省（zed 同）
             encoding: encoding_rs::UTF_8,
             has_bom: false,
+            stats: Default::default(),
         }
     }
 }

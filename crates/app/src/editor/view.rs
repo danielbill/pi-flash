@@ -11,6 +11,7 @@ use gpui::{
 };
 
 use super::kind::{BodyCtx, FileKind, ToolButton, kind_of};
+use super::statusbar;
 use crate::Chat;
 use crate::appearance::theme::theme as T;
 use crate::content::empty_hint;
@@ -77,12 +78,22 @@ fn ensure_file_editor(
                     // Rope 与 String 直接比较（ropey PartialEq，零分配 memcmp）；
                     // 原先 value().to_string() 每次编辑都全文物化一遍（4.6MB 文件
                     // 每次按键 ~8ms + 一次全文分配）。
-                    let dirty = *ed.read(cx).text() != ft.content;
+                    let rope = ed.read(cx).text().clone();
+                    let dirty = rope != ft.content;
                     if dirty {
                         ft.last_edit = Some(std::time::Instant::now());
                     }
-                    if ft.dirty != dirty {
+                    // 023 编辑器状态栏：Change 即整文一遍扫重算（editor/stats.rs，
+                    // 直接迭代 ropey chars 零物化）；统计变了才 notify——Chat 级
+                    // 重渲染是状态栏活的前提。与 dirty 翻转 notify 同通道。
+                    let new_stats = super::stats::compute(&rope);
+                    let stats_changed = ft.stats != new_stats;
+                    ft.stats = new_stats;
+                    let dirty_flip = ft.dirty != dirty;
+                    if dirty_flip {
                         ft.dirty = dirty;
+                    }
+                    if dirty_flip || stats_changed {
                         cx.notify();
                     }
                     if dirty {
@@ -94,7 +105,12 @@ fn ensure_file_editor(
         },
     )
     .detach();
+    // 初始统计（023 状态栏）：set_value 的 Change 在订阅注册前发出、
+    // 可能不经闭包，显式算一次初值（若订阅也收到则幂等重算）；
+    // Rope clone 是 O(log n) 树克隆，不物化全文
+    let rope = ed.read(cx).text().clone();
     if let Some(ft) = chat.ws.file_cache.get_mut(path) {
+        ft.stats = super::stats::compute(&rope);
         ft.editor = Some(ed);
     }
 }
@@ -237,14 +253,29 @@ pub(crate) fn file_view(
     }
     // 主体渲染算法由 kind handler 决定（md 双态/图片查看器/代码编辑器）。
     // 非文本 tab 分流（zed 同款两类视图）：image=Some → 图片查看面板
-    // （ImageView）；None → 「无法打开 {ext} 类型文件」灰屏（InvalidItemView）
-    host.child(if binary {
+    // （ImageView）；None → 「无法打开 {ext} 类型文件」灰屏（InvalidItemView）。
+    // 023 编辑器状态栏（Obsidian 同款）：relative 包裹层挂 absolute 浮层，
+    // 贴 body 底缘 + 与控制面板相对一侧；binary tab（图片/灰屏）不挂
+    let body: gpui::AnyElement = if binary {
         match tab_image {
             Some(format) => render_image_surface(&path, format),
             None => unsupported_body(&path),
         }
     } else {
         file_editor_body(chat, kind, &path, weak, cx)
+    };
+    host.child(if binary {
+        body
+    } else {
+        div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(body)
+            .child(statusbar::editor_statusbar(chat, &path))
+            .into_any_element()
     })
     .into_any_element()
 }
