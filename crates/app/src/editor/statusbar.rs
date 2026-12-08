@@ -22,11 +22,13 @@ use crate::ui::tokens::editor_statusbar;
 /// （图片/灰屏）无统计，调用侧不挂。
 pub(crate) fn editor_statusbar(chat: &Chat, path: &Path) -> AnyElement {
     let t = T();
+    // 选中态（023 二期）：有选区显示选中区间三件，无选区回全文统计
     let stats = chat
         .ws
         .file_cache
         .get(path)
-        .map(|f| f.stats)
+        .map(|f| f.sel_stats.or(Some(f.stats)))
+        .flatten()
         .unwrap_or_default();
     // 字体族 + 字号全随「面板字体」槽位（用户定夺 2026-12-08）
     let font = crate::appearance::panel_font();

@@ -12,8 +12,15 @@
 三改（m00331）：① 数字千分号（111 行 3,034 个字 5,574 个字符）；
 ② 三件两空格相连，字/字符加量词「个」（中文时，键内自带）；
 ③ 宽随内容伸缩（去 500 定宽），两侧 padding 20px；④ 字体族与字号
-全随面板字体槽位（panel_font，不套 ui_size）。四改：唯一圆弧角
-缩小到 15px。
+全随面板字体槽位（panel_font，不套 ui_size）。四改（m00390）：唯一圆弧角缩小到 15px。
+
+二期（2026-12-08）：选中态实时统计——拖选/键盘选中时状态栏切到选中
+区间三件（x 行 y 个字 z 个字符，同口径同键），无选区回全文。实现：
+vendor 补 `InputState::selected_range()` pub getter（升级复核点），
+app 侧 observe(ed) 驱动（InputEvent 无选区事件）；offset 未变 O(1)
+跳过（sel_cache），选中区间扫描 O(选中长度)（stats::compute_range，
+ropey slice chars 零物化，量级 ~1ms/百万字符）；统计变化才 Chat 级
+notify。文本变更（Change）清 sel_stats/sel_cache。
 
 ## 实现
 

@@ -42,12 +42,27 @@ fn is_ascii_word(ch: char) -> bool {
 
 /// 整文一遍扫统计。O(n)（n = 字符数），无物化。
 pub(crate) fn compute(text: &Rope) -> FileTextStats {
-    // len_lines(LineType::LF) = 换行数 + 1（gutter 同源，空文本也是 1 行）
-    let mut lines = 1u32;
+    scan(text.chars(), 1)
+}
+
+/// 选中区间统计（023 状态栏选中态）。O(选中长度)，无物化。
+/// 行数与全文同公式（`\n` 计数 + 1，gutter 同源）：拖选跨 N 行含尾
+/// 换行显示 N 行；字/字符口径同全文。输入偏移 = byte offsets（与
+/// `InputState::selected_range` 同单位，ropey slice 按 byte 切）。
+pub(crate) fn compute_range(text: &Rope, start: usize, end: usize) -> FileTextStats {
+    let end = end.min(text.len());
+    let start = start.min(end);
+    scan(text.slice(start..end).chars(), 1)
+}
+
+/// 共享扫描核：`\n` 计数 + 1 为行数；CJK 逐字计 1，ASCII 字母/数字
+/// 连续串计 1，标点/空白（含 `\r`）不计；`\n`/`\r` 外全字符。
+fn scan(chars: impl Iterator<Item = char>, base_lines: u32) -> FileTextStats {
+    let mut lines = base_lines;
     let mut words = 0u32;
-    let mut chars = 0u32;
+    let mut chars_count = 0u32;
     let mut in_word = false;
-    for ch in text.chars() {
+    for ch in chars {
         match ch {
             // LF 行型：只认 \n（\r\n 的 \r 属上一行行尾，单独 \r 不折行）
             '\n' => {
@@ -56,7 +71,7 @@ pub(crate) fn compute(text: &Rope) -> FileTextStats {
             }
             '\r' => in_word = false,
             _ => {
-                chars += 1;
+                chars_count += 1;
                 // CJK 逐字计；ASCII 字母/数字连续串计 1（"42度" = 2 字，
                 // "temperature42" = 2 字）；其余（标点/空白）只断段不计数
                 if is_cjk(ch) {
@@ -76,7 +91,7 @@ pub(crate) fn compute(text: &Rope) -> FileTextStats {
     FileTextStats {
         lines,
         words,
-        chars,
+        chars: chars_count,
     }
 }
 
@@ -108,6 +123,29 @@ mod tests {
         assert_eq!(s.lines, 2);
         assert_eq!(s.words, 1);
         assert_eq!(s.chars, 3);
+    }
+
+    /// 选中区间统计：跨行含尾换行 = 行数与全文同公式（\n 计 + 1）；
+    /// 字/字符口径同全文。
+    #[test]
+    fn range_stats() {
+        let rope = Rope::from_str("第一行文案\nsecond line\n三\n");
+        let f = |a: usize, b: usize| compute_range(&rope, a, b);
+        // 第一行整行含尾换行（byte offsets：CJK 每字 3 bytes）
+        assert_eq!(f(0, 5 * 3 + 1).lines, 2); // 选区含 \n，跨到行 2 开头
+        assert_eq!(f(0, 5 * 3).lines, 1); // 不含 \n
+        assert_eq!(f(0, 5 * 3).words, 5); // 第一行文案
+        assert_eq!(f(0, 5 * 3).chars, 5);
+        // 整文 = compute 全文（全选一致）
+        assert_eq!(f(0, rope.len()), compute(&rope));
+        // 越界截断到文本尾
+        assert_eq!(f(0, usize::MAX), compute(&rope));
+        // ASCII 串跨边界："second line" 从行 2 开头选到行 2 尾
+        let start = 5 * 3 + 1;
+        let sel = f(start, start + "second line".len());
+        assert_eq!(sel.words, 2);
+        assert_eq!(sel.chars, 11);
+        assert_eq!(sel.lines, 1);
     }
 
     /// 小说文稿口径：CJK 逐字 + ASCII 串计 1 + 标点空白不计。

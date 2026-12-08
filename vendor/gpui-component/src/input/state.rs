@@ -1382,6 +1382,13 @@ impl InputState {
         self.select_vertical(1, cx);
     }
 
+    /// PF 023：公开读当前选区（byte offsets）。字段是 pub(super)，app 侧
+    /// （编辑器状态栏选中态实时统计）只能走本 getter；纯只读无副作用，
+    /// 升级复核点（vendor 重新时需重贴）。
+    pub fn selected_range(&self) -> Range<usize> {
+        self.selected_range.start..self.selected_range.end
+    }
+
     pub(super) fn select_all(&mut self, _: &SelectAll, _: &mut Window, cx: &mut Context<Self>) {
         self.selected_range = (0..self.text.len()).into();
         cx.notify();

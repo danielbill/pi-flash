@@ -89,11 +89,15 @@ fn ensure_file_editor(
                     let new_stats = super::stats::compute(&rope);
                     let stats_changed = ft.stats != new_stats;
                     ft.stats = new_stats;
+                    // 023 二期：文本变更后旧选区 offset 语义失效——选中统计
+                    // 清空（observe 紧随光标归位会再刷），变化纳入 notify 判定
+                    let sel_cleared =
+                        ft.sel_stats.take().is_some() || ft.sel_cache.take().is_some();
                     let dirty_flip = ft.dirty != dirty;
                     if dirty_flip {
                         ft.dirty = dirty;
                     }
-                    if dirty_flip || stats_changed {
+                    if dirty_flip || stats_changed || sel_cleared {
                         cx.notify();
                     }
                     if dirty {
@@ -111,8 +115,43 @@ fn ensure_file_editor(
     let rope = ed.read(cx).text().clone();
     if let Some(ft) = chat.ws.file_cache.get_mut(path) {
         ft.stats = super::stats::compute(&rope);
-        ft.editor = Some(ed);
+        ft.editor = Some(ed.clone());
     }
+    // 023 二期：选中态实时统计。InputEvent 无选区事件（vendor 只有
+    // Change/PressEnter/Focus/Blur），走 observe(ed)：选区变化（拖选/
+    // 键盘移动/全选/点击）都经 cx.notify() 驱动本回调。性能：offset
+    // 未变的帧 O(1) 跳过（sel_cache 比对）；扫描 O(选中长度)（ropey
+    // slice chars 零物化，量级 ~1ms/百万字符）；打字/光标移动（无选
+    // 区）O(1) 清空。选中统计变化才 Chat 级 notify（同 stats 通道）。
+    cx.observe(&ed, |this, ed, cx| {
+        let src = ed.entity_id();
+        let Some((_, ft)) = this
+            .ws
+            .file_cache
+            .iter_mut()
+            .find(|(_, f)| f.editor.as_ref().map(|e| e.entity_id()) == Some(src))
+        else {
+            return;
+        };
+        let sel = ed.read(cx).selected_range();
+        if sel.is_empty() {
+            if ft.sel_stats.take().is_some() || ft.sel_cache.take().is_some() {
+                cx.notify();
+            }
+            return;
+        }
+        if ft.sel_cache == Some((sel.start, sel.end)) {
+            return;
+        }
+        let rope = ed.read(cx).text().clone();
+        let new = super::stats::compute_range(&rope, sel.start, sel.end);
+        ft.sel_cache = Some((sel.start, sel.end));
+        if ft.sel_stats != Some(new) {
+            ft.sel_stats = Some(new);
+            cx.notify();
+        }
+    })
+    .detach();
 }
 
 /// 消费搜索结果的「跳到第 N 行」请求（083）：把编辑器光标挪到目标行首。

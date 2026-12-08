@@ -511,6 +511,13 @@ pub(crate) struct FileTab {
     /// 编辑器状态栏统计快照（023）：Change 订阅整扫重算（editor/stats.rs）；
     /// 建编辑器帧同步算一次初值（set_value 的 Change 可能不经订阅）
     pub(crate) stats: crate::editor::stats::FileTextStats,
+    /// 状态栏选中态统计（023 二期）：Some = 有选区时的选中区间三件
+    /// （优先于 stats 展示，无选区/文本变更回 None）；observe(ed) 里
+    /// offset 变化才重算（editor/stats.rs::compute_range）
+    pub(crate) sel_stats: Option<crate::editor::stats::FileTextStats>,
+    /// 上次算过统计的选区 byte offsets：offset 未变的 observe 回调 O(1)
+    /// 跳过，避免拖选每帧重扫；文本变更（Change）回 None 失效
+    pub(crate) sel_cache: Option<(usize, usize)>,
 }
 
 impl FileTab {
@@ -533,6 +540,8 @@ impl FileTab {
             encoding: encoding_rs::UTF_8,
             has_bom: false,
             stats: Default::default(),
+            sel_stats: None,
+            sel_cache: None,
         }
     }
 }
