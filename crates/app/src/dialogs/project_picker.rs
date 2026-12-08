@@ -72,10 +72,15 @@ pub(super) fn render_project_picker(
                 .flex()
                 .items_center()
                 .gap_2()
-                .rounded(px(8.))
+                .rounded(px(4.))
+                // 选中行 1px 主题色描边：border_1 常驻占位，避免选中/未选中切换时内容横移 1px
+                .border_1()
+                .border_color(gpui::transparent_black())
                 .cursor_pointer()
                 // 键盘选中高亮（bg_selected 递进于 hover，共存无歧义）
-                .when(sel == row_ix + 1, |d| d.bg(rgb(t.bg_selected)))
+                .when(sel == row_ix + 1, |d| {
+                    d.bg(rgb(t.bg_selected)).border_color(rgb(t.accent))
+                })
                 .hover(|s| s.bg(rgb(t.bg_hover)))
                 // fresh（新会话页来源）= 落全新草稿，不恢复 last_open——004
                 // 选项目是为了在这个项目里开新会话；psp 来源保持切项目
@@ -119,12 +124,16 @@ pub(super) fn render_project_picker(
         .flex()
         .items_center()
         .gap_2()
-        .rounded(px(8.))
+        .rounded(px(4.))
+        .border_1()
+        .border_color(gpui::transparent_black())
         .cursor_pointer()
         .text_size(crate::appearance::ui_size(13.))
         .text_color(rgb(t.text))
         // 键盘行号 0：默认选中（无当前项目时）与 ↑ 回绕终点
-        .when(sel == 0, |d| d.bg(rgb(t.bg_selected)))
+        .when(sel == 0, |d| {
+            d.bg(rgb(t.bg_selected)).border_color(rgb(t.accent))
+        })
         .hover(|s| s.bg(rgb(t.bg_hover)))
         .on_mouse_down(MouseButton::Left, move |_, _, cx| {
             let _ = weak_open.update(cx, |c, cx| {
