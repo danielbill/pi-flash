@@ -912,38 +912,67 @@ fn precopy_tolerates_hardlinked_same_file() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// 包内 CHANGELOG（更新日志本地优先）：双语拼装对齐 Release 正文形状。
+/// 包内 CHANGELOG（更新日志本地优先）：只抽本版段，双语拼装对齐 Release body 形状。
 #[test]
 fn packaged_changelog_composes_bilingual() {
     let dir = temp_dir("pkglog-bi");
     std::fs::write(
         dir.join("CHANGELOG.md"),
-        "# 更新日志\n\n## [0.9.4] 中文段\n",
+        "# 更新日志\n\n说明行\n\n## [0.9.3] - 旧\n旧段\n\n## [0.9.4] - 2026-12-08\n中文段\n\n### 安装与更新\n内容\n",
     )
     .unwrap();
     std::fs::write(
         dir.join("CHANGELOG_EN.md"),
-        "# Changelog\n\n## [0.9.4] EN section\n",
+        "# Changelog\n\n## [0.9.4] - 2026-12-08\nEN section\n",
     )
     .unwrap();
-    let body = read_packaged_changelog_in(&dir).unwrap();
+    let body = read_packaged_changelog_in(&dir, "0.9.4").unwrap();
     assert_eq!(
         body,
-        "# 更新日志\n\n## [0.9.4] 中文段\n\n<!-- EN -->\n\n# Changelog\n\n## [0.9.4] EN section\n",
-        "中文全文 + <!-- EN --> 分隔行 + 英文全文（同 Release 正文形状）"
+        "## [0.9.4] - 2026-12-08\n中文段\n\n### 安装与更新\n内容\n<!-- EN -->\n\n## [0.9.4] - 2026-12-08\nEN section",
+        "本版中文段 + <!-- EN --> 分隔行 + 本版英文段（历史段不进页面）"
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// 无英文版（release.sh 同条件：英文版存在且非空才带上）→ 只显中文。
+/// 无英文版（release.sh 同条件）→ 只显中文段；英文文件在但无本版段也只显中文。
 #[test]
 fn packaged_changelog_zh_only_when_en_missing() {
     let dir = temp_dir("pkglog-zh");
-    std::fs::write(dir.join("CHANGELOG.md"), "中文全文\n").unwrap();
-    assert_eq!(read_packaged_changelog_in(&dir).unwrap(), "中文全文\n");
-    // 英文版存在但空文件也视同缺失
-    std::fs::write(dir.join("CHANGELOG_EN.md"), "  \n").unwrap();
-    assert_eq!(read_packaged_changelog_in(&dir).unwrap(), "中文全文\n");
+    std::fs::write(
+        dir.join("CHANGELOG.md"),
+        "# 更新日志\n\n## [0.9.4] - 2026-12-08\n中文段\n",
+    )
+    .unwrap();
+    assert_eq!(
+        read_packaged_changelog_in(&dir, "0.9.4").unwrap(),
+        "## [0.9.4] - 2026-12-08\n中文段"
+    );
+    std::fs::write(
+        dir.join("CHANGELOG_EN.md"),
+        "# Changelog\n\n## [0.9.3] - 旧\nold\n",
+    )
+    .unwrap();
+    assert_eq!(
+        read_packaged_changelog_in(&dir, "0.9.4").unwrap(),
+        "## [0.9.4] - 2026-12-08\n中文段",
+        "英文无本版段视同缺失"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 本版段缺失 → None（调用方回落网络现拉）；段头带 ] 防前缀撞（0.9.4 不吃 0.9.45）。
+#[test]
+fn packaged_changelog_section_missing_yields_none() {
+    let dir = temp_dir("pkglog-miss");
+    std::fs::write(
+        dir.join("CHANGELOG.md"),
+        "# 更新日志\n\n## [0.9.3] - 旧\n旧段\n",
+    )
+    .unwrap();
+    assert_eq!(read_packaged_changelog_in(&dir, "0.9.4"), None);
+    std::fs::write(dir.join("CHANGELOG.md"), "## [0.9.45] - 新\n段\n").unwrap();
+    assert_eq!(read_packaged_changelog_in(&dir, "0.9.4"), None);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

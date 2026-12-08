@@ -182,26 +182,53 @@ pub(crate) fn write_last_seen(version: &str) {
 
 /// 包内 CHANGELOG（080：release.sh 把双语说明拷进载荷根，与 exe 同目录）。
 /// 当前版本的日志本地就有且与 Release 正文同源——更新日志页本地优先，
-/// 读不到（debug 构建 exe 在 target\\debug 旁无包内文件、异版请求）才回落
-/// 现拉。双语同页对齐 Release 正文形状：中文全文 + `<!-- EN -->` 分隔行 +
-/// 英文全文（英文版存在且非空才拼，与 release.sh 打包条件一致；渲染时
-/// HTML 注释不可见）。
+/// 读不到（debug 构建 exe 在 target\\debug 旁无包内文件、异版请求/段缺失）
+/// 才回落现拉。只抽当前版本段（对齐 Release body 的形状与量级，避免全史
+/// 大文件触发聊天渲染器的超大退纯文本阈值）；双语同页：中文段 + `<!-- EN -->`
+/// 分隔行 + 英文段（英文版存在且非空才拼，与 release.sh 打包条件一致）。
 pub(crate) fn read_packaged_changelog(version: &str) -> Option<String> {
     if version != current_version() {
         return None; // 包内文件只对应本版，异版请求仍走网络
     }
     let dir = std::env::current_exe().ok()?.parent()?.to_path_buf();
-    read_packaged_changelog_in(&dir)
+    read_packaged_changelog_in(&dir, version)
 }
 
-/// 拼装指定目录内的包内 CHANGELOG（`read_packaged_changelog` 的可测内核）。
-pub(super) fn read_packaged_changelog_in(dir: &std::path::Path) -> Option<String> {
-    let zh = std::fs::read_to_string(dir.join("CHANGELOG.md")).ok()?;
-    if zh.trim().is_empty() {
-        return None;
-    }
+/// 抽取指定目录包内 CHANGELOG 的本版段（`read_packaged_changelog` 可测内核）。
+pub(super) fn read_packaged_changelog_in(dir: &std::path::Path, version: &str) -> Option<String> {
+    let zh = extract_changelog_section(
+        &std::fs::read_to_string(dir.join("CHANGELOG.md")).ok()?,
+        version,
+    )?;
     match std::fs::read_to_string(dir.join("CHANGELOG_EN.md")) {
-        Ok(en) if !en.trim().is_empty() => Some(format!("{zh}\n<!-- EN -->\n\n{en}")),
+        Ok(en) => match extract_changelog_section(&en, version) {
+            Some(en_sec) => Some(format!("{zh}\n<!-- EN -->\n\n{en_sec}")),
+            None => Some(zh),
+        },
         _ => Some(zh),
     }
+}
+
+/// 抽取某版本的说明段：`## [<ver>]` 段头起，至下一个 `## [` 段头或 EOF。
+/// CHANGELOG 是新版在前的时间倒序文件，release.sh `upsert_section` 保证每版
+/// 恰一段（幂等重跑不重出）；段头带 `]` 防前缀撞（`[0.9.4]` 不吃 `[0.9.45]`）。
+/// 段缺失或空段 → None（调用方回落网络）。
+fn extract_changelog_section(full: &str, version: &str) -> Option<String> {
+    let header = format!("## [{}]", version.trim_start_matches('v'));
+    let mut buf: Option<String> = None;
+    for line in full.lines() {
+        match &mut buf {
+            None => {
+                if line.starts_with(&header) {
+                    buf = Some(String::from(line));
+                }
+            }
+            Some(b) if line.starts_with("## [") => break,
+            Some(b) => {
+                b.push('\n');
+                b.push_str(line);
+            }
+        }
+    }
+    buf.filter(|s| !s.trim().is_empty())
 }
