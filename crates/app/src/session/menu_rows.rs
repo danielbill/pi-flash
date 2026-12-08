@@ -46,17 +46,17 @@ pub(crate) fn thinking_rows(cur: &str) -> Vec<PillRow> {
         .collect()
 }
 
-/// 工具预设五档表（composer 同款）：键为主文案（custom 档显示 full+ 名），
-/// 右侧 = 档位说明。`cur` = 当前预设键（profile「full+」档在子代理侧映射
-/// 成 composer 键 `custom` 后传入）。
+/// 工具预设三档表（2026-12-07 用户令：菜单收敛三档，全消费方同源）：
+/// 只读 / 默认 / 全量+。键为主文案（custom 档显示 full+ 名），右侧 = 档位
+/// 说明。`cur` = 当前预设键（profile「full+」档在子代理侧映射成 composer
+/// 键 `custom` 后传入）。chat-only / full 旧档不再进任何菜单——档位本身
+/// 与 spawn 分支保留（存量会话可能停在该档，pill 照显示
+/// `preset_display_label`、可换出）。
 pub(crate) fn tools_preset_rows(cur: &str) -> Vec<PillRow> {
-    const ROWS: [(&str, &str); 5] = [
-        ("chat-only", "thinking.chat_only"),
+    const ROWS: [(&str, &str); 3] = [
         ("read-only", "tools.preset_readonly_count"),
         ("default", "tools.preset_full_count"),
-        // full：内置 7 件 + 精确集（-ne + 个人扩展/内置扩展，包零注入）
-        ("full", "extensions.builtin_all_desc"),
-        // full+ = full + 本会话选中扩展（默认档；清单按会话保存）
+        // full+ = 全部工具 + 本会话选中扩展（默认档；清单按会话保存）
         ("custom", "tools.preset_full_desc"),
     ];
     ROWS.iter()

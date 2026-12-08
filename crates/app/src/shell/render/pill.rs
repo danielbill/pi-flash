@@ -93,18 +93,11 @@ impl Chat {
                     items.extend(
                         crate::session::menu_rows::tools_preset_rows(&preset_key)
                             .into_iter()
-                            // chat-only 档自 InputPanel 菜单隐藏（2026-12-01
-                            // 用户令：用不到了）——只在消费端滤，共享表不删
-                            // 行：档位本身与 spawn 分支保留（存量会话可能停
-                            // 在该档，pill 照显示、可换出），设置·子代理页
-                            // 044-0 六档不变
-                            .filter(|row| row.key != "chat-only")
-                            // 2026-12-07 用户令：composer 菜单收敛三档（只读/
-                            // 默认/全量+）——full 精确集档与 chat-only 同法只
-                            // 在消费端滤（共享表行、spawn 分支、设置页均保留），
-                            // 存量停在 full 的会话 pill 照显示、可换出
-                            .filter(|row| row.key != "full")
-                            // 046 任务页嵌入态：档位固定 full+ 单档（2026-12-01
+                            // 共享表已收敛三档（2026-12-07 用户令：只读/默认/
+                            // 全量+，chat-only/full 旧档自表删除）——spawn 分
+                            // 支与 `preset_display_label` 保留旧档：存量停档
+                            // 的会话 pill 照显示、可换出。046 任务页嵌入态：
+                            // 档位固定 full+ 单档（2026-12-01
                             // 用户令：其余档会让 agent 运行卡死，工具胶囊已改
                             // 静态不弹菜单）——此过滤兜「会话区开着菜单切到
                             // 任务页」的残留路径（pill_menu 是 app 级状态，

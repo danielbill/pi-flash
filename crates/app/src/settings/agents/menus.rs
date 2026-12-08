@@ -472,7 +472,7 @@ fn thinking_card(weak: &gpui::WeakEntity<Chat>, d: &SettingsFormData) -> Div {
     div().flex().flex_col().children(rows)
 }
 
-/// 工具档位卡：inherit（继承委派者）置顶 + composer 五档（键 custom ↔
+/// 工具档位卡：inherit（继承委派者）置顶 + composer 三档（键 custom ↔
 /// profile 键 full+ 双向映射，其余直传）。
 fn tier_card(weak: &gpui::WeakEntity<Chat>, d: &SettingsFormData) -> Div {
     let t = T();
