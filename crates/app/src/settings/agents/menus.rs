@@ -17,7 +17,9 @@ use gpui::{AnyElement, Div, MouseButton, SharedString, div, prelude::*, px, rgb}
 use super::*;
 use crate::session::input::bar_trigger;
 use crate::session::mcp_picker::{mcp_menu_header, mcp_menu_items, mcp_row};
-use crate::session::menu_rows::{PillRow, pill_row, thinking_rows, tools_preset_rows};
+use crate::session::menu_rows::{
+    PillRow, pill_row, preset_display_label, thinking_rows, tools_preset_rows,
+};
 use crate::session::model_picker::{
     MODEL_FILTER_MIN, group_header_row, model_menu_body, model_menu_content_h,
 };
@@ -224,11 +226,13 @@ fn tier_trigger(
         bar_trigger(
             "ag-tier-trg",
             Some("wrench"),
-            // inherit 显示「继承委派者」，与模型/技能钮一致；其余档位沿用键名
-            &if d.ag_tools == "inherit" {
-                tr("agents.inherit_tools").to_string()
-            } else {
-                d.ag_tools.clone()
+            // inherit 显示「继承委派者」，与模型/技能钮一致；档名出中文（与
+            // composer 胶囊同链路 preset_display_label，2026-12-08 用户令）——
+            // profile 键 full+ 映射成全量+，旧档（full/chat-only）也走显示名
+            &match d.ag_tools.as_str() {
+                "inherit" => tr("agents.inherit_tools").to_string(),
+                "full+" => tr("extensions.full").to_string(),
+                _ => preset_display_label(&d.ag_tools),
             },
             true,
             trg_color(readonly, d.ag_popup == Some(1)),
