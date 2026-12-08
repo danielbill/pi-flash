@@ -197,7 +197,7 @@ export function backgroundReceipt(
 	const lines = [
 		`Started ${snap.taskId} (pid ${snap.pid ?? "?"}, ${snap.shell}) — running in background; you will be notified when it exits (status + duration, failure and kill included).`,
 		// 2026-12-06 用户定版：「结束回合等唤醒」提到第二段
-		"The wake cannot be missed: it arrives as a new turn or steers into the current one. so end your turn now and do real work, or just wait for further user instruction. There is nothing you can call to pass the time; no-op calls (echo, true, short sleeps) wait for nothing and only burn turns. Use query_async_bash_task or read the output file on demand, never in a poll loop.",
+		"The system wake cannot be missed: so end your turn now and do real work, or just wait for further user instruction. There is nothing you can call to pass the time; no-op calls (echo, true, short sleeps) wait for nothing and only burn turns. Use query_async_bash_task or read the output file on demand, never in a poll loop.",
 		`command: ${shortCommand(snap.command, 200)}`,
 		`output: ${snap.outputPath}`,
 		`timeout: ${opts.timeoutMs === undefined ? `${DEFAULT_TIMEOUT_MS / 60_000} min (default)` : fmtDuration(opts.timeoutMs)} — auto-stopped and notified on expiry.`,
