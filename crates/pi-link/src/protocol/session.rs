@@ -3,6 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 /// Parse `get_available_models` data: {"models": [...]}
 pub fn parse_model_list(data: &Value) -> Vec<ModelInfo> {
@@ -255,6 +256,12 @@ pub struct ModelInfo {
     pub max_tokens: Option<u64>,
     #[serde(default)]
     pub reasoning: Option<bool>,
+    /// 每模型思考档位映射（pi models schema `thinkingLevelMap`）：值
+    /// Some(串) = 该档发给商家的真值（xhigh/max 必须显式映射才出现），
+    /// None = JSON null = 隐藏该档；未列出的 off..high 用 provider 默认。
+    /// 缺整个键 = 无元数据 → 菜单保持全档位（pi 会钳制兜底）。
+    #[serde(default, rename = "thinkingLevelMap")]
+    pub thinking_level_map: Option<BTreeMap<String, Option<String>>>,
     #[serde(default)]
     pub input: Option<Vec<String>>,
     /// 价格四键（042-2）：pi 模型定义自带，内置模型详情直接回显
@@ -271,6 +278,7 @@ impl ModelInfo {
             context_window: v["contextWindow"].as_u64(),
             max_tokens: v["maxTokens"].as_u64(),
             reasoning: v["reasoning"].as_bool(),
+            thinking_level_map: parse_thinking_level_map(v.get("thinkingLevelMap")),
             input: v["input"].as_array().map(|a| {
                 a.iter()
                     .filter_map(|x| x.as_str().map(str::to_string))
@@ -287,6 +295,57 @@ impl ModelInfo {
             self.name.clone()
         }
     }
+}
+
+/// pi `ThinkingLevel` 七档（无 auto——auto 是 PF 的「清 override」虚拟档）。
+/// 顺序与 pi `EXTENDED_THINKING_LEVELS` 一致，菜单按此序展示。
+pub const THINKING_LEVELS: [&str; 7] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+
+/// 解析 pi models schema 的 `thinkingLevelMap`：对象 {档: 真|null}；值
+/// null → `None`（隐藏该档），值字符串 → `Some(真值)`。缺键/非对象 →
+/// `None`（无元数据 → 菜单全档位）。
+pub fn parse_thinking_level_map(v: Option<&Value>) -> Option<BTreeMap<String, Option<String>>> {
+    let obj = v?.as_object()?;
+    let map = obj
+        .iter()
+        .map(|(k, val)| match val {
+            Value::Null => Some((k.clone(), None)),
+            Value::String(s) => Some((k.clone(), Some(s.clone()))),
+            _ => None,
+        })
+        .collect::<Option<BTreeMap<_, _>>>()?;
+    Some(map)
+}
+
+/// 某模型在思考菜单里应展示的档位（复刻 pi-ai `getSupportedThinkingLevels`
+/// 语义 + PF 口径 2026-12-10 用户拍板）：
+/// - `model` 为 `None`（目录查不到 / 继承）或无 `thinkingLevelMap` 元数据
+///   → 全七档（规则 3：未定义不裁剪；选了不支持的档 pi 端 `setThinkingLevel`
+///   会静默钳回有效档，不会破真值）；
+/// - `reasoning == Some(false)` → 只 `off`（随 pi）；
+/// - 有 `thinkingLevelMap` → null 档隐藏，未列档保留（provider 默认），
+///   `xhigh`/`max` 仅显式映射才出现（opt-in 档）。
+pub fn supported_thinking_levels(model: Option<&ModelInfo>) -> Vec<&'static str> {
+    let Some(m) = model else {
+        return THINKING_LEVELS.to_vec();
+    };
+    if m.reasoning == Some(false) {
+        return vec!["off"];
+    }
+    let Some(map) = &m.thinking_level_map else {
+        return THINKING_LEVELS.to_vec();
+    };
+    THINKING_LEVELS
+        .iter()
+        .copied()
+        .filter(|lv| {
+            match map.get(*lv) {
+                Some(None) => false,                     // null = 显式隐藏
+                Some(Some(_)) => true,                   // 显式映射（含 xhigh/max）
+                None => !matches!(*lv, "xhigh" | "max"), // 未列档：off..high 默认保留，xhigh/max 需 opt-in
+            }
+        })
+        .collect()
 }
 
 impl SessionState {

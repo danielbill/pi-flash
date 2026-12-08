@@ -12,6 +12,7 @@ mod tests {
             context_window: None,
             max_tokens: None,
             reasoning: None,
+            thinking_level_map: None,
             input: None,
             cost: None,
         }

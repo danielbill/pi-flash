@@ -4,12 +4,13 @@
 //! 表单（模型/思考/工具下拉）——档位文案、行样式、激活判定只有这一份，
 //! 两处不许再各自漂移（2026-11-07 子代理表单对齐 InputPanel）。
 
-use gpui::{AnyElement, MouseButton, SharedString, div, prelude::*, px, rgb};
+use gpui::{AnyElement, Context, MouseButton, SharedString, div, prelude::*, px, rgb};
 
 use super::picker_shell::{PAD, ROW_H};
 use crate::Chat;
 use crate::appearance::theme::theme as T;
 use crate::i18n::tr;
+use pi_link::protocol::{ModelInfo, supported_thinking_levels};
 
 /// pill 菜单一行：主文案 + 右侧说明 + ✓ 槽位。
 pub(crate) struct PillRow {
@@ -22,10 +23,13 @@ pub(crate) struct PillRow {
     pub active: bool,
 }
 
-/// 思考档位表：auto = 「使用 pi 默认设置」（清 override），off/minimal/low/
-/// medium/high/xhigh/max 与 pi `ThinkingLevel` 七档一一对应。`cur` = 当前
-/// 生效档（"auto" = 未覆盖）。主文案 = 键，右侧 = 中文说明。
-pub(crate) fn thinking_rows(cur: &str) -> Vec<PillRow> {
+/// 思考档位表：auto = 「使用 pi 默认设置」（清 override）恒为第一行；其余
+/// 档按 [`supported_thinking_levels`] 按模型裁剪（pi models schema
+/// `thinkingLevelMap` 语义：无元数据 = 全七档不裁剪，reasoning=false = 只
+/// off，null 档隐藏，xhigh/max 需商家显式映射；选了不支持的档 pi 端
+/// setThinkingLevel 会静默钳回，菜单只是 UI 对齐）。`cur` = 当前生效档
+/// （"auto" = 未覆盖）。主文案 = 键，右侧 = 中文说明。
+pub(crate) fn thinking_rows(cur: &str, model: Option<&ModelInfo>) -> Vec<PillRow> {
     const ROWS: [(&str, &str); 8] = [
         ("auto", "thinking.use_pi_default"),
         ("off", "thinking.off"),
@@ -36,7 +40,12 @@ pub(crate) fn thinking_rows(cur: &str) -> Vec<PillRow> {
         ("xhigh", "thinking.extra_high_reasoning"),
         ("max", "thinking.max_reasoning"),
     ];
+    let allowed = supported_thinking_levels(model);
     ROWS.iter()
+        .filter(|(k, _)| {
+            let k = *k;
+            k == "auto" || allowed.contains(&k)
+        })
         .map(|(k, desc)| PillRow {
             key: k,
             label: (*k).to_string(),
@@ -44,6 +53,33 @@ pub(crate) fn thinking_rows(cur: &str) -> Vec<PillRow> {
             active: *k == cur,
         })
         .collect()
+}
+
+/// 目录查模型：按 (provider,id) 在 Chat 全局模型目录（catalog-cache ∪
+/// models.json ∪ models-store）找 [`ModelInfo`]，供思考菜单按模型裁剪。
+/// 查不到（自定义/拼写差异）→ `None` → 全档位。
+pub(crate) fn catalog_model(c: &Chat, provider: &str, id: &str) -> Option<ModelInfo> {
+    c.pool
+        .globals
+        .models
+        .iter()
+        .find(|m| m.provider == provider && m.id == id)
+        .cloned()
+}
+
+/// 会话当前生效模型键（pending 手选 > RPC state > 新会话默认），供
+/// 「继承会话模型」的菜单（任务表单未选 / 子代理表单继承 / 插件
+/// Session 档）裁剪思考档。链路对齐 input/area 标签显示链（2026-11-17）。
+pub(crate) fn session_model_key(c: &Chat, cx: &Context<Chat>) -> Option<(String, String)> {
+    let r = c.rt();
+    let rt = r.read(cx);
+    if let Some((p, id)) = rt.pending_model.as_ref() {
+        return Some((p.clone(), id.clone()));
+    }
+    if let Some(m) = rt.state.as_ref().and_then(|s| s.model.as_ref()) {
+        return Some((m.provider.clone(), m.id.clone()));
+    }
+    c.new_session_default().0
 }
 
 /// 工具预设三档表（2026-12-07 用户令：菜单收敛三档，全消费方同源）：

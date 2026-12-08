@@ -28,7 +28,7 @@ impl Chat {
             // 挂 settings 之后 = 画在模态之上；menu_layer 遮挡不穿透，点外
             // 收菜单不关模态
             if let Some(el) =
-                settings::agents::menus::ag_menus_overlay(self, &weak_for_dialog, &data, window)
+                settings::agents::menus::ag_menus_overlay(self, &weak_for_dialog, &data, window, cx)
             {
                 root = root.child(el);
             }
@@ -52,7 +52,7 @@ impl Chat {
         }
         // 契约 v6 统一插件设置（003-1）：已安装页设置区模型/思考下拉——
         // inputpanel 同款 pill_anchor_edges 定位，挂在 dialogs 之前 = 模态之下
-        if let Some(el) = market::pf_installed::menus_overlay(self, &weak_for_dialog, window) {
+        if let Some(el) = market::pf_installed::menus_overlay(self, &weak_for_dialog, window, cx) {
             root = root.child(el);
         }
         // 弹窗必须挂在 settings **之后**：后渲染者在上——原顺序（dialogs →

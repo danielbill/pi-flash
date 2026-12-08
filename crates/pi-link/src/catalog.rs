@@ -93,6 +93,9 @@ pub fn parse_store(value: &Value) -> Vec<ModelInfo> {
                 context_window: m.get("contextWindow").and_then(Value::as_u64),
                 max_tokens: m.get("maxTokens").and_then(Value::as_u64),
                 reasoning: m.get("reasoning").and_then(Value::as_bool),
+                thinking_level_map: crate::protocol::parse_thinking_level_map(
+                    m.get("thinkingLevelMap"),
+                ),
                 input: m.get("input").and_then(Value::as_array).map(|a| {
                     a.iter()
                         .filter_map(|x| x.as_str().map(str::to_string))
@@ -134,6 +137,9 @@ pub fn parse_models_json(value: &Value) -> Vec<ModelInfo> {
                 context_window: m.get("contextWindow").and_then(Value::as_u64),
                 max_tokens: m.get("maxTokens").and_then(Value::as_u64),
                 reasoning: m.get("reasoning").and_then(Value::as_bool),
+                thinking_level_map: crate::protocol::parse_thinking_level_map(
+                    m.get("thinkingLevelMap"),
+                ),
                 input: m.get("input").and_then(Value::as_array).map(|a| {
                     a.iter()
                         .filter_map(|x| x.as_str().map(str::to_string))
@@ -264,6 +270,7 @@ mod tests {
             context_window: None,
             max_tokens: None,
             reasoning: None,
+            thinking_level_map: None,
             input: None,
             cost: None,
         };

@@ -337,6 +337,7 @@ pub(crate) fn ag_menus_overlay(
     weak: &gpui::WeakEntity<Chat>,
     d: &SettingsFormData,
     window: &gpui::Window,
+    cx: &gpui::Context<Chat>,
 ) -> Option<AnyElement> {
     // 模态必须在场（menu_layer 的点外收起要写它的 ag_popup）
     chat.dlg.settings.as_ref()?;
@@ -358,7 +359,7 @@ pub(crate) fn ag_menus_overlay(
     let content: Div = match slot {
         0 => model_card(chat, weak, d, t),
         1 => tier_card(weak, d),
-        2 => thinking_card(weak, d),
+        2 => thinking_card(chat, weak, d, cx),
         3 => ext_card(chat, weak, d, t),
         4 => mcp_card(chat, weak, d, t),
         5 => skills_card(chat, weak, d, t),
@@ -465,10 +466,27 @@ fn model_card(
         )
 }
 
-/// 思考卡：auto（= 不覆盖，落 pi 默认档）+ pi 七档，档位表复用 composer
+/// 思考卡：auto（= 不覆盖，落 pi 默认档）恒首行 + 按模型裁剪的档位表
+/// （2026-12-10 用户需求）：模型源 = ag_model（"provider/id"，split_once
+/// 容忍 openrouter 型 id 内嵌斜杠）；None = 继承会话模型 → 取会话当前
+/// 生效模型链；目录查不到 = 无元数据 = 全档位不裁剪。档位表复用 composer
 /// 胶囊菜单。
-fn thinking_card(weak: &gpui::WeakEntity<Chat>, d: &SettingsFormData) -> Div {
-    let rows = thinking_rows(&d.ag_thinking.clone())
+fn thinking_card(
+    chat: &Chat,
+    weak: &gpui::WeakEntity<Chat>,
+    d: &SettingsFormData,
+    cx: &gpui::Context<Chat>,
+) -> Div {
+    let model = d
+        .ag_model
+        .as_deref()
+        .and_then(|s| s.split_once('/'))
+        .and_then(|(p, id)| crate::session::menu_rows::catalog_model(chat, p, id))
+        .or_else(|| {
+            crate::session::menu_rows::session_model_key(chat, cx)
+                .and_then(|(p, id)| crate::session::menu_rows::catalog_model(chat, &p, &id))
+        });
+    let rows = thinking_rows(&d.ag_thinking.clone(), model.as_ref())
         .into_iter()
         .map(|row| {
             let weak = weak.clone();

@@ -409,6 +409,9 @@ fn parse_entry(e: &serde_json::Value) -> Option<crate::protocol::ModelInfo> {
         // 探查取 id/name/上下文窗口/最大输出/模态/推理（各家给多少取多少）
         max_tokens,
         reasoning,
+        // 探查取 id/name/上下文窗口/最大输出/模态/推理（各家给多少取多少）；
+        // effort 探查拿不到 per-level 映射，元数据留空 = 菜单全档位
+        thinking_level_map: None,
         input,
         cost: None,
     })

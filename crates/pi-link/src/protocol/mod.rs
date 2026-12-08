@@ -20,8 +20,9 @@ pub use command::Command;
 pub use envelope::{ENVELOPE_VERSION, EnvelopeError, EnvelopeIn, EnvelopeOut, decode_line};
 pub use events::{AssistantEvent, Event, ExtUiMethod, ExtensionUiRequest, SlashCommand, Usage};
 pub use session::{
-    BashResult, CostInfo, ModelInfo, SessionEntry, SessionState, SessionStats, TreeNode,
-    active_user_entry_ids, parse_entries, parse_model_info, parse_model_list, parse_tree,
+    BashResult, CostInfo, ModelInfo, SessionEntry, SessionState, SessionStats, THINKING_LEVELS,
+    TreeNode, active_user_entry_ids, parse_entries, parse_model_info, parse_model_list,
+    parse_thinking_level_map, parse_tree, supported_thinking_levels,
 };
 pub use wire::{parse_line, parse_record, prompt_disposition, strip_ansi, wire_event_allowed};
 

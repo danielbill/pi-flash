@@ -183,3 +183,94 @@ fn active_user_ids_survive_parent_cycle() {
     let ids = active_user_entry_ids(&entries, leaf.as_deref());
     assert!(ids.len() <= entries.len());
 }
+
+/// thinkingLevelMap 解析：null → None（隐藏档），字符串 → Some(真值)
+#[test]
+fn model_info_parses_thinking_level_map() {
+    let m = parse_model_info(&json!({
+        "id": "glm-5.3",
+        "provider": "zai",
+        "reasoning": true,
+        "thinkingLevelMap": {"off": null, "minimal": null, "low": "low", "high": "high"}
+    }))
+    .expect("parse");
+    let map = m.thinking_level_map.expect("map");
+    assert_eq!(map.get("off"), Some(&None));
+    assert_eq!(map.get("low"), Some(&Some("low".into())));
+}
+
+/// 有 map → null 档隐藏、未列档保留、xhigh/max 需显式映射（glm-5.3 真实形状）
+#[test]
+fn supported_levels_hides_null_and_optin_xhigh_max() {
+    let m = parse_model_info(&json!({
+        "id": "glm-5.3",
+        "reasoning": true,
+        "thinkingLevelMap": {"off": null, "minimal": null, "low": "low", "medium": "medium", "high": "high"}
+    }));
+    assert_eq!(
+        supported_thinking_levels(m.as_ref()),
+        vec!["low", "medium", "high"]
+    );
+}
+
+/// gpt-5.2 形状：显式 xhigh 映射 → xhigh 出现；max 未映射 → 不出现
+#[test]
+fn supported_levels_xhigh_requires_explicit_mapping() {
+    let m = parse_model_info(&json!({
+        "id": "gpt-5.2",
+        "reasoning": true,
+        "thinkingLevelMap": {"low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh"}
+    }));
+    assert_eq!(
+        supported_thinking_levels(m.as_ref()),
+        vec!["off", "minimal", "low", "medium", "high", "xhigh"]
+    );
+}
+
+/// reasoning=false → 只 off（随 pi 短路，map 不参与）
+#[test]
+fn supported_levels_reasoning_false_off_only() {
+    let m = parse_model_info(&json!({
+        "id": "no-think",
+        "reasoning": false,
+        "thinkingLevelMap": {"high": "high"}
+    }));
+    assert_eq!(supported_thinking_levels(m.as_ref()), vec!["off"]);
+}
+
+/// 无元数据（PF 口径规则 3）：reasoning=true 无 map / 目录查不到 → 全七档
+#[test]
+fn supported_levels_no_map_full_list() {
+    let m = parse_model_info(&json!({"id": "bedrock-claude", "reasoning": true}));
+    assert_eq!(
+        supported_thinking_levels(m.as_ref()),
+        THINKING_LEVELS.to_vec()
+    );
+    assert_eq!(supported_thinking_levels(None), THINKING_LEVELS.to_vec());
+    // reasoning 缺失（自定义模型 PF 写视图补 true，但防御：缺 = 全档）
+    let m = parse_model_info(&json!({"id": "x"}));
+    assert_eq!(
+        supported_thinking_levels(m.as_ref()),
+        THINKING_LEVELS.to_vec()
+    );
+}
+
+/// catalog 通路：models-store 条目带 thinkingLevelMap 能落进 ModelInfo
+#[test]
+fn catalog_parse_store_keeps_thinking_level_map() {
+    let store = json!({
+        "deepseek": {
+            "models": [
+                {"id": "deepseek-flash", "reasoning": true,
+                 "thinkingLevelMap": {"minimal": null, "low": "low", "medium": null, "high": "high", "max": "max"}}
+            ]
+        }
+    });
+    let ms = crate::catalog::parse_store(&store);
+    let m = &ms[0];
+    assert!(m.thinking_level_map.is_some());
+    assert_eq!(
+        supported_thinking_levels(Some(m)),
+        vec!["off", "low", "high", "max"]
+    );
+}

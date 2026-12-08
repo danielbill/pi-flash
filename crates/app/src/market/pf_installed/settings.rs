@@ -597,6 +597,7 @@ pub(crate) fn menus_overlay(
     chat: &Chat,
     weak: &gpui::WeakEntity<Chat>,
     window: &gpui::Window,
+    cx: &gpui::Context<Chat>,
 ) -> Option<AnyElement> {
     let st = chat.aux.market.pf.settings.as_ref()?;
     let (slot, field_id) = st.popup.clone()?;
@@ -615,7 +616,7 @@ pub(crate) fn menus_overlay(
     let weak_card = weak.clone();
     let content: Div = match slot {
         0 => model_card(chat, &weak_card, &pkg, &f, &value, t),
-        1 => thinking_card(&weak_card, &pkg, &f, &value),
+        1 => thinking_card(chat, &weak_card, &pkg, &f, &value, cx),
         _ => return None,
     };
     let layer = crate::ui::menu::menu_layer(None, weak, |c, cx| {
@@ -735,17 +736,29 @@ fn model_card(
     )
 }
 
-/// 思考卡：auto（= 不覆盖，落会话当前档）+ pi 七档，档位表复用 composer 胶囊菜单。
+/// 思考卡：auto（= 不覆盖，落会话当前档）恒首行 + 按模型裁剪的档位表
+/// （2026-12-10 用户需求），档位表复用 composer 胶囊菜单。
 fn thinking_card(
+    chat: &Chat,
     weak: &gpui::WeakEntity<Chat>,
     pkg: &str,
     f: &SettingsField,
     value: &PfSettingValue,
+    cx: &gpui::Context<Chat>,
 ) -> Div {
-    let PfSettingValue::Model { thinking, .. } = value else {
+    let PfSettingValue::Model { model, thinking } = value else {
         return div();
     };
-    let rows = thinking_rows(thinking)
+    // 裁剪源（2026-12-10 用户需求）：Fixed → 目录查模型；Session → 会话
+    // 当前生效模型链；目录查不到 = 无元数据 = 全档位不裁剪
+    let cur = match model {
+        PfModelRef::Fixed { provider, id } => {
+            crate::session::menu_rows::catalog_model(chat, provider, id)
+        }
+        PfModelRef::Session => crate::session::menu_rows::session_model_key(chat, cx)
+            .and_then(|(p, id)| crate::session::menu_rows::catalog_model(chat, &p, &id)),
+    };
+    let rows = thinking_rows(thinking, cur.as_ref())
         .into_iter()
         .map(|row| {
             let weak = weak.clone();

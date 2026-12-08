@@ -118,6 +118,9 @@ fn cache_load_from(path: &Path) -> CatalogCache {
                         context_window: m.get("contextWindow").and_then(|v| v.as_u64()),
                         max_tokens: None,
                         reasoning: None,
+                        thinking_level_map: pi_link::protocol::parse_thinking_level_map(
+                            m.get("thinkingLevelMap"),
+                        ),
                         input: None,
                         cost: None,
                     })
@@ -302,6 +305,7 @@ mod tests {
                 context_window: None,
                 max_tokens: None,
                 reasoning: None,
+                thinking_level_map: None,
                 input: None,
                 cost: None,
             }],
@@ -315,6 +319,7 @@ mod tests {
                 context_window: Some(9),
                 max_tokens: None,
                 reasoning: None,
+                thinking_level_map: None,
                 input: None,
                 cost: None,
             },
@@ -325,6 +330,7 @@ mod tests {
                 context_window: None,
                 max_tokens: None,
                 reasoning: None,
+                thinking_level_map: None,
                 input: None,
                 cost: None,
             },
@@ -344,6 +350,7 @@ mod tests {
             context_window: None,
             max_tokens: None,
             reasoning: None,
+            thinking_level_map: None,
             input: None,
             cost: None,
         };
@@ -437,6 +444,7 @@ mod tests {
                 context_window: Some(1234),
                 max_tokens: None,
                 reasoning: None,
+                thinking_level_map: None,
                 input: None,
                 // 042-2：ModelInfo 增带价格四键（Option，测试用 None）
                 cost: None,

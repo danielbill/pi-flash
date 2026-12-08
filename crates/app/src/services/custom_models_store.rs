@@ -102,7 +102,8 @@ pub fn listing(store: &Store, provider: &str) -> Vec<ModelInfo> {
 }
 
 /// ModelInfo → 定义（探测给多少写多少：id/name/contextWindow/maxTokens/
-/// input/reasoning；没给的键不写，落盘时走 ensure_model_defaults 缺省）。
+/// input/reasoning/thinkingLevelMap；没给的键不写，落盘时走
+/// ensure_model_defaults 缺省）。
 fn definition_from_info(m: &ModelInfo) -> Value {
     let mut obj = serde_json::Map::new();
     obj.insert("id".into(), Value::String(m.id.clone()));
@@ -120,6 +121,9 @@ fn definition_from_info(m: &ModelInfo) -> Value {
     }
     if let Some(r) = m.reasoning {
         obj.insert("reasoning".into(), serde_json::json!(r));
+    }
+    if let Some(map) = &m.thinking_level_map {
+        obj.insert("thinkingLevelMap".into(), serde_json::json!(map));
     }
     Value::Object(obj)
 }
@@ -141,6 +145,7 @@ pub fn info_from_definition(provider: &str, v: &Value) -> ModelInfo {
         context_window: v.get("contextWindow").and_then(|x| x.as_u64()),
         max_tokens: v.get("maxTokens").and_then(|x| x.as_u64()),
         reasoning: v.get("reasoning").and_then(|x| x.as_bool()),
+        thinking_level_map: pi_link::protocol::parse_thinking_level_map(v.get("thinkingLevelMap")),
         input: v.get("input").and_then(|x| x.as_array()).map(|a| {
             a.iter()
                 .filter_map(|x| x.as_str().map(str::to_string))
@@ -233,6 +238,7 @@ mod tests {
             context_window: Some(128_000),
             max_tokens: Some(4096),
             reasoning: None,
+            thinking_level_map: None,
             input: None,
             cost: None,
         }

@@ -34,7 +34,20 @@ impl Chat {
             let items: Vec<gpui::AnyElement> = match menu {
                 PillMenu::Thinking => {
                     let cur = thinking_override.as_deref().unwrap_or("auto");
-                    let rows = crate::session::menu_rows::thinking_rows(cur)
+                    // 裁剪源（2026-12-10 用户需求：菜单按模型预设删减）：
+                    // 任务页取表单所选模型，会话取当前生效模型（pending >
+                    // state > 新会话默认，同 input/area 标签显示链）；目录
+                    // 查不到 = 无元数据 = 不裁剪全档位
+                    let model = if task_form {
+                        self.tasks.page.model.as_ref().and_then(|(p, id)| {
+                            crate::session::menu_rows::catalog_model(self, p, id)
+                        })
+                    } else {
+                        crate::session::menu_rows::session_model_key(self, cx).and_then(
+                            |(p, id)| crate::session::menu_rows::catalog_model(self, &p, &id),
+                        )
+                    };
+                    let rows = crate::session::menu_rows::thinking_rows(cur, model.as_ref())
                         .into_iter()
                         .map(|row| {
                             let weak_row = weak_menu.clone();

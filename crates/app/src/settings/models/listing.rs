@@ -185,6 +185,9 @@ impl Chat {
                     context_window: m.get("contextWindow").and_then(|v| v.as_u64()),
                     max_tokens: m.get("maxTokens").and_then(|v| v.as_u64()),
                     reasoning: m.get("reasoning").and_then(|v| v.as_bool()),
+                    thinking_level_map: pi_link::protocol::parse_thinking_level_map(
+                        m.get("thinkingLevelMap"),
+                    ),
                     cost: m.get("cost").and_then(pi_link::protocol::CostInfo::parse),
                     input: m.get("input").and_then(|v| v.as_array()).map(|a| {
                         a.iter()
