@@ -55,11 +55,11 @@ pub(crate) fn form_head(
 }
 
 /// 行标签（subagent 表单同款：固定左列 + 12px；2026-12-01 任务页缩窄
-/// 25px → w71，用户令）。
+/// 25px → w71，用户令；2026-12-08 英文 Schedule 折行，用户令 +10 → w81）。
 fn field_label(label: &'static str) -> AnyElement {
     let t = theme();
     div()
-        .w(px(71.))
+        .w(px(81.))
         .flex_shrink_0()
         .text_size(ui_size(12.))
         .text_color(rgb(t.text))
@@ -67,8 +67,9 @@ fn field_label(label: &'static str) -> AnyElement {
         .into_any_element()
 }
 
-/// field 行（subagent `agent_row` 同款，2026-11-16 拍板从上下改左右）：
-/// label 左 + 控件 flex_1 右（2026-12-01 任务页 label 缩窄 w96→w71，用户令）；
+/// field 行（subagent `agent_row` 同款，2026-11-16 拍板从上下改左右）:
+/// label 左 + 控件 flex_1 右（2026-12-01 任务页 label 缩窄 w96→w71；
+/// 2026-12-08 英文 Schedule 折行，用户令 +10 → w81）；
 /// `top_align` = 多行控件 label 上沿对齐。
 pub(crate) fn field(label: &'static str, control: AnyElement, top_align: bool) -> AnyElement {
     let t = theme();
@@ -79,7 +80,7 @@ pub(crate) fn field(label: &'static str, control: AnyElement, top_align: bool) -
         .flex_shrink_0()
         .child(
             div()
-                .w(px(71.))
+                .w(px(81.))
                 .flex_shrink_0()
                 .text_size(ui_size(12.))
                 .text_color(rgb(t.text))

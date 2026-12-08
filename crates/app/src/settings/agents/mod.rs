@@ -6,7 +6,8 @@
 //! `pi_link::agents`）。
 //!
 //! 尺寸/配色逐值照抄 `docs/UI设计/设置-子代理页-原型.html`（已过稿）：列表
-//! 宽 450（[`widgets::LIST_W`]，2026-11-08 随全局 400→450）、行 30px 圆点 7px、label 96px 上沿对齐、
+//! 宽 450（[`widgets::LIST_W`]，2026-11-08 随全局 400→450）、行 30px 圆点 7px、
+//! label 列宽 = 最宽标签实测（§9-7，2026-12-03 由 w96 改实测——英文标签折行）、
 //! 输入 30px、系统提示 textarea 170px。模型/思考/工具行的触发钮与菜单
 //! 2026-11-07 对齐 InputPanel（menus.rs 全组件复用，见该文件头清单）。
 //!
@@ -414,8 +415,46 @@ impl Chat {
 /// 新建态的 section 哨兵（同 MCP 页 `__mcp_add__`）。
 pub(crate) const AG_NEW: &str = "__agents_new__";
 
-/// label 96px 上沿对齐的横排行（原型 `.row`）。`field()` 是竖排，不适用。
-fn agent_row(label: &str, control: impl gpui::IntoElement, top_align: bool) -> gpui::AnyElement {
+/// label 左列上沿对齐的横排行（原型 `.row`）。`field()` 是竖排，不适用。
+/// 列宽由 [`agent_label_w`] 实测（整页共用一值，控件列保持对齐）。
+pub(crate) fn agent_label_w(labels: &[&str], window: &gpui::Window) -> f32 {
+    // 机制同 tasks/form.rs seg_label_w（§9-7：对齐列宽禁写死——英文标签比
+    // 中文长一倍）：panel_font 族 + 渲染字号 ui_size(12) + NORMAL 字重实测
+    let font = gpui::Font {
+        family: crate::appearance::panel_font().family.clone().into(),
+        features: gpui::FontFeatures::default(),
+        fallbacks: None,
+        weight: gpui::FontWeight::NORMAL,
+        style: gpui::FontStyle::Normal,
+    };
+    let size = crate::appearance::ui_size(12.);
+    labels
+        .iter()
+        .map(|l| {
+            let run = gpui::TextRun {
+                len: l.len(),
+                font: font.clone(),
+                color: rgb(0x000000).into(),
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            };
+            f32::from(
+                window
+                    .text_system()
+                    .layout_line(l, size, &[run], None)
+                    .width,
+            )
+        })
+        .fold(0.0_f32, f32::max)
+}
+
+fn agent_row(
+    label: &str,
+    control: impl gpui::IntoElement,
+    top_align: bool,
+    lw: f32,
+) -> gpui::AnyElement {
     let t = T();
     div()
         .flex()
@@ -424,7 +463,7 @@ fn agent_row(label: &str, control: impl gpui::IntoElement, top_align: bool) -> g
         .flex_shrink_0()
         .child(
             div()
-                .w(px(96.))
+                .w(px(lw))
                 .flex_shrink_0()
                 .text_size(crate::appearance::ui_size(12.))
                 .text_color(rgb(t.text))

@@ -12,6 +12,7 @@ pub(crate) fn mc_agents_view(
     weak: &gpui::WeakEntity<Chat>,
     section: &str,
     d: &SettingsFormData,
+    window: &gpui::Window,
 ) -> gpui::AnyElement {
     let t = T();
     let builtins: Vec<&AgentProfile> = chat
@@ -63,7 +64,7 @@ pub(crate) fn mc_agents_view(
         .into_any_element();
 
     // ---- 右表单 ----
-    let detail = agent_detail(chat, weak, section, d);
+    let detail = agent_detail(chat, weak, section, d, window);
 
     // T 型装配：模块开关关着 → 两栏整体不可见（顶条留在原地，才有地方
     // 重新打开；配置项不渲染 = 不留残影）

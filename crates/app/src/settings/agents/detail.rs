@@ -10,6 +10,7 @@ pub(super) fn agent_detail(
     weak: &gpui::WeakEntity<Chat>,
     section: &str,
     d: &SettingsFormData,
+    window: &gpui::Window,
 ) -> gpui::AnyElement {
     let t = T();
     let SettingsFormData {
@@ -42,6 +43,22 @@ pub(super) fn agent_detail(
     let readonly = builtin; // 内置只读灰化
     let broken = agent.as_ref().and_then(|a| a.error.clone());
 
+    // label 列宽 = 本页全部标签实测最宽（§9-7；含条件渲染行，各态列宽稳定）
+    let lw = agent_label_w(
+        &[
+            tr("agents.name"),
+            tr("agents.desc"),
+            tr("agents.model"),
+            tr("agents.tools"),
+            tr("agents.skills_pick"),
+            tr("agents.prompt"),
+            tr("agents.inject_agents_md"),
+            tr("agents.max_turns"),
+            tr("agents.workdir"),
+        ],
+        window,
+    );
+
     let head = div()
         .flex()
         .items_center()
@@ -49,7 +66,7 @@ pub(super) fn agent_detail(
         .flex_shrink_0()
         .child(
             div()
-                .w(px(96.))
+                .w(px(lw))
                 .flex_shrink_0()
                 .text_size(crate::appearance::ui_size(12.))
                 .text_color(rgb(t.text))
@@ -128,6 +145,7 @@ pub(super) fn agent_detail(
             div().w_full().child(ag_desc.clone())
         },
         true,
+        lw,
     ));
 
     // 模型 + 思考强度（InputPanel 同款触发钮 + composer 菜单组件全复用，
@@ -138,11 +156,13 @@ pub(super) fn agent_detail(
                 &tr("agents.model"),
                 model_thinking_control(chat, &panel, weak, d, readonly),
                 false,
+                lw,
             ))
             .child(agent_row(
                 &tr("agents.tools"),
                 tools_control(chat, &panel, weak, d, readonly),
                 false,
+                lw,
             ));
     }
 
@@ -154,6 +174,7 @@ pub(super) fn agent_detail(
             &tr("agents.skills_pick"),
             skills_trigger(chat, &panel, weak, d, readonly),
             false,
+            lw,
         ));
     }
 
@@ -185,6 +206,7 @@ pub(super) fn agent_detail(
                 .child(ag_prompt.clone())
         },
         true,
+        lw,
     ));
 
     // 环境注入（默认注入 = 与主代理一致的环境上下文；2026-11-08 设计对齐，
@@ -218,6 +240,7 @@ pub(super) fn agent_detail(
             .child(inject_sw)
             .child(inject_hint),
         false,
+        lw,
     ));
 
     // 最大轮次 seg（5/30/100/不限/指定；指定 = 主代理委派时给 maxloop）
@@ -225,6 +248,7 @@ pub(super) fn agent_detail(
         &tr("agents.max_turns"),
         turns_seg(weak, ag_turns, readonly),
         false,
+        lw,
     ));
 
     // 工作目录（继承 | PF运行目录；默认继承，2026-11-08 设计对齐）
@@ -232,6 +256,7 @@ pub(super) fn agent_detail(
         &tr("agents.workdir"),
         workdir_seg(weak, *ag_cwd_pf, readonly),
         false,
+        lw,
     ));
 
     if readonly {

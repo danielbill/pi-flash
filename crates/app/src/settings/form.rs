@@ -175,7 +175,7 @@ pub(crate) fn render_settings(
             two_pane(sidebar, detail)
         }
         // 子代理页（T 型布局自带顶条通栏，同扩展页全出血）
-        TAB_AGENTS => crate::settings::agents::mc_agents_view(chat, weak, &section, d),
+        TAB_AGENTS => crate::settings::agents::mc_agents_view(chat, weak, &section, d, window),
         TAB_PLUGINS => crate::settings::pi_extensions::mc_pi_extensions_view(
             chat,
             weak,

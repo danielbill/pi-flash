@@ -433,7 +433,7 @@ thread_local——paint 期每帧重注册闭包，局部变量活不过一次�
 | 滑块 | 180×18、轨道 4、旋钮 12（同 §5.11） | `kit/slider.rs::width_slider` |
 | 步进器 `stepper` | −/+ 两钮各 **24×24** r**5** 1px border 底 `bg_panel`（ui(13) semibold `text_dim`，边界钮置灰 `text_muted`），中间值 **min-w 28** 居中 ui(12.5) semibold `text_muted`，gap **8**；点击 `cur()` 重读当前值、对齐步长网格后夹回 [min,max] 交 `apply` | `kit/stepper.rs`（misc 会话显示数/清理天数、agents 最大并发） |
 | 列表行高（可缩放页） | `max(ui(11) + 19, 30)`——随字号长个，不写死 30 | models 侧栏 |
-| 表单（子代理页） | label 列 **w96**、控件列 **w250**（下拉/输入框 30 高）、textarea **170**、行距 **8**、区块 gap **12** | agents |
+| 表单（子代理页） | label 列 = **最宽标签实测**（[`agent_label_w`]，§9-7；2026-12-03 由 w96 改实测——英文 Instructions/Environment 折行）、控件列 **w250**（下拉/输入框 30 高）、textarea **170**、行距 **8**、区块 gap **12** | agents |
 
 ### 10.5 字号补充档（§2 的档位表 +2 档）
 
