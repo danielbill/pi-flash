@@ -96,7 +96,7 @@ pub(super) const TABLE: &[(&str, &str, &str, &str)] = &[
     ("extensions.full", "全量+", "全量+", "Full+"),
     // full 精确集档名（preset_display_label 用；composer 菜单已隐藏该档）
     ("tools.preset_full_name", "全量", "全量", "Full"),
-    ("tools.preset_full_desc", "全部内置工具+自定义扩展", "全部內置工具+自訂擴展", "All built-in tools + custom extensions"),
+    ("tools.preset_full_desc", "全部工具+自定义扩展", "全部工具+自訂擴展", "All tools + custom extensions"),
     ("extensions.choose_extensions", "选择扩展", "選擇擴展", "Choose extensions"),
     ("extensions.builtin_all_desc", "全部内置工具，无扩展", "全部內置工具，无擴展", "All built-in tools ,no extensions"),
     ("extensions.list_next_turn", "扩展清单将在下一轮生效", "擴展清單將在下一輪生效", "The extension list takes effect on the next turn"),
