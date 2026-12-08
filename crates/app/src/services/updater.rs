@@ -131,26 +131,18 @@ impl crate::Chat {
     /// tab 走编辑器 md 预览（块级虚拟化，无大小限制），没有任何特殊处理
     /// （2026-12 用户拍板废除 081 特制页——特制页借道聊天渲染管线，全史
     /// CHANGELOG 会撞 100k 阈值退 420px 降级窗，而 PF 自有完整文件预览系
-    /// 统，降级窗无存在意义）。路径：exe 旁 CHANGELOG.md（release.sh 拷
-    /// 进载荷根，全史倒序一份）优先；dev 构建 exe 旁没有，回落仓库
-    /// docs/CHANGELOG.md。两处皆缺仍开包内路径——open_file_tab 的「读取
-    /// 失败」横幅即反馈。
+    /// 统，降级窗无存在意义）。路径 = exe 旁 CHANGELOG.md（发布版
+    /// release.sh 拷进载荷根，与 exe 同目录，全史倒序一份）；dev 构建测试
+    /// 时往 target/debug/ 手放一份即可。文件不在也照开——open_file_tab
+    /// 的「读取失败」横幅即反馈。
     pub(crate) fn open_changelog_doc(&mut self, cx: &mut gpui::Context<Self>) {
-        let exe_dir = std::env::current_exe()
+        let Some(exe_dir) = std::env::current_exe()
             .ok()
-            .and_then(|p| p.parent().map(|d| d.to_path_buf()));
-        let packaged = exe_dir.as_ref().map(|d| d.join("CHANGELOG.md"));
-        let repo = std::env::current_dir()
-            .ok()
-            .map(|d| d.join("docs").join("CHANGELOG.md"));
-        let path = [packaged, repo]
-            .into_iter()
-            .flatten()
-            .find(|p| p.is_file())
-            .or_else(|| exe_dir.map(|d| d.join("CHANGELOG.md")));
-        if let Some(path) = path {
-            self.open_file_tab(path, cx);
-        }
+            .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+        else {
+            return;
+        };
+        self.open_file_tab(exe_dir.join("CHANGELOG.md"), cx);
     }
 
     /// Ready 提示点击（「下载完成，点击重启更新」）：persist UI → spawn 新版
