@@ -37,7 +37,7 @@ pub(super) fn dispatch(
 ) -> OpResult {
     let prefix = m.split_once('.').map_or(m, |(p, _)| p);
     match prefix {
-        "app" | "ui" | "theme" | "lang" | "dialog" | "update" => {
+        "app" | "ui" | "theme" | "lang" | "dialog" | "update" | "debug" => {
             app::dispatch(chat, window, cx, m, params)
         }
         "session" | "composer" => session::dispatch(chat, cx, m, params),

@@ -103,7 +103,13 @@ impl Render for Chat {
         // blocking extension dialog (select/confirm/input/editor)：已迁
         // session/mod.rs 会话域居中浮层槽（chat-wrap 中栏，与 composer 同
         // 基准居中；ask_card 同语义），不再挂全窗根
-        crate::perf_span("frame.render", __frame_t);
+        // [perf] 归因：toast 在屏的帧另打 label（ext notify toast 卡顿排查
+        // ——与无 toast 帧对比同口径耗时，PI_FLASH_PERF 门控）
+        if self.aux.ext_notices.is_empty() {
+            crate::perf_span("frame.render", __frame_t);
+        } else {
+            crate::perf_span("frame.render+toasts", __frame_t);
+        }
         static MJ_ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         if *MJ_ON.get_or_init(|| std::env::var("PI_FLASH_PERF").is_ok()) {
             eprintln!(

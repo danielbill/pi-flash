@@ -24,6 +24,10 @@ pub mod method {
     pub const APP_INFO: &str = "app.info";
     pub const UI_SNAPSHOT: &str = "ui.snapshot";
     pub const APP_QUIT: &str = "app.quit";
+    /// dev 仪器：直调 `Chat::ext_notice_push` 灌 ext notify toast（绕开 RPC
+    /// 管道，渲染/到期路径与真扩展同一条），供卡顿排查与 toast UI 测试。
+    /// 参 {"message": str?, "count": 1..=5?, "type": 0|1|2?}；回 {"queued": n}。
+    pub const DEBUG_EXT_NOTICE: &str = "debug.ext_notice";
     pub const SESSION_NEW: &str = "session.new";
     pub const SESSION_OPEN: &str = "session.open";
     pub const SESSION_SWITCH: &str = "session.switch";

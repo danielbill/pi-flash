@@ -52,6 +52,30 @@ pub(super) fn dispatch(
         }
 
         // ---- app ----
+        method::DEBUG_EXT_NOTICE => {
+            // dev 仪器：直调 ext_notice_push 灌 toast（渲染/到期路径与真扩展
+            // 同一条）。count 1..=5；type 0 成功/1 警示/2 失败（缺省 0）。
+            let message = params
+                .get("message")
+                .and_then(Value::as_str)
+                .unwrap_or("测试通知")
+                .to_string();
+            let count = params
+                .get("count")
+                .and_then(Value::as_u64)
+                .unwrap_or(1)
+                .min(5) as usize;
+            let ty = match params.get("type").and_then(Value::as_u64) {
+                Some(1) => 1,
+                Some(2) => 2,
+                _ => 0,
+            };
+            for _ in 0..count {
+                chat.ext_notice_push(message.clone(), ty, cx);
+            }
+            let queued = chat.aux.ext_notices.len();
+            Ok(json!({"ok": true, "queued": queued}))
+        }
         method::APP_QUIT => {
             // 与标题栏 ✕ 同序（90-9 §6）：unload → 存窗口状态 → cx.quit
             //（停 pi 随进程）。gpui Windows 的 cx.quit 不触发 on_should_close。
