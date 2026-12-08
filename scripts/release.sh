@@ -253,11 +253,9 @@ pi-flash v${VERSION} — pi coding agent 的桌面壳（Windows x64）
 数据位置：pi 数据 ~/.pi/agent/（sessions、settings.json、auth.json、models 缓存）；
          pi-flash 自己的配置 ~/.pi-flash/（workspace / app-settings / session-index / recents / catalog-cache）
 EOF
-# 同时带上一份 CHANGELOG，方便离线看说明（英文版存在且非空才带上）
-cp docs/CHANGELOG.md dist/pi-flash/CHANGELOG.md
-if [[ -s docs/CHANGELOG_EN.md ]]; then
-  cp docs/CHANGELOG_EN.md dist/pi-flash/CHANGELOG_EN.md
-fi
+# 本版双语 release notes（更新日志 tab 直接打开它；双语：中文段在上、
+# <!-- EN -->、英文段在下，中英用户同页可读；CHANGELOG 是开发日志，不入包）
+cp "$NOTES_FILE" dist/pi-flash/RELEASE_NOTES.md
 
 # dist 总量守卫（组装后、烟测/压缩前）：正常解压态 ≈320MB（exe 91M + node 90M +
 # vendor 136M + 扩展 ≈200M 内），0.5.0 事故态 4.8GB——超 500MB = 组装混入异物，

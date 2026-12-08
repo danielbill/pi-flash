@@ -1,8 +1,8 @@
 //! 软件自动更新（081-软件自动更新.md）：揭幕后延迟加载阶段后台检查 GitHub
 //! release → on=后台下载→SHA-256 校验→解压落位新载荷目录→inputpanel 右下
 //! 版本号位提示「点击重启更新」；off=版本号「x.x.x↑」可点击开 release 页。
-//! 新版本首启与新会话页版本号淡字点击 = 打开更新日志文档（普通文件 tab，
-//! open_changelog_doc）。
+//! 新版本首启与新会话页版本号淡字点击 = 打开本版双语发布说明（普通文件
+//! tab，open_release_notes）。
 //!
 //! # 落位布局（v0.1.11 改版，见 081 §1）
 //! ```text
@@ -118,7 +118,7 @@ impl crate::Chat {
         let cur = current_version().to_string();
         match read_last_seen() {
             Some(seen) if version_gt(&cur, &seen) => {
-                self.open_changelog_doc(cx);
+                self.open_release_notes(cx);
                 write_last_seen(&cur);
             }
             None => write_last_seen(&cur), // 首次运行：只记账，不开页
@@ -127,22 +127,22 @@ impl crate::Chat {
         self.spawn_update_check(cx);
     }
 
-    /// 打开更新日志（新版本首启钩子与新会话页版本号点击共用）：普通文件
+    /// 打开发布说明（新版本首启钩子与新会话页版本号点击共用）：普通文件
     /// tab 走编辑器 md 预览（块级虚拟化，无大小限制），没有任何特殊处理
     /// （2026-12 用户拍板废除 081 特制页——特制页借道聊天渲染管线，全史
     /// CHANGELOG 会撞 100k 阈值退 420px 降级窗，而 PF 自有完整文件预览系
-    /// 统，降级窗无存在意义）。路径 = exe 旁 CHANGELOG.md（发布版
-    /// release.sh 拷进载荷根，与 exe 同目录，全史倒序一份）；dev 构建测试
-    /// 时往 target/debug/ 手放一份即可。文件不在也照开——open_file_tab
-    /// 的「读取失败」横幅即反馈。
-    pub(crate) fn open_changelog_doc(&mut self, cx: &mut gpui::Context<Self>) {
+    /// 统，降级窗无存在意义）。路径 = exe 旁 RELEASE_NOTES.md（本版双语
+    /// 发布说明，release.sh 随包带上；CHANGELOG 是开发日志不入包）；dev
+    /// 构建测试时往 target/debug/ 手放一份即可。文件不在也照开——
+    /// open_file_tab 的「读取失败」横幅即反馈。
+    pub(crate) fn open_release_notes(&mut self, cx: &mut gpui::Context<Self>) {
         let Some(exe_dir) = std::env::current_exe()
             .ok()
             .and_then(|p| p.parent().map(|d| d.to_path_buf()))
         else {
             return;
         };
-        self.open_file_tab(exe_dir.join("CHANGELOG.md"), cx);
+        self.open_file_tab(exe_dir.join("RELEASE_NOTES.md"), cx);
     }
 
     /// Ready 提示点击（「下载完成，点击重启更新」）：persist UI → spawn 新版
