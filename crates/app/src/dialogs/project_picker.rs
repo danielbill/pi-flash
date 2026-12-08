@@ -14,7 +14,7 @@ use crate::appearance::theme;
 use crate::i18n::tr;
 use crate::ui::icon;
 
-/// 004 projectManager 打开项目菜单：500×500 居中卡片——顶部搜索框，
+/// 004 projectManager 打开项目菜单：600×600 居中卡片——顶部搜索框，
 /// 【打开文件夹】行（走 psp 目录选择器），下面是最近 30 天活动项目列表
 /// （字母序、行高 40、吃满剩余高度超出滚动）。当前项目行尾打勾（004：从某项目
 /// 新建会话打开时默认选中）。列表数据 `project_hits` 由打开器后台扫描
@@ -31,7 +31,7 @@ pub(super) fn render_project_picker(
     t: &theme::Theme,
     _cx: &App,
 ) -> Div {
-    // 004 v3：列表吃满弹窗剩余高度（面板固定 500，容纳几条就显示几条），
+    // 004 v3：列表吃满弹窗剩余高度（面板固定 600，容纳几条就显示几条），
     // 超出出滚动条——不再按固定行数限高
     const ROW_H: f32 = 40.;
     // 键盘选中行号：0 = 【打开文件夹】，1..=N = 过滤后的项目行。回填/过滤
@@ -144,8 +144,8 @@ pub(super) fn render_project_picker(
     let weak_up = weak.clone();
     let weak_down = weak.clone();
     let panel = div()
-        .w(px(500.))
-        .h(px(500.))
+        .w(px(600.))
+        .h(px(600.))
         .bg(rgb(t.bg_panel))
         .border_1()
         .border_color(rgb(t.border))
@@ -205,6 +205,7 @@ pub(super) fn render_project_picker(
                         .track_scroll(scroll)
                         .flex()
                         .flex_col()
+                        .gap_1()
                         .pr(px(6.))
                         .children(rows),
                 )
