@@ -58,7 +58,7 @@ pub(crate) fn editor_statusbar(chat: &Chat, path: &Path) -> AnyElement {
         .flex()
         .items_center()
         .px(px(editor_statusbar::PAD))
-        .bg(rgb(t.nav)) // 用户定夺（2026-12-08）：与控制面板背景同色
+        .bg(rgb(t.chrome)) // 与 topbar/控制面板底部标签栏同色（用户定夺 2026-12-08）
         .border_1()
         .border_color(rgb(t.border))
         .rounded_tl(tl)
