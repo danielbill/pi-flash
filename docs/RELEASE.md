@@ -27,7 +27,7 @@
 | `manifest.json` + 本版变更的模块 zip（`<模块>-<自身版本>-win32-x64.zip`） | GitHub Release | release.sh 第 6 步 `module_pack.mjs pack` 拆包 + 第 7 步 `sums` | 只传**变更**模块；未变模块由 manifest 的 `tag` 跨 release 引用首发它的版本，ship 不重传；SHA256SUMS = 整包 + manifest + 本版模块 zip（080-模块化载荷更新 §4/§9） |
 | ~~`pi-flash-<v>-darwin-arm64.zip`~~ | — | **不发布** | macOS 不在支持范围；薄壳代码仍保留 darwin 分支，只是不出资产 |
 | `pi-flash` npm 薄壳（仅 bin/） | npm 官方源 | **首发手动一次（0.1.0 已完成）→ 此后 `publish-npm.yml` OIDC 自动** | 薄壳安装时先取 manifest 走组件式（只下变更模块），404 / 不识别回落整包；全程 SHA-256 校验 |
-| `docs/CHANGELOG.md` + `docs/CHANGELOG_EN.md` 新版本段 | 仓库 | release.sh 5/8：说明文件中文段收编中文版、`<!-- EN -->` 后英文段收编英文版 | 说明文件全文（双语）作 GitHub Release 正文，同一 tag 下中英同页 |
+| `docs/CHANGELOG.md` + `docs/CHANGELOG_EN.md` 新版本段 | 仓库 | release.sh 5/8：说明文件中文段收编中文版、`<!-- EN -->` 后英文段收编英文版 | 机制定调（2026-12）：**release notes ↔ GitHub Release 正文 1:1 直接对应**；拆解收编进两份 CHANGELOG = 项目更新历史归档（开发日志，不入包）。同一 tag 下中英同页 |
 | provenance 签名 | npm 包页 | OIDC 发布自动生成 | 供应链徽章，免配置 |
 
 **依赖关系**：npm 包本身不装载荷，安装成败取决于 Release 资产是否已挂 → 资产先行。
@@ -46,9 +46,10 @@
       `scripts/arch-lines-baseline.txt`，新增超线/存量增长 = 先拆分或口径复核再发版；
       基线只许人工 `--update-baseline` 刷新）
 - [ ] `pi-flash.exe` 未运行（debug 实例锁着 `target/debug/pi-flash.exe`，会让 debug 构建撞 exe 锁。烟测只按 PID 杀自己的隔离实例，在跑的实例不受波及）
-- [ ] 发布说明就绪：`tmp/release-notes-<v>.md`（安装/更新命令 + 本版要点；**双语**：中文段在上、
+- [ ] 发布说明就绪：`tmp/release-notes-<v>.md`（安装/更新命令 + 本版要点；**双语硬门禁**：中文段在上、
       单独一行 `<!-- EN -->`、下接英文段，见 `docs/CHANGELOG规范.md`；中文段收编 CHANGELOG.md、
-      英文段收编 CHANGELOG_EN.md、全文作 Release 正文。纯中文可发版，英文后补走 `gh release edit`）
+      英文段收编 CHANGELOG_EN.md、全文作 Release 正文。缺 `<!-- EN -->` = release.sh 入参校验直接硬失败，
+      不再存在「纯中文先发、英文后补」路径）
 - [ ] 宿主证明已注入（090-5 L3）：签名材料与密钥流转见内部发布文档（不入库）；
       缺失 = release.sh **硬失败**，绝不静默出占位符包——占位符包的内层 wasm 插件全部拒载
 - [ ] 网络：github.com 可达（推送 + 资产上传）；npm 已登录（**仅首发/回退需要**）

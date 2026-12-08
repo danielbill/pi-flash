@@ -131,10 +131,11 @@ impl crate::Chat {
     /// tab 走编辑器 md 预览（块级虚拟化，无大小限制），没有任何特殊处理
     /// （2026-12 用户拍板废除 081 特制页——特制页借道聊天渲染管线，全史
     /// CHANGELOG 会撞 100k 阈值退 420px 降级窗，而 PF 自有完整文件预览系
-    /// 统，降级窗无存在意义）。路径 = exe 旁 RELEASE_NOTES.md（本版双语
-    /// 发布说明，release.sh 随包带上；CHANGELOG 是开发日志不入包）；dev
-    /// 构建测试时往 target/debug/ 手放一份即可。文件不在也照开——
-    /// open_file_tab 的「读取失败」横幅即反馈。
+    /// 统，降级窗无存在意义）。路径 = exe 旁 release-notes-<版本>.md
+    /// （本版双语发布说明，release.sh 随包带上、文件名带版本号与源同名；
+    /// CHANGELOG 是开发日志不入包）；dev 构建测试时往 target/debug/
+    /// 手放一份即可。文件不在也照开——open_file_tab 的「读取失败」横幅
+    /// 即反馈。
     pub(crate) fn open_release_notes(&mut self, cx: &mut gpui::Context<Self>) {
         let Some(exe_dir) = std::env::current_exe()
             .ok()
@@ -142,7 +143,8 @@ impl crate::Chat {
         else {
             return;
         };
-        self.open_file_tab(exe_dir.join("RELEASE_NOTES.md"), cx);
+        let name = format!("release-notes-{}.md", env!("CARGO_PKG_VERSION"));
+        self.open_file_tab(exe_dir.join(name), cx);
     }
 
     /// Ready 提示点击（「下载完成，点击重启更新」）：persist UI → spawn 新版
