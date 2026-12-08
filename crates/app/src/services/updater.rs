@@ -142,8 +142,9 @@ impl crate::Chat {
 
     /// 打开某版本的更新日志页（新版本首启钩子与新会话页版本号点击共用）：
     /// 内存已有同版本页 = 正文在就直接开；拉取中不打断；两者皆无（上次
-    /// 拉取失败）置回 fetching 重试。否则读本地缓存装页，缺失则后台按
-    /// tag 现拉（只展示不回写缓存——看一次的页面）。
+    /// 拉取失败）置回 fetching 重试。否则按序装页：本地缓存（更新落位时
+    /// 预写）→ 包内 CHANGELOG.md（exe 旁，当前版本离线直显）→ 都缺失
+    /// 才后台按 tag 现拉（只展示不回写缓存——看一次的页面）。
     pub(crate) fn show_changelog(&mut self, version: String, cx: &mut gpui::Context<Self>) {
         let mut need_fetch = false;
         if self
@@ -159,7 +160,8 @@ impl crate::Chat {
                 }
             }
         } else {
-            let cached = read_changelog_cache(&version);
+            let cached =
+                read_changelog_cache(&version).or_else(|| read_packaged_changelog(&version));
             need_fetch = cached.is_none();
             self.aux.changelog = Some(ChangelogPage {
                 version: version.clone(),

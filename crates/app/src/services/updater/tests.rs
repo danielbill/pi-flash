@@ -911,3 +911,44 @@ fn precopy_tolerates_hardlinked_same_file() {
     );
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// 包内 CHANGELOG（更新日志本地优先）：双语拼装对齐 Release 正文形状。
+#[test]
+fn packaged_changelog_composes_bilingual() {
+    let dir = temp_dir("pkglog-bi");
+    std::fs::write(
+        dir.join("CHANGELOG.md"),
+        "# 更新日志\n\n## [0.9.4] 中文段\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("CHANGELOG_EN.md"),
+        "# Changelog\n\n## [0.9.4] EN section\n",
+    )
+    .unwrap();
+    let body = read_packaged_changelog_in(&dir).unwrap();
+    assert_eq!(
+        body,
+        "# 更新日志\n\n## [0.9.4] 中文段\n\n<!-- EN -->\n\n# Changelog\n\n## [0.9.4] EN section\n",
+        "中文全文 + <!-- EN --> 分隔行 + 英文全文（同 Release 正文形状）"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 无英文版（release.sh 同条件：英文版存在且非空才带上）→ 只显中文。
+#[test]
+fn packaged_changelog_zh_only_when_en_missing() {
+    let dir = temp_dir("pkglog-zh");
+    std::fs::write(dir.join("CHANGELOG.md"), "中文全文\n").unwrap();
+    assert_eq!(read_packaged_changelog_in(&dir).unwrap(), "中文全文\n");
+    // 英文版存在但空文件也视同缺失
+    std::fs::write(dir.join("CHANGELOG_EN.md"), "  \n").unwrap();
+    assert_eq!(read_packaged_changelog_in(&dir).unwrap(), "中文全文\n");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 异版请求不打本地文件（包内只对应本版）——版本守卫短路，无需 exe 旁真有文件。
+#[test]
+fn packaged_changelog_rejects_other_version() {
+    assert_eq!(read_packaged_changelog("0.0.0-not-a-version"), None);
+}
