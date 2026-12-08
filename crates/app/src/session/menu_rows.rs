@@ -133,9 +133,13 @@ pub(crate) fn pill_row(
                 .text_color(rgb(t.text))
                 .child(SharedString::from(row.label)),
         )
+        // 说明右缘对齐禁 ml_auto（实测 CJK 标签参与测量时 auto margin
+        // 收不满，各行墨缘差参差=英文菜单看着没对齐的根因；
+        // pi_extension_picker.rs 同款结论）——flex_1 弹性垫片把说明
+        // 顶到行内容右缘，中英两语右缘都钉死
+        .child(div().flex_1())
         .child(
             div()
-                .ml_auto()
                 .text_size(crate::appearance::ui_size(11.))
                 .text_color(rgb(t.text_dim))
                 .child(SharedString::from(row.desc)),

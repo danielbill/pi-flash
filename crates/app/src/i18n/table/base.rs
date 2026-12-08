@@ -84,7 +84,7 @@ pub(super) const TABLE: &[(&str, &str, &str, &str)] = &[
     ("action.create", "创建", "建立", "Create"),
     // 031-1 计划模式（工具菜单顶项 + 审批弹窗两钮；键位提示并入文案朴实表达）
     ("plan.menu", "计划模式", "計劃模式", "Plan mode"),
-    ("plan.menu_desc", "只读探索，先出计划", "只讀探索，先出計劃", "Read-only exploration, plan first"),
+    ("plan.menu_desc", "只读探索，先出计划", "只讀探索，先出計劃", "Explore and plan"),
     ("plan.title", "计划", "計劃", "Plan"),
     ("plan.marker", "计划", "計劃", "Plan"),
     ("plan.marker_tip", "取消计划模式", "取消計劃模式", "Cancel plan mode"),
