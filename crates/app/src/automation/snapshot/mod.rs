@@ -87,7 +87,6 @@ fn content_view_str(v: crate::ContentView) -> &'static str {
         crate::ContentView::Chat => "chat",
         crate::ContentView::Term => "term",
         crate::ContentView::File => "file",
-        crate::ContentView::Changelog => "changelog",
         crate::ContentView::PiNativeMarket => "pi-native-market",
         crate::ContentView::PfMarket => "pf-market",
         crate::ContentView::Tasks => "tasks",

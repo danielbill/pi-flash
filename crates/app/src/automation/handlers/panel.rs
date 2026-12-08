@@ -77,7 +77,6 @@ pub(super) fn dispatch(
                     ContentView::Chat => "chat",
                     ContentView::Term => "term",
                     ContentView::File => "file",
-                    ContentView::Changelog => "changelog",
                     ContentView::PiNativeMarket => "pi-native-market",
                     ContentView::PfMarket => "pf-market",
                     ContentView::Tasks => "tasks",

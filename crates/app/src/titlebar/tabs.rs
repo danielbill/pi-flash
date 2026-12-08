@@ -85,14 +85,6 @@ pub(super) fn tab_strip(chat: &mut Chat, cx: &mut gpui::Context<Chat>) -> gpui::
                 None,
                 ContentView::File,
             ),
-            // 081 更新日志 tab（新版本首启自动打开）
-            crate::PanelTab::Changelog => (
-                tr("about.changelog").into(),
-                None,
-                false,
-                Some("history"),
-                ContentView::Changelog,
-            ),
             // 040-1 Pi 原生扩展市场（pi.dev 目录页移植）
             crate::PanelTab::PiNativeMarket => (
                 tr("market.native_tab").into(),

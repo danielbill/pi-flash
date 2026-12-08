@@ -1,7 +1,6 @@
 //! GitHub release 抓取与 last_seen 记账（081）：release API / 候选下载源
-//! 装配 / 更新日志按 tag 现拉 / last_seen 记账 / 包内 CHANGELOG 本地优先。
-//! 自 updater.rs 拆出（090 重构）。itlq.9 超规拆分后下载引擎与进度通道在
-//! `download`、落位管线在 `stage`。
+//! 装配 / last_seen 记账。自 updater.rs 拆出（090 重构）。itlq.9 超规拆分
+//! 后下载引擎与进度通道在 `download`、落位管线在 `stage`。
 
 use super::*;
 use std::time::Duration;
@@ -13,7 +12,6 @@ use std::time::Duration;
 #[derive(Debug, Clone)]
 pub(crate) struct ReleaseInfo {
     pub version: String,
-    pub body: String,
 }
 
 pub(crate) fn api_base() -> String {
@@ -51,8 +49,8 @@ pub(crate) fn check_agent() -> ureq::Agent {
     ureq::AgentBuilder::new().timeout(CHECK_TIMEOUT).build()
 }
 
-/// latest release（含 body = 更新日志 markdown）。tag 形如 v1.2.3。timeout
-/// 由调用方定：更新检查走设计文档的 30s，更新日志现拉走 15s。
+/// latest release（含 tag）。tag 形如 v1.2.3。timeout 由调用方定：更新
+/// 检查走设计文档的 30s。
 pub(crate) fn fetch_release(url: &str, timeout: Duration) -> Result<ReleaseInfo, String> {
     let resp = ureq::AgentBuilder::new()
         .timeout(timeout)
@@ -72,23 +70,11 @@ pub(crate) fn fetch_release(url: &str, timeout: Duration) -> Result<ReleaseInfo,
         .ok_or("release 缺 tag_name")?;
     Ok(ReleaseInfo {
         version: version_key_string(tag),
-        body: json
-            .get("body")
-            .and_then(|v| v.as_str())
-            .unwrap_or_default()
-            .to_string(),
     })
 }
 
 pub(crate) fn fetch_latest() -> Result<ReleaseInfo, String> {
     fetch_release(&format!("{}/latest", api_base()), CHECK_TIMEOUT)
-}
-
-/// 按 tag 拉更新日志（更新日志页缓存缺失时的现拉通道）。15s 超时：被墙/
-/// 断网时尽快落「暂时无法连接 GitHub」提示，不让用户对着转圈干等。
-pub(crate) fn fetch_release_body(version: &str) -> Result<String, String> {
-    let url = format!("{}/tags/v{}", api_base(), version_key_string(version));
-    fetch_release(&url, CHANGELOG_TIMEOUT).map(|r| r.body)
 }
 
 // ---------------------------------------------------------------------------
@@ -178,57 +164,4 @@ pub(crate) fn write_last_seen(version: &str) {
         let _ = std::fs::create_dir_all(parent);
     }
     let _ = pi_link::config::write_json(&p, &serde_json::json!({ "last_seen_version": version }));
-}
-
-/// 包内 CHANGELOG（080：release.sh 把双语说明拷进载荷根，与 exe 同目录）。
-/// 当前版本的日志本地就有且与 Release 正文同源——更新日志页本地优先，
-/// 读不到（debug 构建 exe 在 target\\debug 旁无包内文件、异版请求/段缺失）
-/// 才回落现拉。只抽当前版本段（对齐 Release body 的形状与量级，避免全史
-/// 大文件触发聊天渲染器的超大退纯文本阈值）；双语同页：中文段 + `<!-- EN -->`
-/// 分隔行 + 英文段（英文版存在且非空才拼，与 release.sh 打包条件一致）。
-pub(crate) fn read_packaged_changelog(version: &str) -> Option<String> {
-    if version != current_version() {
-        return None; // 包内文件只对应本版，异版请求仍走网络
-    }
-    let dir = std::env::current_exe().ok()?.parent()?.to_path_buf();
-    read_packaged_changelog_in(&dir, version)
-}
-
-/// 抽取指定目录包内 CHANGELOG 的本版段（`read_packaged_changelog` 可测内核）。
-pub(super) fn read_packaged_changelog_in(dir: &std::path::Path, version: &str) -> Option<String> {
-    let zh = extract_changelog_section(
-        &std::fs::read_to_string(dir.join("CHANGELOG.md")).ok()?,
-        version,
-    )?;
-    match std::fs::read_to_string(dir.join("CHANGELOG_EN.md")) {
-        Ok(en) => match extract_changelog_section(&en, version) {
-            Some(en_sec) => Some(format!("{zh}\n<!-- EN -->\n\n{en_sec}")),
-            None => Some(zh),
-        },
-        _ => Some(zh),
-    }
-}
-
-/// 抽取某版本的说明段：`## [<ver>]` 段头起，至下一个 `## [` 段头或 EOF。
-/// CHANGELOG 是新版在前的时间倒序文件，release.sh `upsert_section` 保证每版
-/// 恰一段（幂等重跑不重出）；段头带 `]` 防前缀撞（`[0.9.4]` 不吃 `[0.9.45]`）。
-/// 段缺失或空段 → None（调用方回落网络）。
-fn extract_changelog_section(full: &str, version: &str) -> Option<String> {
-    let header = format!("## [{}]", version.trim_start_matches('v'));
-    let mut buf: Option<String> = None;
-    for line in full.lines() {
-        match &mut buf {
-            None => {
-                if line.starts_with(&header) {
-                    buf = Some(String::from(line));
-                }
-            }
-            Some(b) if line.starts_with("## [") => break,
-            Some(b) => {
-                b.push('\n');
-                b.push_str(line);
-            }
-        }
-    }
-    buf.filter(|s| !s.trim().is_empty())
 }

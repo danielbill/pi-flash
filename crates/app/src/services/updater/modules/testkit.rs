@@ -347,7 +347,6 @@ impl Rig {
         unsafe { std::env::set_var("PI_FLASH_MIRROR", &self.base) };
         let rel = ReleaseInfo {
             version: ver.to_string(),
-            body: String::new(),
         };
         let out = stage_update_best(me, &rel);
         // SAFETY：同上

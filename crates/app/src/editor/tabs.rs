@@ -124,7 +124,6 @@ impl Chat {
             Some(PanelTab::Term(_)) => ContentView::Term,
             // 观察窗/任务页签已在上方提前 return（穷尽性兜底臂）
             Some(PanelTab::Observer { .. }) | Some(PanelTab::Task { .. }) => ContentView::Chat,
-            Some(PanelTab::Changelog) => ContentView::Changelog,
             Some(PanelTab::PiNativeMarket) => ContentView::PiNativeMarket,
             Some(PanelTab::Tasks) => ContentView::Tasks,
             Some(PanelTab::PfMarket) => ContentView::PfMarket,
@@ -281,7 +280,7 @@ impl Chat {
     // tab 带持久化（pi-flash-weia）：启动恢复的第二条腿。快照/回放两段：
     // 变更点即快照落盘（**单槽全局**——panel_tabs 本就是全局态，按项目
     // 分槽会存出多份漂移拷贝，关一个槽另一槽复活，实测踩坑），启动按存
-    // 档回放。文件/终端进存档；Changelog/市场/搜索页属瞬态页不持久化。
+    // 档回放。文件/终端进存档；市场/搜索页属瞬态页不持久化。
     // -----------------------------------------------------------------------
 
     /// 当前 tab 带的存档快照（含激活位映射：瞬态页不进存档，原下标在

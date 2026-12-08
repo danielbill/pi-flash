@@ -250,7 +250,6 @@ pub(super) fn files_surface(chat: &Chat, cx: &Context<Chat>) -> Value {
         "open_tabs": chat.ws.panel_tabs.iter().map(|t| match t {
             crate::PanelTab::Term(i) => json!({"term": i}),
             crate::PanelTab::File(p) => json!({"file": p.display().to_string()}),
-            crate::PanelTab::Changelog => json!({"changelog": true}),
             crate::PanelTab::PiNativeMarket => json!({"pi_native_market": true}),
             crate::PanelTab::PfMarket => json!({"pf_market": true}),
             crate::PanelTab::Tasks => json!({"tasks": true}),

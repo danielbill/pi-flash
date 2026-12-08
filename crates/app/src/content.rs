@@ -8,8 +8,6 @@ use crate::Chat;
 use crate::ContentView;
 use crate::appearance::theme::theme as T;
 use crate::i18n::tr;
-use crate::ui::ScrollAxisExt;
-
 /// 内容主视图：按 content_view 切换（flex-1，占满 topbar-r 以下）。
 pub(crate) fn content_main(
     chat: &mut Chat,
@@ -29,8 +27,6 @@ pub(crate) fn content_main(
         ContentView::File => {
             crate::editor::view::file_view(chat, weak, window, cx).into_any_element()
         }
-        // 081 更新日志 tab（新版本首启自动打开）
-        ContentView::Changelog => changelog_view(chat).into_any_element(),
         // 040-1 Pi 原生扩展市场（pi.dev Package Catalog 移植）
         ContentView::PiNativeMarket => crate::market::pi_native_market::page(chat, weak, window),
         ContentView::PfMarket => crate::market::pf_market::page(chat, weak, window),
@@ -84,84 +80,6 @@ pub(crate) fn empty_hint(
 }
 
 // ---------------------------------------------------------------------------
-// 更新日志 tab（081）：markdown 渲染 release notes，阅读列居中
-// ---------------------------------------------------------------------------
-
-fn changelog_view(chat: &mut Chat) -> gpui::AnyElement {
-    let t = T();
-    let Some(page) = &chat.aux.changelog else {
-        return empty_hint(tr("about.no_changelog_available"), t);
-    };
-    let version = page.version.clone();
-    let body = page.body.clone();
-    let fetching = page.fetching;
-    let fetch_failed = page.fetch_failed;
-    let mut col = div().flex_1().min_h_0().flex().flex_col();
-    // 头：更新日志 + 版本号（滚动跟随外层，不参与内层滚动）
-    col = col.child(
-        div()
-            .px(px(32.))
-            .pt(px(20.))
-            .flex()
-            .items_baseline()
-            .gap(px(10.))
-            .child(
-                div()
-                    .text_size(crate::appearance::ui_size(17.))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(rgb(t.text))
-                    .child(tr("about.changelog").to_string()),
-            )
-            .child(
-                div()
-                    .font_family(crate::editor::markdown::MONO_FAMILY)
-                    .text_size(crate::appearance::ui_size(12.))
-                    .text_color(rgb(t.text_muted))
-                    .child(SharedString::from(format!("v{version}"))),
-            ),
-    );
-    if let Some(body) = body {
-        col = col.child(
-            div()
-                .id("changelog-scroll")
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .track_scroll(&chat.aux.changelog_scroll)
-                .restrict_scroll_to_axis()
-                .child(
-                    div()
-                        .max_w(px(820.))
-                        .mx_auto()
-                        .px(px(32.))
-                        .pb(px(40.))
-                        .child(crate::editor::markdown::render(&body, t, false)),
-                ),
-        );
-    } else if fetching {
-        col = col.child(
-            div()
-                .flex_1()
-                .flex()
-                .items_center()
-                .justify_center()
-                .gap(px(8.))
-                .text_size(crate::appearance::ui_size(11.))
-                .text_color(rgb(t.text_dim))
-                .child(crate::ui::spinner(14., t.text_dim))
-                .child(tr("about.fetching_changelog").to_string()),
-        );
-    } else if fetch_failed {
-        // 现拉 15s 超时/失败（被墙、断网）：区别于「暂无更新日志」，回新
-        // 会话页再点一次版本号即重试
-        col = col.child(empty_hint(tr("about.github_unreachable"), t));
-    } else {
-        col = col.child(empty_hint(tr("about.no_changelog_available"), t));
-    }
-    col.into_any_element()
-}
-
-// ---------------------------------------------------------------------------
 // 终端视图：纯暗面（tab 在 topbar-r；失败/退出横幅保留；无 38px 头）
 // ---------------------------------------------------------------------------
 
@@ -178,7 +96,6 @@ pub(crate) fn term_view(
         .and_then(|ix| chat.ws.panel_tabs.get(ix).cloned())
         .map(|tab| match tab {
             crate::PanelTab::File(_) => div().into_any_element(),
-            crate::PanelTab::Changelog => div().into_any_element(),
             crate::PanelTab::PiNativeMarket => div().into_any_element(),
             crate::PanelTab::PfMarket => div().into_any_element(),
             crate::PanelTab::Tasks => div().into_any_element(),

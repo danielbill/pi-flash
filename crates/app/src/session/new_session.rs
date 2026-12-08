@@ -298,7 +298,7 @@ fn action_bar(
                     .hover(|s| s.text_color(rgb(t.text)))
                     .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                         cx.stop_propagation();
-                        let _ = w_ver.update(cx, |c, cx| c.show_changelog(ver.to_string(), cx));
+                        let _ = w_ver.update(cx, |c, cx| c.open_changelog_doc(cx));
                     })
                     .into_any_element()
             }

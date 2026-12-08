@@ -326,8 +326,6 @@ impl Chat {
                 // 选中态的 chrome 由宿主行提供（用户定稿：输入区不要 box-in-box）
                 ask_input: cx.new(|cx| TextInput::new(cx).flat()),
                 update: services::updater::initial_state(),
-                changelog: None,
-                changelog_scroll: gpui::ScrollHandle::new(),
                 pi_extension_updates: services::pi_extension_updates::UpdatesState::default(),
                 market: crate::market::MarketUi::default(),
                 tool_sel: None,

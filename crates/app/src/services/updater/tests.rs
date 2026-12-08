@@ -448,7 +448,6 @@ fn update_pipeline_end_to_end() {
 
     let rel = ReleaseInfo {
         version: ver.to_string(),
-        body: String::new(),
     };
     let staged = stage_update_in(&me, &rel).unwrap();
     assert_eq!(staged, ver);
@@ -509,7 +508,6 @@ fn stage_update_bad_hash_leaves_no_trace() {
 
     let rel = ReleaseInfo {
         version: ver.to_string(),
-        body: String::new(),
     };
     let err = stage_update_in(&me, &rel).unwrap_err();
     assert!(err.contains("SHA-256"), "应报校验不符：{err}");
@@ -562,7 +560,6 @@ fn stage_replaces_stale_incomplete_target() {
 
     let rel = ReleaseInfo {
         version: ver.to_string(),
-        body: String::new(),
     };
     stage_update_in(&me, &rel).unwrap();
 
@@ -592,7 +589,6 @@ fn stage_refuses_running_dir() {
     fake_payload(&me, "0.1.10");
     let rel = ReleaseInfo {
         version: "0.1.10".to_string(),
-        body: String::new(),
     };
     let err = stage_update_in(&me, &rel).unwrap_err();
     assert!(err.contains("当前运行目录"), "{err}");
@@ -910,74 +906,4 @@ fn precopy_tolerates_hardlinked_same_file() {
         b"fake-exe-9.9.2"
     );
     let _ = std::fs::remove_dir_all(&root);
-}
-
-/// 包内 CHANGELOG（更新日志本地优先）：只抽本版段，双语拼装对齐 Release body 形状。
-#[test]
-fn packaged_changelog_composes_bilingual() {
-    let dir = temp_dir("pkglog-bi");
-    std::fs::write(
-        dir.join("CHANGELOG.md"),
-        "# 更新日志\n\n说明行\n\n## [0.9.3] - 旧\n旧段\n\n## [0.9.4] - 2026-12-08\n中文段\n\n### 安装与更新\n内容\n",
-    )
-    .unwrap();
-    std::fs::write(
-        dir.join("CHANGELOG_EN.md"),
-        "# Changelog\n\n## [0.9.4] - 2026-12-08\nEN section\n",
-    )
-    .unwrap();
-    let body = read_packaged_changelog_in(&dir, "0.9.4").unwrap();
-    assert_eq!(
-        body,
-        "## [0.9.4] - 2026-12-08\n中文段\n\n### 安装与更新\n内容\n<!-- EN -->\n\n## [0.9.4] - 2026-12-08\nEN section",
-        "本版中文段 + <!-- EN --> 分隔行 + 本版英文段（历史段不进页面）"
-    );
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// 无英文版（release.sh 同条件）→ 只显中文段；英文文件在但无本版段也只显中文。
-#[test]
-fn packaged_changelog_zh_only_when_en_missing() {
-    let dir = temp_dir("pkglog-zh");
-    std::fs::write(
-        dir.join("CHANGELOG.md"),
-        "# 更新日志\n\n## [0.9.4] - 2026-12-08\n中文段\n",
-    )
-    .unwrap();
-    assert_eq!(
-        read_packaged_changelog_in(&dir, "0.9.4").unwrap(),
-        "## [0.9.4] - 2026-12-08\n中文段"
-    );
-    std::fs::write(
-        dir.join("CHANGELOG_EN.md"),
-        "# Changelog\n\n## [0.9.3] - 旧\nold\n",
-    )
-    .unwrap();
-    assert_eq!(
-        read_packaged_changelog_in(&dir, "0.9.4").unwrap(),
-        "## [0.9.4] - 2026-12-08\n中文段",
-        "英文无本版段视同缺失"
-    );
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// 本版段缺失 → None（调用方回落网络现拉）；段头带 ] 防前缀撞（0.9.4 不吃 0.9.45）。
-#[test]
-fn packaged_changelog_section_missing_yields_none() {
-    let dir = temp_dir("pkglog-miss");
-    std::fs::write(
-        dir.join("CHANGELOG.md"),
-        "# 更新日志\n\n## [0.9.3] - 旧\n旧段\n",
-    )
-    .unwrap();
-    assert_eq!(read_packaged_changelog_in(&dir, "0.9.4"), None);
-    std::fs::write(dir.join("CHANGELOG.md"), "## [0.9.45] - 新\n段\n").unwrap();
-    assert_eq!(read_packaged_changelog_in(&dir, "0.9.4"), None);
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// 异版请求不打本地文件（包内只对应本版）——版本守卫短路，无需 exe 旁真有文件。
-#[test]
-fn packaged_changelog_rejects_other_version() {
-    assert_eq!(read_packaged_changelog("0.0.0-not-a-version"), None);
 }

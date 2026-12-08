@@ -205,7 +205,6 @@ pub(super) fn app_surface(chat: &Chat, window: &gpui::Window, cx: &Context<Chat>
                 crate::PanelTab::Plugin { pkg, page } => {
                     json!({"kind": "plugin", "pkg": pkg, "page": page})
                 }
-                crate::PanelTab::Changelog => json!({"kind": "changelog"}),
                 crate::PanelTab::PiNativeMarket => json!({"kind": "pi-native-market"}),
                 crate::PanelTab::PfMarket => json!({"kind": "pf-market"}),
                 crate::PanelTab::Tasks => json!({"kind": "tasks"}),
@@ -329,8 +328,6 @@ pub(super) fn app_surface(chat: &Chat, window: &gpui::Window, cx: &Context<Chat>
                 "idle"
             },
             "auto_update": crate::services::workspace::auto_update(),
-            "changelog_open": chat.aux.changelog.as_ref().map(|p| p.version.clone()),
-            "changelog_error": chat.aux.changelog.as_ref().is_some_and(|p| p.fetch_failed),
         },
     })
 }

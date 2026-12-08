@@ -50,7 +50,7 @@ SessionSearch（084）/ Plugin（090 插件页签）/ Observer（044 子代理�
     幽灵 = 被拖 tab 本体（`TabDragGhost`，`DraggedTab::render` 同款，复用
     tab_body 外观：icon + 标题 + 激活态配色 + shadow），不另造小签。幽灵
     icon 取值同文件树拖拽幽灵（`TreeDragGhost` 的两态口径）：文件 tab →
-    `file_icons::get_icon`（`ui::icon_path`）+ 文件类型，终端/更新日志等 →
+    `file_icons::get_icon`（`ui::icon_path`）+ 文件类型，终端/市场等 →
     tab 自身的命名图标；**tab 本体仍按 023 不画 icon**（只有幽灵带）。
   - drag_over 逐字：`bg(drop_target_background).border_0()` + 源在目标左
     → 目标左缘 2px、源在目标右 → 右缘 2px（原地只留底不画边；底色

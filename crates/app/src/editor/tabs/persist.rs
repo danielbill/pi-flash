@@ -4,8 +4,8 @@
 use super::*;
 
 /// 纯内核（单测直达）：从 tab 带构件算存档。`term_cwd` 查终端 cwd
-///（PanelTab::Term 只存运行期 id，落盘要换 cwd）；瞬态页（Changelog/
-/// 市场/搜索）不进存档；超 [`services::workspace::TABS_SAVE_CAP`] 截尾。
+///（PanelTab::Term 只存运行期 id，落盘要换 cwd）；瞬态页（市场/
+/// 搜索）不进存档；超 [`services::workspace::TABS_SAVE_CAP`] 截尾。
 pub(super) fn tabs_state_from_parts(
     panel_tabs: &[PanelTab],
     term_cwd: impl Fn(usize) -> Option<PathBuf>,

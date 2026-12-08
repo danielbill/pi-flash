@@ -56,10 +56,6 @@ pub(crate) struct AuxUi {
     pub(crate) ext_notice_seq: u64,
     /// 081 自动更新状态（新会话页 inputpanel 右下版本号位消费）
     pub(crate) update: services::updater::UpdateState,
-    /// 081 更新日志 tab 数据（新版本首启自动打开；None = 无页）
-    pub(crate) changelog: Option<services::updater::ChangelogPage>,
-    /// 更新日志页滚动句柄
-    pub(crate) changelog_scroll: gpui::ScrollHandle,
     /// 082 Pi 扩展更新检测状态（新会话页通知 + 设置·扩展页箭头/按钮消费）；
     /// v2 混排后还挂 PF 插件更新行（pf_rows，PF 恒排卡内末尾）
     pub(crate) pi_extension_updates: services::pi_extension_updates::UpdatesState,

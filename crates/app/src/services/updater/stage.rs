@@ -105,7 +105,7 @@ pub(crate) fn stage_update_in(me: &Path, rel: &ReleaseInfo) -> Result<String, St
         let _ = std::fs::remove_dir_all(&target);
         std::fs::rename(&content, &target).map_err(|e| format!("载荷落位失败：{e}"))?;
 
-        finalize_payload(&root, me, &target, &ver, rel, None, Touch::WholeTree)
+        finalize_payload(&root, me, &target, &ver, None, Touch::WholeTree)
     })();
 
     set_phase(PHASE_IDLE);
@@ -255,15 +255,7 @@ pub(crate) fn stage_update_modules_cfg(
         for (_, _, files) in &fetched {
             touch.extend(files.iter().map(|f| f.0.clone()));
         }
-        finalize_payload(
-            &root,
-            me,
-            &target,
-            &ver,
-            rel,
-            Some(&stamp),
-            Touch::Files(&touch),
-        )?;
+        finalize_payload(&root, me, &target, &ver, Some(&stamp), Touch::Files(&touch))?;
         Ok(stamp)
     })();
 
@@ -309,13 +301,12 @@ enum Touch<'a> {
 
 /// 落位收尾（两条通道共用，行为不变）：把新文件的「首次打开」成本花掉 → 写模块戳
 ///（模块化通道才有）→ 写版本戳（**最后写**：戳在 = 装好且成本已付）→ 稳定入口
-/// 预拷 → pif-secret / pi 指针注册 → 更新日志缓存。
+/// 预拷 → pif-secret / pi 指针注册。
 fn finalize_payload(
     root: &Path,
     me: &Path,
     target: &Path,
     ver: &str,
-    rel: &ReleaseInfo,
     module_stamp: Option<&ModuleStamp>,
     touch: Touch<'_>,
 ) -> Result<(), String> {
@@ -374,7 +365,8 @@ fn finalize_payload(
             .join(pi_link::vendor::NODE_MODULES_REL),
     );
 
-    // 旧版更新日志缓存目录（081 遗留，页面已改读包内 CHANGELOG）：顺手清扫
+    // 旧版更新日志缓存目录（081 遗留，特制页已废除、更新日志改开包内
+    // CHANGELOG 文档）：顺手清扫老用户数据目录
     if let Some(p) = pi_link::paths::dir().map(|d| d.join("changelog-cache")) {
         let _ = std::fs::remove_dir_all(p);
     }

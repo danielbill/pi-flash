@@ -106,8 +106,6 @@ pub(crate) enum ContentView {
     /// FileTypeHandler 按后缀决定：md 双态、图片查看器、代码/文本编辑器、
     /// 未注册走默认文本）
     File,
-    /// 081 更新日志 tab（PanelTab::Changelog；markdown 渲染）
-    Changelog,
     /// 040-1 Pi 原生扩展市场 tab（PanelTab::PiNativeMarket；pi.dev 目录页移植）
     PiNativeMarket,
     /// 090-4 PF 插件市场 tab（PanelTab::PfMarket；内置索引 + 台账）
@@ -124,7 +122,7 @@ pub(crate) enum ContentView {
     /// 会话查询 tab（PanelTab::SessionSearch；同版式，只查询）
     SessionSearch,
     /// 090 插件预览页签（契约 v2.4 `panels[].dock = "tab"`）：单例、
-    /// 整页声明式树，与 Changelog/Market 同位同姿态。归属 = 标签携带的
+    /// 整页声明式树，与 Market 同位同姿态。归属 = 标签携带的
     /// pkg+page（`PanelTab::Plugin`），内容渲染统一走插件树解释器。
     Plugin,
 }
@@ -331,13 +329,11 @@ impl PillBtns {
     }
 }
 
-/// One content-area tab: a terminal session, a file viewer, or the changelog.
+/// One content-area tab: a terminal session, a file viewer, or a market page.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum PanelTab {
     Term(usize),
     File(PathBuf),
-    /// 081 更新日志（新版本首启自动打开；无外部资源，纯渲染）
-    Changelog,
     /// 040-1 Pi 原生扩展市场（pi.dev Package Catalog 移植；菜单-三横按钮打开）
     PiNativeMarket,
     /// 090-4 PF 插件市场（内置索引 + 台账；菜单-三横按钮打开）
@@ -386,7 +382,6 @@ pub(crate) enum PanelTab {
 pub(crate) enum TabKey {
     Term(usize),
     File(PathBuf),
-    Changelog,
     PiNativeMarket,
     PfMarket,
     Tasks,
@@ -403,7 +398,6 @@ impl PanelTab {
         match self {
             PanelTab::Term(id) => TabKey::Term(*id),
             PanelTab::File(p) => TabKey::File(p.clone()),
-            PanelTab::Changelog => TabKey::Changelog,
             PanelTab::PiNativeMarket => TabKey::PiNativeMarket,
             PanelTab::PfMarket => TabKey::PfMarket,
             PanelTab::Tasks => TabKey::Tasks,
@@ -438,7 +432,6 @@ impl PanelTab {
             PanelTab::Observer { .. } | PanelTab::Task { .. } => ContentView::Chat,
             PanelTab::Term(_) => ContentView::Term,
             PanelTab::File(_) => ContentView::File,
-            PanelTab::Changelog => ContentView::Changelog,
             PanelTab::PiNativeMarket => ContentView::PiNativeMarket,
             PanelTab::PfMarket => ContentView::PfMarket,
             PanelTab::Tasks => ContentView::Tasks,
@@ -456,7 +449,6 @@ impl PanelTab {
             PanelTab::Observer { .. } | PanelTab::Task { .. } => to == ContentView::Chat,
             PanelTab::Term(_) => to == ContentView::Term,
             PanelTab::File(_) => to == ContentView::File,
-            PanelTab::Changelog => to == ContentView::Changelog,
             PanelTab::PiNativeMarket => to == ContentView::PiNativeMarket,
             PanelTab::PfMarket => to == ContentView::PfMarket,
             PanelTab::Tasks => to == ContentView::Tasks,
