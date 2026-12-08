@@ -63,22 +63,12 @@ impl Chat {
         // 关掉当前 tab 后内容区回退：终端→浏览区遗留→chat；
         // 更新日志（081）→ 剩余 tab 激活最近的，没有则回会话
         if was_active && self.layout.content_view == view {
-            if matches!(
-                view,
-                ContentView::Changelog
-                    | ContentView::PiNativeMarket
-                    | ContentView::PfMarket
-                    | ContentView::Tasks
-                    | ContentView::Search
-                    | ContentView::SessionSearch
-                    | ContentView::Plugin
-            ) {
-                // 新激活位可能是任务页签/观察窗：池指针必须跟上，不能只换
-                // 视图（见 route_content_to_active_tab 注）
-                self.route_content_to_active_tab(cx);
-            } else if self.ws.active_panel_tab.is_none() {
-                self.fallback_after_closes(cx);
-            }
+            // 关掉的是前台 tab：内容区一律跟 close_panel_tab 平移出的新激
+            // 活位走（补位 tab 的视图；自由区空则回会话）。旧版按视图白名
+            // 单分流，GitDiff（039 后加）漏在外面——关「未提交变更」标签
+            // 后 diff 页滞留前台（2026-12-09 用户报障）；Term 邻位是文件
+            // tab 时同样滞留空提示，收拢成同一条路由（与 route 注同源）。
+            self.route_content_to_active_tab(cx);
         }
         cx.notify();
     }
