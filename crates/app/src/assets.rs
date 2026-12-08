@@ -135,6 +135,8 @@ assets! {
     // 「更多」唯一图标：lucide ellipsis 裸三点（2026-10-13 用户定夺，
     // 取代 2026-10-10 的 circle-ellipsis）
     "icons/ellipsis.svg",
+    // 设置「其他」页导航图标：lucide settings-2（用户指定，取代 ellipsis）
+    "icons/settings-2.svg",
     "icons/info.svg",
     // 034 状态栏相关图标（badge-info：显示状态栏开关原用，现开关在设置页；
     // 保留资产供状态带/后续入口复用）

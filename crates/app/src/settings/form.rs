@@ -326,9 +326,9 @@ fn nav_items(tab: u8, weak_close: gpui::WeakEntity<Chat>) -> Vec<gpui::AnyElemen
         (TAB_PLUGINS, tr("settings.tab.extensions"), "plug"),
         (TAB_AGENTS, tr("settings.tab.agents"), "bot"),
         (TAB_MCP, tr("settings.tab.mcp"), "server"),
-        (TAB_MISC, tr("settings.tab.misc"), "ellipsis"),
-        (TAB_ABOUT, tr("settings.tab.about"), "info"),
+        (TAB_MISC, tr("settings.tab.misc"), "settings-2"),
         (TAB_SHORTCUTS, tr("settings.tab.shortcuts"), "keyboard"),
+        (TAB_ABOUT, tr("settings.tab.about"), "info"),
     ];
     // 子代理页随功能总开关隐藏（开发旗标默认关；渲染分支保留，重开=删掉
     // 本行过滤）
