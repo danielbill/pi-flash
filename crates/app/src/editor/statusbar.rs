@@ -1,13 +1,14 @@
 //! 编辑器状态栏浮层（023 fileView，Obsidian 同款）。
 //!
 //! 贴编辑区底缘 + 与控制面板相对的一侧（panel 在左 → 状态栏贴右缘，
-//! panel 在右 → 贴左缘）；窗角（贴底+贴侧那角）方、其余三角 10px
-//! （tokens::editor_statusbar，规范 §10.8）。内容三件居中：
-//! x 行 y 字 z 字符——「字」= 小说文稿字数口径（super::stats）。
+//! panel 在右 → 贴左缘）；宽随内容伸缩（两侧 padding 20，tokens::
+//! editor_statusbar，规范 §10.8）。圆角 20 只在远离窗缘的外上角一个，
+//! 贴窗缘的三个角全方（Obsidian 截图同款）。
 //!
-//! 数据源 FileTab.stats：InputEvent::Change 订阅里整扫重算，变化才
-//! cx.notify()（Chat 级重渲染是浮层数值活的前提，view.rs 订阅闭包）。
-//! 本函数纯读状态，不做统计（统计不在渲染帧，避免大稿每帧整扫）。
+//! 内容单文本三件两空格相连：x 行 y 个字 z 个字符——数字千分号；
+//! 「字/字符」中文带量词（三语键内自带）；字体族与字号全随面板字体
+//! 槽位（panel_font）。数据源 FileTab.stats：InputEvent::Change 订阅里
+//! 整扫重算，变化才 cx.notify()（view.rs 订阅闭包）；本函数纯读状态。
 
 use gpui::{AnyElement, SharedString, div, prelude::*, px, rgb};
 use std::path::Path;
@@ -15,7 +16,7 @@ use std::path::Path;
 use crate::Chat;
 use crate::appearance::theme::theme as T;
 use crate::i18n::{tf, tr};
-use crate::ui::tokens::{editor_statusbar, space};
+use crate::ui::tokens::editor_statusbar;
 
 /// 挂 file_view 主体外层（relative 包裹层）的 absolute 浮层；binary tab
 /// （图片/灰屏）无统计，调用侧不挂。
@@ -27,27 +28,36 @@ pub(crate) fn editor_statusbar(chat: &Chat, path: &Path) -> AnyElement {
         .get(path)
         .map(|f| f.stats)
         .unwrap_or_default();
+    // 字体族 + 字号全随「面板字体」槽位（用户定夺 2026-12-08）
     let font = crate::appearance::panel_font();
 
-    // Obsidian 同构：贴窗缘的底角方（与控制面板相对侧），其余三角 10
+    // Obsidian 同款（截图2）：只有「远离窗缘的外上角」一个圆角，贴底
+    // + 贴侧的两边共三个角全方
     let r = px(editor_statusbar::R);
+    let zero = px(0.);
     let (tl, tr_r, bl, br) = if chat.layout.panel_right {
-        (r, r, px(0.), r) // 面板在右 → 状态栏贴左缘 → 左下角方
+        (zero, r, zero, zero) // 面板在右 → 状态栏贴左缘 → 外上角 = 右上
     } else {
-        (r, r, r, px(0.)) // 面板在左 → 状态栏贴右缘 → 右下角方
+        (r, zero, zero, zero) // 面板在左 → 状态栏贴右缘 → 外上角 = 左上
     };
+
+    // 三件两空格相连（数字千分号；量词/单位在三语键内自带）
+    let text = format!(
+        "{}  {}  {}",
+        item(stats.lines, "editor_statusbar.line_count"),
+        item(stats.words, "editor_statusbar.word_count"),
+        item(stats.chars, "editor_statusbar.char_count"),
+    );
 
     div()
         .absolute()
         .bottom_0()
         .when(chat.layout.panel_right, |d| d.left_0())
         .when(!chat.layout.panel_right, |d| d.right_0())
-        .w(px(editor_statusbar::W))
         .h(px(editor_statusbar::H))
         .flex()
         .items_center()
-        .justify_center()
-        .gap(px(space::SP7))
+        .px(px(editor_statusbar::PAD))
         .bg(rgb(t.bg_panel))
         .border_1()
         .border_color(rgb(t.border))
@@ -56,16 +66,28 @@ pub(crate) fn editor_statusbar(chat: &Chat, path: &Path) -> AnyElement {
         .rounded_bl(bl)
         .rounded_br(br)
         .font_family(font.family)
-        .text_size(crate::appearance::ui_size(11.))
+        .text_size(px(font.size))
         .text_color(rgb(t.text_muted))
-        .child(stat_item(stats.lines, "editor_statusbar.line_count"))
-        .child(stat_item(stats.words, "editor_statusbar.word_count"))
-        .child(stat_item(stats.chars, "editor_statusbar.char_count"))
+        .child(SharedString::from(text))
         .into_any_element()
 }
 
-fn stat_item(n: u32, key: &'static str) -> AnyElement {
-    div()
-        .child(SharedString::from(tf(tr(key), &[("n", n.to_string())])))
-        .into_any_element()
+/// 数字千分号（3 位一逗，如 3,034）。
+fn thousands(n: u32) -> String {
+    let s = n.to_string();
+    let len = s.len();
+    s.chars().enumerate().fold(
+        String::with_capacity(s.len() + s.len() / 3),
+        |mut out, (i, c)| {
+            if i > 0 && (len - i) % 3 == 0 {
+                out.push(',');
+            }
+            out.push(c);
+            out
+        },
+    )
+}
+
+fn item(n: u32, key: &'static str) -> String {
+    tf(tr(key), &[("n", thousands(n))])
 }
