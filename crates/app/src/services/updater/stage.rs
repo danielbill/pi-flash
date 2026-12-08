@@ -374,14 +374,9 @@ fn finalize_payload(
             .join(pi_link::vendor::NODE_MODULES_REL),
     );
 
-    // 更新日志缓存（重启后的更新日志页直接读本地）
-    if !rel.body.is_empty() {
-        if let Some(p) = pi_link::paths::changelog_cache_file(ver) {
-            if let Some(parent) = p.parent() {
-                let _ = std::fs::create_dir_all(parent);
-            }
-            let _ = std::fs::write(&p, &rel.body);
-        }
+    // 旧版更新日志缓存目录（081 遗留，页面已改读包内 CHANGELOG）：顺手清扫
+    if let Some(p) = pi_link::paths::dir().map(|d| d.join("changelog-cache")) {
+        let _ = std::fs::remove_dir_all(p);
     }
     Ok(())
 }

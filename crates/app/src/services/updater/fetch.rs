@@ -1,7 +1,7 @@
 //! GitHub release 抓取与 last_seen 记账（081）：release API / 候选下载源
-//! 装配 / 更新日志按 tag 现拉 / last_seen 与更新日志缓存。自 updater.rs
-//! 拆出（090 重构）。itlq.9 超规拆分后下载引擎与进度通道在 `download`、
-//! 落位管线在 `stage`。
+//! 装配 / 更新日志按 tag 现拉 / last_seen 记账 / 包内 CHANGELOG 本地优先。
+//! 自 updater.rs 拆出（090 重构）。itlq.9 超规拆分后下载引擎与进度通道在
+//! `download`、落位管线在 `stage`。
 
 use super::*;
 use std::time::Duration;
@@ -180,14 +180,8 @@ pub(crate) fn write_last_seen(version: &str) {
     let _ = pi_link::config::write_json(&p, &serde_json::json!({ "last_seen_version": version }));
 }
 
-pub(crate) fn read_changelog_cache(version: &str) -> Option<String> {
-    std::fs::read_to_string(pi_link::paths::changelog_cache_file(version)?)
-        .ok()
-        .filter(|s| !s.trim().is_empty())
-}
-
 /// 包内 CHANGELOG（080：release.sh 把双语说明拷进载荷根，与 exe 同目录）。
-/// 当前版本的日志本地就有且与 Release 正文同源——缓存 miss 时本地优先，
+/// 当前版本的日志本地就有且与 Release 正文同源——更新日志页本地优先，
 /// 读不到（debug 构建 exe 在 target\\debug 旁无包内文件、异版请求）才回落
 /// 现拉。双语同页对齐 Release 正文形状：中文全文 + `<!-- EN -->` 分隔行 +
 /// 英文全文（英文版存在且非空才拼，与 release.sh 打包条件一致；渲染时
