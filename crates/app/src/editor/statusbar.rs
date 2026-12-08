@@ -59,7 +59,12 @@ pub(crate) fn editor_statusbar(chat: &Chat, path: &Path) -> AnyElement {
         .items_center()
         .px(px(editor_statusbar::PAD))
         .bg(rgb(t.chrome)) // 与 topbar/控制面板底部标签栏同色（用户定夺 2026-12-08）
-        .border_1()
+        // 靠边一侧不画描边（用户定夺 2026-12-08）：贴底贴侧两缘无 border；
+        // 顶沿（贴编辑区）与远离窗缘的侧沿保留分隔线
+        .border_t_1()
+        .border_b_0()
+        .when(chat.layout.panel_right, |d| d.border_l_0().border_r_1())
+        .when(!chat.layout.panel_right, |d| d.border_l_1().border_r_0())
         .border_color(rgb(t.border))
         .rounded_tl(tl)
         .rounded_tr(tr_r)
