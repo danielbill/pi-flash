@@ -22,13 +22,13 @@ use crate::ui::tokens::editor_statusbar;
 /// （图片/灰屏）无统计，调用侧不挂。
 pub(crate) fn editor_statusbar(chat: &Chat, path: &Path) -> AnyElement {
     let t = T();
-    // 选中态（023 二期）：有选区显示选中区间三件，无选区回全文统计
-    let stats = chat
-        .ws
-        .file_cache
-        .get(path)
-        .map(|f| f.sel_stats.or(Some(f.stats)))
-        .flatten()
+    // 选中态（023 二期）：有选区显示选中区间的字/字符两件（用户定夺
+    // 2026-12-08：选中态行数有歧义——选区不含尾换行时跨行也只算 1 行，
+    // 去掉行件只留后两组），无选区回全文三件；宽随内容自动缩短
+    let ft = chat.ws.file_cache.get(path);
+    let sel_active = ft.map(|f| f.sel_stats.is_some()).unwrap_or(false);
+    let stats = ft
+        .map(|f| f.sel_stats.unwrap_or(f.stats))
         .unwrap_or_default();
     // 字体族 + 字号全随「面板字体」槽位（用户定夺 2026-12-08）
     let font = crate::appearance::panel_font();
@@ -43,13 +43,21 @@ pub(crate) fn editor_statusbar(chat: &Chat, path: &Path) -> AnyElement {
         (r, zero, zero, zero) // 面板在左 → 状态栏贴右缘 → 外上角 = 左上
     };
 
-    // 三件两空格相连（数字千分号；量词/单位在三语键内自带）
-    let text = format!(
-        "{}  {}  {}",
-        item(stats.lines, "editor_statusbar.line_count"),
-        item(stats.words, "editor_statusbar.word_count"),
-        item(stats.chars, "editor_statusbar.char_count"),
-    );
+    // 三件两空格相连（数字千分号；量词/单位在三语键内自带）；选中态两件
+    let text = if sel_active {
+        format!(
+            "{}  {}",
+            item(stats.words, "editor_statusbar.word_count"),
+            item(stats.chars, "editor_statusbar.char_count"),
+        )
+    } else {
+        format!(
+            "{}  {}  {}",
+            item(stats.lines, "editor_statusbar.line_count"),
+            item(stats.words, "editor_statusbar.word_count"),
+            item(stats.chars, "editor_statusbar.char_count"),
+        )
+    };
 
     div()
         .absolute()

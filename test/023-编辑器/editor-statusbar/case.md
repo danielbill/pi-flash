@@ -15,7 +15,9 @@
 全随面板字体槽位（panel_font，不套 ui_size）。四改（m00390）：唯一圆弧角缩小到 15px。
 
 二期（2026-12-08）：选中态实时统计——拖选/键盘选中时状态栏切到选中
-区间三件（x 行 y 个字 z 个字符，同口径同键），无选区回全文。实现：
+区间两件（y 个字 z 个字符，同口径同键；行数在选中态有歧义——选区
+不含尾换行时跨行也只算 1 行，用户定夺去掉只留后两组），无选区回
+全文三件，宽随内容自动缩短。实现：
 vendor 补 `InputState::selected_range()` pub getter（升级复核点），
 app 侧 observe(ed) 驱动（InputEvent 无选区事件）；offset 未变 O(1)
 跳过（sel_cache），选中区间扫描 O(选中长度)（stats::compute_range，
