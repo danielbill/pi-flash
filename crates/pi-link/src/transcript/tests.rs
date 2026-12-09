@@ -323,9 +323,11 @@ fn tool_origin_buckets_four_ways() {
     assert_eq!(tool_origin("powershell"), ToolOrigin::Core);
     assert_eq!(tool_origin("codemode"), ToolOrigin::Core);
     assert_eq!(tool_origin("tool_search"), ToolOrigin::Core);
-    // Flash = PF 生态（三宿主扩展 + plan 模式 + 046-S6 计划任务 + PF 插件 bac）；
-    // 四工具合一后旧名不再进 FLASH_TOOLS（面板只列活跃工具），建卡双名兼容在 app 侧
-    assert_eq!(tool_origin("subagent"), ToolOrigin::Flash);
+    // Flash = PF 生态（三宿主扩展 + plan 模式 + 046-S6 计划任务 + PF 插件 bac）
+    assert_eq!(tool_origin("agent"), ToolOrigin::Flash);
+    assert_eq!(tool_origin("subagent_send"), ToolOrigin::Flash);
+    assert_eq!(tool_origin("subagent_list"), ToolOrigin::Flash);
+    assert_eq!(tool_origin("subagent_interrupt"), ToolOrigin::Flash);
     assert_eq!(tool_origin("pfctx_manager"), ToolOrigin::Flash);
     assert_eq!(tool_origin("run_async"), ToolOrigin::Flash);
     assert_eq!(tool_origin("query_tasks"), ToolOrigin::Flash);
@@ -349,7 +351,7 @@ fn grouped_tools_fixed_order_and_alphabetical() {
         decl("write"),
         decl("pfctx_manager"),
         decl("bash"),
-        decl("subagent"),
+        decl("agent"),
         decl("run_async"),
         decl("read"),
         decl("mcp"),
@@ -369,7 +371,7 @@ fn grouped_tools_fixed_order_and_alphabetical() {
     let names: Vec<&str> = groups[1].1.iter().map(|d| d.name.as_str()).collect();
     assert_eq!(
         names,
-        vec!["pfctx_manager", "run_async", "session_recall", "subagent"]
+        vec!["agent", "pfctx_manager", "run_async", "session_recall"]
     );
     let names: Vec<&str> = groups[2].1.iter().map(|d| d.name.as_str()).collect();
     assert_eq!(names, vec!["web_search"]);

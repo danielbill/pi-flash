@@ -9,7 +9,7 @@ fn assistant_with_calls(ids: &[&str]) -> Msg {
             .map(|id| Block::ToolCall {
                 content_index: 0,
                 id: (*id).into(),
-                name: "subagent".into(),
+                name: "agent".into(),
                 args: "{}".into(),
                 result: String::new(),
                 is_error: false,

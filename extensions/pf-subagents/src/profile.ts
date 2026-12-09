@@ -107,7 +107,7 @@ export const TOOL_TIER_WHITELISTS: Record<Exclude<ToolTier, "inherit">, readonly
 	"read-only": ["read", "grep", "find", "ls"],
 	// Default coding set plus the codemode/tool_search infrastructure (M2.5).
 	default: ["read", "bash", "edit", "write", "codemode", "tool_search"],
-	// Every built-in tool; `subagent` is absent by construction (children cannot delegate).
+	// Every built-in tool; `agent` is absent by construction (children cannot delegate).
 	full: ["bash", "read", "edit", "write", "grep", "find", "ls", "codemode", "tool_search"],
 	// full+ = full toolset + the profile's own pi-extension/MCP selection
 	// (044-0: 档位选 full+ 时额外挂 extensions/mcp 清单)。
@@ -116,7 +116,7 @@ export const TOOL_TIER_WHITELISTS: Record<Exclude<ToolTier, "inherit">, readonly
 
 export interface Profile {
 	id: string;
-	/** Delegation handle + display name (2026-11-10 重定义)：模型在 `subagent`
+	/** Delegation handle + display name (2026-11-10 重定义)：模型在 `agent`
 	 * 工具的 `profile` 参数里传它；全局唯一（PF 强制）。`undefined` = 迁移
 	 * 残留，展示回落到 id。 */
 	name?: string;

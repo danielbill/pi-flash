@@ -310,7 +310,7 @@ export class SubagentManager {
 					// 以为「续聊」这条路断了，转头重派一个（044-5 §4.6）。
 					const file = record.descriptor.sessionFile;
 					const hint = record.state === "settled" && file
-						? `settled; continue it with subagent({ action: "spawn", resumeFrom: "${file}" })`
+						? `settled; continue it with agent({ resumeFrom: "${file}" })`
 						: record.state === "settled"
 							? "settled"
 							: "not accepting input";
@@ -422,7 +422,7 @@ export class SubagentManager {
 			.map((record) => {
 				const descriptor = { ...record.descriptor };
 				// 结算只改内存 descriptor，宿主读到的是拷贝；留下 "active" 的快照会让
-				// subagent list 报「还在跑」——模型据此去 sleep 轮询。已经 settled 的
+				// subagent_list 报「还在跑」——模型据此去 sleep 轮询。已经 settled 的
 				// 记录一律归一成终态，快照与真实状态永不分叉。
 				if (record.state === "settled" && descriptor.phase === "active") {
 					descriptor.phase =

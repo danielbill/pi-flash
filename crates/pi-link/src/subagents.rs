@@ -32,7 +32,7 @@ pub fn dev_enabled() -> bool {
 /// 兜底，env `PI_FLASH_SUBAGENTS` 仍可强关。
 ///
 /// 2026-11-08 真机 bug：旧实现只查开发旗标，设置页关掉开关后扩展照挂、
-/// `subagent` 工具（合一前为 `agent`/`subagent_*` 四件）照常注入。宿主意愿必须在这里 AND 进来
+/// `agent` / `subagent_*` 四件工具照常注入。宿主意愿必须在这里 AND 进来
 /// ——pi-link 看不到 PF 设置，决策由调用方传参。
 pub fn mount_target(host_allows: bool) -> Option<PathBuf> {
     decide(host_allows, dev_enabled(), ext_path())

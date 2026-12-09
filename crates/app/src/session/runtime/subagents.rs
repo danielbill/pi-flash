@@ -17,7 +17,7 @@
 //!   补终态（后台派发的 toolResult 只是 ack）
 //!
 //! 会话重开（`project_rpc_messages` 整表替换）时用 [`SubagentLedger::reset_and_seed`]
-//! 从快照一次性重建：历史轮次只能从 transcript 的 `subagent` 块恢复（嵌套
+//! 从快照一次性重建：历史轮次只能从 transcript 的 `agent` 块恢复（嵌套
 //! 调用留不下块，历史点无法回放——本会话内实时路径不受影响）。
 
 use std::collections::HashMap;
@@ -25,17 +25,8 @@ use std::collections::HashMap;
 use crate::session::messages::Msg;
 use crate::session::subagent_panel::DotTone;
 
-/// 扩展 pf-subagents 注册的派发工具名（`extensions/pf-subagents/src/index.ts`
-/// `TOOL_NAME`；2026-12-09 四工具合一：agent/subagent_send/subagent_interrupt/
-/// subagent_list → 单一 `subagent` + action 方法）。
-pub(crate) const SUBAGENT_TOOL: &str = "subagent";
-/// 合一前的旧工具名：重开旧会话时 transcript 快照重建仍要认它。
-pub(crate) const SUBAGENT_TOOL_LEGACY: &str = "agent";
-
-/// 卡片/账本/面板的建卡口径：新名 `subagent`，或合一前的旧名 `agent`。
-pub(crate) fn is_subagent_tool(name: &str) -> bool {
-    name == SUBAGENT_TOOL || name == SUBAGENT_TOOL_LEGACY
-}
+/// 扩展 pf-subagents 注册的派发工具名（`extensions/pf-subagents/src/index.ts` `TOOL_NAME`）。
+pub(crate) const AGENT_TOOL: &str = "agent";
 
 /// 子会话终态（与扩展 `SubagentResult.stopReason` 同口径）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -145,7 +136,7 @@ impl SubagentLedger {
         args: Option<&serde_json::Value>,
         branch_gen: u64,
     ) -> bool {
-        if !is_subagent_tool(tool_name) || tool_call_id.is_empty() {
+        if tool_name != AGENT_TOOL || tool_call_id.is_empty() {
             return false;
         }
         if let Some(rec) = self.by_call.get_mut(tool_call_id) {
@@ -199,7 +190,7 @@ impl SubagentLedger {
         fallback_turn: usize,
         branch_gen: u64,
     ) -> bool {
-        if !is_subagent_tool(tool_name) || tool_call_id.is_empty() {
+        if tool_name != AGENT_TOOL || tool_call_id.is_empty() {
             return false;
         }
         let child_id = details

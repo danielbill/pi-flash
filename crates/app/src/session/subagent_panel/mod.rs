@@ -151,7 +151,7 @@ impl Chat {
     }
 
     /// 子代理行【停止】：扩展命令 `/pf-subagent-stop <child_id>`（pf-subagents
-    /// 的 `subagent { action: "interrupt" }` 同一实现；RPC 没有工具调用通道，扩展命令是
+    /// 的 `subagent_interrupt` 同一实现；RPC 没有工具调用通道，扩展命令是
     /// 用户能调同一能力的唯一入口）。扩展没装/没注册 → 不发（不吃 prompt
     /// 变成一轮对话）。
     pub(crate) fn subagent_stop(&mut self, child_id: &str, cx: &mut gpui::Context<Self>) {
@@ -285,8 +285,7 @@ impl Chat {
                 else {
                     continue;
                 };
-                // 合一双名：新名 `subagent`，旧转录里的 `agent` 同口径。
-                if !crate::session::runtime::is_subagent_tool(name) {
+                if name != "agent" {
                     continue;
                 }
                 let sf = details
@@ -393,7 +392,7 @@ pub(crate) fn project_turn_agent_calls(
                         ..
                     } = b
                     {
-                        if crate::session::runtime::is_subagent_tool(name) {
+                        if name == crate::session::runtime::AGENT_TOOL {
                             let (label, profile) = seed_labels(args);
                             slot.push(AgentCallSeed {
                                 id: id.clone(),

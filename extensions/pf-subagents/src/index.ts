@@ -38,17 +38,11 @@ import {
 	type ModuleConfigReadResult,
 	type ModuleConfigSyncResult,
 } from "./module-config.ts";
-import { SUBAGENT_ACTIONS, SUBAGENT_PARAMETERS, actionFailure, delegationDescription, runDelegation, subagentAction } from "./tool.ts";
+import { DELEGATION_PARAMETERS, delegationDescription, runDelegation } from "./tool.ts";
 
 // 044-0 模块设置：容量/深度/轮数/默认模型全部来自 `<profiles dir>/config.json`
 // （见 module-config.ts）。代码不写死天花板——上下界与值同源，改文件即生效。
-// 2026-12-09 四工具合一：agent / subagent_send / subagent_interrupt /
-// subagent_list 收敛为一个 `subagent` 工具 + `action` 方法（spawn/send/
-// interrupt/list，缺省 spawn）。
-const TOOL_NAME = "subagent";
-/// 旧转录兼容：合一前派发工具叫 `agent`，重开旧会话时 scanSessionBranch
-/// 的 ack 对账仍要认它，否则旧卡片永转。
-const LEGACY_TOOL_NAME = "agent";
+const TOOL_NAME = "agent";
 /// Must match `SUBAGENT_CHILD_MARKER` in `pi-link/src/sessions.rs`: the side-bar
 /// filter keys on this custom entry, never on `parentSession`.
 const CHILD_MARKER_TYPE = "subagent/child";
@@ -471,9 +465,7 @@ export function scanSessionBranch(ctx: ExtensionContext): BranchScan {
 		}
 		if (record.type !== "message") continue;
 		const message = record.message;
-		if (!message || message.role !== "toolResult") continue;
-		// 合一双名：新会话写 `subagent`，合一前的历史转录写 `agent`。
-		if (message.toolName !== TOOL_NAME && message.toolName !== LEGACY_TOOL_NAME) continue;
+		if (!message || message.role !== "toolResult" || message.toolName !== TOOL_NAME) continue;
 		const details = message.details as Record<string, unknown> | undefined;
 		if (!details) continue;
 		const childId = details.child_id;
@@ -590,30 +582,18 @@ export default function piSubagents(pi: ExtensionAPI): void {
 	// 清单带 frontmatter 摘要，模型按意图挑；点名句柄 = `name`（显示名，
 	// 全局唯一），id 是不可见句柄不出现在清单里。
 	const profiles = listProfilesSync(defaultProfilePaths(process.cwd()));
-	// 统一子代理工具（2026-12-09 四工具合一）：原 `agent` / `subagent_send` /
-	// `subagent_interrupt` / `subagent_list` 收敛为一个 `subagent` 工具，
-	// `action` 方法分发（spawn 缺省 / send / interrupt / list）；各方法的
-	// 返回语义与原工具逐字继承，schema 见 tool.ts SUBAGENT_PARAMETERS。
 	pi.registerTool({
 		name: TOOL_NAME,
 		label: "Subagent",
-		description: [
-			delegationDescription({
-				inheritsParentContext: false,
-				allowedProfiles: profiles.map((p) => p.name),
-				profileSummaries: profiles,
-				// B3①：容量上限进描述——模型按它节流，被拒也知道是等槽位重派
-				// 而不是放弃。
-				capacity: manager.capacity,
-			}),
-			// 其余三个方法的语义（与原单用途工具描述逐字对齐）。
-			"Other `action` methods: `send` delivers a follow-up message to a running or parked child " +
-				"(only local children accept input; external engines run once); `interrupt` stops a child's current work — " +
-				"running local children stop their turn (queued input and their own children are kept), settled children " +
-				"are a no-op; `list` returns a diagnostic snapshot of this session's children (id/phase/label/provider/depth) — " +
-				"NOT a polling API: you will be notified when a subagent finishes, so there is no need to check its status after dispatching.",
-		].join(" "),
-		// promptSnippet 进系统提示词的常驻工具清单（`- subagent: …` 行）——这行
+		description: delegationDescription({
+			inheritsParentContext: false,
+			allowedProfiles: profiles.map((p) => p.name),
+			profileSummaries: profiles,
+			// B3①：容量上限进描述——模型按它节流，被拒也知道是等槽位重派
+			// 而不是放弃。
+			capacity: manager.capacity,
+		}),
+		// promptSnippet 进系统提示词的常驻工具清单（`- agent: …` 行）——这行
 		// 是模型决定"要不要用这个工具"的第一触点，必须带政策不能只带机制
 		//（实测纯机械说明 = 模型从不主动委派，见 buglist 第五批）
 		promptSnippet:
@@ -623,17 +603,16 @@ export default function piSubagents(pi: ExtensionAPI): void {
 		// ② 系统提示词注入（dsh tool-subagent 末尾 section，pi 原生通道
 		//    promptGuidelines → Rules 节）。
 		promptGuidelines: [
-			// dsh 原文（tool 名换成我们的 subagent）
-			"Start independent delegations with `subagent` together in one assistant message and continue useful work while they run.",
+			// dsh 原文（tool 名换成我们的 agent）
+			"Start independent delegations with `agent` together in one assistant message and continue useful work while they run.",
 			// PF 追加：点名前也该主动派——自包含子任务不占主线
-			"Prefer `subagent` for self-contained subtasks (research, code search, multi-step checks) instead of doing them inline.",
+			"Prefer `agent` for self-contained subtasks (research, code search, multi-step checks) instead of doing them inline.",
 		],
 		// ③ 同帧并行执行标记
 		executionMode: "parallel",
-		parameters: SUBAGENT_PARAMETERS as unknown as never,
+		parameters: DELEGATION_PARAMETERS as unknown as never,
 		// 045 M2.1：声明后 codemode 脚本拿 structuredContent（而非文本），
-		// fan-out 结果可直接编程聚合。四个方法返回形状不同（send/interrupt/list
-		// 不产 childId），故不设 required。
+		// fan-out 结果可直接编程聚合。
 		outputSchema: {
 			type: "object",
 			properties: {
@@ -644,10 +623,8 @@ export default function piSubagents(pi: ExtensionAPI): void {
 				usage: { type: "object" },
 				durationMs: { type: "number" },
 				errorCode: { type: "string" },
-				delivered: { type: "boolean" },
-				outcome: { type: "string" },
-				children: { type: "array" },
 			},
+			required: ["childId"],
 		} as unknown as never,
 		exposure: "direct",
 		namespace: {
@@ -672,94 +649,6 @@ export default function piSubagents(pi: ExtensionAPI): void {
 					SubagentErrorCode.MODULE_DISABLED,
 					"子代理模块已在 PF 设置中停用（subagents.enabled=false）",
 				);
-			}
-			// action 分发（spawn 缺省）：send / interrupt / list 是轻控制方法，
-			// 逐字继承原单用途工具的返回语义；参数坏 → INVALID_ACTION 失败返回。
-			if (params.action !== undefined &&
-				!(typeof params.action === "string" &&
-					(SUBAGENT_ACTIONS as readonly string[]).includes(params.action))) {
-				return actionFailure(
-					SubagentErrorCode.INVALID_ACTION,
-					`unknown action ${JSON.stringify(params.action)} (expected one of: ${SUBAGENT_ACTIONS.join(", ")})`,
-				);
-			}
-			const action = subagentAction(params);
-			if (action === "send") {
-				const childId = String(params.childId ?? "").trim();
-				if (!childId || typeof params.message !== "string") {
-					return actionFailure(SubagentErrorCode.INVALID_ACTION, "action=send needs childId and message");
-				}
-				const activation = manager.activation(childId);
-				if (!activation) {
-					return {
-						content: [{ type: "text", text: `PROVIDER_UNKNOWN: unknown child ${childId}` }],
-						structuredContent: { errorCode: "PROVIDER_UNKNOWN" },
-						details: { errorCode: "PROVIDER_UNKNOWN" },
-						isError: true,
-					} as never;
-				}
-				try {
-					await activation.send(params.message);
-					return {
-						content: [{ type: "text", text: `delivered to ${childId}` }],
-						structuredContent: { childId, delivered: true },
-						details: { childId },
-					} as never;
-				} catch (error) {
-					const code = SubagentError.is(error) ? error.code : "ADMISSION_CLOSED";
-					return {
-						content: [{ type: "text", text: `${code}: ${(error as Error).message}` }],
-						structuredContent: { errorCode: code },
-						details: { errorCode: code },
-						isError: true,
-					} as never;
-				}
-			}
-			if (action === "interrupt") {
-				const childId = String(params.childId ?? "").trim();
-				if (!childId) {
-					return actionFailure(SubagentErrorCode.INVALID_ACTION, "action=interrupt needs childId");
-				}
-				try {
-					const outcome = await manager.interruptChild(childId);
-					return {
-						content: [{ type: "text", text: `${childId}: ${outcome}` }],
-						structuredContent: { childId, outcome },
-						details: { childId, outcome },
-					} as never;
-				} catch (error) {
-					const code = SubagentError.is(error) ? error.code : "PROVIDER_UNKNOWN";
-					return {
-						content: [{ type: "text", text: `${code}: ${(error as Error).message}` }],
-						structuredContent: { errorCode: code },
-						details: { errorCode: code },
-						isError: true,
-					} as never;
-				}
-			}
-			if (action === "list") {
-				const parentId = (ctx.sessionManager as unknown as { sessionFile?: string }).sessionFile ?? "draft";
-				const children = manager.list(parentId).map((d) => ({
-					childId: d.childId,
-					phase: d.phase,
-					label: d.label,
-					provider: d.provider,
-					depth: d.depth,
-					profile: d.profile,
-					stopReason: d.stopReason,
-				}));
-				return {
-					content: [
-						{ type: "text", text: "Snapshot only — do not poll: finished children notify you on their own." },
-						{ type: "text", text: JSON.stringify(children) },
-					],
-					structuredContent: { children },
-					details: { children },
-				} as never;
-			}
-			// spawn（缺省）：schema 层无 required，必填在此校验。
-			if (typeof params.prompt !== "string" || params.prompt.trim().length === 0) {
-				return actionFailure(SubagentErrorCode.INVALID_ACTION, "action=spawn needs a prompt");
 			}
 			const depth = currentDepthOf(ctx);
 			const parentId = (ctx.sessionManager as unknown as { sessionFile?: string }).sessionFile ?? "draft";
@@ -793,9 +682,57 @@ export default function piSubagents(pi: ExtensionAPI): void {
 		},
 	});
 
+	// ---- 控制工具（045 M3.3；schema 复用：全局一份，父/可续子共用语义）----
+
+	pi.registerTool({
+		name: "subagent_send",
+		label: "Subagent Send",
+		description:
+			"Send a follow-up message to a running or parked child agent (only local children accept input; external engines run once).",
+		promptSnippet: "Send more work to a running child agent",
+		parameters: {
+			type: "object",
+			properties: {
+				childId: { type: "string", description: "Child id, e.g. sub-1." },
+				message: { type: "string", description: "Follow-up message for the child." },
+			},
+			required: ["childId", "message"],
+		} as unknown as never,
+		exposure: "direct",
+		namespace: { name: "subagents" },
+		async execute(_toolCallId: string, params: Record<string, unknown>) {
+			const childId = String(params.childId ?? "");
+			const activation = manager.activation(childId);
+			if (!activation) {
+				return {
+					content: [{ type: "text", text: `PROVIDER_UNKNOWN: unknown child ${childId}` }],
+					structuredContent: { errorCode: "PROVIDER_UNKNOWN" },
+					details: { errorCode: "PROVIDER_UNKNOWN" },
+					isError: true,
+				} as never;
+			}
+			try {
+				await activation.send(String(params.message ?? ""));
+				return {
+					content: [{ type: "text", text: `delivered to ${childId}` }],
+					structuredContent: { childId, delivered: true },
+					details: { childId },
+				} as never;
+			} catch (error) {
+				const code = SubagentError.is(error) ? error.code : "ADMISSION_CLOSED";
+				return {
+					content: [{ type: "text", text: `${code}: ${(error as Error).message}` }],
+					structuredContent: { errorCode: code },
+					details: { errorCode: code },
+					isError: true,
+				} as never;
+			}
+		},
+	});
+
 	// 044【停止】的用户入口（与 pf-taskrunner `pf-task-stop` 同机制）：
 	// PF 功能栏子代理行的停止钮发 `/pf-subagent-stop <childId>` → 与模型
-	// 调 `subagent { action: "interrupt" }` 完全同一条路径（manager.interruptChild）。
+	// 调 `subagent_interrupt` 完全同一条路径（manager.interruptChild）。
 	pi.registerCommand("pf-subagent-stop", {
 		description: "中断一个子代理（PF 功能栏停止按钮）",
 		handler: async (args) => {
@@ -809,7 +746,77 @@ export default function piSubagents(pi: ExtensionAPI): void {
 		},
 	});
 
-		pi.on("session_start", async (_event, ctx) => {
+	pi.registerTool({
+		name: "subagent_interrupt",
+		label: "Subagent Interrupt",
+		description:
+			"Interrupt a child agent. Running local children stop their current turn (queued input and their own children are kept); settled children are a no-op.",
+		promptSnippet: "Stop a child agent's current work",
+		parameters: {
+			type: "object",
+			properties: { childId: { type: "string" } },
+			required: ["childId"],
+		} as unknown as never,
+		exposure: "direct",
+		namespace: { name: "subagents" },
+		async execute(_toolCallId: string, params: Record<string, unknown>) {
+			const childId = String(params.childId ?? "");
+			try {
+				const outcome = await manager.interruptChild(childId);
+				return {
+					content: [{ type: "text", text: `${childId}: ${outcome}` }],
+					structuredContent: { childId, outcome },
+					details: { childId, outcome },
+				} as never;
+			} catch (error) {
+				const code = SubagentError.is(error) ? error.code : "PROVIDER_UNKNOWN";
+				return {
+					content: [{ type: "text", text: `${code}: ${(error as Error).message}` }],
+					structuredContent: { errorCode: code },
+					details: { errorCode: code },
+					isError: true,
+				} as never;
+			}
+		},
+	});
+
+	pi.registerTool({
+		name: "subagent_list",
+		label: "Subagent List",
+		description: "List this session's child agents with id, phase, label, provider and depth. This is a diagnostic snapshot, NOT a polling API: you will be notified when a subagent finishes, so there is no need to check its status after dispatching.",
+		promptSnippet: "List delegated child agents",
+		parameters: { type: "object", properties: {} } as unknown as never,
+		exposure: "direct",
+		namespace: { name: "subagents" },
+		async execute(
+			_toolCallId: string,
+			_params: Record<string, unknown>,
+			_signal: AbortSignal | undefined,
+			_onUpdate: unknown,
+			ctx: ExtensionContext,
+		) {
+			const parentId = (ctx.sessionManager as unknown as { sessionFile?: string }).sessionFile ?? "draft";
+			const children = manager.list(parentId).map((d) => ({
+				childId: d.childId,
+				phase: d.phase,
+				label: d.label,
+				provider: d.provider,
+				depth: d.depth,
+				profile: d.profile,
+				stopReason: d.stopReason,
+			}));
+			return {
+				content: [
+					{ type: "text", text: "Snapshot only — do not poll: finished children notify you on their own." },
+					{ type: "text", text: JSON.stringify(children) },
+				],
+				structuredContent: { children },
+				details: { children },
+			} as never;
+		},
+	});
+
+	pi.on("session_start", async (_event, ctx) => {
 		// A child session reopened by the host has no in-memory depth yet.
 		// The scan also feeds orphan reconciliation below — one sweep for both.
 		const scan = restoreChildDepth(ctx);

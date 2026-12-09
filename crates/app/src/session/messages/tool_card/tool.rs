@@ -38,9 +38,9 @@ pub(crate) fn render_tool_card(
         }
         return gpui::div();
     }
-    // 044：subagent 专属卡（扩展 pf-subagents 的 subagent 工具）——数据源为
+    // 044：subagent 专属卡（扩展 pf-subagents 的 agent 工具）——数据源为
     // 扩展 details（snake_case），不走通用 diff/preview 主流程。
-    if crate::session::runtime::is_subagent_tool(name) {
+    if name == "agent" {
         return render_subagent_card(
             msg_ix,
             content_index,

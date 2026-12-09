@@ -357,11 +357,7 @@ impl SessionRuntime {
                 // 运行期完全不可见。这里把 partialResult.details 合入对应
                 // ToolCall 块（先限定 agent 卡：running/failed 状态即时化的
                 // 唯一消费者）；正文仍走 toolResult 主通道避免双写。
-                if kind == "tool_execution_update"
-                    && value["toolName"]
-                        .as_str()
-                        .is_some_and(crate::session::runtime::is_subagent_tool)
-                {
+                if kind == "tool_execution_update" && value["toolName"].as_str() == Some("agent") {
                     if let (Some(tcid), Some(det)) = (
                         value["toolCallId"].as_str(),
                         value["partialResult"]["details"].as_object(),

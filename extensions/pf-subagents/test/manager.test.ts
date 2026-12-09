@@ -289,7 +289,7 @@ describe("SubagentManager parent delivery + control", () => {
 	// 真机 2026-11-07 回归：background 交付（tool 层立即返回）后无人 await——
 	// settle 必须由运行结束自驱，否则槽位永不归还（容量池 5 槽全漏，第 6 个
 	// 委派永远 CAPACITY_REACHED）、onCompleted 通知永不发出、descriptor 永远
-	// 卡在 active（list 假活）。
+	// 卡在 active（subagent_list 假活）。
 	it("settles a parent-delivery child on run completion without a waiting caller", async () => {
 		const completed: string[] = [];
 		const { manager, provider } = setup({}, { onCompleted: (r) => completed.push(r.text) });

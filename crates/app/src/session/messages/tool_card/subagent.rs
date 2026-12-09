@@ -141,9 +141,7 @@ pub(super) fn render_subagent_card(
     //   派发失败 = 子代理根本没跑起来——PF 容量闸（CAPACITY_REACHED）、
     //              provider 侧拒绝/并发（START_REJECTED 归一）、深度/资料
     //              校验（DEPTH_LIMIT / PROFILE_INVALID / PROVIDER_UNKNOWN /
-    //              BACKEND_UNSUPPORTED / DUPLICATE_CHILD）、统一工具参数坏
-    //              （INVALID_ACTION，2026-12-09 四工具合一：各方法必填在
-    //              execute 校验）
+    //              BACKEND_UNSUPPORTED / DUPLICATE_CHILD）
     //   执行异常 = 跑起来后的失败——轮次用尽（max_looped/MAX_TURNS）、
     //              意外中断（aborted）、provider 服务侧异常（PROVIDER_ERROR）
     //              及其他一切非派发分码。**result 已到但 stopReason ≠
@@ -151,7 +149,7 @@ pub(super) fn render_subagent_card(
     //              settle 不带 error_code，此前落「运行中」分支转圈到永远）
     //   任务完成 = result 到且 stopReason==completed 且无错
     //   运行中   = 其余（`.....`）
-    const DISPATCH_CODES: [&str; 8] = [
+    const DISPATCH_CODES: [&str; 7] = [
         "CAPACITY_REACHED",
         "START_REJECTED",
         "DEPTH_LIMIT",
@@ -159,7 +157,6 @@ pub(super) fn render_subagent_card(
         "BACKEND_UNSUPPORTED",
         "PROFILE_INVALID",
         "DUPLICATE_CHILD",
-        "INVALID_ACTION",
     ];
     let errored = is_error || error_code.is_some();
     let dispatch_failed = error_code.is_some_and(|c| DISPATCH_CODES.contains(&c));

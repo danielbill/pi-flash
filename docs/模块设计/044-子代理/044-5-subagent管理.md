@@ -1,19 +1,18 @@
 # 044-5 subagent 管理（扩展设计）
 
 > 状态：**现行**，实现于 `extensions/pf-subagents`（pi package 扩展，CLI / pi-flash / 任何宿主都能加载；不做宿主内置、不做引擎内置）。
-> **2026-12-09 四工具合一**：原 `agent` / `subagent_send` / `subagent_interrupt` / `subagent_list` 四个 registerTool 收敛为单一 `subagent` 工具 + `action` 方法（`spawn` 缺省 / `send` / `interrupt` / `list`，语义与原单用途工具逐字继承）；schema 无 required，各方法必填在 execute 校验（坏参 `INVALID_ACTION`）。宿主建卡/账本/面板按名匹配一律双名兼容（新 `subagent` + 旧转录 `agent`）。
 > 宿主侧配套见 `044-0`（产品/渲染）与 `044-1`（Settings 页）；检索层见 `044-3`。
-> **构建门**：开发旗标 `dev-flags.json` `"subagents"` / env `PI_FLASH_SUBAGENTS`，**默认开**（发布包子代理可见），改动重启生效；用户面另有运行时开关（044-1「启用模块」，不挂扩展即派发工具不注册）。
+> **构建门**：开发旗标 `dev-flags.json` `"subagents"` / env `PI_FLASH_SUBAGENTS`，**默认开**（发布包子代理可见），改动重启生效；用户面另有运行时开关（044-1「启用模块」，不挂扩展即四件工具不注册）。
 
 ## 1 框架骨架（七个组件）
 
 1. **服务层（扩展内 SubagentManager）**：统一启动、消息准入、容量、父子所有权、结算与释放；"兑现即发布"——启动仅在子级已接受且可取消后返回。
 2. **provider 注册表**：具名后端，按名称路由。两个进程内后端：`spawn`（全新上下文）/ `fork`（带父转录）；外部后端（ACP / Claude Code / Codex）未实现。**能力声明协商**：每个 provider 声明 `continuable` / `depthLimit` / `modelOptions` / `worktree`，请求不满足的能力 → 稳定分码显式拒绝，**绝不静默降级**。
 3. **派发即返回**（唯一常规形态）：工具只准入子级并返回 childId，答案由结算消息送回，父轮**永远不会**被子代理占住。`caller`（await 即工具结果）只留给需要内联结果的程序化调用方（code-mode 聚合），必须显式 `blocking: true`——这是唯一会让父轮挂起的入口。
-4. **容量⊥深度分离**：每父会话在线名额（默认 3，设置页可配 2-10），**耗尽即拒不排队**（`CAPACITY_REACHED`）；名额与 `maxTurns`、委派深度预算相互独立。深度默认 1（PF 恒定 1、禁套娃，设置页不暴露；构造期子会话 loader 不装配本扩展）。容量/深度/开关**事实源 = 投影 `<PF数据目录>/ext-context.json` 的 `subagents` 段**（001-2；`module-config.ts::readSubagentsProjection`，capacity / max_depth / enabled）——扩展每次委派入口重读（`syncModuleConfig`）所以改完即生效、不重启；`enabled=false` 时 `subagent` 工具直接拒绝（`MODULE_DISABLED`）。回退链固定：投影（version 匹配）→ legacy `<profiles dir>/config.json`（`capacity` / `maxDepth` 各一组 `{default,min,max}`，`maxTurns` 仍以此文件为准；**模块级 `model` 已废除**——默认模型只有 profile frontmatter `model:` 与调用级 `model` 参数两条路，都没写 = 继承父会话模型；残留 `model` 键按未知键忽略，PF 启动/写容量时清除）→ 扩展内置 FALLBACK(8)；**投影坏档/版本不匹配 = 保持现值不覆盖在跑上限**，problem 上报。PF 设置页改动写 hub `subagents` section（投影为扩展契约源）并**双写一版** legacy `config.json`（`pi-link/agents/module_config.rs`，给未升级扩展留活路）。env 值传导已全退役（`PI_SUBAGENTS_CAPACITY` / `PI_SUBAGENTS_MAX_DEPTH` / `PI_FLASH_APP_SETTINGS` 不再由 spawn 传递；`PI_FLASH_APP_SETTINGS` 扩展侧仅保留 dirname 读取兼容），路径类只留 `PI_SUBAGENTS_PROFILES_DIR` / `PI_FLASH_DIR`（001-2 §5）。
+4. **容量⊥深度分离**：每父会话在线名额（默认 3，设置页可配 2-10），**耗尽即拒不排队**（`CAPACITY_REACHED`）；名额与 `maxTurns`、委派深度预算相互独立。深度默认 1（PF 恒定 1、禁套娃，设置页不暴露；构造期子会话 loader 不装配本扩展）。容量/深度/开关**事实源 = 投影 `<PF数据目录>/ext-context.json` 的 `subagents` 段**（001-2；`module-config.ts::readSubagentsProjection`，capacity / max_depth / enabled）——扩展每次委派入口重读（`syncModuleConfig`）所以改完即生效、不重启；`enabled=false` 时 `agent` 工具直接拒绝（`MODULE_DISABLED`）。回退链固定：投影（version 匹配）→ legacy `<profiles dir>/config.json`（`capacity` / `maxDepth` 各一组 `{default,min,max}`，`maxTurns` 仍以此文件为准；**模块级 `model` 已废除**——默认模型只有 profile frontmatter `model:` 与调用级 `model` 参数两条路，都没写 = 继承父会话模型；残留 `model` 键按未知键忽略，PF 启动/写容量时清除）→ 扩展内置 FALLBACK(8)；**投影坏档/版本不匹配 = 保持现值不覆盖在跑上限**，problem 上报。PF 设置页改动写 hub `subagents` section（投影为扩展契约源）并**双写一版** legacy `config.json`（`pi-link/agents/module_config.rs`，给未升级扩展留活路）。env 值传导已全退役（`PI_SUBAGENTS_CAPACITY` / `PI_SUBAGENTS_MAX_DEPTH` / `PI_FLASH_APP_SETTINGS` 不再由 spawn 传递；`PI_FLASH_APP_SETTINGS` 扩展侧仅保留 dirname 读取兼容），路径类只留 `PI_SUBAGENTS_PROFILES_DIR` / `PI_FLASH_DIR`（001-2 §5）。
 5. **中断**：本地子级 = 停当前轮次、保留队列与后代；已结束（settling/settled）子级 = 空操作容忍；未知 childId = `PROVIDER_UNKNOWN`。父 turn 中止 = 子代理级联中止（signal 级联）。
 6. **稳定失败分码**：`CAPACITY_REACHED` / `PROFILE_INVALID` / `DEPTH_LIMIT` / `NOT_RESUMABLE` / `MODULE_DISABLED` / `BACKEND_UNSUPPORTED` / `ABORTED` 等（全集见 `errors.ts` 与 044-0 错误管理）——宿主与 codemode 脚本按码编程，不解析自由文本。
-7. **子代理目录（catalog）**：manager 内存记录（childId/provider/label/depth/phase/usage/stats，含已结算历史）；统一工具的 `action: "list"` 读它。宿主面板**不读** catalog——宿主观测从主会话消息推导（见 044-3）。
+7. **子代理目录（catalog）**：manager 内存记录（childId/provider/label/depth/phase/usage/stats，含已结算历史）；`subagent_list` 读它。宿主面板**不读** catalog——宿主观测从主会话消息推导（见 044-3）。
 
 ## 2 pi 核心机制映射
 
@@ -21,7 +20,7 @@
 |---|---|
 | activation 结算与结果 | 默认 `parent` 投递：派发只回 childId，终态走结算消息；`blocking: true` 时 await 即工具结果（nested-call，`parentToolCallId` 记账、`nestedCalls` 有界清单、usage 逐层上卷为 pi 原生） |
 | 结构化输出 | `outputSchema` + `structuredContent` |
-| 并行 fan-out | codemode：`Promise.all([tools.subagent(…), …])`（direct 暴露，脚本可调）；分类汇总类任务只有结论进模型 |
+| 并行 fan-out | codemode：`Promise.all([tools.agent(…), …])`（direct 暴露，脚本可调）；分类汇总类任务只有结论进模型 |
 | 驻留子会话 | 子会话是**一等公民 pi session**：独立 JSONL、`parentSession` header、自己的 codemode/tool_search/MCP（`extensionFactories` 显式装配） |
 | 冷恢复与孤儿 | 子会话 `subagent/child` custom entry 记深度（`restoreChildDepth`）；重开会话单趟扫描（`scanSessionBranch`）兼做孤儿对账——无终态记录且不在跑的派发 ack 补一条 `aborted` 终态消息（不唤醒轮次） |
 | 完成通知（parent） | `subagent-settled` custom entry 当帧落盘（宿主切卡）+ toast `ctx.ui.notify`（人看）+ `pi.sendMessage(customType: subagent-completion)` 进父会话（模型看）；空闲 `triggerTurn` 唤醒、流式 `steer` 注入当前轮；三段式结算见 §4 |
@@ -31,7 +30,7 @@
 ## 3 工具面：一个工具，两个入口
 
 ```
-subagent({ action: "spawn", prompt, profile?, model?, cwd?, label?, maxloop?, resumeFrom?, blocking? })
+agent(prompt, { profile?, model?, cwd?, label?, maxloop?, resumeFrom?, blocking? })
   → { childId, status: "started" }        # 默认：立即返回，终态走完成通知
   → { childId, text, stopReason, … }      # 仅 blocking: true
 
@@ -53,7 +52,7 @@ subagent({ action: "spawn", prompt, profile?, model?, cwd?, label?, maxloop?, re
 描述由以下成分拼装（注册期生成，静态字符串）：
 
 - **异步契约**：`This tool starts an independently managed subagent and immediately returns its id: it never parks your turn. …`——点名派发不占父轮、完成通知自带最终答案；
-- **反轮询指令**：`do not wait for the child and do not poll it (no sleep, no repeated subagent calls to check status)`；
+- **反轮询指令**：`do not wait for the child and do not poll it (no sleep, no repeated subagent_list/status checks)`；
 - **冷恢复指引**：`To continue a child whose run already ended … pass resumeFrom with its session file`；
 - **profile 清单**：注册期扫盘逐条列 `name: description (tools: 档位)`，模型按意图点名；
 - **容量注入**：`At most <N> subagents run concurrently … if a call is rejected with CAPACITY_REACHED, re-issue it once an earlier delegation settles`；
@@ -65,12 +64,12 @@ subagent({ action: "spawn", prompt, profile?, model?, cwd?, label?, maxloop?, re
 
 ```
 started subagent <id> — it runs in the background. Do NOT poll for it (no `sleep`,
-no repeated `subagent { action: "list" }`): its result arrives as a notification on its own.
+no repeated `subagent_list`): its result arrives as a notification on its own.
 ```
 
-**反轮询契约**：每一条派发结果都必须点名 `sleep` / `list` 轮询为非法；工具描述与 list 方法语义句里不得出现 `wait for the results` 类措辞（会被模型读成「去等」）。
+**反轮询契约**：每一条派发结果都必须点名 `sleep` / `subagent_list` 轮询为非法；工具描述与 `subagent_list` 描述里不得出现 `wait for the results` 类措辞（会被模型读成「去等」）。
 
-`action: "list"`（原 `subagent_list` 工具）同款约束：描述声明它是 **diagnostic snapshot, NOT a polling API**，
+`subagent_list` 同款约束：描述声明它是 **diagnostic snapshot, NOT a polling API**，
 结果首行固定为 `Snapshot only — do not poll: finished children notify you on their own.`；
 `manager.list()` 对已 `settled` 的记录强制归一到终态（`stopReason` → completed/
 interrupted/failed），快照里不残留 `active`。
@@ -82,7 +81,7 @@ interrupted/failed），快照里不残留 `active`。
 | stop_reason | 行 |
 |---|---|
 | `completed` | `Background subagent <childId> finished. Its closing message follows. It will do no further work unless you send it more.` |
-| `aborted` | `Background subagent <childId> was stopped before it finished. Its closing message follows.` + 可续时附 `Resume it with subagent({ action: "spawn", resumeFrom: "<file>" }) …` |
+| `aborted` | `Background subagent <childId> was stopped before it finished. Its closing message follows.` + 可续时附 `Resume it with agent(prompt, { resumeFrom: "<file>" }) …` |
 | `max_turns` | `Background subagent <childId> ran out of turn budget before it finished. Its closing message follows.` + 同上续跑指引 |
 | `error` / 其他 | `Background subagent <childId> failed before it finished. (<error_code>) Its closing message follows.` |
 
@@ -111,25 +110,24 @@ pi.sendMessage({ customType: COMPLETION_TYPE, content, display: true, details },
   ctx.isIdle() ? { triggerTurn: true } : { deliverAs: "steer" });
 ```
 
-### 4.5 `action: "list"` 语义句（`index.ts`，2026-12-09 合并入统一工具描述）
+### 4.5 `subagent_list` 描述（`index.ts`）
 
 ```
-`list` returns a diagnostic snapshot of this session's children (id/phase/label/provider/depth)
-— NOT a polling API: you will be notified when a subagent finishes, so there is no need
-to check its status after dispatching.
+List this session's child agents with id, phase, label, provider and depth. This is a
+diagnostic snapshot, NOT a polling API: you will be notified when a subagent finishes,
+so there is no need to check its status after dispatching.
 ```
 
 ### 4.6 冷恢复（`resumeFrom`）
 
 ```ts
-subagent({ action: "spawn", prompt: "continue the survey",
-           resumeFrom: "…/2026-11-08T05-20-11-330Z_01a1b….jsonl" })
+agent("continue the survey", { resumeFrom: "…/2026-11-08T05-20-11-330Z_01a1b….jsonl" })
 ```
 
 - **语义**：新 childId + **同一会话文件**。子代理带着完整历史续跑，父会话看到一张新卡、一条新结算；不复用旧 childId（卡片=一次运行，复用会让已结算卡二次结算，破坏 044-3 的「一个状态」不变量）。
 - **准入**（先于容量，失败不花槽位）：`assertResumable()`（`backends/local.ts`）要求 `*.jsonl` + 文件存在 + 非目录；`tool.ts` 另拒「父会话自己的文件」（会把父 transcript 写成子会话）与 `manager.liveSessionFiles()` 里的会话（两个写者交错同一文件）。错误码统一 `NOT_RESUMABLE`。
 - **构造**：`index.ts` 用 `SessionManager.open(file, parentSessionDir)`，cwd 取会话头的 `getCwd()`（历史工具结果都相对于它）；**不重打 `subagent/child` 标记**（文件里已有，重复 append 会污染侧栏过滤与深度恢复）。
-- **发现入口**：完成通知（`completion.ts`）在 `max_turns`/`aborted` 且带 `session_file` 时附「Resume it with `subagent({ action: "spawn", resumeFrom: "<file>" })`」，卡片 details 里也一直有 `session_file`；对已结算子代理 `action: "send"` 的报错同样内嵌 `continue it with subagent({ action: "spawn", resumeFrom: … })` 指引（`ADMISSION_CLOSED`）。
+- **发现入口**：完成通知（`completion.ts`）在 `max_turns`/`aborted` 且带 `session_file` 时附「Resume it with `agent(prompt, { resumeFrom: "<file>" })`」，卡片 details 里也一直有 `session_file`；对已结算子代理 `subagent_send` 的报错同样内嵌 `continue it with agent({ resumeFrom: … })` 指引（`ADMISSION_CLOSED`）。
 
 ### 4.7 外部委派面排除：billion-context 的 `acp_delegate*`
 
@@ -166,7 +164,7 @@ createAgentSession({
 - 子会话落 `subagent/child` 标记 entry（provider + 深度）；父会话只落终态两件（`subagent-settled` 条目 + `subagent-completion` 消息），descriptor 不落盘
 - **会话台账行（095-1 决策 #22，2026-12）**：派发开工/结算时另落父会话的 `<会话>.tasks.jsonl`（`carrier:"subagent"`，taskId = `sub:<子会话文件名>`，只记起止；写手 = pf-taskrunner `TaskLedger::appendRaw`，两扩展恒同包）。定位是**活性索引**（PF psp 行/topbar 跨会话计数 + 崩溃收敛），面板历史仍走内存账本 + transcript；详见 095-1 §5 子代理行 schema
 - 孤儿对账：宿主重启/侧车重启后，子代理的 `subagent-settled` 条目永远写不出来——重开会话时 `scanSessionBranch` 单趟扫描找出「有派发 ack、无终态记录、manager 不认识」的孤儿，补一条 `aborted` 终态消息（`orphanCompletionMessage`，带 `resumeFrom` 指引；不带 `triggerTurn`，重开不烧轮次）**并同步补台账 settled**（幂等：尾部已有该 taskId 终态则不写；台账侧的 running 由 PF 孤儿探针先标 Lost 只进视图）
-- 卡片上的「继续」按钮未做（当前由模型/用户经 `subagent({ action: "spawn", resumeFrom })` 触发，路径来自卡片/结算的 `session_file`）
+- 卡片上的「继续」按钮未做（当前由模型/用户经 `agent(resumeFrom)` 触发，路径来自卡片/结算的 `session_file`）
 
 ## 8 profile = Agent 定义（用户资产）
 
