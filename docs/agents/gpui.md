@@ -531,3 +531,23 @@ miss 落账前同键换位 + 全表过期清扫，badge/fn_bar 三处落账统�
 画，行本身零 border；同一列表的头行/目录行/文件行因此天然同 x，不再靠
 "大家都挂一条透明 border"凑齐（那种写法以后谁少挂一处就又歪）。
 验收口径：截图上量勾选框左缘（含头行）必须同 x。
+
+## 定宽 svg 图标被 flex 行压缩：长标签溢出 → 收缩全落在图标上（2026-12-09，设置左导航 plug 中英文大小不一）
+
+症状：设置左导航「扩展」行 plug，中文 18、英文肉眼明显变小——同一 exe、
+同一设置、同一进程内 `lang.set` 切语言，1.5x 实测墨迹 17×25 vs 12×20。
+仅用户面板字体 JetBrains Mono·Medium（导航字号 `ui_size(13)`=17，等宽
+10.2px/字符）时出现；默认面板字体（Segoe UI，标签窄）不复现——此前
+反复调 plug 尺寸常量（16/18/20）在默认字体的中文截图里永远看不出差别。
+
+成因：行内容宽 124（160 − 侧栏 p8×2 − 行 px10×2），"Extensions" 标签
+≈102px，18 + gap 9 + 102 = 129 溢出 5px；标签是单词不可换行（min-content
+= 自身宽），taffy 把负余量全分给 svg——`gpui::svg().size(px)` 只是 style
+size，flex-shrink 缺省 1，图标 18→13 再被按 contain 画小。"Appearance"
+行（15+9+102=126）同理被压 2px，只是不明显。
+
+规则：**定宽 svg 与文字同排时图标必 `.flex_shrink_0()`**——`ui::icon()`
+返回 AnyElement 不可再 Styled，外包 `div().flex_shrink_0()`；内联 svg
+（`provider_icon`）直接挂。标签宁可吃进行右 padding（现 5px，仍在导航
+列内），不许压图标。验收口径：同一实例 `lang.set` 切中/英各 `shot` 一张，
+导航列 9 个图标墨迹逐个同 w×h（脚本范式 `tmp/measure_nav2.py` 的行带扫描）。

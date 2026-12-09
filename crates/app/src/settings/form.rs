@@ -398,11 +398,14 @@ fn nav_items(tab: u8, weak_close: gpui::WeakEntity<Chat>) -> Vec<gpui::AnyElemen
                         }
                     });
                 })
-                .child(icon(
+                // 图标不参与 flex 收缩：行内容宽 124，等宽面板字体下英文
+                // 长标签（"Extensions" ≈102px）令行溢出，单词不可换行，收缩
+                // 全落在图标上（plug 18→13、中英文大小不一致）
+                .child(div().flex_shrink_0().child(icon(
                     icon_name,
                     nav_icon_size(icon_name),
                     if active { t.accent } else { t.text_muted },
-                ))
+                )))
                 .child(SharedString::from(*label))
                 .into_any_element()
         })
