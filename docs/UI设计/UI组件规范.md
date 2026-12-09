@@ -386,7 +386,7 @@ thread_local——paint 期每帧重注册闭包，局部变量活不过一次�
 | 标题 | ui(13) SEMIBOLD `t.text`（空串 = 无标题，左导航即身份） |
 | 关闭钮 | **30×30** r**7** 图标 **13** `text_muted`，hover = 红底白字（`0xd8626a`，OS 惯例特例） |
 | 左导航列 | w**160** `bg=t.nav`、`p 8 / pt 12`、`rounded_bl 10`、右边 1px `border_alpha(0x66)` |
-| 导航项 | `px 10 / py 7.5`、`mb 1`、r**8**、gap **9**、ui(13)、图标 **15**（`plug` 例外走 ICON_LG **18**：窄幅光学补偿，见 §3；XL(20) 行内偏高已否，2026-12-09 用户定稿）；激活 `bg_selected`+SEMIBOLD+`t.text`+icon accent，否则 `text_muted`+hover `bg_hover` |
+| 导航项 | `px 10 / py 7.5`、`mb 1`、r**8**、gap **9**、ui(13)、图标 **15**（`plug` 例外走 ICON_LG **18**：窄幅光学补偿，见 §3；XL(20) 行内偏高已否，2026-12-09 用户定稿）；**图标槽固定 ICON_LG 18 方形、不收缩，字形在槽内居中、各按自身档位**——标签列不随图标大小偏移（2026-12-09，plug 独大曾把 Extensions 标签右推 3px）；激活 `bg_selected`+SEMIBOLD+`t.text`+icon accent，否则 `text_muted`+hover `bg_hover` |
 | body 外衬 | 分栏页 wrapper `pt 14 / pb 16`、**px = 0 全出血**（扩展/模型/技能/MCP/子代理五页）；单列页（界面/其他/关于/快捷键）body 自带 `pt 22 / px 30 / pb 30`（§1 大卡特例） |
 
 ### 10.2 两栏骨架（`two_pane` + `sidebar_shell` / `sidebar_list` / `detail_shell`）

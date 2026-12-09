@@ -548,6 +548,8 @@ size，flex-shrink 缺省 1，图标 18→13 再被按 contain 画小。"Appeara
 
 规则：**定宽 svg 与文字同排时图标必 `.flex_shrink_0()`**——`ui::icon()`
 返回 AnyElement 不可再 Styled，外包 `div().flex_shrink_0()`；内联 svg
-（`provider_icon`）直接挂。标签宁可吃进行右 padding（现 5px，仍在导航
+（`provider_icon`）直接挂。同排图标档位不一（plug 18 / 其余 15）时槽固定为
+最大档的**方形**（LG 18）、字形居中——槽宽若跟着字形走，标签列就随图标
+大小偏移（设置左导航曾歪 3px）。标签宁可吃进行右 padding（现 5px，仍在导航
 列内），不许压图标。验收口径：同一实例 `lang.set` 切中/英各 `shot` 一张，
 导航列 9 个图标墨迹逐个同 w×h（脚本范式 `tmp/measure_nav2.py` 的行带扫描）。

@@ -317,7 +317,8 @@ fn two_pane(sidebar: gpui::AnyElement, detail: gpui::AnyElement) -> gpui::AnyEle
 
 /// 左导航图标档：默认 15（§9 设置面板导航项档）；`plug` 走 icon::LG(18)
 /// ——窄幅图形光学补偿（墨迹 10/24 宽；2026-12-09 用户定稿 LG：XL(20)
-/// 行内偏高歪掉，MD(16) 无感）。
+/// 行内偏高歪掉，MD(16) 无感）。字形档只管字形大小；行内布局槽另定
+/// （固定 LG 方形、字形居中），标签列不随档位偏移。
 fn nav_icon_size(name: &str) -> f32 {
     if name == "plug" {
         crate::ui::tokens::icon::LG
@@ -398,14 +399,25 @@ fn nav_items(tab: u8, weak_close: gpui::WeakEntity<Chat>) -> Vec<gpui::AnyElemen
                         }
                     });
                 })
-                // 图标不参与 flex 收缩：行内容宽 124，等宽面板字体下英文
-                // 长标签（"Extensions" ≈102px）令行溢出，单词不可换行，收缩
+                // 图标槽固定 LG 18 方形、不参与 flex 收缩：字形在槽内居中、
+                // 各按自身档位（plug 18 / 其余 15），标签列不随图标大小偏移。
+                // 槽不可收缩——行内容宽 124，等宽面板字体下英文长标签
+                // （"Extensions" ≈102px）令行溢出，单词不可换行，可收缩则
                 // 全落在图标上（plug 18→13、中英文大小不一致）
-                .child(div().flex_shrink_0().child(icon(
-                    icon_name,
-                    nav_icon_size(icon_name),
-                    if active { t.accent } else { t.text_muted },
-                )))
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .w(px(crate::ui::tokens::icon::LG))
+                        .h(px(crate::ui::tokens::icon::LG))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(icon(
+                            icon_name,
+                            nav_icon_size(icon_name),
+                            if active { t.accent } else { t.text_muted },
+                        )),
+                )
                 .child(SharedString::from(*label))
                 .into_any_element()
         })
