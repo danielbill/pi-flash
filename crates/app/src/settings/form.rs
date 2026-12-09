@@ -315,12 +315,12 @@ fn two_pane(sidebar: gpui::AnyElement, detail: gpui::AnyElement) -> gpui::AnyEle
         .into_any_element()
 }
 
-/// 左导航图标档：默认 15（§9 设置面板导航项档）；`plug` 走 icon::XL(20)
-/// ——窄幅图形光学补偿（墨迹 10/24 宽，20 盒才与满幅邻项视觉等重；
-/// 2026-12-09 用户令：MD/LG 两级肉眼无感，定 XL）。
+/// 左导航图标档：默认 15（§9 设置面板导航项档）；`plug` 走 icon::LG(18)
+/// ——窄幅图形光学补偿（墨迹 10/24 宽；2026-12-09 用户定稿 LG：XL(20)
+/// 行内偏高歪掉，MD(16) 无感）。
 fn nav_icon_size(name: &str) -> f32 {
     if name == "plug" {
-        crate::ui::tokens::icon::XL
+        crate::ui::tokens::icon::LG
     } else {
         15.
     }
