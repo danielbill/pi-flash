@@ -18,8 +18,8 @@
  *
  * 两个语义定死（写进工具 guideline，模型第一触点就知道）：
  * 1. `timeout` 参数 = **任务总时长上限**（前台等待 + 后台运行），不再是「耐心值」；
- *    上限 600s（zcode `DEFAULT_BASH_MAX_TIMEOUT_MS`），声明超过就钳到 600s，
- *    未声明则用默认 600s——两者同值，任务必然结算、通知必然到达。
+ *    未声明走默认 600s，声明就按声明走，只有超过绝对上限 7200s 才钳
+ *    （2026-12-09 拍板，顶替旧 600s 锅盖）——任务必然结算、通知必然到达。
  * 2. `to_async_timer` 参数 = **转异步前的前台等待**，两档：缺省/非 0 = 默认
  *    15s；**0 = 不等，派发即转后台**（显式异步声明，zcode `run_in_background`
  *    收编进同一参数，避免双出口误选）；与模型写不写 `timeout` 无关
@@ -111,9 +111,9 @@ export class ForegroundOperations {
 		const { runner } = this.#deps;
 		const baseBudget = this.#deps.budgetMs ?? FOREGROUND_BUDGET_MS;
 		const pollMs = this.#deps.pollMs ?? 150;
-		// 模型声明的 `timeout` = 任务总时长上限，但锅盖在 600s（zcode
-		// `DEFAULT_BASH_MAX_TIMEOUT_MS`）：声明 `timeout: 3600` 也只为 10 分钟，
-		// 到点杀整棵进程树 + 结算通知。未声明则交给 runner 的默认上限（同值）。
+		// 模型声明的 `timeout` = 任务总时长上限：声明就按声明走（3600 = 一小时），
+		// 只有超过绝对上限 7200s 才钳到 MAX_TASK_TIMEOUT_MS，到点杀整棵进程树 +
+		// 结算通知。未声明则交给 runner 的默认值（DEFAULT_TASK_TIMEOUT_MS，600s）。
 		const declaredMs = this.#deps.capMsFor
 			? this.#deps.capMsFor(options.timeout)
 			: options.timeout === undefined
@@ -123,7 +123,7 @@ export class ForegroundOperations {
 		// 前台等待恒为预算（默认 10s，`to_async_timer` 可调），**声明 timeout 不再跳过等待**。
 		// 2026-12-06 真机教训：模型习惯给每条快命令写 `timeout:15`（grep/sed/awk），
 		// 早前「声明 > 预算 → 派发即转后台」把它们全丢后台，输出不回内联，5s 形同虚设。
-		// 声明只决定任务总上限（锅盖 600s）；声明比预算短就按声明等。
+		// 声明只决定任务总上限（绝对锅盖 7200s）；声明比预算短就按声明等。
 		const budgetMs = capMs === undefined ? baseBudget : Math.min(baseBudget, capMs);
 		let snap: TaskSnapshot;
 		try {

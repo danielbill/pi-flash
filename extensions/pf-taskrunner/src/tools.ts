@@ -15,7 +15,7 @@
 
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 
-import { DEFAULT_TIMEOUT_MS, MAX_QUERY_ROWS } from "./constants.ts";
+import { DEFAULT_TASK_TIMEOUT_MS, MAX_QUERY_ROWS } from "./constants.ts";
 import type { TaskRunner } from "./runner.ts";
 import { isTerminalStatus, type TaskSnapshot } from "./types.ts";
 
@@ -200,7 +200,7 @@ export function backgroundReceipt(
 		"The system wake cannot be missed: so end your turn now and do real work, or just wait for further user instruction. There is nothing you can call to pass the time; no-op calls (echo, true, short sleeps) wait for nothing and only burn turns. Use query_async_bash_task or read the output file on demand, never in a poll loop.",
 		`command: ${shortCommand(snap.command, 200)}`,
 		`output: ${snap.outputPath}`,
-		`timeout: ${opts.timeoutMs === undefined ? `${DEFAULT_TIMEOUT_MS / 60_000} min (default)` : fmtDuration(opts.timeoutMs)} — auto-stopped and notified on expiry.`,
+		`timeout: ${opts.timeoutMs === undefined ? `${DEFAULT_TASK_TIMEOUT_MS / 60_000} min (default)` : fmtDuration(opts.timeoutMs)} — auto-stopped and notified on expiry.`,
 	];
 	const tail = opts.tail?.trim();
 	if (tail) lines.push(`already produced (first ${opts.foregroundSeconds ?? 0}s):\n${tail}`);

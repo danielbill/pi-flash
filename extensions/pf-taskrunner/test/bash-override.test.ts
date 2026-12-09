@@ -239,7 +239,7 @@ test("快命令 + 习惯性 timeout:15：内联返回，不误丢后台", async 
 	}
 });
 
-test("声明 timeout 超 600s 锅盖：钳到 MAX_TASK_TIMEOUT_MS，不给一小时", async () => {
+test("声明 timeout: 3600 → 一小时照给（默认 600s 不是锅盖，2026-12-09 拍板）", async () => {
 	const { dir, cleanup } = makeTmpDir();
 	try {
 		const runner = runnerFor(dir);
@@ -249,8 +249,27 @@ test("声明 timeout 超 600s 锅盖：钳到 MAX_TASK_TIMEOUT_MS，不给一小
 			budgetMs: 300,
 			pollMs: 20,
 		});
-		await ops.exec(nodeDelayedEcho("cap", 3_000), dir, { onData: () => {}, timeout: 3_600 });
-		assert.equal(ops.state.lastTimeoutMs, 600_000, "总时长上限是 600s（zcode DEFAULT_BASH_MAX_TIMEOUT_MS）");
+		await ops.exec(nodeDelayedEcho("cap-hour", 3_000), dir, { onData: () => {}, timeout: 3_600 });
+		assert.equal(ops.state.lastTimeoutMs, 3_600_000, "声明在上限内：原值透传，不被默认 600s 钳");
+		assert.ok(ops.state.detachedTaskId, "超预算 → 转后台");
+		runner.stop(ops.state.detachedTaskId!);
+	} finally {
+		cleanup();
+	}
+});
+
+test("声明 timeout 超 7200s 绝对锅盖：钳到 MAX_TASK_TIMEOUT_MS", async () => {
+	const { dir, cleanup } = makeTmpDir();
+	try {
+		const runner = runnerFor(dir);
+		const ops = createForegroundOperations({
+			runner,
+			sessionFile: join(dir, "sess.jsonl"),
+			budgetMs: 300,
+			pollMs: 20,
+		});
+		await ops.exec(nodeDelayedEcho("cap-2h", 3_000), dir, { onData: () => {}, timeout: 8_000 });
+		assert.equal(ops.state.lastTimeoutMs, 7_200_000, "绝对上限 7200s（2026-12-09 拍板）");
 		assert.ok(ops.state.detachedTaskId, "超预算 → 转后台");
 		runner.stop(ops.state.detachedTaskId!);
 	} finally {

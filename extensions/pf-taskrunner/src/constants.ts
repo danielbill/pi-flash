@@ -38,9 +38,11 @@ export const MAX_QUERY_ROWS = 20;
  *  - 120s = zcode `DEFAULT_BASH_TIMEOUT_MS`，那是 **bash 自己的 timeout 缺省值**
  *    （`bash-timeout-policy.ts:7`），在纯 CLI 里是「前台杀/转后台」的 deadline；
  *    我们不再拿它当阻塞窗口——否则一条 5 分钟命令白占 turn 两分钟。
- *  - 600s = `MAX_TASK_TIMEOUT_SECONDS`，**任务总时长上限**的锅盖
- *    （zcode `DEFAULT_BASH_MAX_TIMEOUT_MS = 600_000`）：声明更长的 timeout 被钳到
- *    这里，到点杀整棵进程树 + 结算通知；它跟上面的阻塞窗口是两回事。
+ *  - 600s = `DEFAULT_TASK_TIMEOUT_SECONDS`，**未声明 timeout 时的默认总时长**
+ *    （pi-flash-6bxp：任务必然结算、退出通知必然到达）。
+ *  - 7200s = `MAX_TASK_TIMEOUT_SECONDS`，**任务总时长的绝对锅盖**（2026-12-09 拍板，
+ *    顶替旧 600s 锅盖）：声明 timeout 就按声明走（`timeout: 3600` = 一小时），超过
+ *    7200s 才钳到这里，到点杀整棵进程树 + 结算通知；它跟上面的阻塞窗口是两回事。
  *  - 25s = `FOREGROUND_SLEEP_MIN_SECONDS`，只作用于 `sleep` 命令的拦截。
  *
  *  pi 没有「超时转后台」（zcode `bash.ts:239` `mode:"auto_on_timeout"`），只有
@@ -68,13 +70,20 @@ export const FOREGROUND_BUDGET_MS = FOREGROUND_BUDGET_SECONDS * 1000;
  *  这类正当用法，也是「模型退守写 timeout:15」的数学源头；该闸已删。 */
 export const FOREGROUND_SLEEP_MIN_SECONDS = 25;
 
-/** 任务总时长上限（600s）——zcode `DEFAULT_BASH_MAX_TIMEOUT_MS = 600_000`
- *  （`bash-timeout-policy.ts`：`min(声明 || 120s, 600s)`）。模型写
- *  `timeout: 3600` 也换不出一小时的活：钳到 10 分钟，到点杀整棵进程树 +
- *  结算通知（状态 `killed`，通知必达）。 */
-export const MAX_TASK_TIMEOUT_SECONDS = 600;
+/** 任务总时长**默认值**（600s）——未声明 timeout 时兜底（pi-flash-6bxp：永不退出
+ *  的命令此前会无限 running 且零信号；任务必然结算、退出通知必然到达）。 */
+export const DEFAULT_TASK_TIMEOUT_SECONDS = 600;
 
-/** 任务总时长上限（毫秒）。 */
+/** 任务总时长默认值（毫秒）。 */
+export const DEFAULT_TASK_TIMEOUT_MS = DEFAULT_TASK_TIMEOUT_SECONDS * 1000;
+
+/** 任务总时长**绝对上限**（7200s = 2h，2026-12-09 拍板，顶替旧 600s 锅盖/zcode
+ *  `DEFAULT_BASH_MAX_TIMEOUT_MS`）：模型声明 `timeout` 就按声明走（3600 = 一小时），
+ *  只有超过 7200s 才被钳到这里——到点杀整棵进程树 + 结算通知（状态 `killed`，
+ *  通知必达）。 */
+export const MAX_TASK_TIMEOUT_SECONDS = 7200;
+
+/** 任务总时长绝对上限（毫秒）。 */
 export const MAX_TASK_TIMEOUT_MS = MAX_TASK_TIMEOUT_SECONDS * 1000;
 
 /**
@@ -85,7 +94,4 @@ export const MAX_TASK_TIMEOUT_MS = MAX_TASK_TIMEOUT_SECONDS * 1000;
  */
 export const NOOP_TICK_BLOCK_AT = 3;
 
-/** 未传 timeoutMs 时的默认硬上限 = 总上限本身（默认与上限同为 10 分钟：
- *  任务必然结算、退出通知必然到达——pi-flash-6bxp：永不退出的命令此前会
- *  无限 running 且零信号）。 */
-export const DEFAULT_TIMEOUT_MS = MAX_TASK_TIMEOUT_MS;
+

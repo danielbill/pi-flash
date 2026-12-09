@@ -66,7 +66,7 @@ export class TaskRunner {
 		options: {
 			ledger?: TaskLedger;
 			onSettled?: (snap: TaskSnapshot) => void;
-			/** 未传 timeoutMs 时的默认硬上限（生产传 DEFAULT_TIMEOUT_MS；测试注入小值）。 */
+			/** 未传 timeoutMs 时的默认总时长（生产传 DEFAULT_TASK_TIMEOUT_MS；测试注入小值）。 */
 			defaultTimeoutMs?: number;
 		} = {},
 	) {

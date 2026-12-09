@@ -19,7 +19,7 @@
 
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
-import { DEFAULT_TIMEOUT_MS } from "./constants.ts";
+import { DEFAULT_TASK_TIMEOUT_MS } from "./constants.ts";
 import { registerBashOverride, type BashOverrideSdk } from "./bash-override.ts";
 import { TaskRunner } from "./runner.ts";
 import { isPosixShell, resolveShell } from "./shell.ts";
@@ -136,7 +136,7 @@ export default function pfTaskrunner(pi: ExtensionAPI): void {
 			tickTracker.resetAll();
 			notifySettled?.(snap);
 		},
-		defaultTimeoutMs: DEFAULT_TIMEOUT_MS,
+		defaultTimeoutMs: DEFAULT_TASK_TIMEOUT_MS,
 	});
 	taskrunnerDiagnostics.runner = runner;
 
