@@ -28,7 +28,7 @@ export const SubagentErrorCode = {
 	PROFILE_INVALID: "PROFILE_INVALID",
 	/** The module config document (`<profiles dir>/config.json`) is malformed. */
 	MODULE_CONFIG_INVALID: "MODULE_CONFIG_INVALID",
-	/** 子代理模块开关已关（001-1 §5：关闭后 agent 工具直接拒绝）。 */
+	/** 子代理模块开关已关（001-1 §5：关闭后 subagent 工具直接拒绝）。 */
 	MODULE_DISABLED: "MODULE_DISABLED",
 	/**
 	 * Cold resume was asked for but cannot be honoured: the session file is
@@ -38,6 +38,8 @@ export const SubagentErrorCode = {
 	NOT_RESUMABLE: "NOT_RESUMABLE",
 	/** The work was aborted (parent turn cancel, session shutdown). */
 	ABORTED: "ABORTED",
+	/** Unified `subagent` tool: the `action` method or its required arguments are missing/invalid. */
+	INVALID_ACTION: "INVALID_ACTION",
 	/**
 	 * Runtime failure produced by the model provider (429/5xx/timeout/stream
 	 * drop). The original error stays in the message (044-0 错误管理: 模块层

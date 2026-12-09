@@ -112,7 +112,7 @@ describe("cold resume (044-5 §4.4)", () => {
 		await handle.dispose();
 	});
 
-	it("points a late subagent_send at the resume entry", async () => {
+	it("points a late send at the resume entry", async () => {
 		const file = sessionFile("settled");
 		const { manager, provider } = setup({ sessionFile: file });
 		const activation = await manager.start(baseRequest());

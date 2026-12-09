@@ -191,9 +191,10 @@ const BUILTIN_EXT_TOOLS: &[&str] = &["codemode", "tool_search"];
 ///   `@pi-flash-plugins__background-auto-compact`（bac）的 `session_recall`
 ///
 /// 声明无来源字段，同 [`CORE_TOOLS`] 一样靠名单差集；扩展侧改名由
-/// parity 测试与 app 侧接线测试把关。
+/// parity 测试与 app 侧接线测试把关。（2026-12-09 四工具合一：旧
+/// `agent` / `subagent_send` / `subagent_interrupt` / `subagent_list`
+/// 收敛为单一 `subagent`；旧名不再进面板，但 app 侧建卡匹配双名兼容。）
 const FLASH_TOOLS: &[&str] = &[
-    "agent",
     "pfctx_manager",
     "present_plan",
     "query_tasks",
@@ -201,9 +202,7 @@ const FLASH_TOOLS: &[&str] = &[
     "schedule_task",
     "session_recall",
     "stop_task",
-    "subagent_interrupt",
-    "subagent_list",
-    "subagent_send",
+    "subagent",
 ];
 
 /// 单个工具名的归属判定（[`grouped_tools`] 的分桶核）。`mcp` 与

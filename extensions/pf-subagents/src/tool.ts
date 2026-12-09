@@ -1,5 +1,5 @@
 /**
- * The `agent` tool: dispatch, not wait.
+ * The `subagent` tool, method `spawn`: dispatch, not wait.
  *
  * dsh parity (`tool-subagent/src/index.ts` `startActivation({ delivery: 'parent' })`):
  * the call only admits the child and returns its id; the run is owned by the
@@ -36,6 +36,21 @@ export interface DelegationToolOptions {
 	allowedProfiles?: string[];
 	/** Whether the backend child starts from the parent's completed history. */
 	inheritsParentContext: boolean;
+}
+
+export const SUBAGENT_ACTIONS = ["spawn", "send", "interrupt", "list"] as const;
+export type SubagentAction = (typeof SUBAGENT_ACTIONS)[number];
+
+/**
+ * Normalize the unified tool's `action` argument. Omitted/unknown falls back to
+ * `spawn` — the delegation shape the tool existed for first — so a model that
+ * calls it like the old single-purpose tool still lands on the primary method.
+ */
+export function subagentAction(params: Record<string, unknown>): SubagentAction {
+	const raw = params.action;
+	return typeof raw === "string" && (SUBAGENT_ACTIONS as readonly string[]).includes(raw)
+		? (raw as SubagentAction)
+		: "spawn";
 }
 
 export interface DelegationContext {
@@ -92,6 +107,36 @@ export const DELEGATION_PARAMETERS = {
 	required: ["prompt"],
 } as const;
 
+/**
+ * Unified `subagent` tool schema (2026-12-09 四工具合一)：原 `agent` /
+ * `subagent_send` / `subagent_interrupt` / `subagent_list` 四个工具收敛为
+ * 一个工具 + `action` 方法。schema 层不设 required——各方法的必填参数在
+ * execute 里校验（JSON Schema 表达不了按 action 分支的条件必填），坏参
+ * 以 INVALID_ACTION 失败返回，模型能读到原因。
+ */
+export const SUBAGENT_PARAMETERS = {
+	type: "object",
+	additionalProperties: false,
+	properties: {
+		action: {
+			type: "string",
+			enum: [...SUBAGENT_ACTIONS],
+			description:
+				"Method: spawn (default) delegate a task to a child agent; send a follow-up message to a child; " +
+				"interrupt stop a child's current work; list a diagnostic snapshot of children (never poll it).",
+		},
+		...DELEGATION_PARAMETERS.properties,
+		childId: {
+			type: "string",
+			description: "Child id, e.g. sub-1 (send / interrupt only; from the spawn result or the completion notice).",
+		},
+		message: {
+			type: "string",
+			description: "Follow-up message for the child (send only).",
+		},
+	},
+} as const;
+
 export function delegationDescription(
 	options: Pick<DelegationToolOptions, "inheritsParentContext" | "allowedProfiles" | "defaultProfile"> & {
 		/** Frontmatter digests for the nameable profiles; when present the
@@ -129,8 +174,8 @@ export function delegationDescription(
 		// The wording follows the code — the tool really does return a bare id, so
 		// no prompt can lure the model into believing it must sit and wait.
 		"This tool starts an independently managed subagent and immediately returns its id: it never parks your turn. The runtime notifies you when it finishes, and the notice includes its final answer.",
-		"Right after dispatching, keep working or reply to the user — do not wait for the child and do not poll it (no `sleep`, no repeated `subagent_list`/status checks): the notice is steered into your turn if you are still working, or starts a new one when you are idle, so the user can talk to you at any time.",
-		"The child does not report mid-run; use `subagent_send` to steer it while running or continue its conversation after it finishes.",
+		"Right after dispatching, keep working or reply to the user — do not wait for the child and do not poll it (no `sleep`, no repeated `subagent` calls to check status): the notice is steered into your turn if you are still working, or starts a new one when you are idle, so the user can talk to you at any time.",
+		"The child does not report mid-run; use `subagent { action: \"send\" }` to steer it while running or continue its conversation after it finishes.",
 		// 冷恢复（044-5 §4.6 / dsh coldResume）：轮次用尽或中断的子代理可以带着
 		// 全部历史续跑，别重做调研——这是 token 预算最容易漏掉的一条。
 		"To continue a child whose run already ended (for example it ran out of turns), pass `resumeFrom` with its session file: it resumes that session with all its history instead of starting over. The notice and the card both carry the path.",
@@ -232,7 +277,7 @@ export async function runDelegation(
 						// （实测它去 bash sleep 30 轮询）。机械说明比提示词有效。
 						text:
 							`started subagent ${activation.childId} — it runs in the background. ` +
-							"Do NOT poll for it (no `sleep`, no repeated `subagent_list`): " +
+							"Do NOT poll for it (no `sleep`, no repeated `subagent { action: \"list\" }`): " +
 							"its result arrives as a notification on its own.",
 					},
 				],
@@ -316,3 +361,6 @@ function failure(code: SubagentErrorCode, message: string): ToolResultLike {
 		isError: true,
 	};
 }
+
+/** Argument-level failure for the unified tool's per-action validation (no dispatch happened, no card to update). */
+export const actionFailure = failure;

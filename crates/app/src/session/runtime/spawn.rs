@@ -139,7 +139,7 @@ impl SessionRuntime {
         // 外部委派面与 `agent` 撞车（2026-11-08 真机）：billion-context 扩展会注册
         // `acp_delegate` / `_wait` / `_cancel`（默认异步 + runId，与 PF 的
         // dispatch-and-return 语义相反）。模型拿 childId 去 `acp_delegate_wait`
-        // 报错、再把 `subagent_list` 当状态轮询，最后 `bash sleep 30`。
+        // 报错、再把 `subagent list` 当状态轮询，最后 `bash sleep 30`。
         // 关它靠 `pi.subagents.enabled=false`（044-5 §4.7），但那份配置会被
         // bili 自己的 web UI 整份重写成它的 schema（已实测丢键），所以这里在
         // spawn 参数上再钉一次：denylist 对扩展工具同样生效。
@@ -397,7 +397,7 @@ impl SessionRuntime {
         if pi_link::dev_flags::enabled("multiplex_pool") {
             // 宿主托管扩展（subagents/pfctx/taskrunner）：solo 路径由
             // `client::spawn` 拼 `-e`，池化不经过它——必须在这里补上同源
-            // 清单，否则共车会话静默丢 `agent`/`pfctx_*`/`schedule_task`
+            // 清单，否则共车会话静默丢 `subagent`/`pfctx_*`/`schedule_task`
             // （2026-12-03 真机实录：重启后 agent 工具 not found）。
             for ext in pi_link::client::host_mount_extensions(
                 mount_subagents,

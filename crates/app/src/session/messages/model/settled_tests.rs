@@ -11,6 +11,7 @@ fn running_card(child_id: &str) -> Msg {
         blocks: vec![Block::ToolCall {
             content_index: 0,
             id: "t1".into(),
+            // 旧转录（四工具合一前）派发块叫 `agent`：replay 路径必须继续认它
             name: "agent".into(),
             args: "{}".into(),
             result: String::new(),

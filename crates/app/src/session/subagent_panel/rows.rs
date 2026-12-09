@@ -50,7 +50,7 @@ mod tests {
         Block::ToolCall {
             content_index: 0,
             id: "a1".into(),
-            name: "agent".into(),
+            name: "subagent".into(),
             args: "{}".into(),
             result: String::new(),
             is_error,

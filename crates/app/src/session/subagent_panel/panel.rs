@@ -15,7 +15,7 @@ use crate::tasks::registry::subagent_status;
 
 use super::SubagentListRow;
 
-/// 停止按钮走扩展命令（pf-subagents `subagent_interrupt` 的同一实现）
+/// 停止按钮走扩展命令（pf-subagents `subagent { action: "interrupt" }` 的同一实现）
 pub(crate) const STOP_COMMAND: &str = "pf-subagent-stop";
 
 fn row(r: &SubagentListRow, now_ms: i64, can_stop: bool) -> PanelRow {

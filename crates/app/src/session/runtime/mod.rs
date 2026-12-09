@@ -836,7 +836,7 @@ mod stream;
 mod subagents;
 mod types;
 
-pub(crate) use subagents::{AGENT_TOOL, ChildStatus, SubagentLedger};
+pub(crate) use subagents::{ChildStatus, SubagentLedger, is_subagent_tool};
 pub(crate) use types::{
     FlushInFlight, NavData, PendingEcho, QueuedInput, SessionEvent, TurnSummary,
 };

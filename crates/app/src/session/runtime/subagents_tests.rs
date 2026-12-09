@@ -51,11 +51,11 @@ fn call(id: &str, name: &str) -> Block {
 fn nested_dispatch_makes_a_dot_like_a_direct_call() {
     let mut led = SubagentLedger::default();
     // 直调：模型自己发的 agent 调用
-    assert!(led.start("t1", AGENT_TOOL, None, 0, None, 0));
+    assert!(led.start("t1", SUBAGENT_TOOL, None, 0, None, 0));
     // 嵌套：codemode 块 t2 内部派出 3 个
     for n in 1..=3 {
         let id = format!("t2/{n}");
-        assert!(led.start(&id, AGENT_TOOL, Some("t2"), 0, None, 0));
+        assert!(led.start(&id, SUBAGENT_TOOL, Some("t2"), 0, None, 0));
     }
     // 非派发工具不上账
     assert!(!led.start("t9", "bash", None, 0, None, 0));
@@ -68,9 +68,9 @@ fn nested_dispatch_makes_a_dot_like_a_direct_call() {
 #[test]
 fn rejected_dispatch_leaves_no_dot() {
     let mut led = SubagentLedger::default();
-    led.start("t1/1", AGENT_TOOL, Some("t1"), 0, None, 0);
+    led.start("t1/1", SUBAGENT_TOOL, Some("t1"), 0, None, 0);
     let details = serde_json::json!({ "error_code": "CAPACITY_REACHED" });
-    assert!(led.finish("t1/1", AGENT_TOOL, true, Some(&details), 0, 0));
+    assert!(led.finish("t1/1", SUBAGENT_TOOL, true, Some(&details), 0, 0));
     assert!(
         led.turn_tones().iter().all(|t| t.is_empty()),
         "被拒不占点：{:?}",
@@ -89,9 +89,9 @@ fn finish_paints_the_terminal_tone() {
         ("d", "error", DotTone::Danger),
     ];
     for (id, stop, _) in cases {
-        led.start(id, AGENT_TOOL, None, 0, None, 0);
+        led.start(id, SUBAGENT_TOOL, None, 0, None, 0);
         let details = serde_json::json!({ "child_id": format!("c-{id}"), "stop_reason": stop });
-        led.finish(id, AGENT_TOOL, stop == "error", Some(&details), 0, 0);
+        led.finish(id, SUBAGENT_TOOL, stop == "error", Some(&details), 0, 0);
     }
     assert_eq!(
         led.turn_tones()[0],
@@ -104,11 +104,11 @@ fn finish_paints_the_terminal_tone() {
 #[test]
 fn settle_by_child_id_fills_the_terminal_state() {
     let mut led = SubagentLedger::default();
-    led.start("t1", AGENT_TOOL, None, 0, None, 0);
+    led.start("t1", SUBAGENT_TOOL, None, 0, None, 0);
     // ack：status=started + child_id，不算终态
     led.finish(
         "t1",
-        AGENT_TOOL,
+        SUBAGENT_TOOL,
         false,
         Some(&serde_json::json!({ "child_id": "c1", "status": "started" })),
         0,
@@ -129,9 +129,9 @@ fn settle_by_child_id_fills_the_terminal_state() {
 #[test]
 fn dispatch_turn_is_fixed_at_dispatch_time() {
     let mut led = SubagentLedger::default();
-    led.start("t1", AGENT_TOOL, None, 1, None, 0);
+    led.start("t1", SUBAGENT_TOOL, None, 1, None, 0);
     // 后续轮次再派
-    led.start("t2", AGENT_TOOL, None, 2, None, 0);
+    led.start("t2", SUBAGENT_TOOL, None, 2, None, 0);
     let tones = led.turn_tones();
     assert_eq!(tones.len(), 3, "第 0 轮无点也占位（序号不得塌缩）");
     assert!(tones[0].is_empty());
@@ -149,7 +149,7 @@ fn seed_from_transcript_dedupes_with_live_events() {
             Role::Assistant,
             vec![
                 // 直调派发：transcript 里有块
-                call("t1", AGENT_TOOL),
+                call("t1", SUBAGENT_TOOL),
                 // codemode：块名不是 agent（内层派发在 transcript 里不可见）
                 call("t2", "codemode"),
             ],
@@ -161,12 +161,12 @@ fn seed_from_transcript_dedupes_with_live_events() {
     assert_eq!(led.turn_tones()[0], vec![DotTone::Muted]);
 
     // 重放同一条 start（快照与事件撞车）：不重复记账
-    assert!(led.start("t1", AGENT_TOOL, None, 0, None, 0));
+    assert!(led.start("t1", SUBAGENT_TOOL, None, 0, None, 0));
     assert_eq!(led.len(), 1);
     assert_eq!(led.turn_tones()[0].len(), 1);
 
     // 嵌套派发在实时路径上补进来，落在同一轮
-    assert!(led.start("t2/1", AGENT_TOOL, Some("t2"), 0, None, 0));
+    assert!(led.start("t2/1", SUBAGENT_TOOL, Some("t2"), 0, None, 0));
     assert_eq!(led.len(), 2);
     assert_eq!(led.turn_tones()[0].len(), 2);
 }
@@ -175,15 +175,15 @@ fn seed_from_transcript_dedupes_with_live_events() {
 /// 后历史行标题不得退化为 call 号（2026-11-30 报障：面板行全变 call_a05ff…）。
 #[test]
 fn seed_picks_up_labels_from_call_args() {
-    let mut with_label = call("t1", AGENT_TOOL);
+    let mut with_label = call("t1", SUBAGENT_TOOL);
     if let Block::ToolCall { args, .. } = &mut with_label {
         *args = r#"{"label":"长跑数行数","profile":"explorer","prompt":"数数"}"#.into();
     }
-    let mut partial = call("t2", AGENT_TOOL);
+    let mut partial = call("t2", SUBAGENT_TOOL);
     if let Block::ToolCall { args, .. } = &mut partial {
         *args = r#"{"prompt":"只有 prompt，无 label"}"#.into();
     }
-    let bad = call("t3", AGENT_TOOL); // args="{}" → label/profile 都 None
+    let bad = call("t3", SUBAGENT_TOOL); // args="{}" → label/profile 都 None
     let msgs = vec![
         msg(Role::User, Vec::new()),
         msg(Role::Assistant, vec![with_label, partial, bad]),
@@ -213,7 +213,7 @@ fn seed_picks_up_labels_from_call_args() {
 #[test]
 fn seed_picks_up_child_id_from_result_details() {
     let with_cid = {
-        let mut b = call("t1", AGENT_TOOL);
+        let mut b = call("t1", SUBAGENT_TOOL);
         if let Block::ToolCall { details, .. } = &mut b {
             // 真实 transcript 形状：后台派发的 toolResult details 停在 started，
             // 但 child_id / session_file 当帧就在（pf-subagents tool.ts B4）
@@ -229,7 +229,7 @@ fn seed_picks_up_child_id_from_result_details() {
     };
     // 准入被拒（capacity/参数）：details 没有 child_id → 行保持不可点
     let rejected = {
-        let mut b = call("t2", AGENT_TOOL);
+        let mut b = call("t2", SUBAGENT_TOOL);
         if let Block::ToolCall {
             details, is_error, ..
         } = &mut b
@@ -257,7 +257,7 @@ fn seed_picks_up_child_id_from_result_details() {
     // 与实时终态撞车（finish 带同一 child_id）：不覆盖丢值
     assert!(led.finish(
         "t1",
-        AGENT_TOOL,
+        SUBAGENT_TOOL,
         false,
         Some(&serde_json::json!({"child_id": "sub-1", "stop_reason": "completed"})),
         0,
@@ -270,7 +270,7 @@ fn seed_picks_up_child_id_from_result_details() {
 #[test]
 fn running_update_only_fills_child_id() {
     let mut led = SubagentLedger::default();
-    led.start("t1", AGENT_TOOL, None, 0, None, 0);
+    led.start("t1", SUBAGENT_TOOL, None, 0, None, 0);
     assert!(led.touch(
         "t1",
         &serde_json::json!({ "child_id": "c1", "status": "running" })
@@ -289,8 +289,8 @@ fn running_update_only_fills_child_id() {
 #[test]
 fn fork_drops_old_branch_records() {
     let mut led = SubagentLedger::default();
-    led.start("old", AGENT_TOOL, None, 0, None, 0);
-    led.start("new", AGENT_TOOL, None, 0, None, 1);
+    led.start("old", SUBAGENT_TOOL, None, 0, None, 0);
+    led.start("new", SUBAGENT_TOOL, None, 0, None, 1);
     led.retain_branch(1);
     let tones = led.turn_tones();
     assert_eq!(tones.len(), 1);
@@ -302,10 +302,10 @@ fn fork_drops_old_branch_records() {
 #[test]
 fn settle_requires_same_branch() {
     let mut led = SubagentLedger::default();
-    led.start("t1", AGENT_TOOL, None, 0, None, 0);
+    led.start("t1", SUBAGENT_TOOL, None, 0, None, 0);
     led.finish(
         "t1",
-        AGENT_TOOL,
+        SUBAGENT_TOOL,
         false,
         Some(&serde_json::json!({ "child_id": "c1", "status": "started" })),
         0,
@@ -345,7 +345,7 @@ fn tones_come_from_the_shared_six_state_mapping() {
 fn revision_tracks_visible_mutations() {
     let mut led = SubagentLedger::default();
     let r0 = led.revision();
-    led.start("t1", AGENT_TOOL, None, 0, None, 0);
+    led.start("t1", SUBAGENT_TOOL, None, 0, None, 0);
     let r1 = led.revision();
     assert!(r1 > r0, "派发要推进修订号");
     led.touch("t1", &serde_json::json!({ "child_id": "c1" }));
@@ -355,4 +355,17 @@ fn revision_tracks_visible_mutations() {
     assert_eq!(led.revision(), r2, "同值不推进");
     led.settle("c1", Some("completed"), 0);
     assert!(led.revision() > r2, "终态要推进修订号");
+}
+
+/// 合一双名（2026-12-09）：合一前旧会话转录里的派发块叫 `agent`，
+/// 重开旧会话的快照重建（start/finish 建卡）仍要认它。
+#[test]
+fn legacy_tool_name_still_creates_ledger_entries() {
+    let mut led = SubagentLedger::default();
+    assert!(led.start("t1", SUBAGENT_TOOL_LEGACY, None, 0, None, 0));
+    let details = serde_json::json!({ "child_id": "c1", "stop_reason": "completed" });
+    assert!(led.finish("t1", SUBAGENT_TOOL_LEGACY, false, Some(&details), 0, 0));
+    // 任意其它名字依然不上账
+    assert!(!led.start("t2", "read", None, 0, None, 0));
+    assert!(!led.finish("t2", "read", false, None, 0, 0));
 }

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { SubagentManager } from "../src/manager.ts";
-import { delegationDescription, runDelegation } from "../src/tool.ts";
+import { delegationDescription, runDelegation, subagentAction } from "../src/tool.ts";
 import { ScriptedProvider } from "./helpers.ts";
 
 const setup = (options: Parameters<typeof ScriptedProvider.prototype.constructor>[1] = {}, toolOptions = {}) => {
@@ -166,6 +166,21 @@ describe("delegation tool", () => {
 	});
 });
 
+describe("subagent action routing", () => {
+	// 四工具合一（2026-12-09）：缺省/未知回落 spawn——模型按旧形状调用
+	// （不传 action）仍落在派发主路径。
+	it("falls back to spawn when action is omitted", () => {
+		assert.equal(subagentAction({ prompt: "x" }), "spawn");
+	});
+
+	it("passes through the known methods", () => {
+		assert.equal(subagentAction({ action: "send" }), "send");
+		assert.equal(subagentAction({ action: "interrupt" }), "interrupt");
+		assert.equal(subagentAction({ action: "list" }), "list");
+		assert.equal(subagentAction({ action: "spawn" }), "spawn");
+	});
+});
+
 describe("delegation description", () => {
 	it("says the child cannot see the conversation for fresh children", () => {
 		const text = delegationDescription({ inheritsParentContext: false });
@@ -190,9 +205,9 @@ describe("delegation description", () => {
 				{ id: "9f3d2b84", name: "通用子代理", description: "委派者克隆体 · 可执行复杂任务" },
 			],
 		});
-		// 点名句柄 = name（id 不可见，不进清单）
-		assert.match(text, /- 本地只读探索 · 目录调研、资料收集与定位 \(tools: read-only\)/);
-		assert.match(text, /- 通用子代理: 通用子代理.*\(tools: inherit\)/);
+		// 点名句柄 = name（id 不可见，不进清单）；行形状 = `- name: description (tools: tier)`
+		assert.match(text, /- 本地探索者: 本地只读探索 · 目录调研、资料收集与定位 \(tools: read-only\)/);
+		assert.match(text, /- 通用子代理: 委派者克隆体 · 可执行复杂任务 \(tools: inherit\)/);
 		assert.doesNotMatch(text, /e1a7c052/);
 	});
 
@@ -217,7 +232,7 @@ describe("delegation description", () => {
 	it("bans polling right after dispatch", () => {
 		const text = delegationDescription({ inheritsParentContext: false });
 		// 真机回归（2026-11-08）：模型派发后去 `bash sleep 30` 轮询；
-		// 描述里必须点名 sleep / subagent_list 轮询是非法的。
+		// 描述里必须点名 sleep / list 轮询是非法的。
 		assert.match(text, /do not wait for the child/);
 		assert.match(text, /no `sleep`/);
 	});
@@ -227,7 +242,7 @@ describe("delegation description", () => {
 		const text = delegationDescription({ inheritsParentContext: false });
 		assert.match(text, /immediately returns its id/);
 		assert.match(text, /notifies you when it finishes/);
-		assert.match(text, /use `subagent_send` to steer it while running/);
+		assert.match(text, /use `subagent \{ action: "send" \}` to steer it while running/);
 		assert.doesNotMatch(text, /end your turn/);
 		assert.doesNotMatch(text, /Do not poll/);
 	});

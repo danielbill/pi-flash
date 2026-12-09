@@ -3,6 +3,8 @@
 
 use pi_link::protocol::{Block, Usage, content_blocks};
 
+use crate::session::runtime::is_subagent_tool;
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) enum Role {
     User,
@@ -216,9 +218,10 @@ pub(crate) fn merge_tool_result(
             // 结果到达 = 卡片离开「运行中」（2026-11-08 用户报障：前台子代理
             // 完成/轮次用尽后卡片永远转圈、点阵却已上色——因为点阵读 details、
             // 卡片读本标记，而后台通道之外的 toolResult 从来没人置它）。
-            // `agent` 卡只认 details 契约（或错误）；其余工具的结果即终态。
+            // `subagent` 卡只认 details 契约（或错误）；其余工具的结果即终态。
+            // 合一双名：新名 `subagent`，旧转录里的 `agent` 同口径。
             if !*result_arrived
-                && (is_error || *name != "agent" || agent_details_terminal(det.as_ref()))
+                && (is_error || !is_subagent_tool(name) || agent_details_terminal(det.as_ref()))
             {
                 *result_arrived = true;
             }
@@ -299,7 +302,9 @@ pub(crate) fn apply_child_settled(
             else {
                 continue;
             };
-            if name != "agent" || cur.get("child_id").and_then(|v| v.as_str()) != Some(child_id) {
+            if !is_subagent_tool(name)
+                || cur.get("child_id").and_then(|v| v.as_str()) != Some(child_id)
+            {
                 continue;
             }
             changed |= patch_agent_block(b, fields, None);
@@ -404,7 +409,7 @@ pub(crate) fn apply_completion_messages(msgs: &mut [Msg]) -> bool {
                 ..
             } = b
             {
-                if name == "agent" {
+                if is_subagent_tool(name) {
                     if let Some(cid) = d.get("child_id").and_then(|v| v.as_str()) {
                         slots.push((cid.to_string(), m.ts, false));
                         locs.push((ix, bix));

@@ -68,7 +68,7 @@ function clip(text: string, max: number): string {
 /**
  * One line per stopReason, mirroring dsh `settlementSummary`
  * (`packages/subagent/subagent/src/continuation-messages.ts:104-130`).
- * pf children always accept follow-up messages (`subagent_send`), so a
+ * pf children always accept follow-up messages (`subagent` action=send), so a
  * completed run also says it will do no further work.
  */
 function settlementSummary(result: SubagentResult): string {
@@ -93,7 +93,7 @@ function settlementSummary(result: SubagentResult): string {
  */
 function resumeHint(result: SubagentResult): string {
 	if (!result.session_file) return "";
-	return ` Resume it with \`agent(prompt, { resumeFrom: "${result.session_file}" })\` to continue with its full history instead of redoing the work.`;
+	return ` Resume it with \`subagent({ action: "spawn", resumeFrom: "${result.session_file}" })\` to continue with its full history instead of redoing the work.`;
 }
 
 /** `Structured result: {...}` tail — the machine-readable half of the notice. */
@@ -163,7 +163,7 @@ export function orphanCompletionMessage(
 	};
 	if (sessionFile) details.session_file = sessionFile;
 	const resume = sessionFile
-		? ` Resume it with \`agent(prompt, { resumeFrom: "${sessionFile}" })\` to continue with its full history instead of redoing the work.`
+		? ` Resume it with \`subagent({ action: "spawn", resumeFrom: "${sessionFile}" })\` to continue with its full history instead of redoing the work.`
 		: "";
 	return {
 		customType: COMPLETION_TYPE,

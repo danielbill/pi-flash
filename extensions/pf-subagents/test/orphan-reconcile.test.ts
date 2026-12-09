@@ -11,11 +11,11 @@ import { orphanChildren, scanSessionBranch } from "../src/index.ts";
  * after the 15:12 reopen.
  */
 
-const dispatchAck = (childId: string, extra: Record<string, unknown> = {}) => ({
+const dispatchAck = (childId: string, extra: Record<string, unknown> = {}, toolName = "subagent") => ({
 	type: "message",
 	message: {
 		role: "toolResult",
-		toolName: "agent",
+		toolName,
 		details: { child_id: childId, delivery: "parent", status: "started", ...extra },
 	},
 });
@@ -45,6 +45,13 @@ describe("scanSessionBranch", () => {
 		const scan = scanSessionBranch(fakeContext([dispatchAck("sub-5", { session_file: "/child.jsonl" })]));
 		assert.deepEqual(scan.acks, [{ childId: "sub-5", sessionFile: "/child.jsonl" }]);
 		assert.equal(scan.settled.size, 0);
+	});
+
+	// 四工具合一（2026-12-09）前的旧会话转录里派发工具叫 `agent`：重开旧
+		// 会话的对账仍要认它，否则旧卡片永转。
+	it("still acknowledges legacy `agent` dispatches from pre-unification sessions", () => {
+		const scan = scanSessionBranch(fakeContext([dispatchAck("sub-7", { session_file: "/child.jsonl" }, "agent")]));
+		assert.deepEqual(scan.acks, [{ childId: "sub-7", sessionFile: "/child.jsonl" }]);
 	});
 
 	it("ignores results that already carry a terminal stop_reason", () => {
