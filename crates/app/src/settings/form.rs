@@ -315,17 +315,6 @@ fn two_pane(sidebar: gpui::AnyElement, detail: gpui::AnyElement) -> gpui::AnyEle
         .into_any_element()
 }
 
-/// 左导航图标档：默认 15（§9 设置面板导航项档）；`plug` 光学补偿走
-/// ICON_LG(18)——非手写数：输入面板胶囊行 28 高、icon MD(16) 占比 57%，
-/// 导航行 33 高同占比换算 = 18（2026-12-08 用户令，两级：MD 16 肉眼无感）。
-fn nav_icon_size(name: &str) -> f32 {
-    if name == "plug" {
-        crate::ui::tokens::icon::LG
-    } else {
-        15.
-    }
-}
-
 /// 左导航（icon + label；激活 = bg_selected + 600 + icon accent）。
 fn nav_items(tab: u8, weak_close: gpui::WeakEntity<Chat>) -> Vec<gpui::AnyElement> {
     let t = T();
@@ -400,7 +389,7 @@ fn nav_items(tab: u8, weak_close: gpui::WeakEntity<Chat>) -> Vec<gpui::AnyElemen
                 })
                 .child(icon(
                     icon_name,
-                    nav_icon_size(icon_name),
+                    15.,
                     if active { t.accent } else { t.text_muted },
                 ))
                 .child(SharedString::from(*label))
