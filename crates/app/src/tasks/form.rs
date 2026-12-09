@@ -54,12 +54,11 @@ pub(crate) fn form_head(
         .into_any_element()
 }
 
-/// 行标签（subagent 表单同款：固定左列 + 12px；2026-12-01 任务页缩窄
-/// 25px → w71，用户令；2026-12-08 英文 Schedule 折行，用户令 +10 → w81）。
+/// 行标签 subagent 表单同款
 fn field_label(label: &'static str) -> AnyElement {
     let t = theme();
     div()
-        .w(px(81.))
+        .w(px(80.))
         .flex_shrink_0()
         .text_size(ui_size(12.))
         .text_color(rgb(t.text))
