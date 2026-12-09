@@ -83,15 +83,18 @@ impl Chat {
             let mut r = session::runtime::SessionRuntime::new(key, cwd.clone(), Some(path.clone()));
             r.default_model = services::workspace::default_model_pref();
             r.messages = tail;
-            // tail 有内容 = 打开即有东西看，加载页不拦；空尾窗（文件刚建 /
-            // 老洪泛会话尾段全是 custom 条目）等 get_messages 投影放行
+            // tail 先装进内存：打开窗口（加载页）散去后即时接上，不等
+            // get_messages 投影；窗口内**不再因 tail 非空绕过加载页**
+            // （2026-12-10 用户令：会话打开直接给加载动画）。空尾窗（文件
+            // 刚建 / 老洪泛会话尾段全是 custom 条目）仍由 messages_loaded
+            // 等投影放行
             r.messages_loaded = !r.messages.is_empty();
             r.pager.reload(r.messages.len());
             r.status = "resuming".into();
             r.pending_rename = rename;
-            // 打开期加载态计时起点（2026-12-10）：3s 内未见 get_state 则强制
-            // 散去（硬上限）
-            r.rpc_wait_started = Some(std::time::Instant::now());
+            // 打开窗口起点：加载页直出，3s 内未见 get_state 则强制散去
+            // （硬上限）
+            r.begin_open_wait();
             r
         });
         self.pool
@@ -164,7 +167,7 @@ impl Chat {
                 r.rpc(&Command::GetCommands);
                 r.rpc(&Command::GetAvailableModels);
             });
-            // 3s 硬闸：到点 rpc_ready 仍 false → 强制散去加载态（状态条留痕）
+            // 3s 硬闸：到点 rpc_ready 仍 false → 强制散去加载页（状态条留痕）
             cx.background_executor()
                 .timer(session::runtime::SessionRuntime::OPEN_RPC_TIMEOUT)
                 .await;

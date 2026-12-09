@@ -46,6 +46,39 @@ pub(crate) struct ProjectCtx {
     // 缓存副本只会拿到旧列表；消费方（reload_settings_panel）一律盘上现读
 }
 
+/// 缓存 ∪ 磁盘，**同键碰撞磁盘条目胜**（2026-12-10 修复）。
+///
+/// 此前是「缓存在前 + `dedupe` 保留首次」：缓存里的旧 4 键条目（无
+/// reasoning/thinkingLevelMap）把 models-store.json 里同键真值永久遮蔽——
+/// 存量缓存永不升级，草稿期思考菜单恒全档（用户实测「打开还是一样」的真因；
+/// 只修缓存 round-trip 不够，旧条目不会自己变新）。磁盘（models.json +
+/// models-store.json）是模型注册表本体，凡它认得的键以它为准；缓存只补
+/// 磁盘拿不到的那部分（包内联 provider、拉取过的内置商目录——2026-11-01
+/// 回归的教训，**集合不变**）。序保持缓存序（UI 列表稳定），碰撞就地替换，
+/// 磁盘独有条目追加。
+pub(crate) fn union_catalog(cache: Vec<ModelInfo>, disk: Vec<ModelInfo>) -> Vec<ModelInfo> {
+    use std::collections::{HashMap, HashSet};
+    let disk_by_key: HashMap<(String, String), ModelInfo> = disk
+        .iter()
+        .map(|m| ((m.provider.clone(), m.id.clone()), m.clone()))
+        .collect();
+    let mut out: Vec<ModelInfo> = Vec::with_capacity(cache.len() + disk.len());
+    let mut seen: HashSet<(String, String)> = HashSet::new();
+    for m in cache {
+        let key = (m.provider.clone(), m.id.clone());
+        if !seen.insert(key.clone()) {
+            continue; // 缓存内部重复同样去重（原 dedupe 语义）
+        }
+        out.push(disk_by_key.get(&key).cloned().unwrap_or(m));
+    }
+    for m in disk {
+        if seen.insert((m.provider.clone(), m.id.clone())) {
+            out.push(m);
+        }
+    }
+    out
+}
+
 /// 装载全局态：模型清单（缓存 ∪ 磁盘）、命令（内置 + 扩展缓存）、默认项、插件、全局 mcp。
 pub(crate) fn load_globals() -> Globals {
     // 模型清单 = 自有缓存 ∪ 磁盘（010-启动.md §4.1，2026-11-01 回归：缓存含
@@ -53,9 +86,7 @@ pub(crate) fn load_globals() -> Globals {
     // provider 与扩展命令等会话进程答到后经 `merge_models` / `merge_commands`
     // 并进本进程内存并回写缓存。
     let cache = read_cache();
-    let mut models = cache.models;
-    models.extend(pi_link::catalog::disk_models());
-    let models = pi_link::catalog::dedupe(models);
+    let models = union_catalog(cache.models, pi_link::catalog::disk_models());
 
     let mut commands = pi_link::catalog::builtin_commands();
     commands.extend(cache.commands);
@@ -448,6 +479,47 @@ mod tests {
         let missing = cache_load_from(&path.with_file_name("nope.json"));
         assert!(missing.models.is_empty() && missing.commands.is_empty());
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// 2026-12-10（用户实测「打开还是一样」）：缓存里的旧 4 键条目不得遮蔽
+    /// 磁盘同键真值——此前 `cache.models` 在前 + `dedupe` 保留首次，存量缓存
+    /// 永不升级，草稿期思考菜单恒全档。
+    #[test]
+    fn union_catalog_lets_disk_win_on_key_collision() {
+        let key = |m: &ModelInfo| format!("{}/{}", m.provider, m.id);
+        let cache: Vec<ModelInfo> = serde_json::from_value(serde_json::json!([
+            {"provider":"zai","id":"glm-5.3-flash","name":"GLM-5.3-Flash","contextWindow":1000000},
+            {"provider":"inline-x","id":"only-in-cache","name":"Inline","contextWindow":200000},
+            {"provider":"inline-x","id":"only-in-cache","name":"Inline","contextWindow":200000},
+        ]))
+        .unwrap();
+        let disk: Vec<ModelInfo> = serde_json::from_value(serde_json::json!([
+            {"provider":"zai","id":"glm-5.3-flash","name":"GLM-5.3-Flash","contextWindow":1000000,
+             "reasoning":true,
+             "thinkingLevelMap":{"off":null,"minimal":null,"low":"low","medium":null,"high":"high","xhigh":null,"max":"max"}},
+            {"provider":"disk-only","id":"d1","name":"Disk","contextWindow":1000},
+        ]))
+        .unwrap();
+
+        let out = union_catalog(cache, disk);
+
+        // 序：缓存序保持（去重）+ 磁盘独有追加；集合与旧实现一致
+        let keys: Vec<String> = out.iter().map(key).collect();
+        assert_eq!(
+            keys,
+            [
+                "zai/glm-5.3-flash",
+                "inline-x/only-in-cache",
+                "disk-only/d1"
+            ]
+        );
+        // 碰撞条目换成磁盘真值：思考档按真值裁剪（而非缓存旧条目的全档）
+        let allowed = pi_link::protocol::supported_thinking_levels(Some(&out[0]));
+        assert_eq!(allowed, vec!["low", "high", "max"]);
+        assert_eq!(out[0].reasoning, Some(true));
+        // 缓存独有条目原样保留（包内联 provider 不丢）
+        assert_eq!(out[1].context_window, Some(200_000));
+        assert_eq!(out[1].reasoning, None);
     }
 
     /// 2026-12-10：缓存 round-trip 必须保真 reasoning / thinkingLevelMap——

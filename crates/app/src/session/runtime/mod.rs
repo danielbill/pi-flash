@@ -137,16 +137,18 @@ pub(crate) struct SessionRuntime {
     pub messages_loaded: bool,
     /// RPC 就绪（2026-12-10 会话打开加速）：pi 进程已建完会话并答回首份
     /// `get_state`——模型名/思考档真值、footer 状态带、容量环从这一刻起才
-    /// 可信。tail 预渲染让内容「秒上屏」，但 composer 三段链此前只能拿草稿
-    /// 默认值撑门面，几秒后跳成真值 = 「秒进是假象」。打开期 UI 据此叠一层
-    /// 加载态（composer 胶囊 + footer 骨架），`rpc_ready || rpc_wait_timeout`
-    /// 时散去。草稿会话（file=None）不参与：无「恢复」语义，懒 spawn。
+    /// 可信。tail 预渲染让内容「秒上屏」，但模型名/思考档/footer 此前只能
+    /// 拿草稿默认值撑门面，几秒后跳成真值 = 「秒进是假象」。打开窗口内
+    /// 渲染层直出加载页（`session/mod.rs` `loading_page`），本标记落定即散去。
+    /// 草稿会话（file=None）不参与：无「恢复」语义，懒 spawn。
     /// 置位点：response 臂 get_state 成功。进程重绑（spawn_attached）清回。
     pub rpc_ready: bool,
-    /// 打开时刻（3s 闸计时起点，`open_session` 建 runtime 时置）；`rpc_ready`
-    /// 落定即清。None = 不计时（草稿 / 已就绪）。
+    /// 打开窗口起点（`begin_open_wait` 置，只有 `Chat::open_session` 的真实
+    /// 打开路径调）；`rpc_ready` 落定即清。None = 不在打开窗口（草稿 / 池内
+    /// 切换 / 任务会话 / 只读观察窗——**观察窗永不 spawn，若靠「文件绑定 ∧
+    /// 未就绪」推断会永久钉在加载页**，所以加载态必须显式置位）。
     pub rpc_wait_started: Option<std::time::Instant>,
-    /// 3s 闸到点仍未见 `get_state`：加载态强制散去（硬上限，不许用户盯着
+    /// 3s 闸到点仍未见 `get_state`：加载页强制散去（硬上限，不许用户盯着
     /// 转圈超过 3s），状态条提示进程启动缓慢；RPC 真到达后照常覆盖。
     pub rpc_wait_timeout: bool,
     /// 滚屏状态机（chat_list.rs）：gpui 列表 + 翻页锚点 + 垫片 + splice 记账
@@ -650,9 +652,20 @@ impl SessionRuntime {
         self.rpc_ready || self.rpc_wait_timeout
     }
 
-    /// 打开期加载态是否可见：文件绑定 + 未就绪 + 未超时（草稿不参与）。
+    /// 进入打开窗口（`open_session` 建 runtime 时调）：加载页从这一刻直出，
+    /// 直到 RPC 就绪或 3s 硬闸。
+    pub(crate) fn begin_open_wait(&mut self) {
+        self.rpc_wait_started = Some(std::time::Instant::now());
+    }
+
+    /// 打开窗口是否可见（加载页据此直出，2026-12-10 用户令「会话打开直接给
+    /// 加载动画，但加载时长不得超过 3s」）：显式置位 + 未散去 + 未过硬上限。
+    /// 上限写进判据——即便 3s 闸的 timer 没赶上，任何一次重绘都会散去。
     pub(crate) fn open_loading(&self) -> bool {
-        self.file.is_some() && !self.open_settled()
+        match self.rpc_wait_started {
+            Some(t0) => !self.open_settled() && t0.elapsed() < Self::OPEN_RPC_TIMEOUT,
+            None => false,
+        }
     }
 
     /// 探针（automation snapshot）：（消息条数，system 折算态有/无 0|1）——
@@ -775,12 +788,14 @@ impl SessionRuntime {
     /// 启动期预热共车池（2026-12-10）：按「当前 cwd 的新草稿」走一遍
     /// [`Self::spawn`] 的**完整装配**（工具预设配方 + all-sessions 挂载 +
     /// 计划/会话类型/任务扩展 + 宿主托管扩展 + env 注入），算出的池键与
-    /// 首个真实草稿会话**完全一致**（同一段代码 = 不会漂移），然后只拉起
-    /// 池进程不建会话。调用方放后台线程（装配读盘 + node 冷启动都是重活，
-    /// 禁上主线程——铁律）。
+    /// 首个真实草稿会话**完全一致**（同一段代码 = 不会漂移），然后拉起
+    /// 池进程并**深度预热**（mux 侧同清单跑一次 ModelRuntime 首建 + 扩展
+    /// 装载，不建会话、不跑 session_start）。调用方放后台线程（装配读盘 +
+    /// 首次扩展装载 2.5~2.8s 都是重活，禁上主线程——铁律）。
     ///
     /// 门：dev-flag `pool_prewarm`（默认开）∧ `multiplex_pool`（预热对 solo
-    /// 路径无意义）。幂等：池已就绪时 `ensure_ready` 立即返回。
+    /// 路径无意义）。幂等：进程已就绪时 `ensure_ready` 立即返回；已暖过的
+    /// 池再预热只付稳态价（同清单第二次 ~0.1s）。
     pub(crate) fn prewarm_pool(cwd: &Path) {
         if !pi_link::dev_flags::enabled("multiplex_pool")
             || !pi_link::dev_flags::enabled("pool_prewarm")

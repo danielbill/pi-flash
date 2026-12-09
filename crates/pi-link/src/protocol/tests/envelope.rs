@@ -46,6 +46,38 @@ fn out_control_plane_shapes() {
 }
 
 #[test]
+fn out_prewarm_shape_and_in_prewarm_done_decode() {
+    // 出站：进程级（无 sid），params 原样内嵌 cwd/extensions/noExtensions
+    let v = EnvelopeOut::Prewarm {
+        params: json!({ "cwd": "D:\\w", "extensions": ["a.ts"], "noExtensions": true }),
+    }
+    .to_value();
+    assert_eq!(v["v"], 1);
+    assert_eq!(v["ctrl"], "prewarm");
+    assert!(v.get("sid").is_none(), "深度预热是进程级，不带 sid");
+    assert_eq!(v["params"]["cwd"], "D:\\w");
+    assert_eq!(v["params"]["extensions"][0], "a.ts");
+
+    // 入站：prewarm_done 成功带 ms；失败带 error；两者都不进 CtrlOther 广播
+    assert_eq!(
+        decode_line(r#"{"v":1,"ctrl":"prewarm_done","ok":true,"ms":2718}"#).unwrap(),
+        EnvelopeIn::PrewarmDone {
+            ok: true,
+            error: None,
+            ms: Some(2718)
+        }
+    );
+    assert_eq!(
+        decode_line(r#"{"v":1,"ctrl":"prewarm_done","ok":false,"ms":40,"error":"boom"}"#).unwrap(),
+        EnvelopeIn::PrewarmDone {
+            ok: false,
+            error: Some("boom".into()),
+            ms: Some(40)
+        }
+    );
+}
+
+#[test]
 fn out_encode_is_single_line() {
     let line = EnvelopeOut::Ping { id: "p".into() }.encode();
     assert!(!line.contains('\n'));

@@ -32,6 +32,7 @@ fn register_rejects_duplicate_sid() {
         closing: Mutex::new(HashMap::new()),
         next_generation: AtomicU64::new(1),
         dropped: AtomicU64::new(0),
+        prewarm_ack: Mutex::new(None),
     };
     pool.register("s1").unwrap();
     assert!(pool.register("s1").is_err(), "同 sid 二次注册必须拒绝");
@@ -57,6 +58,7 @@ fn unregister_removes_target_only() {
         closing: Mutex::new(HashMap::new()),
         next_generation: AtomicU64::new(1),
         dropped: AtomicU64::new(0),
+        prewarm_ack: Mutex::new(None),
     };
     pool.register("s1").unwrap();
     pool.register("s2").unwrap();
@@ -83,6 +85,7 @@ fn demux_routes_by_sid_and_broadcasts_controlplane() {
         closing: Mutex::new(HashMap::new()),
         next_generation: AtomicU64::new(1),
         dropped: AtomicU64::new(0),
+        prewarm_ack: Mutex::new(None),
     });
     let mut rx1 = pool.register("a").unwrap();
     let mut rx2 = pool.register("b").unwrap();
@@ -128,6 +131,41 @@ fn demux_routes_by_sid_and_broadcasts_controlplane() {
     assert!(ctl_rx.try_recv().is_ok());
 }
 
+// ---- 深度预热回执通道（2026-12-10）：安装 → demux 投递 → 等待方取到 ----
+
+#[test]
+fn prewarm_ack_is_delivered_once_and_later_prewarm_supersedes() {
+    let pool = Arc::new(PoolInner {
+        state: Mutex::new(PoolState::Idle),
+        cv: Condvar::new(),
+        sessions: Mutex::new(HashMap::new()),
+        closing: Mutex::new(HashMap::new()),
+        next_generation: AtomicU64::new(1),
+        dropped: AtomicU64::new(0),
+        prewarm_ack: Mutex::new(None),
+    });
+    // 第一位等待方：装通道 → mux 回执 → 取到 Ok(ms)，且通道已摘（幂等）
+    let mut rx1 = pool.install_prewarm_ack();
+    pool.on_prewarm_done(Ok(2718));
+    assert_eq!(rx1.try_recv(), Ok(Some(Ok(2718))));
+    pool.on_prewarm_done(Ok(99)); // 无等待方：只留痕，不 panic
+
+    // 更晚的预热覆盖前一个：前者被取消（等不到），后者照常取到
+    let mut rx_old = pool.install_prewarm_ack();
+    let mut rx_new = pool.install_prewarm_ack();
+    pool.on_prewarm_done(Ok(5));
+    assert!(
+        matches!(rx_old.try_recv(), Err(_)),
+        "前者被取消（发送端已被替换）"
+    );
+    assert_eq!(rx_new.try_recv(), Ok(Some(Ok(5))));
+
+    // mux 报错原样传回（调用方打日志，不当成功）
+    let mut rx_err = pool.install_prewarm_ack();
+    pool.on_prewarm_done(Err("boom".into()));
+    assert_eq!(rx_err.try_recv(), Ok(Some(Err("boom".to_string()))));
+}
+
 // ---- 池状态机：Failed 后可重试（P3 收敛退避前的简版语义）----
 
 #[test]
@@ -142,6 +180,7 @@ fn failed_state_is_retryable() {
         closing: Mutex::new(HashMap::new()),
         next_generation: AtomicU64::new(1),
         dropped: AtomicU64::new(0),
+        prewarm_ack: Mutex::new(None),
     };
     assert!(!pool.is_ready_state());
     // ensure_ready 在 Failed 态重新占位 spawn——真 spawn 行为 live probe 覆盖，

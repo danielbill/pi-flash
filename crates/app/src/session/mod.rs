@@ -79,8 +79,9 @@ pub(crate) fn skin(_chat: &Chat) -> &'static template::SessionPageSkin {
 }
 
 /// 加载页主体（2026-11-07 用户定夺）：文件已绑定、权威内容未到第一份——
-/// 空白页 + 居中载入提示，不用欢迎语冒充加载态。放行条件见
-/// `SessionRuntime::messages_loaded`（投影落定/失败响应/tail 非空）。
+/// 空白页 + 居中载入动画，不用欢迎语冒充加载态。放行条件见
+/// `SessionRuntime::messages_loaded`（投影落定/失败响应/tail 非空）与
+/// `open_loading`（打开窗口，2026-12-10）。
 fn loading_body(t: &crate::appearance::theme::Theme) -> gpui::AnyElement {
     div()
         .flex_1()
@@ -90,9 +91,18 @@ fn loading_body(t: &crate::appearance::theme::Theme) -> gpui::AnyElement {
         .justify_center()
         .child(
             div()
-                .text_size(crate::appearance::ui_size(13.))
-                .text_color(rgb(t.text_dim))
-                .child(tr("session.loading")),
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                // 旋转弧（pi-web RunningSessionIndicator 同款）：加载页是
+                // 用户令「打开会话直接给加载动画」的落点，不能只是一行灰字
+                .child(crate::ui::spinner(14., t.text_dim))
+                .child(
+                    div()
+                        .text_size(crate::appearance::ui_size(13.))
+                        .text_color(rgb(t.text_dim))
+                        .child(tr("session.loading")),
+                ),
         )
         .into_any_element()
 }
@@ -125,17 +135,32 @@ pub(crate) fn main_column(
     // 012 新会话页判据 = pi-web isEmptyNew（空会话且 agent 未跑）：启动时
     // 项目|会话列表为空、或「新建会话」都落在这里。插件功能线除外（皮肤
     // `keep_on_empty`）：它空会话也停在会话页，设置页由功能页分段承担。
-    // 2026-11-07 用户定夺：**文件已绑定但内容未到第一份**的打开窗口渲染
-    // 空白页 + 「会话载入中…」（messages_loaded 未就位），不再拿欢迎页
-    // 冒充加载态——草稿（file=None）才落新会话页；投影/失败响应落定即
-    // 放行（真空会话落正常会话页空列表）。
-    let (messages_empty, file_bound, messages_loaded) = {
+    // 加载页（2026-11-07 用户定夺；2026-12-10 用户令「会话打开直接给加载
+    // 动画，但加载时长不得超过 3s」）两种进入方式：
+    // ① 打开窗口 `open_loading`（只有 open_session 真实打开路径显式置位）：
+    //    **无论 tail 是否有内容都直出**。此前 tail 非空即绕过加载页，拿尾窗
+    //    内容 + 草稿默认值的模型名/思考档/footer 撑门面，几秒后跳真值 =
+    //    用户所说的「秒进是假象」。窗口散去（RPC 就绪 / 3s 闸）时 tail 已在
+    //    内存，即时接上；composer 不渲染（pi 还没建完会话，此时发送只会堆
+    //    进未挂线的队列）。
+    // ② 文件已绑定但内容未到第一份（messages_loaded 未就位）：空尾窗
+    //    （文件刚建 / 老洪泛会话尾段全是 custom 条目）等 get_messages 投影；
+    //    投影/失败响应落定即放行（真空会话落正常会话页空列表）。
+    // 两条都不拿新会话欢迎页冒充加载态——草稿（file=None）才落新会话页。
+    let (messages_empty, file_bound, messages_loaded, open_loading) = {
         let r = rt.read(cx);
-        (r.messages.is_empty(), r.file.is_some(), r.messages_loaded)
+        (
+            r.messages.is_empty(),
+            r.file.is_some(),
+            r.messages_loaded,
+            r.open_loading(),
+        )
     };
     let new_session_page = messages_empty && !streaming && !page_skin.keep_on_empty && !file_bound;
-    let loading_page =
-        messages_empty && !streaming && file_bound && !messages_loaded && !page_skin.keep_on_empty;
+    let loading_page = file_bound
+        && !streaming
+        && !page_skin.keep_on_empty
+        && (open_loading || (messages_empty && !messages_loaded));
     // composer 焦点态来自输入组件（chat.layout.focus 仅是组件创建前的回退）
     let input_focused = chat
         .composer
@@ -208,9 +233,9 @@ pub(crate) fn main_column(
                         ))
                         .children(ext_widget_rows(chat, t, false));
                 } else if loading_page {
-                    // 加载页（2026-11-07 用户定夺）：空白页 + 载入提示，
-                    // composer 不渲染（pi 还在恢复会话，此时发送只会堆进
-                    // 未挂线的队列）；内容落定/失败放行见 messages_loaded。
+                    // 加载页：空白页 + 居中载入动画，composer/footer 不渲染
+                    // （pi 还没建完会话，此时发送只会堆进未挂线的队列）；
+                    // 放行条件见上方 loading_page。
                     wrap = wrap.child(loading_body(t));
                 } else {
                     wrap = wrap

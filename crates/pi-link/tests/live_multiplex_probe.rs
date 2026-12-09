@@ -347,3 +347,57 @@ fn probe_pool_three_sessions_one_process() {
     pool.shutdown();
     eprintln!("ALL POOL PROBE STEPS PASSED（3 会话共 1 进程）");
 }
+
+/// 深度预热探针（2026-12-10 打开加速二轮）：prewarm → `prewarm_done` 回执
+/// （mux 侧耗时留痕）→ 预热没留会话 → 首个真实 session_new 落稳态 → 收车。
+/// 清单只用内置扩展（不跑用户扩展的 factory，探针无副作用）；真实清单的
+/// 分段数字见 docs/agents/pi-rpc.md「首个 session_new 慢的不是 node 启动」。
+#[test]
+#[ignore]
+fn probe_pool_prewarm_deep_then_first_session() {
+    let pool = pi_link::multiplex_pool::pool_for(&[], &[]).expect("pool_for");
+    let tmp = std::env::temp_dir().join("pf-multiplex-pool-prewarm");
+    std::fs::create_dir_all(&tmp).unwrap();
+    let params = serde_json::json!({ "cwd": tmp.to_string_lossy(), "noExtensions": true });
+    let deadline = Instant::now() + Duration::from_secs(120);
+
+    // 1. 深度预热：进程拉起 + 回执（ok + mux 侧毫秒）
+    let t0 = Instant::now();
+    let (pid, ack) = pool
+        .prewarm_deep_wait(&params, Duration::from_secs(90))
+        .expect("prewarm_deep");
+    let mux_ms = ack.expect("prewarm ack");
+    eprintln!(
+        "prewarm deep ✓ pid={pid} mux_ms={mux_ms} total={:?}",
+        t0.elapsed()
+    );
+
+    // 2. 预热没建会话：进程里 0 个会话
+    assert_eq!(pool.session_count(), 0, "深度预热不得留会话");
+
+    // 3. 首个真实会话（一次性装载成本已在预热里付过）
+    let mut rx = pool
+        .session_new("warm-a", &params)
+        .expect("pool session_new");
+    let t1 = Instant::now();
+    let done = wait_for(&mut rx, deadline, |env| {
+        matches!(
+            env,
+            EnvelopeIn::SessionNewDone { sid: s, ok: true, .. } if s == "warm-a"
+        )
+    });
+    assert!(done.is_some(), "session_new after prewarm not done");
+    eprintln!("first session_new after prewarm ✓ {:?}", t1.elapsed());
+
+    // 4. 清理
+    pool.session_close("warm-a").unwrap();
+    let closed = wait_for(&mut rx, deadline, |env| {
+        matches!(
+            env,
+            EnvelopeIn::SessionClosed { sid: s, ok: true, .. } if s == "warm-a"
+        )
+    });
+    assert!(closed.is_some(), "warm-a close not ok");
+    pool.shutdown();
+    eprintln!("ALL PREWARM PROBE STEPS PASSED");
+}

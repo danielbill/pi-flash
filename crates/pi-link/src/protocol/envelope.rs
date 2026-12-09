@@ -11,9 +11,12 @@
 //!   `{"v":1,"ctrl":"session_close","sid":...}`
 //!   `{"v":1,"ctrl":"ping","id":...}`
 //!   `{"v":1,"ctrl":"shutdown"}`
+//!   `{"v":1,"ctrl":"prewarm","params":{cwd,extensions?,noExtensions?}}`
+//!       深度预热（2026-12-10）：不建会话，只付进程内一次性装载成本
 //! （pi → 宿主）
 //!   `{"v":1,"sid":"...","ev":{...}}`              会话事件/响应
 //!   `{"v":1,"ctrl":"ready"|"pong"|"session_new_done"|"session_closed"|"fatal"|"error",...}`
+//!   `{"v":1,"ctrl":"prewarm_done","ok":B,"ms":N,"error"?}`
 //!
 //! 未知 ctrl 保留原始 Value（`CtrlOther`，Event::Unparsed 同哲学：vendor
 //! 升级不静默丢）；内层未知 type 透传 `Event::Unparsed` 不报错。
@@ -45,6 +48,10 @@ pub enum EnvelopeOut {
     SessionClose { sid: String },
     /// 探活（进程级，无 sid）。
     Ping { id: String },
+    /// 深度预热（进程级，无 sid）：mux 侧跑一次 ModelRuntime 首建 + 扩展
+    /// 清单首装，不建会话。params 取 session_new 的 `cwd`/`extensions`/
+    /// `noExtensions` 子集（与真实会话同清单才暖到同一批模块）。
+    Prewarm { params: Value },
     /// 优雅退出整进程（逐会话 dispose 后 exit 0）。
     Shutdown,
 }
@@ -74,6 +81,11 @@ impl EnvelopeOut {
                 "ctrl": "ping",
                 "id": id,
             }),
+            EnvelopeOut::Prewarm { params } => json!({
+                "v": ENVELOPE_VERSION,
+                "ctrl": "prewarm",
+                "params": params,
+            }),
             EnvelopeOut::Shutdown => json!({
                 "v": ENVELOPE_VERSION,
                 "ctrl": "shutdown",
@@ -97,6 +109,12 @@ pub enum EnvelopeIn {
     Ready { pid: Option<u64> },
     /// ping 应答。
     Pong { id: Option<String> },
+    /// 深度预热回执（成功失败都回；`ms` = mux 侧实测耗时）。
+    PrewarmDone {
+        ok: bool,
+        error: Option<String>,
+        ms: Option<u64>,
+    },
     /// session_new 完成（成功失败都回；done 前该 sid 的一切 ev 不可信）。
     SessionNewDone {
         sid: String,
@@ -164,6 +182,11 @@ pub fn decode_line(line: &str) -> Result<EnvelopeIn, EnvelopeError> {
             pid: map.get("pid").and_then(Value::as_u64),
         }),
         "pong" => Ok(EnvelopeIn::Pong { id: s("id") }),
+        "prewarm_done" => Ok(EnvelopeIn::PrewarmDone {
+            ok: map.get("ok").and_then(Value::as_bool).unwrap_or(false),
+            error: s("error"),
+            ms: map.get("ms").and_then(Value::as_u64),
+        }),
         "session_new_done" | "session_closed" => {
             let Some(sid) = s("sid") else {
                 return Err(EnvelopeError::BadShape(v));

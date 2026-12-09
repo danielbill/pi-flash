@@ -236,6 +236,30 @@ futures-timer Windows 实现与管道句柄交互）。**后继在本仓等待 p
   2005ms → 22ms。随时复核：日志 `[perf] pool session_new ... close-wait`
   与 `[perf] preset rebind`。
 
+### ⚠ 首个 session_new 慢的不是 node 启动，是进程内首次扩展装载（2026-12-10）
+
+- 假象：池进程就绪（`ready`）≠ 暖好。实录：prewarm 把 node 拉起后 45s，首个
+  `session_new` 的 `spawn ok → ext-loader` 仍 3.3s；近 22 次样本里**热池**
+  （同进程非首个会话）+0.20~0.86s，**冷池首个** +3.3~9.0s。
+- 分段实测（vendored node + 真实 11 路径扩展，两个全新进程）：mux 同款静态
+  装载 1.4~1.7s（进程启动期已付）；`ModelRuntime.create` 首次 0.33s →
+  第二次 0.03s；**`DefaultResourceLoader.reload` 首次 2.46~2.83s → 同清单
+  第二次 0.08s**（转译 + 模块图求值是进程级一次性成本）；
+  `createAgentSessionServices` 稳态 0.16~0.19s。会话文件大小不是主因
+  （53MB/1849 条 `SessionManager.open` 仅 0.2s）。
+- 口径：启动期**深度预热**——`EnvelopeOut::Prewarm { params }` → mux
+  `handlePrewarm`（`ModelRuntime.create` 一次 + 同清单 `reload()` 一次，**不建
+  会话**：不跑 session_start、不连 MCP、不读会话文件，产物即弃）→
+  `prewarm_done { ok, ms }` 经 demux `PoolInner::on_prewarm_done` 投给
+  `PoolHandle::prewarm_deep_wait`。日志 `[perf] pool prewarm deep ok
+  pid= mux_ms=`。params 必须与真实会话同 cwd/extensions/noExtensions
+  （同清单才暖到同一批模块）——所以预热走 `SessionRuntime::prewarm_pool`
+  → `spawn()` 同一段装配，池键不漂移。
+- 升级复核：`ModelRuntime.create` 入参（authPath/modelsPath/signal）与
+  `createAgentSessionServices` 对账；`DefaultResourceLoader` 构造项对账
+  `resourceLoaderOptions`。若 pi 把扩展装载改成进程级缓存，预热可退回只
+  拉进程。
+
 ## transcript 重放
 
 - 系统提示词与工具声明在 transcript 的 `role:"system"` 消息里（content 追加 + sections 补丁 + toolsAdded/Removed），重放对齐 pi-ai `utils/transcript.js`。

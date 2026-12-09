@@ -23,6 +23,7 @@ use std::time::Duration;
 const SPAWN_RETRY_BACKOFF: Duration = Duration::from_secs(2);
 
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
+use futures::channel::oneshot;
 
 use crate::multiplex::{MultiplexEvent, MultiplexSession, spawn};
 use crate::protocol::EnvelopeIn;
@@ -122,9 +123,31 @@ struct PoolInner {
     next_generation: AtomicU64,
     /// 无主事件丢弃计数（sid 不在表；zed 口径 warn 丢弃的 PF 版）
     dropped: AtomicU64,
+    /// 深度预热回执通道（[`PoolHandle::prewarm_deep`] 安装，demux 收
+    /// `prewarm_done` 时投递；后到的 prewarm 覆盖前一个 = 前者等不到）
+    prewarm_ack: Mutex<Option<oneshot::Sender<Result<u64, String>>>>,
 }
 
 impl PoolInner {
+    /// 安装深度预热回执通道（更晚的预热覆盖前一个 = 前者等不到）。
+    fn install_prewarm_ack(&self) -> oneshot::Receiver<Result<u64, String>> {
+        let (tx, rx) = oneshot::channel();
+        *self.prewarm_ack.lock().unwrap() = Some(tx);
+        rx
+    }
+
+    /// demux 收到 `prewarm_done`：`[perf]` 留痕 + 投递给等待方（无等待方
+    /// = 只留痕；发送端已被丢 = no-op）。
+    fn on_prewarm_done(&self, result: Result<u64, String>) {
+        match &result {
+            Ok(ms) => crate::client::ext_trace(&format!("[perf] pool prewarm deep ok mux_ms={ms}")),
+            Err(e) => crate::client::ext_trace(&format!("[perf] pool prewarm deep failed: {e}")),
+        }
+        if let Some(tx) = self.prewarm_ack.lock().unwrap().take() {
+            let _ = tx.send(result);
+        }
+    }
+
     /// 单飞建连：并发调用合并为一次 spawn。返回就绪的进程句柄。
     fn ensure_ready(self: &Arc<Self>) -> Result<Arc<MultiplexSession>, String> {
         let mut st = self.state.lock().unwrap();
@@ -198,6 +221,17 @@ impl PoolInner {
                 loop {
                     match rx.try_recv() {
                         Ok(MultiplexEvent::Envelope(env)) => {
+                            // 深度预热回执（2026-12-10）：池级、无 sid，定向给
+                            // prewarm_deep 的等待方 + [perf] 留痕，不广播
+                            // （同车会话无需知道）。
+                            if let EnvelopeIn::PrewarmDone { ok, error, ms } = &env {
+                                me.on_prewarm_done(if *ok {
+                                    Ok(ms.unwrap_or(0))
+                                } else {
+                                    Err(error.clone().unwrap_or_else(|| "prewarm failed".into()))
+                                });
+                                continue;
+                            }
                             // sid 归属：Ev/SessionNewDone/SessionClosed 定向投递；
                             // mux 侧 ctrl=diag 自带 sid（048-P2c ③ 诊断线）也定向，
                             // 否则广播到同车每个会话（一辆车几条重复行）；
@@ -362,6 +396,7 @@ pub fn pool_for(extensions: &[String], envs: &[(String, String)]) -> Result<Pool
                 closing: Mutex::new(HashMap::new()),
                 next_generation: AtomicU64::new(1),
                 dropped: AtomicU64::new(0),
+                prewarm_ack: Mutex::new(None),
             })
         })
         .clone();
@@ -480,14 +515,67 @@ impl PoolHandle {
         matches!(&*self.inner.state.lock().unwrap(), PoolState::Ready(_))
     }
 
-    /// 预热：只把池进程拉到就绪（[`PoolInner::ensure_ready`] 单飞），**不建
-    /// 会话**。app 启动期调用（2026-12-10），让首个真实 `session_new` 免掉
-    /// node 冷启动 1~3s，只剩 Controller.create 的扩展装载（热池 ~0.3s）。
-    /// 已就绪 = 立即返回（幂等）；失败走 Failed 退避，不影响后续真实 spawn
-    /// 的重试语义。返回 pid。
+    /// 进程级预热：只把池进程拉到就绪（[`PoolInner::ensure_ready`] 单飞），
+    /// **不建会话、不装载扩展**。已就绪 = 立即返回（幂等）；失败走 Failed
+    /// 退避，不影响后续真实 spawn 的重试语义。返回 pid。
+    ///
+    /// ⚠ 只做这一步不够（2026-12-10 实测）：node 起来 45s 后首个
+    /// session_new 仍要 3.3s——贵的是进程内**首次扩展装载**（转译 +
+    /// 模块图求值，2.5~2.8s，进程级一次性），不是 node 启动。要暖到那
+    /// 一层用 [`Self::prewarm_deep`]。
     pub fn prewarm(&self) -> Result<u32, String> {
         let s = self.inner.ensure_ready()?;
         Ok(s.id().unwrap_or(0))
+    }
+
+    /// 深度预热：进程拉起（单飞）后投递 `prewarm` 控制消息——mux 侧跑一次
+    /// ModelRuntime 首建 + 扩展清单首装，**不建会话**（不跑 session_start、
+    /// 不连 MCP、不读会话文件），产物即弃、模块图/转译缓存留在进程里。
+    /// 实测（vendored pi，真实 11 路径扩展）：首次 reload 2.46~2.83s，同清单
+    /// 第二次 0.08s——首个真实 session_new 因此落稳态（热池 +0.25~0.86s）。
+    /// `params` 必须与真实会话同 `cwd`/`extensions`/`noExtensions`（同清单
+    /// 才暖到同一批模块）。返回 (pid, 回执接收端)：回执 = `Ok(mux 侧毫秒)`
+    /// / `Err`；被更晚的 prewarm 覆盖时前一个接收端被取消（等不到）。
+    pub fn prewarm_deep(
+        &self,
+        params: &serde_json::Value,
+    ) -> Result<(u32, oneshot::Receiver<Result<u64, String>>), String> {
+        let s = self.inner.ensure_ready()?;
+        let rx = self.inner.install_prewarm_ack();
+        s.prewarm(params)?;
+        Ok((s.id().unwrap_or(0), rx))
+    }
+
+    /// [`Self::prewarm_deep`] 的阻塞版（后台线程用）：轮询等回执到超时
+    /// （不 block_on——pi-rpc.md 陷阱实录）。`Ok((pid, Ok(mux_ms)))` = 暖好；
+    /// `Ok((pid, Err(原因)))` = mux 报错 / 回执被覆盖 / 超时；`Err` = 进程
+    /// 拉不起来（走 Failed 退避，不影响后续真实 spawn 的重试语义）。
+    pub fn prewarm_deep_wait(
+        &self,
+        params: &serde_json::Value,
+        timeout: Duration,
+    ) -> Result<(u32, Result<u64, String>), String> {
+        let (pid, mut rx) = self.prewarm_deep(params)?;
+        let deadline = std::time::Instant::now() + timeout;
+        loop {
+            match rx.try_recv() {
+                // 本仓 futures 版 oneshot：Ok(Some(r)) = 回执到；Ok(None) =
+                // 还没到；Err(Canceled) = 发送端被丢（被更晚的预热覆盖，
+                // 或进程换代）
+                Ok(Some(result)) => return Ok((pid, result)),
+                Err(_) => {
+                    return Ok((
+                        pid,
+                        Err("prewarm ack cancelled（被更晚的预热覆盖或进程换代）".into()),
+                    ));
+                }
+                Ok(None) => {}
+            }
+            if std::time::Instant::now() >= deadline {
+                return Ok((pid, Err("prewarm ack timeout".into())));
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 
     /// 在池进程上给指定会话发命令（信封封装在 MultiplexSession 内）。

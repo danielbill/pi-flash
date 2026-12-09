@@ -300,9 +300,10 @@ fn spawn_splash_gate(cx: &mut gpui::Context<Chat>) {
         let _ = this.update(cx, |c, cx| {
             c.pool.booted = true;
             c.pool.pending_zoom = true;
-            // 2026-12-10 会话打开加速：预热共车池（node 冷启动 1~3s 从首开
-            // 会话挂到启动期）。装配 + spawn 全在后台线程；池键与首个真实
-            // 草稿会话同源（prewarm_pool 走 spawn 同一段装配）。cwd 不入池键，
+            // 2026-12-10 会话打开加速：深度预热共车池——进程内**首次扩展
+            // 装载**（实测 2.5~2.8s，一次性；node 启动只是小头）从首开会话
+            // 挂到启动期。装配 + 预热全在后台线程；清单与池键同首个真实
+            // 草稿会话（prewarm_pool 走 spawn 同一段装配）。cwd 不入池键，
             // 无项目态拿 agent 目录兜底即可
             {
                 let cwd =

@@ -382,6 +382,14 @@ impl MultiplexSession {
         Ok(id)
     }
 
+    /// 深度预热（回执 = `EnvelopeIn::PrewarmDone`）：只付进程内一次性
+    /// 装载成本，不建会话。params 形状见 [`EnvelopeOut::Prewarm`]。
+    pub fn prewarm(&self, params: &Value) -> Result<(), String> {
+        self.send_envelope(&EnvelopeOut::Prewarm {
+            params: params.clone(),
+        })
+    }
+
     /// 优雅退出整进程（逐会话 dispose 后 exit 0）；Drop 兜底强杀。
     pub fn shutdown(&self) -> Result<(), String> {
         self.send_envelope(&EnvelopeOut::Shutdown)

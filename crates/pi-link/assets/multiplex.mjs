@@ -25,6 +25,8 @@
 //   {"v":1,"ctrl":"session_close","sid":...}
 //   {"v":1,"ctrl":"ping","id":...}
 //   {"v":1,"ctrl":"shutdown"}
+//   {"v":1,"ctrl":"prewarm","params":{cwd,extensions?,noExtensions?}}
+//                                            深度预热：不建会话，只付进程内一次性装载成本
 // params：{cwd(必填), sessionFile?(有=resume/无=新建落盘), sessionDir?,
 //          extensions?[绝对路径], noExtensions?, tools?[数组], excludeTools?,
 //          noTools?("all"|"builtin"), model?("provider/id"), provider?,
@@ -42,6 +44,7 @@
 //   {"v":1,"ctrl":"session_closed","sid":...,"ok":B,"error"?}
 //   {"v":1,"ctrl":"error","error":...}       信封层解析失败（行级，不影响进程）
 //   {"v":1,"ctrl":"fatal","error":...}       进程级致命（多在退出前最后一条）
+//   {"v":1,"ctrl":"prewarm_done","ok":B,"ms":N,"error"?}  深度预热回执（ms = 耗时）
 //
 // stderr：诊断（diagnosticsToStderr）与扩展 console.error，宿主恒 piped+尾缓冲。
 
@@ -90,6 +93,10 @@ const {
 const { resolveCliModel, resolveModelScopeWithDiagnostics } = await imp(
   "core/model-resolver.js",
 );
+// 深度预热件（2026-12-10）：两者已被 agent-session-services.js 静态依赖，
+// 这里只是取引用，零额外装载。
+const { ModelRuntime } = await imp("core/model-runtime.js");
+const { DefaultResourceLoader } = await imp("core/resource-loader.js");
 import * as crypto from "node:crypto";
 
 // stdout 归 pi 协议独占（RPC 同款）：console.log 等全部改道 stderr。
@@ -921,6 +928,60 @@ class Controller {
 // 控制面
 // ══════════════════════════════════════════════════════════════════
 
+/** 深度预热（2026-12-10）：只付进程内**一次性装载成本**，不建会话——
+ *  不跑 session_start、不连 MCP、不读会话文件；ModelRuntime 与
+ *  ResourceLoader 产物即弃，模块图/转译缓存留在进程里。
+ *  实测（vendored pi，真实 11 路径扩展，两个全新进程对照）：首次 reload
+ *  2.46~2.83s、同清单第二次 0.08s；ModelRuntime 首建 0.33s、第二次 0.03s。
+ *  所以此前「node 起来 45s 后首个 session_new 仍要 3.3s」贵在这里，
+ *  不在 node 启动。params 同 session_new 的 cwd/extensions/noExtensions
+ *  （同清单才暖到同一批模块）。 */
+async function handlePrewarm(params) {
+  const t0 = performance.now();
+  try {
+    const cwd =
+      typeof params.cwd === "string" && params.cwd ? params.cwd : process.cwd();
+    await ModelRuntime.create({
+      authPath: join(agentDir, "auth.json"),
+      modelsPath: join(agentDir, "models.json"),
+      signal: AbortSignal.timeout(15_000),
+    });
+    const modelMs = Math.round(performance.now() - t0);
+    const settingsManager = SettingsManager.create(cwd, agentDir, {
+      projectTrusted: false,
+    });
+    const loader = new DefaultResourceLoader({
+      additionalExtensionPaths: Array.isArray(params.extensions)
+        ? params.extensions
+        : [],
+      noExtensions: params.noExtensions ?? undefined,
+      extensionFactories: [...builtInExtensions],
+      cwd,
+      agentDir,
+      settingsManager,
+    });
+    await loader.reload();
+    const extRes = loader.getExtensions();
+    const total = Math.round(performance.now() - t0);
+    emitCtrl({
+      ctrl: "prewarm_done",
+      ok: true,
+      ms: total,
+      modelMs,
+      loaderMs: total - modelMs,
+      loaded: (extRes.extensions ?? []).length,
+      errors: (extRes.errors ?? []).length,
+    });
+  } catch (e) {
+    emitCtrl({
+      ctrl: "prewarm_done",
+      ok: false,
+      ms: Math.round(performance.now() - t0),
+      error: e instanceof Error ? e.message : String(e),
+    });
+  }
+}
+
 async function handleSessionNew(sid, params) {
   // 048-P2c：占位（pendingNew.add）已由分发器同步完成，这里不再重查——
   // 查了会在链式微任务里把自己拒掉（creation in flight）。
@@ -1133,6 +1194,10 @@ attachJsonlLineReader(process.stdin, (line) => {
     }
     if (parsed.ctrl === "shutdown") {
       await shutdownAll(0);
+      return;
+    }
+    if (parsed.ctrl === "prewarm") {
+      await handlePrewarm(parsed.params ?? {});
       return;
     }
     emitCtrl({ ctrl: "error", error: `unknown control: ${parsed.ctrl ?? "(missing)"}` });

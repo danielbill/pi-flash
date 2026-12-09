@@ -408,9 +408,12 @@ impl SessionRuntime {
                 extra.push(ext.to_string_lossy().into_owned());
             }
             let params = spawn_params(&self.cwd, &extra, &envs);
-            // 预热模式（2026-12-10 启动预热）：装配到此为止，不建会话——只把
-            // 池进程拉起来（ensure_ready 单飞），让首个真实 session_new 免掉
-            // node 冷启动 1~3s。不出下面的 sid= 日志（key=prewarm 非真会话）。
+            // 预热模式（2026-12-10 启动预热）：装配到此为止，不建会话。
+            // ⚠ 归因修正（当日实测）：只把池进程拉起来不够——node 运行 45s
+            // 后首个 session_new 仍要 3.3s。贵的是进程内**首次扩展装载**
+            // （转译 + 模块图求值 2.5~2.8s，一次性；同清单第二次 0.08s）。
+            // 所以用草稿同款清单跑一次深度预热（不建会话、不跑 session_start）
+            // 把这笔钱在启动期付掉。不出下面的 sid= 日志（key=prewarm 非真会话）。
             if self.prewarm_only {
                 let exts: Vec<String> = params["extensions"]
                     .as_array()
@@ -421,10 +424,21 @@ impl SessionRuntime {
                     })
                     .unwrap_or_default();
                 let t0 = std::time::Instant::now();
-                match pi_link::multiplex_pool::pool_for(&exts, &envs).and_then(|p| p.prewarm()) {
-                    Ok(pid) => pi_link::client::ext_trace(&format!(
-                        "[perf] pool prewarm ready pid={pid} exts={} took={:?}",
+                let warm = serde_json::json!({
+                    "cwd": params["cwd"],
+                    "extensions": params["extensions"],
+                    "noExtensions": params["noExtensions"],
+                });
+                let r = pi_link::multiplex_pool::pool_for(&exts, &envs)
+                    .and_then(|p| p.prewarm_deep_wait(&warm, std::time::Duration::from_secs(30)));
+                match r {
+                    Ok((pid, Ok(mux_ms))) => pi_link::client::ext_trace(&format!(
+                        "[perf] pool prewarm deep ok pid={pid} exts={} mux_ms={mux_ms} total={:?}",
                         exts.len(),
+                        t0.elapsed()
+                    )),
+                    Ok((pid, Err(e))) => pi_link::client::ext_trace(&format!(
+                        "[perf] pool prewarm deep incomplete pid={pid}: {e} (took={:?})",
                         t0.elapsed()
                     )),
                     Err(e) => pi_link::client::ext_trace(&format!(

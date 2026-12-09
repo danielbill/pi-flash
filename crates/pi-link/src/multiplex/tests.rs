@@ -34,6 +34,12 @@ fn script_carries_envelope_entrypoints() {
         // setStatus/notify/setWidget 全灭（阻塞件走箭头函数所以照常）。
         "const ctl = this;",
         "emitEv(ctl.sid",
+        // 2026-12-10 深度预热锚：协议两端形状必须齐（信封 envelope.rs 的
+        // Prewarm/PrewarmDone），且必须传 noExtensions——丢了它自动发现
+        // 扩展会一起装载 = 暖错清单、还触发用户禁用扩展的 factory。
+        "handlePrewarm",
+        "ctrl: \"prewarm_done\"",
+        "noExtensions: params.noExtensions",
     ] {
         assert!(
             MULTIPLEX_SCRIPT.contains(needle),

@@ -5,11 +5,10 @@
 #[rustfmt::skip]
 pub(super) const TABLE: &[(&str, &str, &str, &str)] = &[
     ("session.new", "新会话", "新會話", "New session"),
-    // 加载页（2026-11-07：文件已绑定、权威内容未到第一份的打开窗口）
+    // 加载页（2026-11-07：文件已绑定、权威内容未到第一份；2026-12-10：打开
+    // 窗口直出——pi 进程未答回 get_state，3s 硬闸到点仍未就绪时状态条留痕
+    // session.open_slow）
     ("session.loading", "会话载入中…", "會話載入中…", "Loading session…"),
-    // 打开期加载态（2026-12-10）：tail 已上屏、pi 进程未就绪的窗口——composer
-    // 胶囊 + footer 骨架；3s 硬闸到点仍未就绪时状态条留痕
-    ("session.restoring", "正在恢复会话…", "正在恢復會話…", "Restoring session…"),
     ("session.open_slow", "进程启动缓慢，已先显示离线内容", "處理程序啟動緩慢，已先顯示離線內容", "Process slow to start; showing offline content"),
     // 012 新会话页（newSession）
     ("new_session.greeting", "Hi，打算让我做点什么？", "Hi，打算讓我做點什麼？", "Hi, what shall we work on?"),
