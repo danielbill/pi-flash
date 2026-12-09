@@ -21,13 +21,17 @@ pub mod space {
     pub const SP10: f32 = 32.;
 }
 
-/// §3 图标五档（px）。菜单/列表行/按钮内默认 SM。
+/// §3 图标六档（px）。菜单/列表行/按钮内默认 SM。
 pub mod icon {
     pub const INDICATOR: f32 = 10.;
     pub const XS: f32 = 12.;
     pub const SM: f32 = 14.;
     pub const MD: f32 = 16.;
     pub const LG: f32 = 18.;
+    /// 窄幅图形光学补偿档（2026-12-09 用户令，首个用例 = 设置左导航
+    /// `plug`）：lucide plug 墨迹仅 ~10/24 宽，LG 档下仍比满幅邻项窄
+    /// 一半，需 20 盒才与 ICON_MD 满幅图形视觉等重
+    pub const XL: f32 = 20.;
     /// 卡片「已启用/已安装」✓——语义特例，全局唯一尺寸无第二档；
     /// 下拉/菜单行选中勾不归它（归各通用档），不得挪用
     pub const CHECK_CARD: f32 = 24.;
@@ -271,9 +275,10 @@ mod tests {
                 icon::SM,
                 icon::MD,
                 icon::LG,
+                icon::XL,
                 icon::CHECK_CARD
             ],
-            [10., 12., 14., 16., 18., 24.]
+            [10., 12., 14., 16., 18., 20., 24.]
         );
         // §4 圆角
         assert_eq!(
