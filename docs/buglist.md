@@ -4,6 +4,29 @@
 > 与 `docs/agents/*.md`。`待复验` 条目 = 当前待跑的手工清单。2026-11-11 全文压缩：过程
 > 叙事与返工史删去，需要时查 git 历史。
 
+## 已修复（2026-12-09）——切项目 + 开「未提交变更」内存飙到 4G（pi-flash，039）
+
+- 现象：几个项目间来回切、每次点开「未提交变更」tab，私有内存台阶式上涨
+  0.3G → 2.4G → 4.2G…，关 tab 不回落；隔离实例 5 轮 10G
+  `memory allocation of 5240782848 bytes failed`。句柄/线程全程不变；只切项目
+  不开 diff 不漏；只有大 diff 项目（story-factory 119 个未跟踪 txt 46 万行）
+  开过之后，再切任何项目开 diff 都 +1.8G。
+- 根因（三处叠加）：① `refresh_diff` 换根只清 `diff_rows`，`diff_list_state`
+  里旧项目 46 万条不清；② `rebuild_diff_rows` 的 splice old 段取
+  `diff_rows.len()`（清空后恒 0）→ `splice(0..0, n)` 变前插，残留跨切换累积；
+  ③ `render_row` 越界返回 0 高度 `div()`，gpui::list 前向循环靠累计高度终止，
+  在 0 高度区迭代到底——下一项目首次开 diff 那帧把全部残留项渲染一遍，
+  全局元素 arena（chunk 只 reset 不释放）撑到 GB 级永久驻留。
+- 修法：行表与 ListState 收敛到唯一写点 `flatten_rows`（splice old 取
+  `item_count()`，换根清空只清文件集）；越界占位占一行高；`snapshot git`
+  增 `diff.{rows,list_items}` 断言面；单测 2 条 + case #13；gpui.md 新增
+  「gpui::list 清数据必须连 ListState 一起清」节。
+- 验证：单测 `cargo test -p app git_diff` 7/7（新增 2 条）；隔离实例 release
+  修复版 story-factory（46.4 万行）→ ghzw → 观宏知微 → pi-flash 循环 5 轮，
+  每轮落地后 `diff.list_items == diff.rows`（464226 / 20 / 79341 / 260），私有
+  内存基线 230–267MB 不台阶增长（SF 开 diff 峰值 ~410MB；修复前同场景
+  2.1 → 3.9 → 6.5G，每轮 +1.8G）。
+
 ## 待复验（2026-12-10 修复，同日二轮返工）——打开会话「秒进是假象」：footer/导航/思考档几秒后才到，新会话页思考档全量而默认模型已出（pi-flash）
 
 - 现象：进入会话后要等好几秒 footerbar、导航面板、模型思考强度才加载完，

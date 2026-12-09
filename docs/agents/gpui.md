@@ -553,3 +553,41 @@ size，flex-shrink 缺省 1，图标 18→13 再被按 contain 画小。"Appeara
 大小偏移（设置左导航曾歪 3px）。标签宁可吃进行右 padding（现 5px，仍在导航
 列内），不许压图标。验收口径：同一实例 `lang.set` 切中/英各 `shot` 一张，
 导航列 9 个图标墨迹逐个同 w×h（脚本范式 `tmp/measure_nav2.py` 的行带扫描）。
+## gpui::list 清数据必须连 ListState 一起清；条目闭包禁 0 高度占位（2026-12-09，切项目开「未提交变更」内存 4G）
+
+症状：几个项目间来回切、每次点开「未提交变更」tab，私有内存 0.3G → 2.4G
+→ 4.2G → …，关 tab 不回落，5 轮 10G `memory allocation of 5240782848 bytes
+failed`。句柄/线程数全程不变，只切项目不开 diff 不漏。
+
+成因（三处叠加，缺一不发）：
+1. **数据清了、列表没清**：`refresh_diff` 换根把 `diff_rows` 换成空表，但
+   `diff_list_state` 里仍是旧项目的 46 万条（story-factory 119 个未跟踪
+   txt）；
+2. **splice 的 old 段取错源**：`rebuild_diff_rows` 用 `diff_rows.len()` 当
+   old——清空后恒为 0，`splice(0..0, n)` 变**前插**，旧条目永久残留，切一
+   个项目多一截；
+3. **越界占位 0 高度**：`render_row` 对 `rows.get(ix)` 为 None 返回裸 `div()`
+   （高 0）。`elements/list.rs` `layout_items` 前向循环的终止条件是
+   `visible_height >= available_height + overdraw`，而 `rendered_height` 靠
+   每项 `size.height` 累加——**进入 0 高度区后累计值不再增长，循环迭代到
+   底**，几十万个未测量残留项每项 `render_item + layout_as_root`，
+   request_layout 与 prepaint 各一遍。overdraw（diff 页 1000px）只决定多早
+   进区，不是根因：新项目行数填不满视口时 0 overdraw 也一样。
+
+驻留机制：每个 `AnyElement` 都分配在 `window.rs` 的全局 `ELEMENT_ARENA`
+（`arena.rs` chunk 1MiB 整块 `alloc`），`Arena::clear()` 每帧只 reset 偏移、
+**chunk 永不释放**——arena 容量 = 单帧同时存活元素数的历史峰值。取证形态
+（`VirtualQueryEx`）：~960 个 1MiB 块，块内 2168 字节周期的元素记录，条数
+≈ 46.7 万 = 残留行数；再切一轮块数翻倍（残留项被 prepaint 的宽度失效重置
+成 Unmeasured，又全渲染一遍）。
+
+规则：
+- **虚拟列表的数据与 ListState 只能有一个写点**：换数据 = 一次 splice/
+  reset 同时覆盖两边；splice 的 old 段取 `state.item_count()`（列表侧计数），
+  不取任何数据侧长度——对不上就是残留（039 现为 `flatten_rows`）；
+- 整体清空用 `state.reset(0)`（顺带清 `logical_scroll_top`）或
+  `splice(0..item_count(), 0)`，别只清数据；
+- **条目渲染闭包的兜底占位必须占真实行高**（`div().h(px(diff_line_h()))`），
+  0 高度占位在 overdraw > 0 的列表里等于关掉虚拟化；
+- 验收口径：`pif-ui snapshot git` 的 `diff.list_items == diff.rows`（039
+  case #13）+ 切项目循环私有内存不台阶增长（`tmp/memtest/cycle.sh` 范式）。

@@ -20,6 +20,7 @@ Zed `Uncommitted Changes`（ProjectDiff）同位简版，走「快照渲染」�
 | 空输入 | `parse_empty_input` | 空仓 → 零文件不 panic |
 | untracked 合成 | `synth_untracked_full_added` | 全 + 行、new_no 从 1、二进制（NUL）壳 |
 | quoted path 反转义 | `quoted_path_unescape` | `"a b\\"c"` → a b"c |
+| 行表与 ListState 同步（含换根清空） | `flatten_rows_keeps_list_in_sync` / `flatten_rows_after_root_clear_drops_stale_items`（mod.rs） | `item_count()` 恒等于展平行数；清空后 0 残留（2026-12-09 切项目内存 4G 回归） |
 
 ## 手工验收清单（pif-ui 或实机）
 
@@ -37,6 +38,7 @@ Zed `Uncommitted Changes`（ProjectDiff）同位简版，走「快照渲染」�
 | 10 | 新建文件未 add | 合成全 + 行（untracked 特判） |
 | 11 | 外部改动文件（fs 事件） | fs 泵联动刷新（tab 开着才重算） |
 | 12 | 标签页 | 单例（再点另一文件 → 定位跳转不新开 tab） |
+| 13 | 大 diff 项目（story-factory 46 万行）开 diff → 切别的项目再开，循环 ≥3 轮 | 每轮 `snapshot git` 的 `diff.list_items == diff.rows`（无残留）；私有内存不台阶增长（修复前每轮 +1.8G，`tmp/memtest/cycle.sh` 范式） |
 
 ## 已知边界（二期候选）
 

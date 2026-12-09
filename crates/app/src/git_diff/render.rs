@@ -211,18 +211,23 @@ fn render_row(
     gutter: Gutter,
     weak: WeakEntity<Chat>,
 ) -> AnyElement {
+    // 越界兜底（行表已换、列表结构还没跟上；flatten_rows 保证同步，这里
+    // 只防再犯）：占位**必须占一行高**——gpui::list 的前向循环靠「累计高度
+    // ≥ 可视高 + overdraw」终止，0 高度占位让循环在残留区一路迭代到底、
+    // 把几十万项全渲染一遍（2026-12-09 切项目开 diff 内存 4G 事故）
+    let placeholder = || div().h(px(diff_line_h())).w_full().into_any_element();
     let Some(row) = rows.get(ix) else {
-        return div().into_any_element();
+        return placeholder();
     };
     let Some(f) = files.get(row.file) else {
-        return div().into_any_element();
+        return placeholder();
     };
     match &row.kind {
         DiffRowKind::Header => header_row(f, collapsed.contains(&f.path), weak),
         DiffRowKind::Row(ri) => match f.rows.get(*ri) {
             Some(URow::Hunk(text)) => hunk_band(text, gutter),
             Some(URow::Line(l)) => line_row(l, gutter),
-            None => div().into_any_element(),
+            None => placeholder(),
         },
     }
 }

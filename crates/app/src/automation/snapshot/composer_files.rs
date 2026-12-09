@@ -300,5 +300,14 @@ pub(super) fn git_surface(chat: &Chat) -> Value {
             "status": format!("{:?}", f.status),
             "staged": f.staged,
         })).collect::<Vec<_>>(),
+        // 039 diff 页记账：`list_items`（ListState 条目数）必须恒等于 `rows`
+        // （展平行数）——2026-12-09 切项目残留事故的断言面（test/039 #13）
+        "diff": {
+            "files": chat.ws.diff_files.len(),
+            "rows": chat.ws.diff_rows.len(),
+            "list_items": chat.ws.diff_list_state.item_count(),
+            "loading": chat.ws.diff_loading,
+            "scroll_item": chat.ws.diff_list_state.logical_scroll_top().item_ix,
+        },
     })
 }

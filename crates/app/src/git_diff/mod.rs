@@ -120,8 +120,12 @@ impl Chat {
         // （2026-12 观宏知微实测：mynotes + 树根 mynotes/20观宏知微）。
         let cur_root = self.ws.tree_root.clone().unwrap_or_default();
         if self.ws.diff_files_root != cur_root {
+            // 行表 diff_rows / 列表 diff_list_state **不在这里清**：二者只由
+            // 紧随其后的 rebuild_diff_rows 从文件集重建并整体换入（2026-12-09
+            // 切项目开 diff 内存 4G 事故：这里单独把 diff_rows 换成空表，
+            // 重建时 old 取了 diff_rows.len()=0 → splice(0..0, n) 变前插，
+            // 旧项目 46 万行永久残留在 ListState 里，见 rebuild_diff_rows）
             self.ws.diff_files = Arc::new(Vec::new());
-            self.ws.diff_rows = Arc::new(Vec::new());
             self.ws.diff_add_del = (0, 0);
             self.ws.diff_collapsed.clear();
             self.ws.diff_files_root = cur_root;
@@ -405,28 +409,96 @@ impl Chat {
         cx.notify();
     }
 
-    /// 数据/折叠集变化后重建展平行表（行数变，同步 splice 重测）。
+    /// 数据/折叠集变化后重建展平行表（行数变，同步 splice 重测）。行表与
+    /// ListState 的**唯一写点**，见 [`flatten_rows`]。
     fn rebuild_diff_rows(&mut self) {
-        let old = self.ws.diff_rows.len();
-        let mut v = Vec::new();
-        for (fi, f) in self.ws.diff_files.iter().enumerate() {
+        self.ws.diff_rows = flatten_rows(
+            &self.ws.diff_files,
+            &self.ws.diff_collapsed,
+            &self.ws.diff_list_state,
+        );
+    }
+}
+
+/// 展平 + 换入：每文件 1 个 Header，未折叠则每行 1 个 Row；返回新行表，
+/// 并把 `state` 的条目**整体**换成新行表——splice 的 old 段取列表侧计数
+/// `item_count()`，不取「上一份行表的长度」。虚拟列表的槽位只认列表侧
+/// 结构（gpui.md 同名节）：只要 old 与列表实际条目数对不上，差额就是永久
+/// 残留——2026-12-09 事故形态：换根清空后 old=0，`splice(0..0, n)` 成了
+/// 前插，story-factory 的 46 万行残留在列表尾部；下一个项目首次开 diff
+/// 那一帧，render_row 对越界残留返回 0 高度占位，gpui::list 前向循环靠
+/// 累计高度终止、在 0 高度区永不满足 → 几十万残留项全渲染一遍，全局
+/// 元素 arena 撑到 GB 级且不回收（arena chunk 只 reset 不释放），切一轮
+/// 涨一轮，5 轮 10G OOM。
+fn flatten_rows(
+    files: &[UDiffFile],
+    collapsed: &std::collections::HashSet<String>,
+    state: &gpui::ListState,
+) -> Arc<Vec<DiffRow>> {
+    let mut v = Vec::new();
+    for (fi, f) in files.iter().enumerate() {
+        v.push(DiffRow {
+            file: fi,
+            kind: DiffRowKind::Header,
+        });
+        if collapsed.contains(&f.path) {
+            continue;
+        }
+        for (ri, _) in f.rows.iter().enumerate() {
             v.push(DiffRow {
                 file: fi,
-                kind: DiffRowKind::Header,
+                kind: DiffRowKind::Row(ri),
             });
-            if self.ws.diff_collapsed.contains(&f.path) {
-                continue;
-            }
-            for (ri, _) in f.rows.iter().enumerate() {
-                v.push(DiffRow {
-                    file: fi,
-                    kind: DiffRowKind::Row(ri),
-                });
-            }
         }
-        let new = v.len();
-        self.ws.diff_rows = Arc::new(v);
-        self.ws.diff_list_state.splice(0..old, new);
+    }
+    let rows = Arc::new(v);
+    state.splice(0..state.item_count(), rows.len());
+    rows
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    fn file(path: &str, lines: usize) -> UDiffFile {
+        parse::synth_untracked(path, Path::new(""), Some(&"a\n".repeat(lines)))
+    }
+
+    fn state() -> gpui::ListState {
+        gpui::ListState::new(0, gpui::ListAlignment::Top, gpui::px(0.))
+    }
+
+    /// 行表与列表只经 flatten_rows 换入：条目数恒等于展平行数（含折叠）
+    #[test]
+    fn flatten_rows_keeps_list_in_sync() {
+        let st = state();
+        let files = vec![file("a.txt", 3), file("b.txt", 2)];
+        let rows = flatten_rows(&files, &HashSet::new(), &st);
+        assert_eq!(rows.len(), 1 + 3 + 1 + 2);
+        assert_eq!(st.item_count(), rows.len());
+        let collapsed: HashSet<String> = ["b.txt".into()].into();
+        let rows = flatten_rows(&files, &collapsed, &st);
+        assert_eq!(rows.len(), 5); // a 头 + 3 行 + b 头（折叠只去行，头保留）
+        assert_eq!(st.item_count(), rows.len());
+    }
+
+    /// 回归（切项目开 diff 内存 4G）：换根清空后重建不得残留旧条目——
+    /// 旧实现 old 取 diff_rows.len()，清空后 old=0 成前插，46 万行留在列表里
+    #[test]
+    fn flatten_rows_after_root_clear_drops_stale_items() {
+        let st = state();
+        let big = vec![file("big.txt", 50)];
+        assert_eq!(flatten_rows(&big, &HashSet::new(), &st).len(), 51);
+        assert_eq!(st.item_count(), 51);
+        // 换根：文件集清空 → 行表 0、列表 0（不是 51 条残留）
+        assert!(flatten_rows(&[], &HashSet::new(), &st).is_empty());
+        assert_eq!(st.item_count(), 0);
+        // 新项目行表换入后列表 = 新行数
+        let small = vec![file("s.txt", 2)];
+        let rows = flatten_rows(&small, &HashSet::new(), &st);
+        assert_eq!(rows.len(), 3);
+        assert_eq!(st.item_count(), rows.len());
     }
 }
 
