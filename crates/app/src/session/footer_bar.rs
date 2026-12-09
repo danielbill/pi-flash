@@ -73,7 +73,7 @@ pub(crate) fn bar(chat: &mut Chat, cx: &mut gpui::Context<Chat>) -> Option<gpui:
     // 判定）。准入 = 呈现时限窗内（034：到点直接消失）− 用户静音键
     // （`ext_status_muted`）；动作表只决定可点性，不决定显示。
     let muted = crate::services::workspace::ext_status_muted_keys();
-    let (items, running) = {
+    let (items, running, open_loading) = {
         let r = chat.rt().read(cx);
         let mut items: Vec<(String, String, Option<StatusAction>)> = r
             .visible_ext_status()
@@ -83,11 +83,17 @@ pub(crate) fn bar(chat: &mut Chat, cx: &mut gpui::Context<Chat>) -> Option<gpui:
             .collect();
         // pi footer 同口径：按 key 字母序（同一组项跨会话顺序稳定）
         items.sort_by(|a, b| a.0.cmp(&b.0));
-        (items, r.agent_running)
+        (items, r.agent_running, r.open_loading())
     };
     // 全部被静音时仍出条：只剩 [...] 图标 = 唯一的找回入口（勾选即恢复）
     if items.is_empty() && muted.is_empty() {
-        return None;
+        // 打开期骨架（2026-12-10）：条的存在时机从「首个扩展 setStatus」提前
+        // 到「打开即有」——同尺寸同底色的空条，避免 footer 在 pi 进程就绪
+        // 那一刻突然冒出（高度跳变 + 遮住一行消息）；内容随 setStatus 逐项
+        // 填入。开关关着不画（上面已 return）
+        if !open_loading {
+            return None;
+        }
     }
 
     let mut row = div().flex().items_center();

@@ -17,7 +17,7 @@
 //! （斜杠/模型/思考/压缩）/ bash（`!` shell 三件套）/ queue（本地队列）/
 //! ingest（消息摄取）/ nav（磁盘对账 + 导航缓存）。
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use futures::channel::mpsc::UnboundedReceiver;
 use gpui::{Context, Entity, EventEmitter, Render, prelude::*};
@@ -88,6 +88,10 @@ pub(crate) struct SessionRuntime {
     /// 置位点唯一：`open_subagent_session_window`（身份由调用意图携带，
     /// 不从文件反推——2026-11-10 挤占主会话 tab 根因）。
     pub observer: bool,
+    /// 池预热模式（2026-12-10 启动预热）：置位后 [`Self::spawn`] 只走装配并
+    /// 拉起共车池进程（`pool.prewarm()`），**不建会话、不挂事件泵**。只在
+    /// 关联函数 [`Self::prewarm_pool`] 构造的临时 runtime 上置位，永不进池表。
+    prewarm_only: bool,
     /// 046 任务派发铸造的会话（tasks/run.rs dispatch）：「新会话」复用逻辑
     /// 不许捡走它（任务 prompt 不是用户的输入页）；FileBound 也不许清用户
     /// 同 cwd 草稿。置位点：spawn_agent_turn、open_task_session
@@ -131,6 +135,20 @@ pub(crate) struct SessionRuntime {
     /// 就位（有东西可看）；投影/失败响应落定也置位（真空会话不能永久钉在
     /// 加载页）。
     pub messages_loaded: bool,
+    /// RPC 就绪（2026-12-10 会话打开加速）：pi 进程已建完会话并答回首份
+    /// `get_state`——模型名/思考档真值、footer 状态带、容量环从这一刻起才
+    /// 可信。tail 预渲染让内容「秒上屏」，但 composer 三段链此前只能拿草稿
+    /// 默认值撑门面，几秒后跳成真值 = 「秒进是假象」。打开期 UI 据此叠一层
+    /// 加载态（composer 胶囊 + footer 骨架），`rpc_ready || rpc_wait_timeout`
+    /// 时散去。草稿会话（file=None）不参与：无「恢复」语义，懒 spawn。
+    /// 置位点：response 臂 get_state 成功。进程重绑（spawn_attached）清回。
+    pub rpc_ready: bool,
+    /// 打开时刻（3s 闸计时起点，`open_session` 建 runtime 时置）；`rpc_ready`
+    /// 落定即清。None = 不计时（草稿 / 已就绪）。
+    pub rpc_wait_started: Option<std::time::Instant>,
+    /// 3s 闸到点仍未见 `get_state`：加载态强制散去（硬上限，不许用户盯着
+    /// 转圈超过 3s），状态条提示进程启动缓慢；RPC 真到达后照常覆盖。
+    pub rpc_wait_timeout: bool,
     /// 滚屏状态机（chat_list.rs）：gpui 列表 + 翻页锚点 + 垫片 + splice 记账
     pub pager: ChatList,
     /// explicit open/close overrides; absent = per-state default (thinking
@@ -404,6 +422,9 @@ pub(crate) struct SessionRuntime {
 }
 
 impl SessionRuntime {
+    /// 打开期加载态硬上限（2026-12-10 用户令：加载时长不得超过 3s）。
+    pub(crate) const OPEN_RPC_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+
     /// 从持久快照还原本会话 MCP 名单（完整开关表，选中 disabled:false）。
     /// 无快照/空表 → None（回落全局口径）；排序稳定使 spawn 侧
     /// enable/disable 拆分与日志可预期。
@@ -477,9 +498,13 @@ impl SessionRuntime {
             messages: Vec::new(),
             subagents: SubagentLedger::default(),
             messages_loaded: false,
+            rpc_ready: false,
+            rpc_wait_started: None,
+            rpc_wait_timeout: false,
             pager: ChatList::new(),
             collapsed: std::collections::HashMap::new(),
             observer: false,
+            prewarm_only: false,
             branch_gen: 0,
             task_owned: false,
             session_type: None,
@@ -609,6 +634,27 @@ impl SessionRuntime {
         self.last_activity = std::time::Instant::now();
     }
 
+    /// RPC 就绪落定（response 臂 get_state 成功 / 3s 闸）：加载态散去。
+    /// 幂等；计时起点清零。
+    pub(crate) fn mark_rpc_ready(&mut self, cx: &mut Context<Self>) {
+        if self.rpc_ready && self.rpc_wait_started.is_none() {
+            return;
+        }
+        self.rpc_ready = true;
+        self.rpc_wait_started = None;
+        cx.emit(SessionEvent::Changed);
+    }
+
+    /// 打开期加载态是否应散去：RPC 就绪，或 3s 硬闸到点。
+    pub(crate) fn open_settled(&self) -> bool {
+        self.rpc_ready || self.rpc_wait_timeout
+    }
+
+    /// 打开期加载态是否可见：文件绑定 + 未就绪 + 未超时（草稿不参与）。
+    pub(crate) fn open_loading(&self) -> bool {
+        self.file.is_some() && !self.open_settled()
+    }
+
     /// 探针（automation snapshot）：（消息条数，system 折算态有/无 0|1）——
     /// 退役回收的前后对照用。
     pub(crate) fn mem_probe(&self) -> (usize, usize) {
@@ -653,6 +699,12 @@ impl SessionRuntime {
                 // 新进程重新发（否则 /reload、空闲回收重建后带子上挂旧文案）
                 self.ext_status.clear();
                 self.status_expiry_scheduled = None; // 快照随进程作废，到点唤醒一并歇
+                // 打开期加载态（2026-12-10）：重绑后旧 state 仍是可用真值，
+                // **不清** rpc_ready——否则换模型/切档会让转圈重现。只有从未
+                // 拿到过 state（首次 spawn 失败后重试）才保持未就绪
+                if self.state.is_none() {
+                    self.rpc_ready = false;
+                }
                 // 031-1：计划态投影——plan_enabled **不清**：草稿期它是用户
                 // 勾选的意图（spawn 后由此同步扩展），活会话它是投影（新进
                 // 程 session_start 广播会立刻校正）；挂起裁决正文与在途回执
@@ -718,6 +770,26 @@ impl SessionRuntime {
         // refresh_state 补（首轮之前会话文件还不存在）
         self.refresh_state();
         true
+    }
+
+    /// 启动期预热共车池（2026-12-10）：按「当前 cwd 的新草稿」走一遍
+    /// [`Self::spawn`] 的**完整装配**（工具预设配方 + all-sessions 挂载 +
+    /// 计划/会话类型/任务扩展 + 宿主托管扩展 + env 注入），算出的池键与
+    /// 首个真实草稿会话**完全一致**（同一段代码 = 不会漂移），然后只拉起
+    /// 池进程不建会话。调用方放后台线程（装配读盘 + node 冷启动都是重活，
+    /// 禁上主线程——铁律）。
+    ///
+    /// 门：dev-flag `pool_prewarm`（默认开）∧ `multiplex_pool`（预热对 solo
+    /// 路径无意义）。幂等：池已就绪时 `ensure_ready` 立即返回。
+    pub(crate) fn prewarm_pool(cwd: &Path) {
+        if !pi_link::dev_flags::enabled("multiplex_pool")
+            || !pi_link::dev_flags::enabled("pool_prewarm")
+        {
+            return;
+        }
+        let mut rt = Self::new("prewarm".into(), cwd.to_path_buf(), None);
+        rt.prewarm_only = true;
+        let _ = rt.spawn();
     }
 }
 
@@ -799,6 +871,8 @@ mod ext_source_registered_tests;
 mod ext_status_ttl_tests;
 #[cfg(test)]
 mod leaf_repair_tests;
+#[cfg(test)]
+mod open_loading_tests;
 #[cfg(test)]
 mod pending_model_tests;
 #[cfg(test)]

@@ -164,6 +164,9 @@ impl SessionRuntime {
                 // fork / clone 换分支）→ shell 身份必须跟着换
                 let rebound = st.session_file.clone().map(PathBuf::from);
                 self.state = Some(st);
+                // RPC 就绪（2026-12-10）：首份 state 落地 = 模型/思考档真值
+                // 可信，打开期加载态散去；计时起点清零（3s 闸不再介入）
+                self.mark_rpc_ready(cx);
                 // 草稿手选在此清账（spawn.rs --model 用 clone 不 take 的对侧）：
                 // state 已就位成为标签真值源，留着旧手选会在三段链里遮蔽
                 // pi 的真值（--model 解析失败时 pi 回落默认模型）

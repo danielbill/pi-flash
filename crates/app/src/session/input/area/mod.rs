@@ -29,6 +29,28 @@ fn has_menu_trigger(s: &str) -> bool {
         .any(|&b| b == b'/' || b == b'@' || b == b'$' || b == b'&')
 }
 
+/// 打开期加载条（2026-12-10）：胶囊顶部一行 = 旋转弧 + 「正在恢复会话…」。
+/// 高度/字号/配色对齐 queue_cards_strip（text_dim），不抢视觉——只要让
+/// 用户知道「还在等进程」，不是错误态。
+fn open_loading_strip(t: &'static crate::appearance::theme::Theme) -> gpui::AnyElement {
+    div()
+        .w_full()
+        .h(px(24.))
+        .px(px(6.))
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .child(crate::ui::spinner(12., t.text_dim))
+        .child(
+            div()
+                .text_size(crate::appearance::ui_size(11.))
+                .font_family(crate::appearance::panel_font().family)
+                .text_color(rgb(t.text_dim))
+                .child(tr("session.restoring")),
+        )
+        .into_any_element()
+}
+
 /// `hero` = 012 新会话页模式：胶囊走正常流（由新会话页内容簇摆位），
 /// 不再 0 高 + 绝对定位贴聊天区底。
 ///
@@ -246,6 +268,13 @@ pub(crate) fn input_area(
     // 任务嵌入态不出（指令是纯文本 prompt，图片/排队语义都属会话发送）
     if let Some(strip) = pending_images_strip(chat, weak, t).filter(|_| !task_form) {
         capsule = capsule.child(strip);
+    }
+    // 打开期加载态（2026-12-10）：tail 已上屏但 pi 进程还没答回 get_state
+    // ——模型名/思考档此时是草稿默认值撑门面，与其让用户无感地等几秒看
+    // 它跳变，不如诚实标出「正在恢复」；3s 硬闸到点散去（runtime 常量
+    // OPEN_RPC_TIMEOUT）。任务嵌入态不出（无恢复语义）
+    if !task_form && chat.rt().read(cx).open_loading() {
+        capsule = capsule.child(open_loading_strip(t));
     }
     // 090 排队卡条（queue_cards.rs）：queue 模式运行中的发送以卡片呈现，
     // 不进气泡流；立即/撤回编辑/删除/拖拽重排

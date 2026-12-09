@@ -753,10 +753,10 @@ fn thinking_card(
     // 当前生效模型链；目录查不到 = 无元数据 = 全档位不裁剪
     let cur = match model {
         PfModelRef::Fixed { provider, id } => {
-            crate::session::menu_rows::catalog_model(chat, provider, id)
+            crate::session::menu_rows::catalog_model(chat, cx, provider, id)
         }
         PfModelRef::Session => crate::session::menu_rows::session_model_key(chat, cx)
-            .and_then(|(p, id)| crate::session::menu_rows::catalog_model(chat, &p, &id)),
+            .and_then(|(p, id)| crate::session::menu_rows::catalog_model(chat, cx, &p, &id)),
     };
     let rows = thinking_rows(thinking, cur.as_ref())
         .into_iter()

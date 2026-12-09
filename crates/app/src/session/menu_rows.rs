@@ -55,16 +55,34 @@ pub(crate) fn thinking_rows(cur: &str, model: Option<&ModelInfo>) -> Vec<PillRow
         .collect()
 }
 
-/// 目录查模型：按 (provider,id) 在 Chat 全局模型目录（catalog-cache ∪
-/// models.json ∪ models-store）找 [`ModelInfo`]，供思考菜单按模型裁剪。
-/// 查不到（自定义/拼写差异）→ `None` → 全档位。
-pub(crate) fn catalog_model(c: &Chat, provider: &str, id: &str) -> Option<ModelInfo> {
-    c.pool
-        .globals
-        .models
-        .iter()
-        .find(|m| m.provider == provider && m.id == id)
-        .cloned()
+/// 目录查模型：按 (provider,id) 找 [`ModelInfo`]，供思考菜单按模型裁剪。
+/// 查找顺序与 `catalog_slice_for` 同口径（2026-12-10）：**进程答案
+/// （`models_by_cwd[cwd]`）优先**，未命中回落启动装载的全局目录
+/// （catalog-cache ∪ models.json ∪ models-store）。此前只查 globals——
+/// 进程已答到带 `thinkingLevelMap` 的真值，菜单却仍按缓存旧条目（无元数据
+/// = 全档位）裁剪，是「新会话页思考档全量」的根因之一。查不到 → `None`
+/// → 全档位。
+pub(crate) fn catalog_model(
+    c: &Chat,
+    cx: &gpui::App,
+    provider: &str,
+    id: &str,
+) -> Option<ModelInfo> {
+    let cwd = c.rt().read(cx).cwd.to_string_lossy().to_string();
+    let by_process = c
+        .pool
+        .models_by_cwd
+        .get(&cwd)
+        .and_then(|v| v.iter().find(|m| m.provider == provider && m.id == id))
+        .cloned();
+    by_process.or_else(|| {
+        c.pool
+            .globals
+            .models
+            .iter()
+            .find(|m| m.provider == provider && m.id == id)
+            .cloned()
+    })
 }
 
 /// 会话当前生效模型键（pending 手选 > RPC state > 新会话默认），供

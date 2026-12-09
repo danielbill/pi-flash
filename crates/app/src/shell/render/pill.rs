@@ -40,11 +40,11 @@ impl Chat {
                     // 查不到 = 无元数据 = 不裁剪全档位
                     let model = if task_form {
                         self.tasks.page.model.as_ref().and_then(|(p, id)| {
-                            crate::session::menu_rows::catalog_model(self, p, id)
+                            crate::session::menu_rows::catalog_model(self, cx, p, id)
                         })
                     } else {
                         crate::session::menu_rows::session_model_key(self, cx).and_then(
-                            |(p, id)| crate::session::menu_rows::catalog_model(self, &p, &id),
+                            |(p, id)| crate::session::menu_rows::catalog_model(self, cx, &p, &id),
                         )
                     };
                     let rows = crate::session::menu_rows::thinking_rows(cur, model.as_ref())

@@ -481,10 +481,10 @@ fn thinking_card(
         .ag_model
         .as_deref()
         .and_then(|s| s.split_once('/'))
-        .and_then(|(p, id)| crate::session::menu_rows::catalog_model(chat, p, id))
+        .and_then(|(p, id)| crate::session::menu_rows::catalog_model(chat, cx, p, id))
         .or_else(|| {
             crate::session::menu_rows::session_model_key(chat, cx)
-                .and_then(|(p, id)| crate::session::menu_rows::catalog_model(chat, &p, &id))
+                .and_then(|(p, id)| crate::session::menu_rows::catalog_model(chat, cx, &p, &id))
         });
     let rows = thinking_rows(&d.ag_thinking.clone(), model.as_ref())
         .into_iter()

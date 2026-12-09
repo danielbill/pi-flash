@@ -408,6 +408,32 @@ impl SessionRuntime {
                 extra.push(ext.to_string_lossy().into_owned());
             }
             let params = spawn_params(&self.cwd, &extra, &envs);
+            // 预热模式（2026-12-10 启动预热）：装配到此为止，不建会话——只把
+            // 池进程拉起来（ensure_ready 单飞），让首个真实 session_new 免掉
+            // node 冷启动 1~3s。不出下面的 sid= 日志（key=prewarm 非真会话）。
+            if self.prewarm_only {
+                let exts: Vec<String> = params["extensions"]
+                    .as_array()
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|v| v.as_str().map(String::from))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let t0 = std::time::Instant::now();
+                match pi_link::multiplex_pool::pool_for(&exts, &envs).and_then(|p| p.prewarm()) {
+                    Ok(pid) => pi_link::client::ext_trace(&format!(
+                        "[perf] pool prewarm ready pid={pid} exts={} took={:?}",
+                        exts.len(),
+                        t0.elapsed()
+                    )),
+                    Err(e) => pi_link::client::ext_trace(&format!(
+                        "[perf] pool prewarm failed: {e} (took={:?})",
+                        t0.elapsed()
+                    )),
+                }
+                return None;
+            }
             // 048 P2b 验收排查：池化会话的扩展面/档位可见化（-e 清单短名），
             // 「重启后 footer/工具面缺失」类问题第一现场就是这行。
             {

@@ -89,6 +89,9 @@ impl Chat {
             r.pager.reload(r.messages.len());
             r.status = "resuming".into();
             r.pending_rename = rename;
+            // 打开期加载态计时起点（2026-12-10）：3s 内未见 get_state 则强制
+            // 散去（硬上限）
+            r.rpc_wait_started = Some(std::time::Instant::now());
             r
         });
         self.pool
@@ -148,9 +151,30 @@ impl Chat {
                         session::runtime::SessionRuntime::attach_pump(&rt_spawn, rx, epoch, cx);
                     }
                 }
+                // 发送顺序（2026-12-10 用户令：打开不超过 3s）：小而关键的
+                // 先发——get_state 点亮模型名/思考档真值，stats 点亮容量环，
+                // 再拉消息投影，最后才是重活（entries/tree 在长会话上慢，
+                // get_tree >1200 条会被 pi 拒答）。pi 端命令并发处理，顺序
+                // 只决定入队优先级，但 mux 建会话期间是**按序暂存**的
+                // （deferredBySid），排前面 = 建完第一时间被执行
+                r.rpc(&Command::GetState);
+                r.rpc(&Command::GetSessionStats);
                 r.rpc(&Command::GetMessages);
                 r.refresh_anchors();
-                r.refresh_state();
+                r.rpc(&Command::GetCommands);
+                r.rpc(&Command::GetAvailableModels);
+            });
+            // 3s 硬闸：到点 rpc_ready 仍 false → 强制散去加载态（状态条留痕）
+            cx.background_executor()
+                .timer(session::runtime::SessionRuntime::OPEN_RPC_TIMEOUT)
+                .await;
+            let _ = rt_spawn.update(cx, |r, cx| {
+                if !r.open_settled() {
+                    r.rpc_wait_timeout = true;
+                    r.status = crate::i18n::tr("session.open_slow").to_string();
+                    cx.emit(session::runtime::SessionEvent::Changed);
+                    cx.notify();
+                }
             });
         })
         .detach();

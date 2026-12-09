@@ -95,6 +95,12 @@ pub(crate) struct CatalogCache {
 }
 
 /// 从显式路径读缓存（测试用同一实现，不碰进程环境）。
+///
+/// 模型条目走 [`ModelInfo`] 的完整 serde 形状（2026-12-10 修复：此前手写
+/// 只认 4 键、`reasoning` 硬置 None、回写也丢 `thinkingLevelMap`——缓存里
+/// 的模型永远「无元数据」，草稿期思考菜单据此不裁剪 = 全档位，而默认模型
+/// 名却已从同一份缓存解出：模型名对、档位错的不合理现象即此）。与
+/// models-store.json 同形，旧版 4 键条目照常反序列化（缺键 = None）。
 fn cache_load_from(path: &Path) -> CatalogCache {
     let Ok(value) = pi_link::config::read_json(path) else {
         return CatalogCache::default();
@@ -104,27 +110,8 @@ fn cache_load_from(path: &Path) -> CatalogCache {
         .and_then(|v| v.as_array())
         .map(|arr| {
             arr.iter()
-                .filter_map(|m| {
-                    let id = m.get("id")?.as_str()?.to_string();
-                    let provider = m.get("provider")?.as_str()?.to_string();
-                    Some(ModelInfo {
-                        id,
-                        name: m
-                            .get("name")
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("")
-                            .to_string(),
-                        provider,
-                        context_window: m.get("contextWindow").and_then(|v| v.as_u64()),
-                        max_tokens: None,
-                        reasoning: None,
-                        thinking_level_map: pi_link::protocol::parse_thinking_level_map(
-                            m.get("thinkingLevelMap"),
-                        ),
-                        input: None,
-                        cost: None,
-                    })
-                })
+                .filter_map(|m| serde_json::from_value::<ModelInfo>(m.clone()).ok())
+                .filter(|m| !m.id.is_empty() && !m.provider.is_empty())
                 .collect()
         })
         .unwrap_or_default();
@@ -151,17 +138,13 @@ fn cache_load_from(path: &Path) -> CatalogCache {
 
 /// 写缓存（原子写）；返回是否写入。
 fn cache_save_to(path: &Path, cache: &CatalogCache) -> bool {
+    // 完整 serde 形状落盘（reasoning / thinkingLevelMap / maxTokens / input /
+    // cost 全带）——与 cache_load_from 的反序列化对称，缓存条目保真
     let models: Vec<serde_json::Value> = cache
         .models
         .iter()
-        .map(|m| {
-            serde_json::json!({
-                "provider": m.provider,
-                "id": m.id,
-                "name": m.name,
-                "contextWindow": m.context_window,
-            })
-        })
+        .map(|m| serde_json::to_value(m).unwrap_or(serde_json::Value::Null))
+        .filter(|v| !v.is_null())
         .collect();
     let commands: Vec<serde_json::Value> = cache
         .commands
@@ -464,6 +447,71 @@ mod tests {
         // 缺文件 → 空缓存（不 panic）
         let missing = cache_load_from(&path.with_file_name("nope.json"));
         assert!(missing.models.is_empty() && missing.commands.is_empty());
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// 2026-12-10：缓存 round-trip 必须保真 reasoning / thinkingLevelMap——
+    /// 丢字段的后果是草稿期思考菜单按「无元数据」不裁剪（全档位）。
+    #[test]
+    fn cache_roundtrip_keeps_thinking_metadata() {
+        let path = tmp_cache_path("thinking-meta");
+        let mut map = std::collections::BTreeMap::new();
+        map.insert("minimal".to_string(), None);
+        map.insert("high".to_string(), Some("high".to_string()));
+        map.insert("max".to_string(), Some("max".to_string()));
+        let cache = CatalogCache {
+            models: vec![ModelInfo {
+                id: "ds-flash".into(),
+                name: "DeepSeek Flash".into(),
+                provider: "deepseek".into(),
+                context_window: Some(1_000_000),
+                max_tokens: Some(384_000),
+                reasoning: Some(true),
+                thinking_level_map: Some(map),
+                input: Some(vec!["text".into(), "image".into()]),
+                cost: Some(pi_link::protocol::CostInfo {
+                    input: Some(0.3),
+                    output: Some(1.2),
+                    cache_read: None,
+                    cache_write: None,
+                }),
+            }],
+            commands: vec![],
+        };
+        assert!(cache_save_to(&path, &cache));
+        let back = cache_load_from(&path);
+        assert_eq!(back.models.len(), 1);
+        let m = &back.models[0];
+        assert_eq!(m.reasoning, Some(true), "reasoning 必须保真");
+        assert_eq!(m.max_tokens, Some(384_000));
+        assert_eq!(
+            m.input.as_deref(),
+            Some(&["text".to_string(), "image".to_string()][..])
+        );
+        assert!(m.cost.is_some(), "价格四键必须保真");
+        assert_eq!(m.thinking_level_map.as_ref().map(|x| x.len()), Some(3));
+        // 消费端口径：裁剪结果与磁盘源一致（minimal 隐藏、xhigh 需显式映射）
+        let allowed = pi_link::protocol::supported_thinking_levels(Some(m));
+        assert_eq!(allowed, vec!["off", "low", "medium", "high", "max"]);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// 旧版 4 键条目（无 reasoning/thinkingLevelMap）照常读入，缺键 = None
+    /// = 全档位不裁剪，升级不破存量缓存。
+    #[test]
+    fn cache_load_accepts_legacy_four_key_entries() {
+        let path = tmp_cache_path("legacy-keys");
+        let _ = std::fs::create_dir_all(path.parent().unwrap());
+        std::fs::write(
+            &path,
+            r#"{"version":1,"models":[{"provider":"openai","id":"gpt-4.1","name":"GPT-4.1","contextWindow":1047576}],"commands":[]}"#,
+        )
+        .unwrap();
+        let back = cache_load_from(&path);
+        assert_eq!(back.models.len(), 1);
+        assert_eq!(back.models[0].reasoning, None);
+        assert_eq!(back.models[0].thinking_level_map, None);
+        assert_eq!(back.models[0].context_window, Some(1047576));
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 }

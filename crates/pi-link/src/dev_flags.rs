@@ -27,6 +27,7 @@ pub const KNOWN: &[&str] = &[
     "taskrunner",
     "session_auto_clean",
     "multiplex_pool",
+    "pool_prewarm",
 ];
 
 /// 键默认值（044-0 拍板 subagents 默认开——发布包子代理可见；046 任务管理
@@ -48,6 +49,7 @@ pub(crate) fn default_for(key: &str) -> bool {
         || key == "auto_tasks"
         || key == "taskrunner"
         || key == "multiplex_pool"
+        || key == "pool_prewarm"
         || (key == "session_auto_clean" && !cfg!(debug_assertions))
 }
 

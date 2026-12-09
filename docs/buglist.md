@@ -4,6 +4,39 @@
 > 与 `docs/agents/*.md`。`待复验` 条目 = 当前待跑的手工清单。2026-11-11 全文压缩：过程
 > 叙事与返工史删去，需要时查 git 历史。
 
+## 待复验（2026-12-10 修复）——打开会话「秒进是假象」：footer/导航/思考档几秒后才到，草稿期思考档全量而默认模型已出（pi-flash）
+
+- 现象：进入会话后要等好几秒 footerbar、导航面板、模型思考强度才加载完，
+  一开始秒进都是假象；新会话页思考档位全七档，而默认模型却已加载出来。
+- 根因：四件独立的事叠在一起。①`catalog-cache.json` 只存 4 键（provider/
+  id/name/contextWindow）、读回 `reasoning` 硬置 None → 缓存模型永远「无元数据」
+  → `supported_thinking_levels` 不裁剪 = 全档，而模型名从同一份缓存解得出（名对、
+  档错）。②`mc_creds` 只在设置页装载，启动后为空 → `new_session_default` 链②
+  （pi settings 默认模型需该商有凭据）恒失败，草稿 pill 跌到「序第一」。③打开
+  时 tail 预渲染让消息「秒上屏」，但模型名/思考档/容量环/footer 状态带全要等
+  pi 进程建完会话（mux `deferredBySid` 按序暂存，node 冷启动 1~3s+）——composer
+  三段链拿草稿默认值撑门面，几秒后跳真值；打开期无任何加载提示。④`catalog_model`
+  只查 `pool.globals.models` 不查 `models_by_cwd`，进程已答到真值菜单仍按缓存旧条目
+  不裁剪。
+- 修法（2026-12-10 当场修，用户令：启动≤1s 预算、打开加载≤3s 硬上限）：
+  阶段 1（启动期，全后台线程）——①`cache_load_from`/`cache_save_to` 改
+  `ModelInfo` 完整 serde round-trip（旧 4 键条目照常读）；②`reload_model_defaults`
+  末尾装 `mc_creds`；③新增共车池预热：dev-flag `pool_prewarm`（默认开）+ 
+  `SessionRuntime::prewarm_pool(cwd)` 按新草稿走 `spawn()` 同一段装配（池键不漂移）
+  出口换 `pool.prewarm()`，揭幕后 `std::thread::spawn` 执行，日志
+  `[perf] pool prewarm ready pid=.. took=..`。阶段 2（打开期）——`SessionRuntime`
+  新增 `rpc_ready`/`rpc_wait_started`/`rpc_wait_timeout`，`open_loading()` = 文件绑定
+  ∧ ¬(rpc_ready ∨ timeout)；`get_state` 成功置 ready，`open.rs` spawn 臂起 3s timer
+  到点强制散去 + 状态行「进程启动缓慢，已先显示离线内容」；composer 胶囊顶部加载条
+  （spinner + 「正在恢复会话…」）、footer 空条时画同尺寸骨架防跳变；RPC 发送顺序改
+  GetState→Stats→Messages→Anchors→Commands→Models；`catalog_model` 改 `(c, cx, provider, id)`
+  先查 `models_by_cwd` 再回落 globals。
+- 验证：pi-link 347+3 绿；app 新增单测 7 个（`cache_roundtrip_keeps_thinking_metadata`
+  断言 reasoning/thinkingLevelMap 保真且 `supported_thinking_levels == [off,low,medium,high,max]`、
+  `cache_load_accepts_legacy_four_key_entries`、`open_loading_*` 5 个状态机用例）；真机
+  清单见 `test/034-会话池/034-打开加速-case.md`（预热 pid 与首开会话 pid 相等 = 池键
+  一致铁证；加载条最长 3s；冷池首开 get_state 耗时下降；`PI_FLASH_POOL_PREWARM=0` 可关）。
+
 ## 待复验（2026-12-05 修复）——agent 输出有时无法精准划选，流式/子代理返回选不中（pi-flash-qr4z）
 
 - 现象：聊天区 agent 输出有时划不准（跨两行拖动只选中竖着的一块，首行右段

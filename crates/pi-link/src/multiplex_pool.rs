@@ -480,6 +480,16 @@ impl PoolHandle {
         matches!(&*self.inner.state.lock().unwrap(), PoolState::Ready(_))
     }
 
+    /// 预热：只把池进程拉到就绪（[`PoolInner::ensure_ready`] 单飞），**不建
+    /// 会话**。app 启动期调用（2026-12-10），让首个真实 `session_new` 免掉
+    /// node 冷启动 1~3s，只剩 Controller.create 的扩展装载（热池 ~0.3s）。
+    /// 已就绪 = 立即返回（幂等）；失败走 Failed 退避，不影响后续真实 spawn
+    /// 的重试语义。返回 pid。
+    pub fn prewarm(&self) -> Result<u32, String> {
+        let s = self.inner.ensure_ready()?;
+        Ok(s.id().unwrap_or(0))
+    }
+
     /// 在池进程上给指定会话发命令（信封封装在 MultiplexSession 内）。
     pub fn send_cmd(
         &self,

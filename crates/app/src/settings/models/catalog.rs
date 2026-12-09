@@ -58,6 +58,11 @@ impl Chat {
         self.cfg.mc_default_model = services::workspace::default_model_pref();
         // pi 自己的默认模型：仅草稿 pill 无星标时的显示兜底（见 CfgUi 注释）
         self.cfg.mc_pi_default_model = pi_link::config::read_default_model(&settings_path);
+        // 凭据清单随默认项一起装（2026-12-10）：new_session_default 的 ②链
+        // （pi settings 默认模型需该商有凭据）在草稿期依赖它——此前只在设置页
+        // reload_settings_panel 里装，启动后首个会话前链 ② 恒失败，草稿 pill
+        // 直接跌到「显示名序第一」。auth.json 小文件，三处调用点都是启动/设置路径
+        self.cfg.mc_creds = pi_link::auth_json::kinds().unwrap_or_default();
         self.cfg.mc_default_thinking = pi_link::config::read_default_thinking_level(&settings_path);
         self.cfg.mc_model_thinking = pi_link::config::read_model_thinking_levels(&settings_path);
         self.cfg.mc_state =

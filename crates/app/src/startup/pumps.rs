@@ -300,6 +300,20 @@ fn spawn_splash_gate(cx: &mut gpui::Context<Chat>) {
         let _ = this.update(cx, |c, cx| {
             c.pool.booted = true;
             c.pool.pending_zoom = true;
+            // 2026-12-10 会话打开加速：预热共车池（node 冷启动 1~3s 从首开
+            // 会话挂到启动期）。装配 + spawn 全在后台线程；池键与首个真实
+            // 草稿会话同源（prewarm_pool 走 spawn 同一段装配）。cwd 不入池键，
+            // 无项目态拿 agent 目录兜底即可
+            {
+                let cwd =
+                    c.ws.cwd
+                        .clone()
+                        .or_else(|| Some(pi_link::config::agent_dir()))
+                        .unwrap_or_else(|| std::path::PathBuf::from("."));
+                std::thread::spawn(move || {
+                    crate::session::runtime::SessionRuntime::prewarm_pool(&cwd)
+                });
+            }
             // 040 延迟加载：揭幕（切换启动页）后才开始测扩展/skill 说明
             // token——非关键数据，不对启动造成任何负担
             c.spawn_token_probe(cx);
