@@ -39,6 +39,7 @@ Zed `Uncommitted Changes`（ProjectDiff）同位简版，走「快照渲染」�
 | 11 | 外部改动文件（fs 事件） | fs 泵联动刷新（tab 开着才重算） |
 | 12 | 标签页 | 单例（再点另一文件 → 定位跳转不新开 tab） |
 | 13 | 大 diff 项目（story-factory 46 万行）开 diff → 切别的项目再开，循环 ≥3 轮 | 每轮 `snapshot git` 的 `diff.list_items == diff.rows`（无残留）；私有内存不台阶增长（修复前每轮 +1.8G，`tmp/memtest/cycle.sh` 范式） |
+| 14 | 无项目态启动 → `exec git.refresh` → 开有变更的项目（ghzw）→ 再 `exec git.refresh` | `snapshot git` files 非空（在途标志不卡死；修复前 files 持续 `[]`）；开 diff 后 `diff.list_items == diff.rows` |
 
 ## 已知边界（二期候选）
 

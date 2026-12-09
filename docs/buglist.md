@@ -4,6 +4,22 @@
 > 与 `docs/agents/*.md`。`待复验` 条目 = 当前待跑的手工清单。2026-11-11 全文压缩：过程
 > 叙事与返工史删去，需要时查 git 历史。
 
+## 已修复（2026-12-09）——无项目态喊一次刷新，之后 git 状态到重启都不更新（refresh_git / refresh_diff 在途标志卡死）
+
+- 现象：启动落在无项目态时只要有一次 `refresh_git`（自动化 `git.refresh`、
+  文件操作等），开项目后文件树「只看变更」/徽章到重启都是空的，显式 refresh
+  也无效。`refresh_diff` 同款顺序（需无根 + tab 开着才触发，较难碰到）。
+- 根因：在途标志在「无树根」早退分支**之前**置 true，而摘标志的只有落地回调
+  ——没起后台任务就永不再来 → 之后每次刷新都走进途合并只标 dirty 被丢弃
+  （Zed keyed-job skip 的在途合并要求 begin 紧贴 spawn）。
+- 修法：`refresh_git`（连同 gen）/ `refresh_diff` 的置位挨到无根早退之后、
+  `cx.spawn` 之前——没起任务就不置位。全仓审计其余在途标志（sessions_scan /
+  leaf_watch 置位后立即 spawn；tab_restore_busy 两处同函数内无条件复位）无同款。
+- 验证：新旧二进制隔离实例对照（无项目态 → `git.refresh` → 开 ghzw → 再
+  refresh）：旧 `snapshot git` files 持续 `[]`；新两次都加载出
+  `.beads/interactions.jsonl`（Modified）。`cargo test -p app git_diff` 7/7。
+  用例 test/039 #14。
+
 ## 已修复（2026-12-09）——切项目 + 开「未提交变更」内存飙到 4G（pi-flash，039）
 
 - 现象：几个项目间来回切、每次点开「未提交变更」tab，私有内存台阶式上涨

@@ -179,10 +179,11 @@ impl Chat {
             self.ws.git_refresh_dirty = true;
             return;
         }
-        self.ws.git_refresh_inflight = true;
-        self.ws.git_refresh_gen += 1;
-        let seq = self.ws.git_refresh_gen;
-        // 无树根：清空 git 面（无工作区即无状态），照常走换入守卫
+        // 无树根：清空 git 面（无工作区即无状态），照常走换入守卫。
+        // 在途标志**只在真正起后台任务之前置位**（与 gen 同批）：曾经在这条
+        // return 之前就置了 true，而摘标志的只有落地回调（没起任务就永不再
+        // 来）→ 之后每次刷新都走进途合并被丢弃，开项目后 git 状态到重启都
+        // 不再更新（2026-12-09 同款 refresh_diff 一起改）
         let Some(root) = self.ws.tree_root.clone() else {
             if !self.ws.git_files.is_empty() || self.ws.git_add_del != (0, 0) {
                 self.ws.git_files.clear();
@@ -197,6 +198,9 @@ impl Chat {
             self.ws.git_files.clear();
             self.ws.git_add_del = (0, 0);
         }
+        self.ws.git_refresh_inflight = true;
+        self.ws.git_refresh_gen += 1;
+        let seq = self.ws.git_refresh_gen;
         let root_bg = root.clone();
         cx.spawn(async move |this, cx| {
             // 先探仓库：无仓库直接短路，不跑 status/numstat（省两个子进程）

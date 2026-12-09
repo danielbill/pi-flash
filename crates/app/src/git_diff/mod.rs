@@ -146,11 +146,13 @@ impl Chat {
             self.ws.diff_refresh_dirty = true;
             return;
         }
-        self.ws.diff_refresh_inflight = true;
         let Some(root) = self.ws.tree_root.clone() else {
-            // 无项目态：上面已清空
+            // 无项目态：上面已清空。在途标志只在真正起后台任务之前置位——
+            // 早退前就置 true 而落地回调永不再来 = 之后刷新全部被在途合并
+            // 吞掉（refresh_git 同款，2026-12-09 一起改）
             return;
         };
+        self.ws.diff_refresh_inflight = true;
         self.ws.diff_refresh_gen += 1;
         let seq = self.ws.diff_refresh_gen;
         self.ws.diff_loading = true;
