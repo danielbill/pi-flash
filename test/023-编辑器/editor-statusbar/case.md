@@ -37,6 +37,9 @@ notify。文本变更（Change）清 sel_stats/sel_cache。
   字体族与字号全随面板字体槽位。
 - 统计流：建编辑器帧算初值 → InputEvent::Change 订阅整扫重算 → stats 变化
   才 cx.notify()（与 dirty 翻转同通道）。binary tab（图片/灰屏）不挂浮层。
+- 五改（2026-12-24）：md 渲染预览态（eye 切出的只读视图）不挂状态栏——
+  预览无编辑缓冲语义，行/字/字符统计对它无意义；判定在 view.rs（kind
+  supports_view_mode && !md_source），源码态/普通文本/代码照旧。
 
 ## 单元测试（cargo test -p app editor::stats editor::view）
 

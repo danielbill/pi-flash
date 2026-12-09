@@ -294,7 +294,9 @@ pub(crate) fn file_view(
     // 非文本 tab 分流（zed 同款两类视图）：image=Some → 图片查看面板
     // （ImageView）；None → 「无法打开 {ext} 类型文件」灰屏（InvalidItemView）。
     // 023 编辑器状态栏（Obsidian 同款）：relative 包裹层挂 absolute 浮层，
-    // 贴 body 底缘 + 与控制面板相对一侧；binary tab（图片/灰屏）不挂
+    // 贴 body 底缘 + 与控制面板相对一侧；binary tab（图片/灰屏）不挂；
+    // md 渲染预览态（eye 切出的只读视图）同样不挂——预览无编辑缓冲语义，
+    // 行/字/字符统计对它无意义（用户令 2026-12-24），源码态照旧
     let body: gpui::AnyElement = if binary {
         match tab_image {
             Some(format) => render_image_surface(&path, format),
@@ -303,18 +305,23 @@ pub(crate) fn file_view(
     } else {
         file_editor_body(chat, kind, &path, weak, cx)
     };
+    let md_preview = !binary
+        && kind.supports_view_mode()
+        && !chat.ws.file_cache.get(&path).is_some_and(|f| f.md_source);
     host.child(if binary {
         body
     } else {
-        div()
+        let mut wrap = div()
             .relative()
             .flex_1()
             .min_h_0()
             .flex()
             .flex_col()
-            .child(body)
-            .child(statusbar::editor_statusbar(chat, &path))
-            .into_any_element()
+            .child(body);
+        if !md_preview {
+            wrap = wrap.child(statusbar::editor_statusbar(chat, &path));
+        }
+        wrap.into_any_element()
     })
     .into_any_element()
 }

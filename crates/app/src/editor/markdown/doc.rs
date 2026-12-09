@@ -220,6 +220,11 @@ fn render_doc_item_inner(blocks: &[MdBlock], ix: usize, t: &Theme) -> AnyElement
         .child(
             flex_span(92., None)
                 .min_w(px(0.))
+                // 列宽封顶 = 会话内容宽度（设置-界面「会话内容宽度」滑杆，与
+                // 消息列/composer 同源同值）：面板宽于该值时 grow 饱和被 max_w
+                // 钳制、富余空间回流两侧留白带——阅读列与聊天列同心（Obsidian
+                // 可读行宽同型）；面板窄于该值时 92/4/4 比例照旧不受影响
+                .max_w(px(crate::services::workspace::chat_content_width()))
                 .child(render_block(b, 1, t, false, t.text)),
         )
         .child(flex_span(4., Some(20.)))
