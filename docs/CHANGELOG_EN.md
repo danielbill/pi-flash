@@ -2,6 +2,40 @@
 
 All notable changes to released versions live here; see `docs/CHANGELOG规范.md` for the format.
 
+## [0.9.5] - 2026-12-09
+
+Highlights of this update:
+New editor status bar + session loading optimization + thinking-level menu trimmed to the model's real capabilities
+
+1. Editor status bar overlay: a bottom floating card shows cursor line/words/characters, with real-time selection stats (thousand separators, width follows content); styling follows the panel slots;
+2. Root fix for work continuing to load after a session opens: the existing loading page now shows directly during open (≤3s hard cap) plus deep prewarming at startup — first session open drops from 3.3s to 302ms;
+3. Thinking-level menu trimmed by model preset: the root cause (stale cache entries shadowing disk truth) is fixed, and the menu no longer lists levels the model doesn't support;
+4. Changelog pipeline revamp + a batch of settings-page polish (left-nav icon finalization, language-adaptive form labels, auto-width preset cards).
+
+### Install & Update
+
+```bash
+npm install -g pi-flash@latest   # same command for first install and updates
+pi-flash
+```
+
+Requires Node.js ≥ 22.19. Alternatively, download the zip portable build, unzip and double-click `pi-flash.exe`. Windows x64 only.
+
+### New
+- Editor status bar overlay (023): an Obsidian-style bottom floating card showing cursor line · words · characters (novel-manuscript semantics); selection stats show only words/characters in real time (line-count ambiguity removed, width follows content); thousand separators, with quantifiers, font and size follow the panel slots. (7e32f4ff, 3f61a4a6, 8f76d436)
+- Changelog pipeline revamp (081): the bespoke changelog page is retired — the changelog now opens CHANGELOG as a normal document tab; the package ships this release's bilingual release notes (versioned file name, same name as the source) instead of CHANGELOG. (50600827, bb365c5a, 1536dad8, 2cdf9b75)
+
+### Bug fixes
+- "Instant open was an illusion" root fix (030): tail pre-render put messages on screen instantly, but model name / thinking level / status bar all waited for pi to finish creating the session, with no loading hint — the existing loading page now shows directly during open (≤3s hard cap, force-dismissed at the deadline with a "process is starting slowly, offline content shown first" note) + deep background prewarming at startup (the ~2.5s first extension load is absorbed into prewarm; first session_new after prewarm 3.3s→302ms, zero disk writes). (8502329c, 73eec752)
+- Thinking-level menu listed every level (034): root cause was stale catalog-cache entries shadowing disk truth — loading now uses union_catalog where disk wins on key collision; ModelInfo gains thinkingLevelMap parsing (9 construction sites), and the four thinking menus (composer capsule / task form / subagent form / plugin settings) are trimmed by supported_thinking_levels (auto always first; no trimming without metadata, pi-side clamping as backstop). (3862c10d, 73eec752)
+- Subagent/task form label column adapts to language: long English labels like Schedule no longer wrap. (533d6cb1)
+- Subagent tool/thinking preset cards switch to picker_card_fit auto width (044): fixed-width cards hit inline flex shrink + overflow clipping with long English descriptions (root cause of the missing width / misalignment); the fit shell converges into picker_shell, retiring the composer capsule menu's hand-rolled inline shell into one shared implementation. (26b2d182)
+- Pill menu description right-edge alignment (031): a flex_1 spacer replaces ml_auto — with CJK labels in measurement, auto margin can't fully collapse and line ink-edges come out jagged (root cause of the misaligned English menu); plan.menu_desc English simplified. (cb57c05a)
+
+### Improvements
+- Settings left-nav icon finalization: every row reserves an 18×18 square slot (icon::LG) with the glyph centered and non-shrinking — the label column no longer shifts with icon size (fixes the 5px Extensions offset); new icon::XL(20) narrow-width optical compensation token; spec §3/§10.1 updated. (805afed9, 3720e2b7, 5d777356, 256dc961)
+- Settings Misc icon switched to lucide settings-2; About nav moved to the last position. (4cd257a8)
+- Editor status bar styling polish (023): background unified with topbar (same color as the control panel's bottom tab strip), single rounded corner 15px, borders dropped on bottom/side edges, font size = panel font size −1. (7927be7f, 999e247f, f75d5b5f, a73b3a83)
 ## [0.9.3] - 2026-12-07
 
 Highlights of this release:
