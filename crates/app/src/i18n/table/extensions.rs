@@ -53,7 +53,7 @@ pub(super) const TABLE: &[(&str, &str, &str, &str)] = &[
     ("tools.no_tools", "[]（无工具）", "[]（無工具）", "[] (no tools)"),
     ("tools.default_tools_hint", "写入 ~/.pi/agent/settings.json 的 defaultTools；新会话生效（与 pi CLI --tools 一致）", "寫入 ~/.pi/agent/settings.json 的 defaultTools；新會話生效（與 pi CLI --tools 一致）", "Writes defaultTools to ~/.pi/agent/settings.json; applies to new sessions (same as pi CLI --tools)"),
     // top panel：系统提示词（pi-web system.*）
-    ("system_prompt.tool_definitions", "工具定义", "工具定義", "Tool definitions"),
+    ("system_prompt.tool_definitions", "本轮会话工具", "本輪會話工具", "Current session tools"),
     ("system_prompt.empty_disabled", "系统提示词为空（工具已禁用）", "系統提示詞為空（工具已停用）", "System prompt is empty (tools are disabled)"),
     ("system_prompt.loading", "系统提示词加载中…", "系統提示詞載入中…", "Loading system prompt…"),
     // top panel：工具定义（pi-web tools.*）
