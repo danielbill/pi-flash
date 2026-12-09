@@ -315,6 +315,16 @@ fn two_pane(sidebar: gpui::AnyElement, detail: gpui::AnyElement) -> gpui::AnyEle
         .into_any_element()
 }
 
+/// 左导航图标档：默认 15；`plug` 走 icon::MD(16) = 输入面板扩展钮同档
+/// （2026-12-08 用户令：对齐 InputPanel 的 plug icon）。
+fn nav_icon_size(name: &str) -> f32 {
+    if name == "plug" {
+        crate::ui::tokens::icon::MD
+    } else {
+        15.
+    }
+}
+
 /// 左导航（icon + label；激活 = bg_selected + 600 + icon accent）。
 fn nav_items(tab: u8, weak_close: gpui::WeakEntity<Chat>) -> Vec<gpui::AnyElement> {
     let t = T();
@@ -389,7 +399,7 @@ fn nav_items(tab: u8, weak_close: gpui::WeakEntity<Chat>) -> Vec<gpui::AnyElemen
                 })
                 .child(icon(
                     icon_name,
-                    15.,
+                    nav_icon_size(icon_name),
                     if active { t.accent } else { t.text_muted },
                 ))
                 .child(SharedString::from(*label))
