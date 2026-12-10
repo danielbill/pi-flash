@@ -21,12 +21,21 @@ Tests: `44-子代理/044-4-subagent验收清单.md`. Parity with dsh: [`PARITY.m
   are woken, streaming parents get it steered into the current turn (044-5 §4).
 - `blocking: true` is the opt-in for programmatic callers (code-mode fan-out) that must
   read `structuredContent.text` inline; it parks the turn for the child's whole run.
-- `resume` (`{ action: "resume", sessionFile, message }`) continues an earlier child run
-  instead of starting over: the new child
+- `resume` (`{ action: "resume", sessionFile, message? }`) continues an earlier child run
+  instead of starting over (`message` is optional; without it the child gets a fixed "continue"
+  prompt): the new child
   opens that session file (`SessionManager.open`) and keeps its whole history, so a run
   that hit `max_turns` never costs the research twice. New child id over the same file —
   a card is one run. Bad targets fail `NOT_RESUMABLE` before a slot is spent (missing
   file, not `.jsonl`, the parent's own session, a child that is still running).
+- A child id is one run; the session file is the agent (`lineage.ts`). An interrupted child that
+  is resumed keeps its agent: `label` / `profile` / `model` are inherited from the earlier run
+  (the resume schema takes none of them), the ack carries `label` / `profile` / `generation` /
+  `resumed_from`, and `list` shows the agent as one row. Child ids are numbered monotonically
+  within a session — at `session_start` the counter is raised to the largest id the transcript
+  already used.
+- `list` is a diagnostic snapshot capped at 20 agents (`LIST_MAX_ROWS`): running first, then
+  newest first, plus an `(+K earlier agents omitted)` line when it truncated.
 - Providers: `spawn` (fresh child context), `fork` (inherits completed history).
 - Activation lifecycle: reserve identity and capacity → publish only after the child
   accepted the task → settle after cleanup → close admission on settle.
@@ -51,7 +60,7 @@ Tests: `44-子代理/044-4-subagent验收清单.md`. Parity with dsh: [`PARITY.m
 
 codemode fan-out, worktree isolation, external backends (ACP / Claude Code / Codex),
 aggregation panel, a per-card "continue" button (resume is driven by
-`subagent({ action: "resume", sessionFile, message })` / the completion notice).
+`subagent({ action: "resume", sessionFile })` / the completion notice).
 
 ## Module config
 

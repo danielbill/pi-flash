@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 
 import {
 	ACTION_PARAMETERS,
+	DEFAULT_RESUME_PROMPT,
 	DISPATCH_ACTIONS,
 	isDispatchAction,
 	SUBAGENT_ACTIONS,
@@ -154,9 +155,18 @@ describe("subagent parameters under pi-schema", { skip: schemaLib ? false : "pi-
 
 	it("rejects a call that misses a required field of its action", () => {
 		assert.deepEqual(errors({ action: "spawn" }), ["/prompt: required missing"]);
-		assert.deepEqual(errors({ action: "resume", sessionFile: "a.jsonl" }), ["/message: required missing"]);
+		assert.deepEqual(errors({ action: "resume" }), ["/sessionFile: required missing"]);
 		assert.deepEqual(errors({ action: "send_message", childId: "sub-1" }), ["/message: required missing"]);
 		assert.deepEqual(errors({ action: "interrupt" }), ["/childId: required missing"]);
+	});
+
+	it("resume needs only the session file; no message means the fixed continue prompt", () => {
+		// 044-5 §3：续跑不必让模型再手写一句「请继续」
+		assert.deepEqual(errors({ action: "resume", sessionFile: "a.jsonl" }), []);
+		assert.equal(DEFAULT_RESUME_PROMPT.length > 0, true);
+		assert.equal(toDispatchInput({ action: "resume", sessionFile: "a.jsonl" }).prompt, DEFAULT_RESUME_PROMPT);
+		assert.equal(toDispatchInput({ action: "resume", sessionFile: "a.jsonl", message: "  " }).prompt, DEFAULT_RESUME_PROMPT);
+		assert.equal(toDispatchInput({ action: "resume", sessionFile: "a.jsonl", message: "go on" }).prompt, "go on");
 	});
 
 	it("rejects a field that belongs to another action", () => {

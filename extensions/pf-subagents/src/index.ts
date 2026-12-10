@@ -19,6 +19,7 @@ import type { ChildSession, ResolvedComposition, SessionFactory, SessionFactoryO
 import { LocalProvider } from "./backends/local.ts";
 import { COMPLETION_TYPE, composeCompletion, orphanCompletionMessage, SETTLED_ENTRY_TYPE, settledEntry } from "./completion.ts";
 import { SubagentError, SubagentErrorCode } from "./errors.ts";
+import { LineageIndex } from "./lineage.ts";
 import { SubagentLedger } from "./ledger.ts";
 import { SubagentManager } from "./manager.ts";
 import {
@@ -48,6 +49,7 @@ import {
 	subagentDescription,
 	toDispatchInput,
 } from "./tool.ts";
+import type { StopReason } from "./types.ts";
 
 // 044-0 模块设置：容量/深度/轮数/默认模型全部来自 `<profiles dir>/config.json`
 // （见 module-config.ts）。代码不写死天花板——上下界与值同源，改文件即生效。
@@ -63,6 +65,15 @@ const LEGACY_TOOL_NAME = "agent";
 function isDispatchResult(toolName: string | undefined, details: unknown): boolean {
 	if (toolName === LEGACY_TOOL_NAME) return true;
 	return toolName === TOOL_NAME && isDispatchAction((details as { action?: unknown } | undefined)?.action);
+}
+
+/**
+ * 一条 assistant toolCall 块是否派发调用（spawn / resume）：谱系索引靠它从
+ * 调用参数里取 label / profile / model。旧名一律算；统一工具看 args.action。
+ */
+function isDispatchCall(toolName: unknown, args: unknown): boolean {
+	if (toolName === LEGACY_TOOL_NAME) return true;
+	return toolName === TOOL_NAME && isDispatchAction((args as { action?: unknown } | undefined)?.action);
 }
 /// Must match `SUBAGENT_CHILD_MARKER` in `pi-link/src/sessions.rs`: the side-bar
 /// filter keys on this custom entry, never on `parentSession`.
@@ -399,6 +410,12 @@ export interface BranchScan {
 	settledWithoutFile: Set<string>;
 	/** Acks that never reached a terminal state, in transcript order. */
 	acks: DispatchAck[];
+	/** Largest `sub-N` the branch ever used: the manager's next id is `sub-(N+1)`, so
+	 * a reopened session never hands out an id its own transcript already holds
+	 * (two `sub-2` cards is how the settle / open-wrong-session bugs started). */
+	maxChildSeq: number;
+	/** One logical agent per child session file, seeded from the branch (see lineage.ts). */
+	lineages: LineageIndex;
 }
 
 /**
@@ -430,29 +447,72 @@ function isTerminalDetails(details: Record<string, unknown>): boolean {
 }
 
 /**
- * Single pass over the branch for both session-start jobs: child depth restore
- * and dispatch bookkeeping (settled ids + non-terminal acks).
+ * Single pass over the branch for the session-start jobs: child depth restore,
+ * dispatch bookkeeping (settled ids + non-terminal acks), id high-water mark and
+ * the lineage index.
  *
  * Why one pass: `getBranch()` is cheap to call but returns the whole transcript,
  * and `restoreChildDepth` already walked it. The ledger above is memory-only, so
  * EVERY reopen has to re-derive it from the transcript — one O(n) sweep over
  * already-parsed entries is the whole cost (microseconds for a 500 kB session,
  * and it happens once per open, never per event).
+ *
+ * `lineages` is rebound and reseeded in place: `session_start` passes the
+ * extension's shared index, tests get a fresh one.
  */
-export function scanSessionBranch(ctx: ExtensionContext): BranchScan {
+export function scanSessionBranch(ctx: ExtensionContext, lineages: LineageIndex = new LineageIndex()): BranchScan {
 	const file = (ctx.sessionManager as unknown as { sessionFile?: string }).sessionFile;
-	const scan: BranchScan = { file, depth: undefined, settled: new Set(), settledWithoutFile: new Set(), acks: [] };
+	lineages.bind(file);
+	const scan: BranchScan = {
+		file,
+		depth: undefined,
+		settled: new Set(),
+		settledWithoutFile: new Set(),
+		acks: [],
+		maxChildSeq: 0,
+		lineages,
+	};
 	const entries = (ctx.sessionManager as unknown as { getBranch?: () => unknown[] }).getBranch?.() ?? [];
 	// childId -> ack; deduped so a transcript that (somehow) repeats a result
 	// still reconciles each child once.
 	const ackByChild = new Map<string, DispatchAck>();
+	// toolCallId -> the identity the delegating call named. toolResult messages
+	// carry `toolCallId` + details but never the args, so this is the only way a
+	// run learns its profile (a resume inherits it from the run before).
+	const calls = new Map<string, { label?: string; profile?: string; model?: string; sessionFile?: string }>();
+	const text = (value: unknown): string | undefined => (typeof value === "string" && value.length > 0 ? value : undefined);
+	const noteId = (childId: string): void => {
+		const match = /^sub-(\d+)$/.exec(childId);
+		if (match) scan.maxChildSeq = Math.max(scan.maxChildSeq, Number(match[1]));
+	};
+	/** A result that *is* a terminal state names its stop reason; a bare failure is `error`. */
+	const stopOf = (details: Record<string, unknown>): StopReason | undefined => {
+		if (typeof details.stop_reason === "string") return details.stop_reason as StopReason;
+		if ("error_code" in details) return "error";
+		// Older results carry only a terminal `status` word.
+		const status = details.status;
+		if (status === "aborted") return "aborted";
+		if (status === "completed" || status === "done") return "completed";
+		if (status === "failed" || status === "error") return "error";
+		return undefined;
+	};
+	const noteTerminal = (childId: string, sessionFile: string | undefined, stopReason: StopReason | undefined): void => {
+		noteId(childId);
+		if (stopReason) lineages.settle(childId, sessionFile, stopReason);
+	};
 	for (const entry of entries) {
 		const record = entry as {
 			type?: string;
 			customType?: string;
 			data?: unknown;
 			details?: unknown;
-			message?: { role?: string; toolName?: string; details?: unknown };
+			message?: {
+				role?: string;
+				toolName?: string;
+				toolCallId?: string;
+				details?: unknown;
+				content?: unknown;
+			};
 		};
 		if (record.type === "custom") {
 			if (record.customType === CHILD_MARKER_TYPE) {
@@ -461,11 +521,12 @@ export function scanSessionBranch(ctx: ExtensionContext): BranchScan {
 				continue;
 			}
 			if (record.customType === SETTLED_ENTRY_TYPE) {
-				const data = record.data as { childId?: unknown; session_file?: unknown } | undefined;
+				const data = record.data as { childId?: unknown; stopReason?: unknown; session_file?: unknown } | undefined;
 				if (typeof data?.childId === "string") {
 					const sf = typeof data.session_file === "string" ? data.session_file : undefined;
 					if (sf) scan.settled.add(childKey(data.childId, sf));
 					else scan.settledWithoutFile.add(data.childId);
+					noteTerminal(data.childId, sf, typeof data.stopReason === "string" ? (data.stopReason as StopReason) : undefined);
 				}
 			}
 			continue;
@@ -475,22 +536,69 @@ export function scanSessionBranch(ctx: ExtensionContext): BranchScan {
 		// snapshot), so it doubles as the idempotency marker for reconciliation.
 		if (record.type === "custom_message") {
 			if (record.customType === COMPLETION_TYPE) {
-				const data = record.details as { childId?: unknown; session_file?: unknown } | undefined;
+				const data = record.details as { childId?: unknown; stopReason?: unknown; session_file?: unknown } | undefined;
 				if (typeof data?.childId === "string") {
 					const sf = typeof data.session_file === "string" ? data.session_file : undefined;
 					if (sf) scan.settled.add(childKey(data.childId, sf));
 					else scan.settledWithoutFile.add(data.childId);
+					noteTerminal(data.childId, sf, typeof data.stopReason === "string" ? (data.stopReason as StopReason) : undefined);
 				}
 			}
 			continue;
 		}
 		if (record.type !== "message") continue;
 		const message = record.message;
-		if (!message || message.role !== "toolResult" || !isDispatchResult(message.toolName, message.details)) continue;
+		if (!message) continue;
+		// The delegating call itself: label / profile / model, and for a resume the
+		// agent it continues. Joined to the result by toolCallId below.
+		if (message.role === "assistant") {
+			if (!Array.isArray(message.content)) continue;
+			for (const block of message.content) {
+				const call = block as { type?: string; id?: unknown; name?: unknown; arguments?: Record<string, unknown> } | null;
+				if (!call || call.type !== "toolCall" || typeof call.id !== "string") continue;
+				// 转录里 arguments 已是对象；个别回放形状仍是 JSON 串
+				const raw = call.arguments;
+				const args =
+					typeof raw === "string"
+						? (() => {
+								try {
+									return JSON.parse(raw) as Record<string, unknown>;
+								} catch {
+									return undefined;
+								}
+							})()
+							: raw;
+				if (!args || !isDispatchCall(call.name, args)) continue;
+				calls.set(call.id, {
+					label: text(args["label"]),
+					profile: text(args["profile"]),
+					model: text(args["model"]),
+					sessionFile: text(args["sessionFile"]),
+				});
+			}
+			continue;
+		}
+		if (message.role !== "toolResult" || !isDispatchResult(message.toolName, message.details)) continue;
 		const details = message.details as Record<string, unknown> | undefined;
 		if (!details) continue;
 		const childId = details.child_id;
 		if (typeof childId !== "string" || childId.length === 0) continue;
+		noteId(childId);
+		const stop = stopOf(details);
+		// The agent's file: the result's own path, else the one a resume named.
+		const file = text(details.session_file) ?? calls.get(message.toolCallId ?? "")?.sessionFile;
+		if (file) {
+			const call = calls.get(message.toolCallId ?? "");
+			lineages.record({
+				sessionFile: file,
+				childId,
+				label: text(details.label) ?? call?.label,
+				// codemode 嵌套派发在转录里没有自己的 toolCall 块：profile 只能来自 ack
+				profile: text(details.profile) ?? call?.profile,
+				model: call?.model,
+			});
+			if (stop) lineages.settle(childId, file, stop);
+		}
 		if (isTerminalDetails(details)) {
 			// A real result supersedes any earlier ack for the same child.
 			ackByChild.delete(childId);
@@ -539,8 +647,8 @@ export function orphanChildren(scan: BranchScan, isLive: (childId: string) => bo
  * Returns the same single-pass scan `session_start` uses for orphan
  * reconciliation, so reopening a session costs one sweep, not two.
  */
-export function restoreChildDepth(ctx: ExtensionContext): BranchScan {
-	const scan = scanSessionBranch(ctx);
+export function restoreChildDepth(ctx: ExtensionContext, lineages?: LineageIndex): BranchScan {
+	const scan = scanSessionBranch(ctx, lineages);
 	if (scan.file && scan.depth !== undefined) childDepths.set(scan.file, scan.depth);
 	return scan;
 }
@@ -558,11 +666,16 @@ export default function piSubagents(pi: ExtensionAPI): void {
 	// 会话台账适配器（决策 #22）：与 manager 同生命周期；session_start 重绑
 	// 当前会话文件，started/settled 钩子由 manager 在生命周期里回调。
 	const subLedger = new SubagentLedger();
+	// 谱系索引（lineage.ts）：一个子会话文件 = 一个逻辑代理。session_start 从
+	// 转录重建，之后的派发实时写入；resume 靠它继承 label / profile / model，
+	// list 靠它把多次运行并成一行。
+	const lineage = new LineageIndex();
 	const manager = new SubagentManager({
 		capacity: initialConfig.capacity.default,
 		maxDepth: initialConfig.maxDepth.default,
 		ledger: subLedger,
 		onCompleted: (result) => {
+			lineage.settle(result.childId, result.session_file, result.stopReason);
 			const completion = composeCompletion(result);
 			// 卡片自更新（044-0 B4）：终态先落成会话**自定义条目**——pi 当帧广播
 			// `entry_appended`，不受父会话转向（steer）排队影响；宿主据此即时把
@@ -679,7 +792,7 @@ export default function piSubagents(pi: ExtensionAPI): void {
 			const args = params as unknown as SubagentArgs;
 			switch (args.action) {
 				case "list":
-					return runList(manager, parentId) as never;
+					return runList(manager, parentId, lineage) as never;
 				case "send_message":
 					return (await runSend(manager, args.childId, args.message)) as never;
 				case "interrupt":
@@ -698,7 +811,7 @@ export default function piSubagents(pi: ExtensionAPI): void {
 						);
 					}
 					const result = await runDelegation(
-						{ manager, providerName: "spawn", inheritsParentContext: false },
+						{ manager, providerName: "spawn", inheritsParentContext: false, lineage },
 						toDispatchInput(args),
 						{
 							parentId,
@@ -707,6 +820,9 @@ export default function piSubagents(pi: ExtensionAPI): void {
 							cwd: ctx.cwd,
 							signal: ctx.signal,
 							parentToolCallId: toolCallId,
+							// 继承来的 profile 只在仍可解析时才沿用（改名/删除后退回默认组合，续跑不因此失败）
+							profileExists: (key) =>
+								listProfilesSync(defaultProfilePaths(ctx.cwd)).some((p) => p.name === key || p.id === key),
 						},
 						onUpdate ? (partial) => onUpdate(partial as never) : undefined,
 					);
@@ -735,7 +851,10 @@ export default function piSubagents(pi: ExtensionAPI): void {
 	pi.on("session_start", async (_event, ctx) => {
 		// A child session reopened by the host has no in-memory depth yet.
 		// The scan also feeds orphan reconciliation below — one sweep for both.
-		const scan = restoreChildDepth(ctx);
+		const scan = restoreChildDepth(ctx, lineage);
+		// childId 会话内单调（E1）：下一个号从转录已用过的最大号往后排，重开的
+		// 会话里历史与本轮不再重号（settle 撞行 / 点标题开错会话的根因）。
+		manager.reserveSequence(scan.maxChildSeq);
 
 		// 台账跟随本会话（决策 #22）：后续本会话的派发/结算都落 `<本会话>.tasks.jsonl`。
 		subLedger.ensureSession((ctx.sessionManager as unknown as { sessionFile?: string }).sessionFile);
@@ -761,6 +880,8 @@ export default function piSubagents(pi: ExtensionAPI): void {
 				childSessionFile: orphan.sessionFile,
 				stopReason: "aborted",
 			});
+			// 谱系同步收口：list 里这个代理是「已中断」，不是未知。
+			lineage.settle(orphan.childId, orphan.sessionFile, "aborted");
 			try {
 				const message = orphanCompletionMessage(orphan.childId, orphan.sessionFile);
 				// 不带 triggerTurn：空闲会话只落盘不唤醒模型（pi `_appendCustomMessage`）——

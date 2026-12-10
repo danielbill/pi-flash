@@ -237,6 +237,102 @@ fn records_carry_their_own_session_file() {
     assert_eq!(file_of(&led, "new").as_deref(), Some("/s/new.jsonl"));
 }
 
+/// 044-5 §3：续跑的子会话文件在调用参数里就有——`start()` 当帧落账，
+/// 面板首帧就能把这一行并回它所属的代理，不必等 ack。
+#[test]
+fn resume_records_its_session_file_at_start() {
+    let mut led = SubagentLedger::default();
+    let args = serde_json::json!({ "action": "resume", "sessionFile": "/s/a.jsonl" });
+    assert!(led.start("r1", SUBAGENT_TOOL, None, 0, Some(&args), 0));
+    let (_, rec) = led.records().next().unwrap();
+    assert_eq!(rec.session_file.as_deref(), Some("/s/a.jsonl"));
+    // message 可选：没写就先没标题，等 ack 回填继承来的名字
+    assert_eq!(rec.label, None);
+    // spawn 的文件要等 ack（参数里没有）
+    let spawn = serde_json::json!({ "action": "spawn", "prompt": "x" });
+    assert!(led.start("s1", SUBAGENT_TOOL, None, 0, Some(&spawn), 0));
+    let (_, rec) = led.records().find(|(k, _)| *k == "s1").unwrap();
+    assert_eq!(rec.session_file, None);
+}
+
+/// ack / 流式帧的 details 带 label / profile（谱系继承，args 里没有）：回填，
+/// 盖掉 message 前缀凑的兜底标题。
+#[test]
+fn inherited_identity_arrives_with_the_ack() {
+    let args =
+        serde_json::json!({ "action": "resume", "sessionFile": "/s/a.jsonl", "message": "接着做" });
+    let label_of = |led: &SubagentLedger| led.records().next().unwrap().1.label.clone();
+    let profile_of = |led: &SubagentLedger| led.records().next().unwrap().1.profile.clone();
+
+    let mut led = SubagentLedger::default();
+    led.start("r1", SUBAGENT_TOOL, None, 0, Some(&args), 0);
+    assert_eq!(
+        label_of(&led).as_deref(),
+        Some("接着做"),
+        "ack 前是兜底标题"
+    );
+    let frame = serde_json::json!({
+        "action": "resume", "child_id": "sub-2", "status": "running",
+        "label": "AI新闻调研", "profile": "本地探索者",
+        "session_file": "/s/a.jsonl", "generation": 2, "resumed_from": "sub-1",
+    });
+    assert!(led.touch("r1", &frame));
+    assert_eq!(label_of(&led).as_deref(), Some("AI新闻调研"));
+    assert_eq!(profile_of(&led).as_deref(), Some("本地探索者"));
+    assert!(!led.touch("r1", &frame), "同值不推进修订号");
+
+    // 默认投递只回 ack（没有 running 帧）：finish 回填
+    let mut led = SubagentLedger::default();
+    led.start("r2", SUBAGENT_TOOL, None, 0, Some(&args), 0);
+    let ack = serde_json::json!({
+        "action": "resume", "child_id": "sub-2", "delivery": "parent", "status": "started",
+        "label": "AI新闻调研", "profile": "本地探索者", "session_file": "/s/a.jsonl",
+    });
+    assert!(led.finish("r2", SUBAGENT_TOOL, false, Some(&ack), 0, 0));
+    let (_, rec) = led.records().next().unwrap();
+    assert_eq!(rec.label.as_deref(), Some("AI新闻调研"));
+    assert_eq!(rec.profile.as_deref(), Some("本地探索者"));
+    assert_eq!(rec.status, ChildStatus::Running, "ack 不是终态");
+}
+
+/// 模型自己给的 label 不被 details 盖；谱系没查到（ack 没带名字）时兜底
+/// 标题保留。
+#[test]
+fn explicit_labels_survive_and_a_fallback_stays_without_an_inherited_one() {
+    let mut led = SubagentLedger::default();
+    let spawn = serde_json::json!({ "action": "spawn", "prompt": "x", "label": "自己起的名" });
+    led.start("s1", SUBAGENT_TOOL, None, 0, Some(&spawn), 0);
+    let resume =
+        serde_json::json!({ "action": "resume", "sessionFile": "/s/a.jsonl", "message": "接着做" });
+    led.start("r1", SUBAGENT_TOOL, None, 0, Some(&resume), 0);
+    let by = |led: &SubagentLedger, id: &str| {
+        let r = led.records().find(|(k, _)| *k == id).unwrap().1;
+        (r.label.clone(), r.profile.clone())
+    };
+    let spawn_ack = serde_json::json!({
+        "action": "spawn", "child_id": "sub-1", "status": "started",
+        "label": "自己起的名", "session_file": "/s/1.jsonl",
+    });
+    assert!(led.finish("s1", SUBAGENT_TOOL, false, Some(&spawn_ack), 0, 0));
+    assert_eq!(by(&led, "s1"), (Some("自己起的名".into()), None));
+    // 别处送来不同的名字：显式的不被盖，profile 空着才补
+    let other = serde_json::json!({
+        "action": "spawn", "child_id": "sub-1", "status": "running",
+        "label": "别的名", "profile": "探索者",
+    });
+    assert!(led.touch("s1", &other));
+    assert_eq!(
+        by(&led, "s1"),
+        (Some("自己起的名".into()), Some("探索者".into()))
+    );
+    // 谱系没查到的续跑：ack 没带名字，兜底标题保留
+    let plain = serde_json::json!({
+        "action": "resume", "child_id": "sub-2", "status": "started", "session_file": "/s/a.jsonl",
+    });
+    assert!(led.finish("r1", SUBAGENT_TOOL, false, Some(&plain), 0, 0));
+    assert_eq!(by(&led, "r1"), (Some("接着做".into()), None));
+}
+
 /// 同一 child 名下多条都未收口（重复派发）：一次终态全部落齐。
 #[test]
 fn settle_closes_every_running_record_of_the_child() {

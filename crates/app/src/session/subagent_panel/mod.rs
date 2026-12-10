@@ -57,6 +57,60 @@ impl SubagentListRow {
             self.turn,
         )
     }
+
+    /// 后一次运行并入同一代理的这一行：脸面换成它，名字留给最早的。
+    fn absorb_run(&mut self, later: SubagentListRow) {
+        if self.label.as_deref().unwrap_or("").is_empty() {
+            self.label = later.label;
+        }
+        if self.profile.is_none() {
+            self.profile = later.profile;
+        }
+        // 续跑被拒不改代理的状态；但如果之前全是被拒的，以最新为准
+        if !matches!(later.status, ChildStatus::Rejected)
+            || matches!(self.status, ChildStatus::Rejected)
+        {
+            self.call_id = later.call_id;
+            self.child_id = later.child_id;
+            self.session_file = later.session_file;
+            self.status = later.status;
+            self.turn = later.turn;
+            self.started_at_ms = later.started_at_ms;
+            self.settled_at_ms = later.settled_at_ms;
+            self.duration_s = later.duration_s;
+        }
+    }
+}
+
+/// 面板一行 = 一个代理（044-5 §3）：同一个子会话文件的多次运行（spawn →
+/// 被打断 → resume）并成一行——脸面取**最新一次未被拒的运行**，名字取
+/// 最早的非空 label（spawn 起的名；续跑调用自己只有 message 前缀凑的兜底
+/// 标题）。没有子会话文件的行各自独立。输入按账本顺序（最早在前）。
+///
+/// 用户定稿（2026-12-10）：被打断的子代理续跑后，菜单里**不是冒出一条新
+/// 记录**，而是原来那一行改状态、按续跑时刻回到列表顶部。
+pub(crate) fn merge_by_lineage(rows: Vec<SubagentListRow>) -> Vec<SubagentListRow> {
+    use std::collections::HashMap;
+    let mut index: HashMap<String, usize> = HashMap::new();
+    let mut out: Vec<SubagentListRow> = Vec::with_capacity(rows.len());
+    for row in rows {
+        let Some(key) = row
+            .session_file
+            .as_deref()
+            .map(crate::services::workspace::path_key)
+        else {
+            out.push(row);
+            continue;
+        };
+        match index.get(key.as_str()) {
+            Some(&i) => out[i].absorb_run(row),
+            None => {
+                index.insert(key, out.len());
+                out.push(row);
+            }
+        }
+    }
+    out
 }
 
 /// 子代理列表面板状态（`Chat` 直属字段 `subagent_list`）。
@@ -102,7 +156,8 @@ impl SubagentListState {
 impl Chat {
     /// 从当前活跃 runtime 的账本重建列表行（只读内存，零读盘）。
     ///
-    /// 排序：运行中置顶，结束行按完成时刻在下方倒序（用户定稿 2026-11-30）。
+    /// 先按代理合并（[`merge_by_lineage`]：续跑不冒新行），再排序：运行中
+    /// 置顶，结束行按完成时刻在下方倒序（用户定稿 2026-11-30）。
     pub(crate) fn subagent_list_sync(&mut self, cx: &mut gpui::Context<Self>) {
         let __t = std::time::Instant::now();
         let session = self.agent_tasks_session(cx);
@@ -126,6 +181,8 @@ impl Chat {
                         duration_s: rec.replay_duration_s,
                     })
                     .collect();
+                // 续跑 = 同一个代理再来一次运行：菜单里是原行改状态，不是新行
+                let rows = merge_by_lineage(rows);
                 (rows, rev)
             }
             None => (Vec::new(), 0),
@@ -441,3 +498,132 @@ pub(crate) mod panel;
 pub(crate) mod rows;
 pub(crate) use rows::DotTone;
 use rows::dot_tone_of;
+
+#[cfg(test)]
+mod lineage_tests {
+    use super::*;
+
+    fn run(
+        call_id: &str,
+        file: Option<&str>,
+        status: ChildStatus,
+        started_at_ms: i64,
+        label: Option<&str>,
+    ) -> SubagentListRow {
+        SubagentListRow {
+            call_id: call_id.into(),
+            child_id: None,
+            session_file: file.map(PathBuf::from),
+            label: label.map(str::to_string),
+            profile: None,
+            status,
+            turn: 0,
+            started_at_ms,
+            settled_at_ms: if matches!(status, ChildStatus::Running) {
+                0
+            } else {
+                started_at_ms + 1_000
+            },
+            duration_s: None,
+        }
+    }
+
+    /// 用户定稿（2026-12-10）：被打断的子代理续跑后，原来那一行改状态、
+    /// 按续跑时刻回到顶部——不是冒出一条新记录。
+    #[test]
+    fn an_interrupted_child_and_its_resume_are_one_row() {
+        let mut rows = vec![
+            run(
+                "c1",
+                Some("/s/a.jsonl"),
+                ChildStatus::Aborted,
+                100,
+                Some("AI新闻调研"),
+            ),
+            run(
+                "c2",
+                Some("/s/b.jsonl"),
+                ChildStatus::Completed,
+                200,
+                Some("Rust生态调研"),
+            ),
+            run(
+                "c3",
+                Some("/s/a.jsonl"),
+                ChildStatus::Running,
+                300,
+                Some("接着做"),
+            ),
+        ];
+        rows = merge_by_lineage(rows);
+        rows.sort_by(|a, b| b.sort_key().cmp(&a.sort_key()));
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].call_id, "c3", "续跑的代理置顶");
+        assert_eq!(rows[0].status, ChildStatus::Running);
+        assert_eq!(rows[0].started_at_ms, 300, "开始于 = 续跑时刻");
+        assert_eq!(
+            rows[0].label.as_deref(),
+            Some("AI新闻调研"),
+            "名字还是 spawn 起的"
+        );
+        assert_eq!(rows[1].call_id, "c2");
+    }
+
+    /// 续跑被拒（文件还在跑 / 不存在）：代理的脸面不变。
+    #[test]
+    fn a_rejected_resume_does_not_take_over_the_row() {
+        let rows = merge_by_lineage(vec![
+            run(
+                "c1",
+                Some("/s/a.jsonl"),
+                ChildStatus::Aborted,
+                100,
+                Some("A"),
+            ),
+            run("c3", Some("/s/a.jsonl"), ChildStatus::Rejected, 300, None),
+        ]);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].call_id, "c1");
+        assert_eq!(rows[0].status, ChildStatus::Aborted);
+        assert_eq!(rows[0].started_at_ms, 100);
+    }
+
+    /// 没有子会话文件的行（ack 未到 / 外部后端）各自独立，不互相吞并；
+    /// 同一文件大小写不同的写法算同一个代理。
+    #[test]
+    fn rows_without_a_session_file_stand_alone() {
+        let rows = merge_by_lineage(vec![
+            run("c1", None, ChildStatus::Running, 100, None),
+            run("c2", None, ChildStatus::Running, 200, None),
+            run("c3", Some("D:/S/A.jsonl"), ChildStatus::Aborted, 300, None),
+            run(
+                "c4",
+                Some("d:/s/a.jsonl"),
+                ChildStatus::Completed,
+                400,
+                None,
+            ),
+        ]);
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[2].call_id, "c4", "Windows 路径大小写不敏感");
+        assert_eq!(rows[2].status, ChildStatus::Completed);
+    }
+
+    /// 最早那次运行没名字（旧转录里没写 label）：退回后续运行的名字。
+    #[test]
+    fn a_nameless_first_run_takes_a_later_runs_name() {
+        let rows = merge_by_lineage(vec![
+            run("c1", Some("/s/a.jsonl"), ChildStatus::Aborted, 100, None),
+            run(
+                "c3",
+                Some("/s/a.jsonl"),
+                ChildStatus::Completed,
+                300,
+                Some("接着做"),
+            ),
+        ]);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].label.as_deref(), Some("接着做"));
+        assert_eq!(rows[0].call_id, "c3");
+    }
+}

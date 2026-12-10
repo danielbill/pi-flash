@@ -103,7 +103,8 @@ fn stop_reason_tip(sr: &str) -> &'static str {
 /// 详情）；派发失败行整行 disabled（opacity 0.5 + 无 hover/手指/点击——
 /// 没有子会话可开，详情看链接）。
 /// 数据源（扩展 pf-subagents 的 details，snake_case）：`child_id` / `status`
-/// / `stop_reason` / `session_file` / `error_code` / `duration_ms`；args 取
+/// `stop_reason` / `session_file` / `error_code` / `duration_ms`，续跑另有
+/// 继承来的 `label` / `profile`（优先于 args 推导）；args 取
 /// `profile` / `label` / `prompt`。整行点击 = 打开子会话（只读观察窗）。
 #[allow(clippy::too_many_arguments)]
 pub(super) fn render_subagent_card(
@@ -142,6 +143,17 @@ pub(super) fn render_subagent_card(
 
     // args 解析结果走缓存：整串（含 prompt）每帧解析是重绘大头。
     let (profile, task) = subagent_args_fields(args);
+    // 续跑继承来的身份（044-5 §3）：ack / 流式帧的 details 带 label / profile
+    // （resume 的 args 里没有）——卡片显示代理自己的名字与 profile，没有才
+    // 留「续聊」/ message 前缀。spawn 的 details 与 args 同值，覆盖无副作用。
+    let inherited = |key: &str| {
+        details
+            .and_then(|d| d.get(key))
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+    };
+    let profile = inherited("profile").map(str::to_string).unwrap_or(profile);
+    let task = inherited("label").map(str::to_string).unwrap_or(task);
 
     // 完成提示分类（验收⑤注 2/3）：
     //   派发失败 = 子代理根本没跑起来——PF 容量闸（CAPACITY_REACHED）、

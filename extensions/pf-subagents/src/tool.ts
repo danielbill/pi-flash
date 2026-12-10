@@ -4,7 +4,7 @@
  * | action       | owns (★ = required)                                                        |
  * | ------------ | -------------------------------------------------------------------------- |
  * | spawn        | ★prompt  profile? model? cwd? label? maxloop? blocking?                    |
- * | resume       | ★sessionFile  ★message  blocking?                                         |
+ * | resume       | ★sessionFile  message?  blocking?                                         |
  * | list         | —                                                                          |
  * | send_message | ★childId  ★message                                                         |
  * | interrupt    | ★childId                                                                   |
@@ -30,6 +30,11 @@
  * delegation — whether the parent keeps working or yields to the human is a
  * property of the code, not of the wording.
  *
+ * Identity (lineage.ts): a `childId` names one run; the child session file names
+ * the agent. A `resume` continues an ended run under a fresh id and inherits the
+ * agent's label / profile / model from its previous run, so the host shows one
+ * agent whose state simply changes instead of a dead record plus an anonymous one.
+ *
  * `delivery: "caller"` survives for programmatic callers that must consume the
  * answer inline (code-mode fan-out reads `structuredContent.text`); it is an
  * explicit `blocking: true` opt-in because it parks the parent turn for the
@@ -45,6 +50,7 @@ import { resolve } from "node:path";
 import { assertResumable } from "./backends/local.ts";
 import { asSubagentError, SubagentError, SubagentErrorCode } from "./errors.ts";
 import type { ProfileSummary } from "./profile.ts";
+import type { LineageIndex } from "./lineage.ts";
 import type { SubagentManager } from "./manager.ts";
 import type { Delivery, SubagentResult } from "./types.ts";
 
@@ -59,6 +65,9 @@ export interface DelegationToolOptions {
 	allowedProfiles?: string[];
 	/** Whether the backend child starts from the parent's completed history. */
 	inheritsParentContext: boolean;
+	/** Agent index of the session: a `resume` inherits label / profile / model from
+	 * the agent it continues, and every admitted run is recorded into it. */
+	lineage?: LineageIndex;
 }
 
 export interface DelegationContext {
@@ -71,6 +80,9 @@ export interface DelegationContext {
 	cwd: string;
 	signal?: AbortSignal;
 	parentToolCallId?: string;
+	/** Whether an inherited profile can still be resolved (it may have been
+	 * renamed or deleted since the first run). Absent = trust the index. */
+	profileExists?: (profile: string) => boolean;
 }
 
 export interface ToolResultLike {
@@ -97,8 +109,9 @@ export function isDispatchAction(action: unknown): boolean {
 export interface ResumeParams {
 	/** Session file of the child run to continue (the path the completion notice / card reports). */
 	sessionFile: string;
-	/** What the child should do next; it keeps its whole history. */
-	message: string;
+	/** What the child should do next; it keeps its whole history. Omit it to let
+	 * it carry on where it stopped (an interrupted or budget-exhausted run). */
+	message?: string;
 	blocking?: boolean;
 }
 
@@ -110,10 +123,15 @@ export type SubagentArgs =
 	| { action: "send_message"; childId: string; message: string }
 	| { action: "interrupt"; childId: string };
 
+/** Prompt of a `resume` that names no `message`: the child simply carries on. */
+export const DEFAULT_RESUME_PROMPT = "继续未完成的任务：从中断处接着做，已完成的部分不要重做。";
+
 /** Tool arguments of a dispatch action → engine input. `resume` speaks `sessionFile` + `message`; the manager and providers speak `resumeFrom` + `prompt`. */
 export function toDispatchInput(args: Extract<SubagentArgs, { action: "spawn" | "resume" }>): DispatchInput {
 	if (args.action === "resume") {
-		return { prompt: args.message, resumeFrom: args.sessionFile, blocking: args.blocking };
+		// 空白 message 等同没给：模型常把占位符留在续跑调用里
+		const prompt = args.message?.trim() ? args.message : DEFAULT_RESUME_PROMPT;
+		return { prompt, resumeFrom: args.sessionFile, blocking: args.blocking };
 	}
 	return {
 		prompt: args.prompt,
@@ -150,14 +168,14 @@ const PARAMETERS = {
 		type: "string",
 		description:
 			"resume: session file of the ended child run to continue (the path the completion notice / card reports). " +
-			"The child keeps its whole history, so resumed work never has to be redone.",
+			"The child keeps its whole history, name and profile, so resumed work never has to be redone.",
 	},
 	childId: { type: "string", description: "send_message / interrupt: child id, e.g. sub-1." },
 	message: {
 		type: "string",
 		description:
-			"resume / send_message: what the child should do next — the next instruction for an ended child, " +
-			"or a follow-up for a running child.",
+			"resume (optional) / send_message (required): what the child should do next. For a resume, omit it to let the ended child " +
+			"carry on where it stopped; send it only when the continuation needs new instructions.",
 	},
 } as const;
 
@@ -169,7 +187,7 @@ export const ACTION_PARAMETERS: Record<
 	{ required: readonly Parameter[]; optional: readonly Parameter[] }
 > = {
 	spawn: { required: ["prompt"], optional: ["profile", "model", "cwd", "label", "maxloop", "blocking"] },
-	resume: { required: ["sessionFile", "message"], optional: ["blocking"] },
+	resume: { required: ["sessionFile"], optional: ["message", "blocking"] },
 	list: { required: [], optional: [] },
 	send_message: { required: ["childId", "message"], optional: [] },
 	interrupt: { required: ["childId"], optional: [] },
@@ -255,8 +273,8 @@ export function subagentDescription(
 	return [
 		"Manage this session's child agents. One call = one `action`:",
 		"- spawn: delegate a task to a child agent that works in its own session.",
-		"- resume: continue an ended child (for example one that ran out of turns) from its `sessionFile`, with all its history instead of starting over.",
-		"- list: snapshot of this session's children (id, phase, label, profile); a diagnostic, not a polling API.",
+		"- resume: continue an ended child (one that was stopped or ran out of turns) from its `sessionFile`, with all its history, name and profile instead of starting over; `message` is optional — omit it to let it carry on.",
+		"- list: snapshot of this session's agents, one row per agent (id of its latest run, label, profile, state); a diagnostic, not a polling API.",
 		"- send_message: a follow-up `message` to a running or parked child (only local children accept input; external engines run once).",
 		"- interrupt: stop a child's current turn (queued input and its own children are kept); a settled child is a no-op.",
 		`A spawned or resumed child works in its own session. ${context}`,
@@ -272,7 +290,7 @@ export function subagentDescription(
 
 /** The exact call that continues `sessionFile`, for notices that should hand the model the resume entry. */
 export function resumeCall(sessionFile: string): string {
-	return `subagent({ action: "resume", sessionFile: "${sessionFile}", message: "…" })`;
+	return `subagent({ action: "resume", sessionFile: "${sessionFile}" })`;
 }
 
 // ---- Dispatch: spawn / resume -------------------------------------------------------
@@ -350,6 +368,28 @@ export async function runDelegation(
 			}
 		}
 	}
+	// 续跑继承身份（lineage.ts）：args 没给的 label / profile / model 取自同一个
+	// 子会话文件的上一次运行——resume 的 schema 不收这三个字段，续跑的子代理
+	// 本来就该还是原来那个代理。profile 只在仍可解析、仍在允许清单里时沿用
+	// （改名/删除过的 profile 不能让续跑死路）；索引里没有（别的会话的文件、
+	// 手挑的路径）= 退回现状，行为与继承前一致。
+	const prior = action === "resume" && resumeFrom !== undefined ? options.lineage?.get(resumeFrom) : undefined;
+	const inheritedProfile = prior?.profile;
+	const keepProfile =
+		inheritedProfile !== undefined &&
+		(context.profileExists === undefined || context.profileExists(inheritedProfile)) &&
+		!(options.allowedProfiles && options.allowedProfiles.length > 0 && !options.allowedProfiles.includes(inheritedProfile));
+	const identity = {
+		label: input.label ?? prior?.label,
+		profile: input.profile ?? (keepProfile ? inheritedProfile : undefined),
+		model: input.model ?? prior?.model,
+	};
+	// 谱系字段：第几次运行、接的是哪一次（宿主卡片 / 面板的「续跑」标记源）。
+	// 先于入索引算：record 会把本次运行追加进同一个对象。
+	const lineageDetails =
+		prior && action === "resume"
+			? { generation: prior.runs.length + 1, resumed_from: prior.runs[prior.runs.length - 1] }
+			: {};
 	// 默认派发即返回（dsh 的唯一投递形态）；只有显式 `blocking: true` 才等结果。
 	const delivery: Delivery = input.blocking === true ? "caller" : "parent";
 	try {
@@ -359,15 +399,26 @@ export async function runDelegation(
 			parentToolCallId: context.parentToolCallId,
 			depth: context.depth + 1,
 			prompt: input.prompt,
-			profile: input.profile ?? options.defaultProfile,
-			model: input.model,
+			profile: identity.profile ?? options.defaultProfile,
+			model: identity.model,
 			cwd: input.cwd ?? context.cwd,
-			label: input.label,
+			label: identity.label,
 			resumeFrom,
 			delivery,
 			maxTurns: input.maxloop,
 			signal: context.signal,
 		});
+		// 准入成功才入索引：被拒的调用不产生代理。运行中它就是该代理的最新一次运行。
+		if (activation.sessionFile) {
+			options.lineage?.record({
+				sessionFile: activation.sessionFile,
+				childId: activation.childId,
+				label: identity.label,
+				profile: identity.profile,
+				model: identity.model,
+				parentId: context.parentId,
+			});
+		}
 		if (delivery === "parent") {
 			return {
 				content: [
@@ -390,8 +441,12 @@ export async function runDelegation(
 					child_id: activation.childId,
 					delivery,
 					status: "started",
-					label: input.label,
+					// 续跑继承来的名字 / profile 也在这里（args 里没有）：宿主面板行与
+					// 卡片靠它回填，不必再拿 message 前 25 字凑标题。
+					...(identity.label ? { label: identity.label } : {}),
+					...(identity.profile ? { profile: identity.profile } : {}),
 					...(activation.sessionFile ? { session_file: activation.sessionFile } : {}),
+					...lineageDetails,
 				},
 			};
 		}
@@ -403,8 +458,8 @@ export async function runDelegation(
 				action,
 				child_id: activation.childId,
 				status: "running",
-				label: input.label,
-				profile: input.profile,
+				label: identity.label,
+				profile: identity.profile,
 				...(activation.sessionFile ? { session_file: activation.sessionFile } : {}),
 			},
 		});

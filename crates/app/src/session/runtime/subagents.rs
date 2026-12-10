@@ -134,23 +134,47 @@ pub(crate) fn classify_details(
     )
 }
 
-/// 派发调用的两个展示字段（账本 / 面板 / 子会话标题同源）：`label` 与
-/// `profile` 原样取 args；`resume` 没有 label（续聊沿用原子代理的名，args
-/// 里不带），退回 `message` 前 25 字——否则面板行标题退化成 call 号。
-pub(crate) fn dispatch_labels(args: &serde_json::Value) -> (Option<String>, Option<String>) {
+/// 派发调用的展示字段 + 子会话文件（账本 / 面板 / 子会话标题同源）。
+#[derive(Debug, Default, Clone)]
+pub(crate) struct DispatchIdentity {
+    pub label: Option<String>,
+    pub profile: Option<String>,
+    /// `label` 不是模型给的，是 `resume` 的 `message` 前 25 字凑的：ack 一到
+    /// （details.label = 谱系继承来的名字，044-5 §3）就该被盖掉。
+    pub label_is_fallback: bool,
+    /// `resume` 的 `sessionFile`：调用参数里就有，不必等 ack——续跑那一行
+    /// 首帧就能按子会话文件并回它所属的代理。
+    pub session_file: Option<String>,
+}
+
+/// `label` 与 `profile` 原样取 args；`resume` 没有 label（续聊沿用原子代理
+/// 的名，args 里不带），退回 `message` 前 25 字——否则面板行标题退化成
+/// call 号。
+pub(crate) fn dispatch_identity(args: &serde_json::Value) -> DispatchIdentity {
     let pick = |key: &str| {
         args.get(key)
             .and_then(|x| x.as_str())
             .filter(|s| !s.is_empty())
             .map(str::to_string)
     };
-    let label = pick("label").or_else(|| {
-        let resume = args.get("action").and_then(|v| v.as_str()) == Some("resume");
-        resume
-            .then(|| pick("message").map(|m| m.chars().take(25).collect()))
-            .flatten()
-    });
-    (label, pick("profile"))
+    let resume = args.get("action").and_then(|v| v.as_str()) == Some("resume");
+    let label = pick("label");
+    DispatchIdentity {
+        label_is_fallback: resume && label.is_none(),
+        label: label.or_else(|| {
+            resume
+                .then(|| pick("message").map(|m| m.chars().take(25).collect()))
+                .flatten()
+        }),
+        profile: pick("profile"),
+        session_file: if resume { pick("sessionFile") } else { None },
+    }
+}
+
+/// 只要两个展示字段的调用方（工具卡 / 快照种子）。
+pub(crate) fn dispatch_labels(args: &serde_json::Value) -> (Option<String>, Option<String>) {
+    let identity = dispatch_identity(args);
+    (identity.label, identity.profile)
 }
 
 /// 子会话终态（与扩展 `SubagentResult.stopReason` 同口径）。
@@ -223,6 +247,9 @@ pub(crate) struct ChildRecord {
     /// 那一刻，不随之后到达的消息改写（旧投影实现的差一错根源）。
     pub turn: usize,
     pub label: Option<String>,
+    /// `label` 是 resume 的 message 前缀凑的（见 [`dispatch_identity`]）：
+    /// ack / 流式帧带继承来的名字时盖掉。
+    label_is_fallback: bool,
     pub profile: Option<String>,
     pub child_id: Option<String>,
     pub status: ChildStatus,
@@ -244,6 +271,33 @@ pub(crate) struct ChildRecord {
     /// 实时行 None（走 started/settled 时间戳口径）；时间戳未知（0）的
     /// 重建行用它兜底显「运行时长」——2026-11-30 报障：重开后台账全不显。
     pub replay_duration_s: Option<i64>,
+}
+
+impl ChildRecord {
+    /// 收尾 / 流式帧带来的名字与 profile（续跑时是谱系继承来的，044-5 §3）。
+    /// 模型自己给的 `label` 不被盖；只有空着或还是 message 前缀凑的才换。
+    /// 返回是否有改动。
+    fn take_identity(&mut self, label: Option<String>, profile: Option<String>) -> bool {
+        let mut changed = false;
+        if let Some(label) = label {
+            if (self.label.is_none() || self.label_is_fallback)
+                && self.label.as_deref() != Some(label.as_str())
+            {
+                self.label = Some(label);
+                changed = true;
+            }
+            if self.label_is_fallback {
+                self.label_is_fallback = false;
+            }
+        }
+        if let Some(profile) = profile {
+            if self.profile.as_deref() != Some(profile.as_str()) {
+                self.profile = Some(profile);
+                changed = true;
+            }
+        }
+        changed
+    }
 }
 
 #[derive(Debug, Default)]
@@ -281,12 +335,17 @@ impl SubagentLedger {
             }
             None => return false,
         }
-        let (label, profile) = dispatch_labels(args.unwrap_or(&serde_json::Value::Null));
+        let args = args.unwrap_or(&serde_json::Value::Null);
+        let identity = dispatch_identity(args);
         if let Some(rec) = self.by_call.get_mut(tool_call_id) {
             // 重放 / 与快照种子撞车：只补派发面（轮序以种子为准）
             rec.parent_tool_call_id = parent_tool_call_id.map(str::to_string);
-            rec.label = label;
-            rec.profile = profile;
+            rec.label = identity.label;
+            rec.profile = identity.profile;
+            rec.label_is_fallback = identity.label_is_fallback;
+            if rec.session_file.is_none() {
+                rec.session_file = identity.session_file;
+            }
             self.bump();
             return true;
         }
@@ -296,10 +355,12 @@ impl SubagentLedger {
             ChildRecord {
                 parent_tool_call_id: parent_tool_call_id.map(str::to_string),
                 turn,
-                label,
-                profile,
+                label: identity.label,
+                label_is_fallback: identity.label_is_fallback,
+                profile: identity.profile,
                 child_id: None,
-                session_file: None,
+                // resume：子会话文件首帧即知（044-5 §3）；spawn 等 ack
+                session_file: identity.session_file,
                 status: ChildStatus::Running,
                 branch_gen,
                 started_at_ms: crate::services::format::now_ms(),
@@ -353,6 +414,18 @@ impl SubagentLedger {
             .and_then(|v| v.as_str())
             .filter(|s| !s.is_empty())
             .map(str::to_string);
+        // 续跑继承来的名字 / profile（044-5 §3：resume 的 args 不带，ack 的
+        // details 带）——谱系没查到时 details 也没有，兜底标题保留
+        let label = details
+            .and_then(|d| d.get("label"))
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let profile = details
+            .and_then(|d| d.get("profile"))
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
         let status = match (stop.as_deref(), is_error, detail_status) {
             (Some(s), _, _) => ChildStatus::from_stop(s),
             // 后台派发（`delivery: parent`）的 toolResult 只是回执：
@@ -374,6 +447,7 @@ impl SubagentLedger {
                 if session_file.is_some() {
                     rec.session_file = session_file;
                 }
+                rec.take_identity(label, profile);
                 rec.status = status;
                 if !matches!(status, ChildStatus::Running) {
                     rec.settled_at_ms = crate::services::format::now_ms();
@@ -387,8 +461,9 @@ impl SubagentLedger {
                     ChildRecord {
                         parent_tool_call_id: None,
                         turn: fallback_turn,
-                        label: None,
-                        profile: None,
+                        label,
+                        label_is_fallback: false,
+                        profile,
                         child_id,
                         session_file,
                         status,
@@ -410,26 +485,39 @@ impl SubagentLedger {
     }
 
     /// 运行中状态回填（`tool_execution_update.partialResult.details`，前台
-    /// 派发先给 `status=running` + `child_id`）——只补 child_id /
-    /// session_file，不动终态。
+    /// 派发先给 `status=running` + `child_id`）——补 child_id /
+    /// session_file / 继承来的 label / profile，不动终态。
     pub(crate) fn touch(&mut self, tool_call_id: &str, details: &serde_json::Value) -> bool {
-        let Some(cid) = details.get("child_id").and_then(|v| v.as_str()) else {
-            return false;
-        };
+        let cid = details.get("child_id").and_then(|v| v.as_str());
         let sf = details
             .get("session_file")
             .and_then(|v| v.as_str())
             .filter(|s| !s.is_empty());
+        let pick = |key: &str| {
+            details
+                .get(key)
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+        };
+        let label = pick("label");
+        let profile = pick("profile");
         let Some(rec) = self.by_call.get_mut(tool_call_id) else {
             return false;
         };
-        let child_changed = rec.child_id.as_deref() != Some(cid);
+        let child_changed = cid.is_some() && rec.child_id.as_deref() != cid;
         let file_changed = sf.is_some() && rec.session_file.as_deref() != sf;
-        if !child_changed && !file_changed {
+        let mut identity_changed = false;
+        if let Some(label) = label {
+            identity_changed = rec.take_identity(Some(label), profile);
+        } else if let Some(profile) = profile {
+            identity_changed = rec.take_identity(None, Some(profile));
+        }
+        if !child_changed && !file_changed && !identity_changed {
             return false;
         }
         if child_changed {
-            rec.child_id = Some(cid.to_string());
+            rec.child_id = cid.map(str::to_string);
         }
         if file_changed {
             rec.session_file = sf.map(str::to_string);
@@ -534,6 +622,7 @@ impl SubagentLedger {
                         parent_tool_call_id: None,
                         turn,
                         label: seed.label,
+                        label_is_fallback: false,
                         profile: seed.profile,
                         child_id: seed.child_id,
                         session_file: seed.session_file,

@@ -104,6 +104,16 @@ export class SubagentManager {
 		this.#maxDepth = limit;
 	}
 
+	/**
+	 * Raise the id counter to at least `max`: `session_start` seeds it with the
+	 * largest `sub-N` the transcript already holds, so a reopened session never
+	 * numbers a new run like one of its own history. Only ever moves up — live
+	 * children of this process keep their unique ids across a rebind.
+	 */
+	reserveSequence(max: number): void {
+		if (Number.isSafeInteger(max) && max > this.#sequence) this.#sequence = max;
+	}
+
 	/** Live (unsettled) children of a parent, in start order. */
 	childrenOf(parentId: string): string[] {
 		return [...(this.#childrenByParent.get(parentId) ?? [])];

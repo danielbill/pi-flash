@@ -346,3 +346,23 @@ describe("SubagentManager parent delivery + control", () => {
 		assert.equal((error as SubagentError).code, SubagentErrorCode.PROVIDER_UNKNOWN);
 	});
 });
+
+// 044-5 §4.6：childId 每次进程重启都从 sub-1 重编号，重开的会话里新旧行撞号
+// （结算撞行、菜单点开别的子会话）。会话开头把计数器抬到转录已用过的最大号。
+describe("SubagentManager.reserveSequence", () => {
+	it("continues after the ids a reopened session already used", async () => {
+		const { manager } = setup();
+		manager.reserveSequence(7);
+		assert.equal((await manager.start(baseRequest())).childId, "sub-8");
+	});
+
+	it("only moves the counter up", async () => {
+		const { manager } = setup();
+		manager.reserveSequence(7);
+		manager.reserveSequence(3);
+		assert.equal((await manager.start(baseRequest())).childId, "sub-8");
+		manager.reserveSequence(0);
+		manager.reserveSequence(Number.NaN);
+		assert.equal((await manager.start(baseRequest())).childId, "sub-9");
+	});
+});

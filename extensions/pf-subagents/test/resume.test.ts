@@ -7,9 +7,10 @@ import { after, describe, it } from "node:test";
 import { LocalProvider } from "../src/backends/local.ts";
 import { composeCompletion } from "../src/completion.ts";
 import { SubagentErrorCode } from "../src/errors.ts";
+import { LineageIndex } from "../src/lineage.ts";
 import { SubagentManager } from "../src/manager.ts";
-import { runDelegation, subagentDescription } from "../src/tool.ts";
-import { baseRequest, ScriptedProvider } from "./helpers.ts";
+import { DEFAULT_RESUME_PROMPT, runDelegation, subagentDescription, toDispatchInput } from "../src/tool.ts";
+import { baseRequest, filedProvider, ScriptedProvider } from "./helpers.ts";
 
 /** 临时目录里的真会话文件：`assertResumable` 要求文件真实存在。 */
 const dir = mkdtempSync(join(tmpdir(), "pf-resume-"));
@@ -138,5 +139,96 @@ describe("cold resume (044-5 §4.4)", () => {
 		} as never);
 		assert.match(completion.content, /action: "resume", sessionFile:/);
 		assert.ok(completion.content.includes(target));
+	});
+});
+
+// 044-5 §3：childId = 一次运行，子会话文件 = 一个代理。续跑换 run 不换 agent——
+// resume 的 schema 不收 label / profile，这三个从谱系（上一轮运行）继承。
+describe("resume inherits the agent's identity", () => {
+	const setupFiled = (context: { profileExists?: (profile: string) => boolean } = {}) => {
+		const manager = new SubagentManager();
+		const provider = filedProvider(dir);
+		manager.registry.register(provider);
+		const lineage = new LineageIndex();
+		lineage.bind("parent-a");
+		const delegate = (input: Record<string, unknown>) =>
+			runDelegation(
+				{ manager, providerName: "scripted", inheritsParentContext: false, lineage },
+				toDispatchInput(input as never),
+				{ parentId: "parent-a", depth: 0, cwd: "/repo", ...context },
+			);
+		return { manager, provider, lineage, delegate };
+	};
+	/** spawn → 被打断 → 文件就绪可续跑。 */
+	const interrupted = async (
+		delegate: (input: Record<string, unknown>) => Promise<Awaited<ReturnType<typeof runDelegation>>>,
+		provider: ScriptedProvider,
+		manager: SubagentManager,
+	) => {
+		await delegate({ action: "spawn", prompt: "survey", label: "AI新闻调研", profile: "本地探索者", model: "prov/m-x" });
+		provider.children[0].complete("halfway", "aborted");
+		await manager.activation("sub-1")!.wait();
+		// 真文件：`assertResumable` 要求路径存在
+		return sessionFile("sub-1");
+	};
+
+	it("takes label / profile / model from the agent's earlier run", async () => {
+		const { manager, provider, lineage, delegate } = setupFiled();
+		const file = await interrupted(delegate, provider, manager);
+		const result = await delegate({ action: "resume", sessionFile: file });
+		assert.deepEqual(result.details, {
+			action: "resume",
+			child_id: "sub-2",
+			delivery: "parent",
+			status: "started",
+			label: "AI新闻调研",
+			profile: "本地探索者",
+			session_file: file,
+			generation: 2,
+			resumed_from: "sub-1",
+		});
+		const request = provider.requests[1]!;
+		assert.equal(request.prompt, DEFAULT_RESUME_PROMPT);
+		assert.equal(request.label, "AI新闻调研");
+		assert.equal(request.profile, "本地探索者");
+		assert.equal(request.model, "prov/m-x");
+		assert.equal(request.resumeFrom, file);
+		assert.equal(manager.descriptorOf("sub-2")?.label, "AI新闻调研");
+		assert.deepEqual(lineage.get(file)?.runs, ["sub-1", "sub-2"]);
+	});
+
+	it("reads the identity from the transcript seed when the first run was an earlier process", async () => {
+		const { provider, lineage, delegate } = setupFiled();
+		const file = join(dir, "sub-1.jsonl");
+		writeFileSync(file, '{"type":"session","id":"s"}\n', "utf8");
+		lineage.record({ sessionFile: file, childId: "sub-1", label: "AI新闻调研", profile: "本地探索者", model: "prov/m-x" });
+		lineage.settle("sub-1", file, "aborted");
+		const result = await delegate({ action: "resume", sessionFile: file, message: "finish the survey" });
+		assert.equal((result.details as Record<string, unknown>)["label"], "AI新闻调研");
+		assert.equal(provider.requests[0]?.prompt, "finish the survey");
+		assert.equal(provider.requests[0]?.profile, "本地探索者");
+	});
+
+	it("an unknown session file falls back to a plain run without an identity", async () => {
+		const { provider, delegate } = setupFiled();
+		const file = sessionFile("stray");
+		const result = await delegate({ action: "resume", sessionFile: file });
+		const details = result.details as Record<string, unknown>;
+		assert.equal("label" in details, false);
+		assert.equal("profile" in details, false);
+		assert.equal("generation" in details, false);
+		assert.equal(provider.requests[0]?.prompt, DEFAULT_RESUME_PROMPT);
+		assert.equal(provider.requests[0]?.profile, undefined);
+	});
+
+	it("drops an inherited profile that no longer exists, keeps the name", async () => {
+		const { provider, manager, delegate } = setupFiled({ profileExists: () => false });
+		const file = await interrupted(delegate, provider, manager);
+		const result = await delegate({ action: "resume", sessionFile: file });
+		const details = result.details as Record<string, unknown>;
+		assert.equal(details["label"], "AI新闻调研");
+		assert.equal("profile" in details, false);
+		assert.equal(provider.requests[1]?.profile, undefined);
+		assert.equal(provider.requests[1]?.model, "prov/m-x");
 	});
 });

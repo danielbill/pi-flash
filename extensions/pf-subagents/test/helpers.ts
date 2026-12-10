@@ -4,6 +4,8 @@
  * only the backend is faked, the manager, capacity, and registry stay real.
  */
 
+import { join } from "node:path";
+
 import type { ChildHandle, ChildProgress, ChildSessionStats, Provider, ProviderCapabilities, SubagentRequest, SubagentResult, SubagentUsage } from "../src/types.ts";
 
 export interface ScriptedOptions {
@@ -153,4 +155,25 @@ export function captureSync(fn: () => unknown): unknown {
 		return error;
 	}
 	throw new Error("expected the call to throw");
+}
+
+/**
+ * A scripted provider whose children report *their own* session file:
+ * `<dir>/<childId>.jsonl`, or the file a cold resume continues. Lineage tests
+ * need per-child files (the stock `sessionFile` option is one file for all).
+ */
+export function filedProvider(dir: string): ScriptedProvider {
+	const provider = new ScriptedProvider("scripted");
+	Object.assign(provider, {
+		prepare: async (request: SubagentRequest): Promise<ChildHandle> => {
+			provider.prepareCalls += 1;
+			provider.requests.push(request);
+			const child = new ScriptedChild(request.childId ?? "unknown", {
+				sessionFile: request.resumeFrom ?? join(dir, `${request.childId}.jsonl`),
+			});
+			provider.children.push(child);
+			return child;
+		},
+	});
+	return provider;
 }
