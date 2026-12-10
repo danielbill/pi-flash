@@ -3,7 +3,7 @@
 //! 为什么要收集而不是落台账：子代理委派事实的持久化已随 pi-flash-9eck
 //! 移除（per-message descriptor append 曾把父会话撑到 209MB），父会话里
 //! 子会话文件的引用只剩**散落在 transcript 行内**的三种形状——
-//! 1. `agent` 工具调用块的 `details.session_file`（直调 toolResult）；
+//! 1. `subagent` 派发调用块的 `details.session_file`（直调 toolResult）；
 //! 2. `subagent-settled` custom entry 的 `data.session_file`（后台结算）；
 //! 3. `subagent-completion` custom message 的 `details.session_file`
 //!    （重开补写的孤儿终态；顺带正文 resume 提示里也有，走字段抽取无妨）。

@@ -336,8 +336,7 @@ pub(crate) struct SessionRuntime {
     /// 此处旧注释误导出的 agent_running 守卫）。运行中由 rebind_pending
     /// 推迟，flag 不清。
     pub(crate) pending_mcp_reload: bool,
-    /// 044-0：设置-子代理页模块开关翻转过——工具清单（`agent` /
-    /// `subagent_*`）是 spawn 参数，活着的 pi 进程不会自己重读。闲时
+    /// 044-0：设置-子代理页模块开关翻转过——工具清单（`subagent`）是 spawn 参数，活着的 pi 进程不会自己重读。闲时
     /// 重绑前生效，运行中由 `rebind_pending` 推迟到下一轮发送。
     pub(crate) pending_subagents_reload: bool,
     /// 自动压缩开关（zi2s.5 /auto-compact）：pi 的 get_state 不回显该值
@@ -836,7 +835,9 @@ mod stream;
 mod subagents;
 mod types;
 
-pub(crate) use subagents::{AGENT_TOOL, ChildStatus, SubagentLedger};
+pub(crate) use subagents::{
+    ChildStatus, SubagentCall, SubagentLedger, classify_block, dispatch_labels, is_subagent_tool,
+};
 pub(crate) use types::{
     FlushInFlight, NavData, PendingEcho, QueuedInput, SessionEvent, TurnSummary,
 };

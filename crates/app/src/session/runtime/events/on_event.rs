@@ -307,8 +307,9 @@ impl SessionRuntime {
                     }
                 }
                 // 子代理派发：直调（parent 为空）与 codemode 脚本里的
-                // `tools.agent`（parent = codemode 调用 id）走同一条事件，
-                // transcript 只能看见前者——账本是两者共同的唯一入口。
+                // `tools.subagent`（parent = codemode 调用 id）走同一条事件，
+                // transcript 只能看见前者——账本是两者共同的唯一入口（控制
+                // 动作在账本入口处按 args.action 判类，不落行）。
                 let turn = self.current_turn();
                 if self.subagents.start(
                     &tool_call_id,
@@ -355,9 +356,12 @@ impl SessionRuntime {
                 // 044-0 B3②：tool_execution_update 此前整体丢弃——委派被拒的
                 // 失败 details 要等同帧其余工具全部收尾才随 toolResult 上屏，
                 // 运行期完全不可见。这里把 partialResult.details 合入对应
-                // ToolCall 块（先限定 agent 卡：running/failed 状态即时化的
-                // 唯一消费者）；正文仍走 toolResult 主通道避免双写。
-                if kind == "tool_execution_update" && value["toolName"].as_str() == Some("agent") {
+                // ToolCall 块（先限定子代理工具族：running/failed 状态即时化
+                // 的唯一消费者；块内再按 args.action 只认派发卡）；正文仍走
+                // toolResult 主通道避免双写。
+                if kind == "tool_execution_update"
+                    && value["toolName"].as_str().is_some_and(is_subagent_tool)
+                {
                     if let (Some(tcid), Some(det)) = (
                         value["toolCallId"].as_str(),
                         value["partialResult"]["details"].as_object(),

@@ -1,3 +1,4 @@
+import { resumeCall } from "./tool.ts";
 import type { SubagentResult } from "./types.ts";
 
 /**
@@ -68,14 +69,14 @@ function clip(text: string, max: number): string {
 /**
  * One line per stopReason, mirroring dsh `settlementSummary`
  * (`packages/subagent/subagent/src/continuation-messages.ts:104-130`).
- * pf children always accept follow-up messages (`subagent_send`), so a
- * completed run also says it will do no further work.
+ * A completed run says it will do no further work: its only continuation is
+ * `resume` (a settled child rejects `send_message`).
  */
 function settlementSummary(result: SubagentResult): string {
 	const head = `Background subagent ${result.childId}`;
 	switch (result.stopReason) {
 		case "completed":
-			return `${head} finished. Its closing message follows. It will do no further work unless you send it more.`;
+			return `${head} finished. Its closing message follows. It will do no further work unless you resume it.`;
 		case "aborted":
 			return `${head} was stopped before it finished. Its closing message follows.${resumeHint(result)}`;
 		case "max_turns":
@@ -93,7 +94,7 @@ function settlementSummary(result: SubagentResult): string {
  */
 function resumeHint(result: SubagentResult): string {
 	if (!result.session_file) return "";
-	return ` Resume it with \`agent(prompt, { resumeFrom: "${result.session_file}" })\` to continue with its full history instead of redoing the work.`;
+	return ` Resume it with \`${resumeCall(result.session_file)}\` to continue with its full history instead of redoing the work.`;
 }
 
 /** `Structured result: {...}` tail — the machine-readable half of the notice. */
@@ -163,7 +164,7 @@ export function orphanCompletionMessage(
 	};
 	if (sessionFile) details.session_file = sessionFile;
 	const resume = sessionFile
-		? ` Resume it with \`agent(prompt, { resumeFrom: "${sessionFile}" })\` to continue with its full history instead of redoing the work.`
+		? ` Resume it with \`${resumeCall(sessionFile)}\` to continue with its full history instead of redoing the work.`
 		: "";
 	return {
 		customType: COMPLETION_TYPE,

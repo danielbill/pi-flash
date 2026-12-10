@@ -38,9 +38,12 @@ pub(crate) fn render_tool_card(
         }
         return gpui::div();
     }
-    // 044：subagent 专属卡（扩展 pf-subagents 的 agent 工具）——数据源为
-    // 扩展 details（snake_case），不走通用 diff/preview 主流程。
-    if name == "agent" {
+    // 044：subagent 专属卡（扩展 pf-subagents 的 `subagent` 工具派发动作
+    // spawn / resume，及旧名 `agent`）——数据源为扩展 details（snake_case），
+    // 不走通用 diff/preview 主流程。同一工具的控制动作走通用卡。
+    if crate::session::runtime::classify_block(name, args)
+        == Some(crate::session::runtime::SubagentCall::Dispatch)
+    {
         return render_subagent_card(
             msg_ix,
             content_index,

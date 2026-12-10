@@ -250,7 +250,7 @@ impl SessionRuntime {
         // spinner、导航点已青红），而不是等事后回灌。
         crate::session::messages::apply_completion_messages(&mut self.messages);
         // 子代理账本随权威快照重建（内存态：丢了大不了重建）。历史只能
-        // 从 transcript 的 `agent` 块回放——嵌套派发在 transcript 里没有
+        // 从 transcript 的派发块回放——嵌套派发在 transcript 里没有
         // 块（见 `runtime/subagents.rs` 模块文档）。
         self.subagents
             .reset_and_seed(&self.messages, self.branch_gen);

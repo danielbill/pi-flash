@@ -481,18 +481,18 @@ export class LocalProvider implements Provider {
 export function assertResumable(path: string): void {
 	const target = path.trim();
 	if (!target) {
-		throw new SubagentError(SubagentErrorCode.NOT_RESUMABLE, "resumeFrom must be a session file path");
+		throw new SubagentError(SubagentErrorCode.NOT_RESUMABLE, "sessionFile must be a session file path");
 	}
 	if (extname(target).toLowerCase() !== ".jsonl") {
-		throw new SubagentError(SubagentErrorCode.NOT_RESUMABLE, `resumeFrom is not a session file: ${path}`);
+		throw new SubagentError(SubagentErrorCode.NOT_RESUMABLE, `sessionFile is not a session file: ${path}`);
 	}
 	let stat: ReturnType<typeof statSync>;
 	try {
 		stat = statSync(target);
 	} catch {
-		throw new SubagentError(SubagentErrorCode.NOT_RESUMABLE, `resumeFrom does not exist: ${path}`);
+		throw new SubagentError(SubagentErrorCode.NOT_RESUMABLE, `sessionFile does not exist: ${path}`);
 	}
 	if (!stat.isFile()) {
-		throw new SubagentError(SubagentErrorCode.NOT_RESUMABLE, `resumeFrom is not a file: ${path}`);
+		throw new SubagentError(SubagentErrorCode.NOT_RESUMABLE, `sessionFile is not a file: ${path}`);
 	}
 }

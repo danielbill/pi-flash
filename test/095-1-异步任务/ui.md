@@ -119,7 +119,7 @@ $PUI shot D:/ai_workspace/pi-flash/tmp/ui-095-fnbar/fnbar3.png
    标题「子代理面板 运行 0 · 完成 0」，空态「本会话还没有子代理…」
    与任务面板同壳同版式（模型列表同款行、500 封顶）
 
-✓ 子代理非空行（冷启动回放 transcript 的 `agent` 块）
+✓ 子代理非空行（冷启动回放 transcript 的 `subagent` 派发块）
    snapshot dialogs.subagents =
      {open:true, running:1, done:0,
       rows:[{call_id:"call_demo_1", child_id:null, label:null,
@@ -163,7 +163,7 @@ $PUI shot D:/ai_workspace/pi-flash/tmp/ui-095-fnbar/fnbar3.png
 ## 本卡不做 / 限制（v1 边界）
 
 - 面板**只读**：停止任务仍走模型工具 `stop_task`（PF 侧强杀 pid 需要新的所有权协议）。
-- 子代理行由 transcript 的 `agent` 块冷启动回放验证；有 `child_id` 的行点击打开
+- 子代理行由 transcript 的 `subagent` 派发块冷启动回放验证；有 `child_id` 的行点击打开
   观察窗由 `PanelAction::OpenSubagent` 代码路径保证，本夹具没有真实 child
   （未跑真实模型派发）。
 - 台账只有当前会话视角：面板 `owner` 随会话切换重载（`switch_to` 钩子）。

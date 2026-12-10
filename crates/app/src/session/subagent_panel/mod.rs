@@ -151,7 +151,7 @@ impl Chat {
     }
 
     /// 子代理行【停止】：扩展命令 `/pf-subagent-stop <child_id>`（pf-subagents
-    /// 的 `subagent_interrupt` 同一实现；RPC 没有工具调用通道，扩展命令是
+    /// 的 `subagent({ action: "interrupt" })` 同一实现；RPC 没有工具调用通道，扩展命令是
     /// 用户能调同一能力的唯一入口）。扩展没装/没注册 → 不发（不吃 prompt
     /// 变成一轮对话）。
     pub(crate) fn subagent_stop(&mut self, child_id: &str, cx: &mut gpui::Context<Self>) {
@@ -267,8 +267,9 @@ impl Chat {
         None
     }
 
-    /// 主会话里反查某个子会话文件的展示名：agent 调用 args 的 label，退回
-    /// profile，再退回 prompt 首行。打开子会话 tab 的标题源（044-0）。
+    /// 主会话里反查某个子会话文件的展示名：派发调用 args 的 label，退回
+    /// profile，再退回 prompt（resume 退回 message）首行。打开子会话 tab 的
+    /// 标题源（044-0）。
     pub(crate) fn label_for_child(
         &self,
         cx: &mut gpui::Context<Self>,
@@ -285,7 +286,9 @@ impl Chat {
                 else {
                     continue;
                 };
-                if name != "agent" {
+                if crate::session::runtime::classify_block(name, args)
+                    != Some(crate::session::runtime::SubagentCall::Dispatch)
+                {
                     continue;
                 }
                 let sf = details
@@ -314,6 +317,7 @@ impl Chat {
                     .or_else(|| {
                         v.get("prompt")
                             .and_then(|x| x.as_str())
+                            .or_else(|| v.get("message").and_then(|x| x.as_str()))
                             .map(|p| p.chars().take(40).collect())
                     });
                 if label.is_some() {
@@ -350,18 +354,13 @@ pub(crate) struct AgentCallSeed {
     pub child_id: Option<String>,
 }
 
-/// 从 agent 调用 args 取 label/profile（宽松：args_partial/非法 JSON → None）。
+/// 从派发调用 args 取 label/profile（宽松：args_partial/非法 JSON → None），
+/// 与实时路径同源（[`crate::session::runtime::dispatch_labels`]）。
 fn seed_labels(args: &str) -> (Option<String>, Option<String>) {
     let Ok(v) = serde_json::from_str::<serde_json::Value>(args) else {
         return (None, None);
     };
-    let pick = |key: &str| {
-        v.get(key)
-            .and_then(|x| x.as_str())
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
-    };
-    (pick("label"), pick("profile"))
+    crate::session::runtime::dispatch_labels(&v)
 }
 
 /// 同口径的**带 id** 投影——内存账本
@@ -392,7 +391,11 @@ pub(crate) fn project_turn_agent_calls(
                         ..
                     } = b
                     {
-                        if name == crate::session::runtime::AGENT_TOOL {
+                        // 控制块（list / send_message / interrupt）不是派发，
+                        // 不进种子——否则重开后面板多出一行永远转圈的幽灵卡。
+                        if crate::session::runtime::classify_block(name, args)
+                            == Some(crate::session::runtime::SubagentCall::Dispatch)
+                        {
                             let (label, profile) = seed_labels(args);
                             slot.push(AgentCallSeed {
                                 id: id.clone(),

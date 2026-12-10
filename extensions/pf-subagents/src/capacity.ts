@@ -23,7 +23,7 @@
  *   so the delegating session is the only user of this manager;
  * - child sessions only mount extensions listed in the profile
  *   (`src/index.ts` → `additionalExtensionPaths`), and no shipped profile lists
- *   this extension, so a child has no `agent` tool and cannot delegate again.
+ *   this extension, so a child has no `subagent` tool and cannot delegate again.
  *
  * Hence per-parent and per-root are the same bucket today. `PARITY.md` records
  * what has to change if child sessions ever mount this extension.

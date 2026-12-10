@@ -1,9 +1,9 @@
 //! 子代理派发账本（**内存态**，符合 `pf-context::state` 契约：内存为主、
 //! 不落盘、丢了大不了重建）。
 //!
-//! 为什么需要这一层：派发入口只有一个（扩展 pf-subagents 的 `agent` 工具
-//! → `SubagentManager`），但调用它的人有两种——模型直接调，或 codemode
-//! 脚本里的 `tools.agent`。后者在 transcript 里只留一个 `codemode` 块
+//! 为什么需要这一层：派发入口只有一个（扩展 pf-subagents 的 `subagent` 工具
+//! `spawn` / `resume` 动作 → `SubagentManager`），但调用它的人有两种——模型
+//! 直接调，或 codemode 脚本里的 `tools.subagent`。后者在 transcript 里只留一个 `codemode` 块
 //! （内层调用仅存进父块的 `nestedCalls`，且有损），**扫消息永远看不见**：
 //! 2026-11-08 实测一轮派 3 个、点阵 0 个；而更根本的病是渲染层在每次重建
 //! 时全量重扫 transcript 反推状态，没有会话状态层。
@@ -11,22 +11,147 @@
 //! 真源是 pi 进程里的 `SubagentManager.descriptors()`；宿主侧只保留它的
 //! 内存副本，靠 pi 的事件流增量喂（两条 `tool_execution_*` 对两种调用者
 //! 一视同仁）：
-//! - `tool_execution_start{toolCallId, toolName, parentToolCallId}` —— 派发
+//! - `tool_execution_start{toolCallId, toolName, args}` —— 派发
 //! - `tool_execution_end{result.details: child_id / stop_reason}` —— 终态
 //! - `subagent-settled` 条目 / `subagent-completion` 消息 —— 按 child_id
 //!   补终态（后台派发的 toolResult 只是 ack）
 //!
+//! 四工具合一（2026-12-09）后同一个 `subagent` 工具还承载三个控制动作
+//! （`list` / `send_message` / `interrupt`）：它们没有子会话、没有终态，
+//! **不进账本**（进了一条就是一行永远转圈的幽灵卡——上一轮整合的真机
+//! bug）。每一次判类都经 [`classify_args`] / [`classify_block`] /
+//! [`classify_details`]，消费方不得再按工具名硬判。
+//!
 //! 会话重开（`project_rpc_messages` 整表替换）时用 [`SubagentLedger::reset_and_seed`]
-//! 从快照一次性重建：历史轮次只能从 transcript 的 `agent` 块恢复（嵌套
+//! 从快照一次性重建：历史轮次只能从 transcript 的派发块恢复（嵌套
 //! 调用留不下块，历史点无法回放——本会话内实时路径不受影响）。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::session::messages::Msg;
 use crate::session::subagent_panel::DotTone;
 
-/// 扩展 pf-subagents 注册的派发工具名（`extensions/pf-subagents/src/index.ts` `TOOL_NAME`）。
+/// 扩展 pf-subagents 注册的统一工具名（`extensions/pf-subagents/src/index.ts`
+/// `TOOL_NAME`）：一次调用 = 一个 `action`，派发（`spawn` / `resume`）与
+/// 控制（`list` / `send_message` / `interrupt`）同名不同类。
+pub(crate) const SUBAGENT_TOOL: &str = "subagent";
+/// 四工具时代的派发工具名：合并前转录里的块与结果仍挂在它名下——它只做
+/// 派发，一律按派发处理。
 pub(crate) const AGENT_TOOL: &str = "agent";
+
+/// 一次子代理工具调用的类别。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SubagentCall {
+    /// `spawn` / `resume`：占账本一行、有子会话、有终态。
+    Dispatch,
+    /// `list` / `send_message` / `interrupt`：没有子会话、没有终态，只是一张
+    /// 普通工具卡。
+    Control,
+}
+
+/// 是否子代理工具族（统一工具或旧派发名）。
+pub(crate) fn is_subagent_tool(tool_name: &str) -> bool {
+    tool_name == SUBAGENT_TOOL || tool_name == AGENT_TOOL
+}
+
+/// 调用参数（或结果 details）里的 `action` 是否派发动作。参数校验挡在 pi
+/// 侧（缺 action 的调用根本不会执行），所以 None 只可能是宿主无法判类的
+/// 场景。
+fn is_dispatch_action(value: Option<&serde_json::Value>) -> bool {
+    matches!(
+        value.and_then(|v| v.get("action")).and_then(|v| v.as_str()),
+        Some("spawn" | "resume")
+    )
+}
+
+/// 按**调用参数**判类（`tool_execution_start.args`）。旧名一律派发；统一
+/// 工具看 `args.action`，不是派发动作（含缺失）一律控制——宁可少一行，不能
+/// 多一行幽灵卡。
+pub(crate) fn classify_args(
+    tool_name: &str,
+    args: Option<&serde_json::Value>,
+) -> Option<SubagentCall> {
+    match tool_name {
+        AGENT_TOOL => Some(SubagentCall::Dispatch),
+        SUBAGENT_TOOL => Some(if is_dispatch_action(args) {
+            SubagentCall::Dispatch
+        } else {
+            SubagentCall::Control
+        }),
+        _ => None,
+    }
+}
+
+/// 按**块的 args 原文**判类（transcript 块 / 流式半截 JSON）。完整 JSON 走
+/// [`classify_args`]；解析失败（流式生成中）时读 `"action"` 键后面已生成
+/// 的值片段（可能只有一两个字母）：片段只与控制动作词前缀匹配才算控制，
+/// 有歧义（`s`：spawn / send_message 皆可）或还没写到 action 一律按派发——
+/// 派发卡从首帧起就该是子代理卡，args 收齐后判类自然转精确。
+pub(crate) fn classify_block(tool_name: &str, args: &str) -> Option<SubagentCall> {
+    if tool_name != SUBAGENT_TOOL {
+        return classify_args(tool_name, None);
+    }
+    if let Ok(v) = serde_json::from_str::<serde_json::Value>(args) {
+        return classify_args(tool_name, Some(&v));
+    }
+    const CONTROL: [&str; 3] = ["list", "send_message", "interrupt"];
+    const DISPATCH: [&str; 2] = ["spawn", "resume"];
+    // `"action"` 键之后、第一个引号起、到下一个引号（或末尾）止 = 值片段
+    let value = args
+        .split("\"action\"")
+        .nth(1)
+        .and_then(|rest| rest.split('"').nth(1))
+        .unwrap_or("");
+    let only_control = !value.is_empty()
+        && CONTROL.iter().any(|w| w.starts_with(value))
+        && !DISPATCH.iter().any(|w| w.starts_with(value));
+    Some(if only_control {
+        SubagentCall::Control
+    } else {
+        SubagentCall::Dispatch
+    })
+}
+
+/// 按**结果 details** 判类（`tool_execution_end` / toolResult）。统一工具的
+/// details 带 `action`（控制动作成功/失败都带）；没有 `action` 的只会是
+/// 派发失败（抛错路径没有 details），按派发算才能落「派发失败」卡。
+pub(crate) fn classify_details(
+    tool_name: &str,
+    details: Option<&serde_json::Value>,
+) -> Option<SubagentCall> {
+    if tool_name != SUBAGENT_TOOL {
+        return classify_args(tool_name, None);
+    }
+    Some(
+        match details
+            .and_then(|d| d.get("action"))
+            .and_then(|v| v.as_str())
+        {
+            Some("spawn" | "resume") => SubagentCall::Dispatch,
+            Some("list" | "send_message" | "interrupt") => SubagentCall::Control,
+            _ => SubagentCall::Dispatch,
+        },
+    )
+}
+
+/// 派发调用的两个展示字段（账本 / 面板 / 子会话标题同源）：`label` 与
+/// `profile` 原样取 args；`resume` 没有 label（续聊沿用原子代理的名，args
+/// 里不带），退回 `message` 前 25 字——否则面板行标题退化成 call 号。
+pub(crate) fn dispatch_labels(args: &serde_json::Value) -> (Option<String>, Option<String>) {
+    let pick = |key: &str| {
+        args.get(key)
+            .and_then(|x| x.as_str())
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    };
+    let label = pick("label").or_else(|| {
+        let resume = args.get("action").and_then(|v| v.as_str()) == Some("resume");
+        resume
+            .then(|| pick("message").map(|m| m.chars().take(25).collect()))
+            .flatten()
+    });
+    (label, pick("profile"))
+}
 
 /// 子会话终态（与扩展 `SubagentResult.stopReason` 同口径）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -120,6 +245,9 @@ pub(crate) struct SubagentLedger {
     /// 派发顺序（去重后的 `tool_call_id`）；点阵按它取记录
     order: Vec<String>,
     by_call: HashMap<String, ChildRecord>,
+    /// 已 start、尚未 end 的控制调用 id：控制结果的 details 本就带 action，
+    /// 这里兜住 details 缺失的收尾（pi 侧异常收尾）——它们绝不能落成派发行。
+    control_calls: HashSet<String>,
     /// 账本修订号（095-1 统一面板）：任何写入都 +1，Chat 的 120ms 泵只比
     /// 这个数决定是否重建子代理列表，不每拍遍历记录。
     rev: u64,
@@ -136,20 +264,23 @@ impl SubagentLedger {
         args: Option<&serde_json::Value>,
         branch_gen: u64,
     ) -> bool {
-        if tool_name != AGENT_TOOL || tool_call_id.is_empty() {
+        if tool_call_id.is_empty() {
             return false;
         }
+        match classify_args(tool_name, args) {
+            Some(SubagentCall::Dispatch) => {}
+            Some(SubagentCall::Control) => {
+                self.control_calls.insert(tool_call_id.to_string());
+                return false;
+            }
+            None => return false,
+        }
+        let (label, profile) = dispatch_labels(args.unwrap_or(&serde_json::Value::Null));
         if let Some(rec) = self.by_call.get_mut(tool_call_id) {
             // 重放 / 与快照种子撞车：只补派发面（轮序以种子为准）
             rec.parent_tool_call_id = parent_tool_call_id.map(str::to_string);
-            rec.label = args
-                .and_then(|a| a.get("label"))
-                .and_then(|v| v.as_str())
-                .map(str::to_string);
-            rec.profile = args
-                .and_then(|a| a.get("profile"))
-                .and_then(|v| v.as_str())
-                .map(str::to_string);
+            rec.label = label;
+            rec.profile = profile;
             self.bump();
             return true;
         }
@@ -159,14 +290,8 @@ impl SubagentLedger {
             ChildRecord {
                 parent_tool_call_id: parent_tool_call_id.map(str::to_string),
                 turn,
-                label: args
-                    .and_then(|a| a.get("label"))
-                    .and_then(|v| v.as_str())
-                    .map(str::to_string),
-                profile: args
-                    .and_then(|a| a.get("profile"))
-                    .and_then(|v| v.as_str())
-                    .map(str::to_string),
+                label,
+                profile,
                 child_id: None,
                 status: ChildStatus::Running,
                 branch_gen,
@@ -190,8 +315,20 @@ impl SubagentLedger {
         fallback_turn: usize,
         branch_gen: u64,
     ) -> bool {
-        if tool_name != AGENT_TOOL || tool_call_id.is_empty() {
+        if tool_call_id.is_empty() {
             return false;
+        }
+        // 已 start 的控制调用：收尾时 details 缺 action（pi 侧异常收尾）也绝不
+        // 落成派发行——start 记下的类别优先于收尾的猜测
+        let class = if self.control_calls.remove(tool_call_id) {
+            Some(SubagentCall::Control)
+        } else {
+            classify_details(tool_name, details)
+        };
+        match class {
+            Some(SubagentCall::Dispatch) => {}
+            Some(SubagentCall::Control) => return false,
+            None => return false,
         }
         let child_id = details
             .and_then(|d| d.get("child_id"))
@@ -306,10 +443,12 @@ impl SubagentLedger {
     pub(crate) fn retain_branch(&mut self, branch_gen: u64) {
         self.by_call.retain(|_, rec| rec.branch_gen == branch_gen);
         self.order.retain(|k| self.by_call.contains_key(k));
+        self.control_calls.clear();
         self.bump();
     }
 
-    /// 快照重建：清空后从 transcript 的 `agent` 块回放（历史轮次）。嵌套
+    /// 快照重建：清空后从 transcript 的派发块（控制块已被投影层滤掉）回放
+    /// （历史轮次）。嵌套
     /// 派发在 transcript 里没有块，历史点无法回放（本会话实时路径不受影响）。
     /// label/profile 从块 args 同源提取（与实时 [`Self::start`] 同口径），
     /// 否则重开后历史行标题退化为 call 号（2026-11-30 报障）；child_id 从
@@ -318,6 +457,7 @@ impl SubagentLedger {
     pub(crate) fn reset_and_seed(&mut self, msgs: &[Msg], branch_gen: u64) {
         self.order.clear();
         self.by_call.clear();
+        self.control_calls.clear();
         for (turn, calls) in crate::session::subagent_panel::project_turn_agent_calls(msgs)
             .into_iter()
             .enumerate()

@@ -19,8 +19,9 @@ const ARGS_FIELDS_CACHE_CAP: usize = 128;
 /// 2MB 能装上千条普通任务。
 const ARGS_FIELDS_CACHE_BUDGET_BYTES: usize = 2 * 1024 * 1024;
 
-/// 卡片需要的两个 args 字段：`profile`（缺省 = 未点名 = 「继承」）与任务名
-/// （`label` 优先，退回 `prompt` 前 25 字）。带线程局部 LRU。
+/// 卡片需要的两个 args 字段：`profile`（缺省 = 未点名 = 「继承」；`resume`
+/// 显示「续聊」——续聊沿用原子代理的 profile，args 里没有）与任务名（`label`
+/// 优先，退回 `prompt` / resume 的 `message` 前 25 字）。带线程局部 LRU。
 fn subagent_args_fields(args: &str) -> (String, String) {
     let inherit = tr("subagent.no_profile").to_string();
     // 流式生成中（args 未到/半截 JSON）用「委派中……」占位——「继承」只留
@@ -57,11 +58,16 @@ fn subagent_args_fields_uncached(args: &str, inherit: &str, dispatching: &str) -
     let Ok(v) = serde_json::from_str::<serde_json::Value>(args) else {
         return (dispatching.to_string(), String::new());
     };
+    let resume = v.get("action").and_then(|x| x.as_str()) == Some("resume");
     let profile = v
         .get("profile")
         .and_then(|x| x.as_str())
         .filter(|s| !s.is_empty())
-        .unwrap_or(inherit)
+        .unwrap_or(if resume {
+            tr("subagent.resumed")
+        } else {
+            inherit
+        })
         .to_string();
     let task = v
         .get("label")
@@ -69,7 +75,7 @@ fn subagent_args_fields_uncached(args: &str, inherit: &str, dispatching: &str) -
         .filter(|s| !s.is_empty())
         .map(str::to_string)
         .unwrap_or_else(|| {
-            v.get("prompt")
+            v.get(if resume { "message" } else { "prompt" })
                 .and_then(|x| x.as_str())
                 .unwrap_or("")
                 .chars()
@@ -357,6 +363,14 @@ mod args_fields_tests {
         assert_eq!(p, tr("subagent.no_profile"), "未点名 profile = 继承");
         assert_eq!(t.chars().count(), 25);
         assert!(long.starts_with(&t));
+    }
+
+    #[test]
+    fn resume_card_shows_resumed_and_the_message() {
+        let args = r#"{"action":"resume","sessionFile":"/s/old.jsonl","message":"继续查日志里剩余的报错"}"#;
+        let (p, t) = subagent_args_fields(args);
+        assert_eq!(p, tr("subagent.resumed"));
+        assert_eq!(t, "继续查日志里剩余的报错");
     }
 
     #[test]

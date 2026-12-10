@@ -69,7 +69,7 @@ RUST_MIN_STACK=16777216 cargo test -p app --bin pi-flash                        
 > 本卡结论由 §1–§3 的代码核实 + 单测支撑，任务面板的真机链路已由
 > `test/095-1-异步任务/ui.md`（T3）覆盖。
 
-1. 会话里派发 `agent`（前台/后台各一）
+1. 会话里派发 `subagent({ action: "spawn" })`（前台/后台各一）
 2. 等其中一个结算：点阵该点由灰转青蓝；轮次用尽转橙（Warn）
 3. 点【新分支】：分支打开瞬间旧点阵不残留（旧代 retain 掉）；分支内看不到父分支运行中的点
 4. 父分支那个子代理此时结算：本分支无点变化，日志出现 `settle missed … (other branch?)`

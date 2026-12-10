@@ -356,3 +356,220 @@ fn revision_tracks_visible_mutations() {
     led.settle("c1", Some("completed"), 0);
     assert!(led.revision() > r2, "终态要推进修订号");
 }
+
+// ---- 四工具合一（2026-12-09）：同一个 `subagent` 工具承载派发与控制 ----
+
+fn unified(id: &str, args: &str) -> Block {
+    let mut b = call(id, SUBAGENT_TOOL);
+    if let Block::ToolCall { args: a, .. } = &mut b {
+        *a = args.into();
+    }
+    b
+}
+
+/// 控制动作（list / send_message / interrupt）没有子会话、没有终态：start
+/// 不落行、finish 不认领、details 缺 action 之外的一切字段都不影响判类。
+/// 上一轮整合的真机 bug 就是 send_message 的 details 带 child_id 被当成
+/// 派发结果，面板多出一行永远转圈的幽灵卡。
+#[test]
+fn control_actions_never_enter_the_ledger() {
+    let mut led = SubagentLedger::default();
+    for (id, args) in [
+        ("c1", serde_json::json!({ "action": "list" })),
+        (
+            "c2",
+            serde_json::json!({ "action": "send_message", "childId": "sub-1", "message": "go on" }),
+        ),
+        (
+            "c3",
+            serde_json::json!({ "action": "interrupt", "childId": "sub-1" }),
+        ),
+    ] {
+        assert!(
+            !led.start(id, SUBAGENT_TOOL, None, 0, Some(&args), 0),
+            "{id} 不上账"
+        );
+    }
+    assert_eq!(led.len(), 0);
+    // 控制结果：details 带 action（扩展契约），带 child_id 也不是派发
+    let sent =
+        serde_json::json!({ "action": "send_message", "child_id": "sub-1", "delivered": true });
+    assert!(!led.finish("c2", SUBAGENT_TOOL, false, Some(&sent), 0, 0));
+    let outcome =
+        serde_json::json!({ "action": "interrupt", "child_id": "sub-1", "outcome": "interrupted" });
+    assert!(!led.finish("c3", SUBAGENT_TOOL, false, Some(&outcome), 0, 0));
+    assert!(
+        !led.finish("c1", SUBAGENT_TOOL, false, None, 0, 0),
+        "list 结果无 details 也不是派发"
+    );
+    assert_eq!(led.len(), 0);
+    assert!(led.turn_tones().iter().all(|t| t.is_empty()));
+    // 子代理终态照旧只能落到派发行上
+    led.settle("sub-1", Some("completed"), 0);
+    assert_eq!(led.len(), 0);
+}
+
+/// 统一工具的派发动作与旧名 `agent` 同一条账：spawn 取 label/profile，
+/// resume 没有 label（续聊沿用原子代理的名）退回 message 前 25 字——否则
+/// 面板行标题退化成 call 号。
+#[test]
+fn unified_dispatch_is_ledgered_like_the_legacy_name() {
+    let mut led = SubagentLedger::default();
+    let spawn = serde_json::json!({ "action": "spawn", "prompt": "数数", "label": "长跑数行数", "profile": "explorer" });
+    assert!(led.start("s1", SUBAGENT_TOOL, None, 0, Some(&spawn), 0));
+    let resume = serde_json::json!({ "action": "resume", "sessionFile": "/s/old.jsonl", "message": "继续查日志里剩余的报错" });
+    assert!(led.start("r1", SUBAGENT_TOOL, Some("cm"), 0, Some(&resume), 0));
+    assert_eq!(led.len(), 2);
+    let label_of = |id: &str| {
+        led.records()
+            .find(|(k, _)| *k == id)
+            .map(|(_, r)| (r.label.clone(), r.profile.clone()))
+            .unwrap()
+    };
+    assert_eq!(
+        label_of("s1"),
+        (Some("长跑数行数".into()), Some("explorer".into()))
+    );
+    assert_eq!(
+        label_of("r1"),
+        (Some("继续查日志里剩余的报错".into()), None)
+    );
+    // 派发结果的 details 同样带 action：finish 按它认领
+    let details = serde_json::json!({ "action": "spawn", "child_id": "c1", "stop_reason": "completed", "session_file": "/s/c1.jsonl" });
+    assert!(led.finish("s1", SUBAGENT_TOOL, false, Some(&details), 0, 0));
+    // 派发失败（抛错路径，如 NOT_RESUMABLE）没有 details：仍按派发收尾，
+    // 才能落「派发失败」卡；没有 child 所以不占点（点 = 子代理数）
+    assert!(
+        led.finish("r1", SUBAGENT_TOOL, true, None, 0, 0),
+        "无 details 的失败仍是派发"
+    );
+    led.settle("c1", Some("completed"), 0);
+    assert_eq!(led.turn_tones()[0].len(), 1, "被拒的 resume 不占点");
+    let (_, r1) = led.records().find(|(k, _)| *k == "r1").unwrap();
+    assert!(matches!(r1.status, ChildStatus::Rejected));
+    assert!(matches!(
+        led.records().find(|(k, _)| *k == "s1").unwrap().1.status,
+        ChildStatus::Completed
+    ));
+}
+
+/// 流式半截 args 的判类：action 是模型最先写出的键，控制词在前就是控制
+/// 调用；完整 JSON 一律精确判类（message 里出现 "spawn" 字样不算数）。
+#[test]
+fn classify_block_reads_partial_args() {
+    use SubagentCall::{Control, Dispatch};
+    assert_eq!(
+        classify_block(SUBAGENT_TOOL, r#"{"action":"sen"#),
+        Some(Control)
+    );
+    assert_eq!(
+        classify_block(SUBAGENT_TOOL, r#"{"action":"send_message""#),
+        Some(Control)
+    );
+    assert_eq!(
+        classify_block(SUBAGENT_TOOL, r#"{"action":"int"#),
+        Some(Control)
+    );
+    assert_eq!(
+        classify_block(SUBAGENT_TOOL, r#"{"action":"li"#),
+        Some(Control)
+    );
+    assert_eq!(
+        classify_block(SUBAGENT_TOOL, r#"{"action":"sp"#),
+        Some(Dispatch)
+    );
+    assert_eq!(
+        classify_block(SUBAGENT_TOOL, r#"{"action":"s"#),
+        Some(Dispatch),
+        "s 有歧义按派发"
+    );
+    assert_eq!(
+        classify_block(SUBAGENT_TOOL, r#"{"action":""#),
+        Some(Dispatch),
+        "值还没出来按派发"
+    );
+    assert_eq!(
+        classify_block(SUBAGENT_TOOL, r#"{"prompt":"请 spawn 一个"#),
+        Some(Dispatch),
+        "没写到 action 按派发"
+    );
+    assert_eq!(
+        classify_block(SUBAGENT_TOOL, r#"{"action":"resume""#),
+        Some(Dispatch)
+    );
+    assert_eq!(
+        classify_block(SUBAGENT_TOOL, r#"{"action":"list"}"#),
+        Some(Control)
+    );
+    assert_eq!(
+        classify_block(
+            SUBAGENT_TOOL,
+            r#"{"action":"send_message","childId":"sub-1","message":"please spawn more"}"#
+        ),
+        Some(Control)
+    );
+    assert_eq!(
+        classify_block(SUBAGENT_TOOL, r#"{"prompt":"x"}"#),
+        Some(Control),
+        "无 action 不是派发"
+    );
+    // 旧名只做派发；非子代理工具不判类
+    assert_eq!(classify_block(AGENT_TOOL, "{}"), Some(Dispatch));
+    assert_eq!(classify_block(AGENT_TOOL, ""), Some(Dispatch));
+    assert_eq!(classify_block("bash", r#"{"action":"spawn"}"#), None);
+    // 结果 details 的判类口径与参数一致
+    assert_eq!(
+        classify_details(
+            SUBAGENT_TOOL,
+            Some(&serde_json::json!({ "action": "interrupt" }))
+        ),
+        Some(Control)
+    );
+    assert_eq!(
+        classify_details(
+            SUBAGENT_TOOL,
+            Some(&serde_json::json!({ "error_code": "X" }))
+        ),
+        Some(Dispatch)
+    );
+    assert_eq!(classify_details(SUBAGENT_TOOL, None), Some(Dispatch));
+    assert_eq!(classify_details(AGENT_TOOL, None), Some(Dispatch));
+    assert_eq!(classify_details("bash", None), None);
+}
+
+/// 快照重建只从派发块回放：控制块（list / send_message / interrupt）不是
+/// 派发，不进种子——否则重开后面板多出幽灵行。
+#[test]
+fn reset_and_seed_skips_control_blocks() {
+    let mut sent = unified(
+        "c1",
+        r#"{"action":"send_message","childId":"sub-1","message":"go on"}"#,
+    );
+    if let Block::ToolCall { details, .. } = &mut sent {
+        *details = Some(
+            serde_json::json!({ "action": "send_message", "child_id": "sub-1", "delivered": true }),
+        );
+    }
+    let msgs = vec![
+        msg(Role::User, Vec::new()),
+        msg(
+            Role::Assistant,
+            vec![
+                unified(
+                    "s1",
+                    r#"{"action":"spawn","prompt":"数数","label":"长跑数行数"}"#,
+                ),
+                unified("c0", r#"{"action":"list"}"#),
+                sent,
+                unified("c2", r#"{"action":"interrupt","childId":"sub-1"}"#),
+                call("a1", AGENT_TOOL),
+            ],
+        ),
+    ];
+    let mut led = SubagentLedger::default();
+    led.reset_and_seed(&msgs, 0);
+    assert_eq!(led.len(), 2, "spawn 块 + 旧名块，控制块全部滤掉");
+    let ids: Vec<_> = led.records().map(|(k, _)| k.to_string()).collect();
+    assert_eq!(ids, vec!["s1".to_string(), "a1".to_string()]);
+    assert_eq!(led.turn_tones()[0].len(), 2);
+}

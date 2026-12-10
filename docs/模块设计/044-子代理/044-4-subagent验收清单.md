@@ -6,7 +6,7 @@
 
 集成方式：PF 起 vendored pi 时追加 `-e extensions/pf-subagents/src/index.ts`（`pi-link/src/subagents.rs` 定位、`client.rs` 挂载；`PI_FLASH_SUBAGENTS=0` 关闭，`PI_FLASH_SUBAGENTS_EXT` 覆盖路径）。发版时 `scripts/release.sh` 把扩展一并拷到 `dist/pi-flash/extensions/`，查找顺序与开发布局一致。
 
-验收主路径就是跑 PF：`cargo run -p app`，新会话里让模型委派一次，界面上看到 `agent` 工具卡与子代理结果。结构不变量：子会话文件落**父会话同目录**、header 带 `parentSession`；侧栏行过滤只认子会话自体的 `subagent/child` custom entry（pi 原生 fork 同样带 `parentSession`，**禁止**用 `parentSession` 判子会话，见 044-5 §5）；父会话有 `subagent-completion` custom 消息与 `subagent-settled` 条目（`blocking: true` 时终态走 agent 工具 result details）。分项用例（自动 + 手工）见 `test/44-子代理/`（`node test/44-子代理/run.mjs` 驱动）。
+验收主路径就是跑 PF：`cargo run -p app`，新会话里让模型委派一次，界面上看到 `subagent` 派发卡与子代理结果。结构不变量：子会话文件落**父会话同目录**、header 带 `parentSession`；侧栏行过滤只认子会话自体的 `subagent/child` custom entry（pi 原生 fork 同样带 `parentSession`，**禁止**用 `parentSession` 判子会话，见 044-5 §5）；父会话有 `subagent-completion` custom 消息与 `subagent-settled` 条目（`blocking: true` 时终态走 agent 工具 result details）。分项用例（自动 + 手工）见 `test/44-子代理/`（`node test/44-子代理/run.mjs` 驱动）。
 
 ## B. 机制层测试（改扩展后必跑）
 
@@ -44,7 +44,7 @@ $PI -e extensions/pf-subagents/src/index.ts --model deepseek/deepseek-flash \
   "Call the agent tool twice in parallel: one child must reply 'AAA', the other 'BBB'. Then report both."
 ```
 
-期望：两条 `agent` 的 `tool_execution_end`，`isError=false`，`structuredContent.childId` 为 `sub-1`/`sub-2`，`text` 分别 `AAA`/`BBB`，`durationMs` 有值（证明并发）。
+期望：两条 `subagent`（spawn）的 `tool_execution_end`，`isError=false`，`structuredContent.childId` 为 `sub-1`/`sub-2`，`text` 分别 `AAA`/`BBB`，`durationMs` 有值（证明并发）。
 
 ### C3 落盘与父子链接
 
@@ -90,7 +90,7 @@ You are a probe. Answer in one word.
 
 ### C7 深度护栏
 
-子会话由 `createAgentSession` 创建，默认资源发现不含 `-e` 路径 → 孙代没有 `agent` 工具；若强行加载，运行期 `childDepths` 会把 `depth+1` 交 manager 并以 `DEPTH_LIMIT` 拒绝。
+子会话由 `createAgentSession` 创建，默认资源发现不含 `-e` 路径 → 孙代没有 `subagent` 工具；若强行加载，运行期 `childDepths` 会把 `depth+1` 交 manager 并以 `DEPTH_LIMIT` 拒绝。
 
 ## D. 已知边界
 

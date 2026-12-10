@@ -408,7 +408,7 @@ pub enum Event {
     },
     /// `tool_execution_start`：工具开始执行。`parent_tool_call_id` 非空 =
     /// **嵌套调用**——由另一个工具在运行中发起（codemode 脚本里的
-    /// `ctx.executeTool()`，即 `tools.agent`）。嵌套调用在 transcript 里不留
+    /// `ctx.executeTool()`，即 `tools.subagent`）。嵌套调用在 transcript 里不留
     /// 独立块（父块只带一份有损的 `nestedCalls`），事件流是唯一完整可见处。
     ToolExecutionStart {
         tool_call_id: String,

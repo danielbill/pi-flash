@@ -1,6 +1,7 @@
 //! 消息模型层：Role/Msg/MsgMeta 类型、toolResult 合并、tail 窗口解码
 //! （msgs_from_tail）与元数据计算。纯数据 + 纯函数，无渲染。
 
+use crate::session::runtime::{SubagentCall, classify_block};
 use pi_link::protocol::{Block, Usage, content_blocks};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -149,7 +150,7 @@ pub(crate) fn result_payload(blocks: &[Block]) -> (String, Vec<pi_link::protocol
     (text.trim_end().to_string(), images)
 }
 
-/// `agent` 工具的 details 是否已到终态。
+/// 派发调用（`agent` / `subagent` 的 spawn、resume）的 details 是否已到终态。
 ///
 /// 前台派发（`delivery: result`）的终态**只在** toolResult 的 details 里：
 /// `stop_reason`（completed / max_turns / aborted）或 `error_code`（派发失败）。
@@ -199,6 +200,7 @@ pub(crate) fn merge_tool_result(
     if let Some(ix) = ix {
         if let Some(Block::ToolCall {
             name,
+            args,
             result,
             is_error: err,
             images: imgs,
@@ -216,9 +218,12 @@ pub(crate) fn merge_tool_result(
             // 结果到达 = 卡片离开「运行中」（2026-11-08 用户报障：前台子代理
             // 完成/轮次用尽后卡片永远转圈、点阵却已上色——因为点阵读 details、
             // 卡片读本标记，而后台通道之外的 toolResult 从来没人置它）。
-            // `agent` 卡只认 details 契约（或错误）；其余工具的结果即终态。
+            // 派发卡只认 details 契约（或错误）；其余工具（含 `subagent` 的
+            // 控制动作）的结果即终态。
             if !*result_arrived
-                && (is_error || *name != "agent" || agent_details_terminal(det.as_ref()))
+                && (is_error
+                    || classify_block(name, args) != Some(SubagentCall::Dispatch)
+                    || agent_details_terminal(det.as_ref()))
             {
                 *result_arrived = true;
             }
@@ -240,8 +245,17 @@ pub(crate) fn merge_tool_update(msg: &mut Msg, tool_call_id: &str, details: serd
         .iter()
         .rposition(|b| matches!(b, Block::ToolCall { id, .. } if id == tool_call_id))
     {
-        if let Some(Block::ToolCall { details: det, .. }) = msg.blocks.get_mut(ix) {
-            *det = Some(details);
+        // 控制调用（list / send_message / interrupt）没有 running 态：details
+        // 一并留给 toolResult 主通道，不在此提前上卡。
+        let is_dispatch = matches!(
+            msg.blocks.get(ix),
+            Some(Block::ToolCall { name, args, .. })
+                if classify_block(name, args) == Some(SubagentCall::Dispatch)
+        );
+        if is_dispatch {
+            if let Some(Block::ToolCall { details: det, .. }) = msg.blocks.get_mut(ix) {
+                *det = Some(details);
+            }
         }
     }
 }
@@ -293,13 +307,18 @@ pub(crate) fn apply_child_settled(
         for b in m.blocks.iter_mut() {
             let Block::ToolCall {
                 name,
+                args,
                 details: Some(serde_json::Value::Object(cur)),
                 ..
             } = b
             else {
                 continue;
             };
-            if name != "agent" || cur.get("child_id").and_then(|v| v.as_str()) != Some(child_id) {
+            // 只认派发卡：send_message / interrupt 的 details 也带 child_id
+            // （它作用的那个子代理），不能被当成派发卡折终态。
+            if classify_block(name, args) != Some(SubagentCall::Dispatch)
+                || cur.get("child_id").and_then(|v| v.as_str()) != Some(child_id)
+            {
                 continue;
             }
             changed |= patch_agent_block(b, fields, None);
@@ -393,18 +412,19 @@ pub(crate) fn apply_completion_messages(msgs: &mut [Msg]) -> bool {
     if patches.is_empty() {
         return false;
     }
-    // agent 派发卡索引：(child_id, 所在消息 ts, 消耗标记)，位置隐含在序里
+    // 派发卡索引：(child_id, 所在消息 ts, 消耗标记)，位置隐含在序里
     let mut slots: Vec<(String, Option<i64>, bool)> = Vec::new();
     let mut locs: Vec<(usize, usize)> = Vec::new();
     for (ix, m) in msgs.iter().enumerate() {
         for (bix, b) in m.blocks.iter().enumerate() {
             if let Block::ToolCall {
                 name,
+                args,
                 details: Some(d),
                 ..
             } = b
             {
-                if name == "agent" {
+                if classify_block(name, args) == Some(SubagentCall::Dispatch) {
                     if let Some(cid) = d.get("child_id").and_then(|v| v.as_str()) {
                         slots.push((cid.to_string(), m.ts, false));
                         locs.push((ix, bix));

@@ -17,7 +17,7 @@ describe("composeCompletion", () => {
 		const msg = composeCompletion(result());
 		assert.equal(
 			msg.content.startsWith(
-				"Background subagent sub-3 finished. Its closing message follows. It will do no further work unless you send it more.",
+				"Background subagent sub-3 finished. Its closing message follows. It will do no further work unless you resume it.",
 			),
 			true,
 		);

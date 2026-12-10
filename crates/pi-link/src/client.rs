@@ -106,7 +106,7 @@ pub(crate) fn node_heap_mb_from_env() -> Option<u64> {
 ///
 /// `mount_subagents` = 宿主是否允许挂载 045 子代理扩展。工具面是 **spawn
 /// 参数**（RPC 没有运行时切换）：设置-子代理页模块开关关闭时宿主传 false，
-/// 扩展不挂载 ⇒ `agent` / `subagent_*` 工具压根不注册（真机 2026-11-08：
+/// 扩展不挂载 ⇒ `subagent` 工具压根不注册（真机 2026-11-08：
 /// 关了开关工具还在，因为旧实现在这里只看开发旗标）。开发旗标仍是兜底
 /// 与门（[`crate::subagents::mount_target`]）。
 ///
@@ -117,7 +117,7 @@ pub(crate) fn node_heap_mb_from_env() -> Option<u64> {
 ///
 /// 048 P2b 踩坑：这三项原先直接写在 [`spawn`] 的命令装配里，池化路径
 /// （`multiplex_pool` → mux session_new params）绕过了它，导致共车会话
-/// 静默丢掉 `agent`/`subagent_*`、`pfctx_*`、`schedule_task` 工具面。
+/// 静默丢掉 `subagent`、`pfctx_*`、`schedule_task` 工具面。
 /// 挂载决策与「宿主意愿 ∧ 开发旗标」语义完全不变，只是收口成可复用函数：
 /// solo 路径拼 `-e` argv，池化路径拼 `params.extensions`。
 pub fn host_mount_extensions(
@@ -224,7 +224,7 @@ pub fn spawn(
     // 自己读 models.json。spawn 只负责起进程。
     // 045 M1：subagent 扩展。宿主意愿（PF 设置-子代理页模块开关）与开发
     // 旗标都开着、且文件存在才挂（`-ne` 下显式 `-e` 仍生效），模型因此多出
-    // `agent` 工具；不挂只是没有该工具，不影响启动。工具清单是 spawn 参数，
+    // `subagent` 工具；不挂只是没有该工具，不影响启动。工具清单是 spawn 参数，
     // 关掉开关要重绑进程才消失（app 侧 `Chat::apply_subagent_switch`）。
     for ext in host_mount_extensions(mount_subagents, mount_pfctx_manager, mount_taskrunner) {
         cmd.arg("-e").arg(ext);

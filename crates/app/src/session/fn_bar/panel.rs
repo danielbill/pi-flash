@@ -116,7 +116,7 @@ pub(crate) enum PanelAction {
 }
 
 /// 停止钮落到哪个扩展命令（PF 侧没有工具调用通道，扩展命令是唯一公共
-/// 入口——与模型调 `stop_task` / `subagent_interrupt` 是同一份实现）。
+/// 入口——与模型调 `stop_task` / `subagent({ action: "interrupt" })` 是同一份实现）。
 #[derive(Clone, Debug)]
 pub(crate) enum StopTarget {
     /// 子代理 child_id → `/pf-subagent-stop`

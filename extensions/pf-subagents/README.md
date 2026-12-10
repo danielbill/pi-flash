@@ -8,13 +8,21 @@ Tests: `44-子代理/044-4-subagent验收清单.md`. Parity with dsh: [`PARITY.m
 
 ## What M1 ships
 
-- `agent` tool (`namespace: subagents`) dispatches and returns the child id immediately —
+- One `subagent` tool (`namespace: subagents`), one call = one `action`:
+  `spawn` / `resume` / `list` / `send_message` / `interrupt`. The schema is flat and
+  action-discriminated (`required: ["action"]` + one `if/then` branch per action), so a
+  missing field or a field of another action is rejected by argument validation, naming
+  the field — nothing falls back silently. Dispatch (`spawn`, `resume`) and control
+  (`list`, `send_message`, `interrupt`) results both carry `details.action`, which is how
+  the host keeps control calls off the subagent ledger.
+- `spawn` dispatches and returns the child id immediately —
   a delegation never parks the parent's turn, so the user can always talk to it. When the
   child settles the notice (`subagent-completion`) enters the parent session — idle parents
   are woken, streaming parents get it steered into the current turn (044-5 §4).
 - `blocking: true` is the opt-in for programmatic callers (code-mode fan-out) that must
   read `structuredContent.text` inline; it parks the turn for the child's whole run.
-- `resumeFrom` continues an earlier child run instead of starting over: the new child
+- `resume` (`{ action: "resume", sessionFile, message }`) continues an earlier child run
+  instead of starting over: the new child
   opens that session file (`SessionManager.open`) and keeps its whole history, so a run
   that hit `max_turns` never costs the research twice. New child id over the same file —
   a card is one run. Bad targets fail `NOT_RESUMABLE` before a slot is spent (missing
@@ -29,7 +37,7 @@ Tests: `44-子代理/044-4-subagent验收清单.md`. Parity with dsh: [`PARITY.m
   root pool via `resident.get(parent.id)?.pool ?? rootPool(parent)`; that needs the
   parent to be a live registration in one process-wide manager. Here one pi
   process serves one PF session (`crates/app/src/agent_session.rs:39`) and child
-  sessions only mount extensions named by their profile, so a child has no `agent`
+  sessions only mount extensions named by their profile, so a child has no `subagent`
   tool and depth is capped at 1 — per-session and per-root are the same bucket.
   `PARITY.md` records the exact precondition that would have to change.
 - **Depth survives a reload.** The child's `subagent/child` marker carries
@@ -43,7 +51,7 @@ Tests: `44-子代理/044-4-subagent验收清单.md`. Parity with dsh: [`PARITY.m
 
 codemode fan-out, worktree isolation, external backends (ACP / Claude Code / Codex),
 aggregation panel, a per-card "continue" button (resume is driven by
-`agent(prompt, { resumeFrom })` / the completion notice).
+`subagent({ action: "resume", sessionFile, message })` / the completion notice).
 
 ## Module config
 

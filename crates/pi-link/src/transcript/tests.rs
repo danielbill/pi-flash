@@ -324,10 +324,9 @@ fn tool_origin_buckets_four_ways() {
     assert_eq!(tool_origin("codemode"), ToolOrigin::Core);
     assert_eq!(tool_origin("tool_search"), ToolOrigin::Core);
     // Flash = PF 生态（三宿主扩展 + plan 模式 + 046-S6 计划任务 + PF 插件 bac）
-    assert_eq!(tool_origin("agent"), ToolOrigin::Flash);
-    assert_eq!(tool_origin("subagent_send"), ToolOrigin::Flash);
-    assert_eq!(tool_origin("subagent_list"), ToolOrigin::Flash);
-    assert_eq!(tool_origin("subagent_interrupt"), ToolOrigin::Flash);
+    assert_eq!(tool_origin("subagent"), ToolOrigin::Flash);
+    // 四工具合一前的旧名不再是任何工具：别的扩展若注册同名工具归 Ext
+    assert_eq!(tool_origin("agent"), ToolOrigin::Ext);
     assert_eq!(tool_origin("pfctx_manager"), ToolOrigin::Flash);
     assert_eq!(tool_origin("run_async"), ToolOrigin::Flash);
     assert_eq!(tool_origin("query_tasks"), ToolOrigin::Flash);
@@ -351,7 +350,7 @@ fn grouped_tools_fixed_order_and_alphabetical() {
         decl("write"),
         decl("pfctx_manager"),
         decl("bash"),
-        decl("agent"),
+        decl("subagent"),
         decl("run_async"),
         decl("read"),
         decl("mcp"),
@@ -371,7 +370,7 @@ fn grouped_tools_fixed_order_and_alphabetical() {
     let names: Vec<&str> = groups[1].1.iter().map(|d| d.name.as_str()).collect();
     assert_eq!(
         names,
-        vec!["agent", "pfctx_manager", "run_async", "session_recall"]
+        vec!["pfctx_manager", "run_async", "session_recall", "subagent"]
     );
     let names: Vec<&str> = groups[2].1.iter().map(|d| d.name.as_str()).collect();
     assert_eq!(names, vec!["web_search"]);

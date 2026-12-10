@@ -8,7 +8,7 @@ import { LocalProvider } from "../src/backends/local.ts";
 import { composeCompletion } from "../src/completion.ts";
 import { SubagentErrorCode } from "../src/errors.ts";
 import { SubagentManager } from "../src/manager.ts";
-import { delegationDescription, runDelegation } from "../src/tool.ts";
+import { runDelegation, subagentDescription } from "../src/tool.ts";
 import { baseRequest, ScriptedProvider } from "./helpers.ts";
 
 /** 临时目录里的真会话文件：`assertResumable` 要求文件真实存在。 */
@@ -41,16 +41,17 @@ const errorCode = (result: { structuredContent?: unknown }): unknown => {
 };
 
 describe("cold resume (044-5 §4.4)", () => {
-	it("advertises resumeFrom in the description", () => {
-		const description = delegationDescription({ inheritsParentContext: false });
-		assert.match(description, /resumeFrom/);
+	it("advertises the resume action in the description", () => {
+		const description = subagentDescription({ inheritsParentContext: false });
+		assert.match(description, /- resume: continue an ended child/);
+		assert.match(description, /`sessionFile`/);
 	});
 
 	it("hands the session file to the provider instead of starting fresh", async () => {
 		const { provider, delegate } = setup();
 		const target = sessionFile("child-run-1");
 		const result = await delegate({ prompt: "keep digging", resumeFrom: target });
-		assert.match(result.content[0].text, /^started subagent sub-1/);
+		assert.match(result.content[0].text, /^resumed subagent sub-1/);
 		assert.equal(provider.requests[0]?.resumeFrom, target);
 	});
 
@@ -112,7 +113,7 @@ describe("cold resume (044-5 §4.4)", () => {
 		await handle.dispose();
 	});
 
-	it("points a late subagent_send at the resume entry", async () => {
+	it("points a late send_message at the resume entry", async () => {
 		const file = sessionFile("settled");
 		const { manager, provider } = setup({ sessionFile: file });
 		const activation = await manager.start(baseRequest());
@@ -123,7 +124,7 @@ describe("cold resume (044-5 §4.4)", () => {
 			message?: string;
 		};
 		assert.equal(error.code, SubagentErrorCode.ADMISSION_CLOSED);
-		assert.match(String(error.message), /resumeFrom/);
+		assert.match(String(error.message), /subagent\(\{ action: "resume", sessionFile:/);
 		assert.ok(String(error.message).includes(file));
 	});
 
@@ -135,7 +136,7 @@ describe("cold resume (044-5 §4.4)", () => {
 			stopReason: "max_turns",
 			session_file: target,
 		} as never);
-		assert.match(completion.content, /resumeFrom/);
+		assert.match(completion.content, /action: "resume", sessionFile:/);
 		assert.ok(completion.content.includes(target));
 	});
 });

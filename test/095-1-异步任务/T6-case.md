@@ -49,7 +49,7 @@ psp_filter_via_mod_rows_only_shell）。
 
 1. 任意会话派发一个子代理（后台）→ 该会话 psp 行出现 monitor-play（轮歇时）或
    bot（无 shell 任务时）→ topbar 两个指示分别 +1（n=shell 数、m=subagent 数）
-2. `subagent_interrupt` / 完成 → m-1；台账尾部多一条 settled，无重复
+2. `subagent({ action: "interrupt" })` / 完成 → m-1；台账尾部多一条 settled，无重复
 3. 委派后立即杀 PF → 重启 → 该会话 psp 行亮（孤儿探针标 Lost 只进视图）
    → 重新打开会话 → 扩展补 settled aborted（幂等，重开不重复）
 4. query_tasks（模型）→ 只见 shell 任务，无 `sub:*` 行
