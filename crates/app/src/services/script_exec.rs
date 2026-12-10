@@ -224,7 +224,9 @@ pub(crate) fn spawn_plan(path: &Path, ws_cwd: Option<&Path>) -> Option<(PathBuf,
             let com = std::env::var_os("COMSPEC")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| PathBuf::from("cmd"));
-            Some((com, vec!["/C".into(), file]))
+            // /D 禁 AutoRun：机器级 `chcp 65001` 这类全局挂毯会在脚本语义之外
+            // 污染退出码与输出（PATH 缺 System32 时报错），046 只关心脚本本身
+            Some((com, vec!["/D".into(), "/C".into(), file]))
         }
         "ps1" => Some((
             PathBuf::from("powershell"),

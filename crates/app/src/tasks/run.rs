@@ -558,11 +558,12 @@ mod tests {
     #[test]
     fn script_timeout_kills_and_reports() {
         let dir = tempfile::tempdir().unwrap();
-        // ping -n 挂住 ~10s；700ms 超时即强杀
+        // ping -n 挂住 ~10s；700ms 超时即强杀。ping 用绝对路径（SystemRoot
+        // 进程级总有）：测试环境 PATH 可能缺 System32，AutoRun/外部命令全灭
         let p = write_script(
             dir.path(),
             "slow.bat",
-            "@echo off\r\nping -n 10 127.0.0.1 >nul\r\n",
+            "@echo off\r\n%SystemRoot%\\System32\\ping.exe -n 10 127.0.0.1 >nul\r\n",
         );
         let (program, args) = services::script_exec::spawn_plan(&p, None).unwrap();
         let outcome = run_script_block(
@@ -582,7 +583,7 @@ mod tests {
         let p = write_script(
             dir.path(),
             "slow2.bat",
-            "@echo off\r\nping -n 10 127.0.0.1 >nul\r\n",
+            "@echo off\r\n%SystemRoot%\\System32\\ping.exe -n 10 127.0.0.1 >nul\r\n",
         );
         let (program, args) = services::script_exec::spawn_plan(&p, None).unwrap();
         let kill = AtomicBool::new(true);
