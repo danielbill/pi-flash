@@ -753,6 +753,10 @@
   扩展 sweep（隐藏 pi 进程挂全部启用全局包，答复 = 扩展商条目全量真值：并入 + 收敛
   扩展商桶 + 回写 + 刷新）；③用户侧恢复包启用（设置-Pi 扩展开关）。
 - 验证：单测 `replace_ext_entries_sweep_reply_is_whole_truth` / `replace_ext_entries_empty_reply_purges_ext_bucket`
+- 二次修复（bb093e42 后真机仍无 freeflow）：sweep 进程未带 `-ne` → pi 默认还装载
+  agent 目录自动发现扩展，pi-web-access 同名工具双份冲突 → pi fatal exit → 15s 超时
+  FAILED。修：sweep args 加 `-ne`（token_probe 同款隔离装载），deadline 15s→25s
+  （实测 6 包装载 ~14s）。探针 + 真机双验：~14s 后 freeflow 出现 ✅
   （0.3.2 幽灵场景入列回归）；真机——重启不开会话设置页 freeflow 在，停用包重启后消失。
 
 ## 结构债务（0.3.2 口径复核放行）——check_arch 行数红线 5 处超线 ✅ 已偿清
