@@ -217,12 +217,19 @@ impl Chat {
             .iter()
             .flat_map(|s| ["-e".to_string(), s.clone()])
             .collect();
+        pi_link::client::ext_trace(&format!("ext-sweep start sources={sources:?}"));
         cx.spawn(async move |this, cx| {
             let swept = cx
                 .background_executor()
                 .spawn(async move { ext_catalog_sweep_process(&args) })
                 .await;
-            let Some(sweep) = swept else { return };
+            let Some(sweep) = swept else {
+                pi_link::client::ext_trace(
+                    "ext-sweep FAILED: process none (spawn err / timeout / exited)",
+                );
+                return;
+            };
+            pi_link::client::ext_trace(&format!("ext-sweep reply: {} models", sweep.len()));
             let _ = this.update(cx, |c, cx| {
                 // 注册表商佐证集：启动 dump sweep 正常已就绪；未就绪则磁盘
                 // 缓存兜底；两者皆无 → 放弃替换只并入（内置商条目不可被误删）
@@ -236,6 +243,7 @@ impl Chat {
                             .map(|d| d.providers.iter().map(|p| p.id.clone()).collect())
                     });
                 let Some(registry) = registry else {
+                    pi_link::client::ext_trace("ext-sweep registry missing: merge-only (no write)");
                     crate::startup::merge_models(&mut c.pool.globals, &sweep);
                     return;
                 };
@@ -252,13 +260,18 @@ impl Chat {
                     &models_json,
                 );
                 if changed {
-                    let _ = crate::startup::write_cache(
+                    let written = crate::startup::write_cache(
                         &c.pool.globals.models,
                         &c.pool.globals.commands,
                     );
+                    pi_link::client::ext_trace(&format!(
+                        "ext-sweep changed → write_cache: {written:?}"
+                    ));
                     c.cfg.mc_state =
                         models_config::compute_state(c.cfg.mc_patterns.as_ref(), &c.mc_refs());
                     cx.notify();
+                } else {
+                    pi_link::client::ext_trace("ext-sweep no change");
                 }
             });
         })
@@ -316,4 +329,25 @@ fn ext_catalog_sweep_process(args: &[String]) -> Option<Vec<pi_link::protocol::M
     }
     drop(session);
     result
+}
+
+#[cfg(test)]
+mod sweep_probe_tests {
+    /// 直连验证 sweep 阻塞体：pi 进程能起、答复能回、freeflow 在列。
+    /// （2026-12-10 真机"设置页无 freeflow"排障——命令行探针 5s 通，
+    /// Rust 链路必须同样通。）
+    #[test]
+    fn ext_sweep_process_reaches_pi() {
+        let args = vec!["-e".to_string(), "npm:pi-freeflow".to_string()];
+        let r = crate::settings::models::catalog::ext_catalog_sweep_process(&args);
+        let models = r.expect("sweep 15s 内没拿到答复（进程/协议链路断）");
+        assert!(
+            models.iter().any(|m| m.provider == "freeflow"),
+            "答复缺 freeflow：providers={:?}",
+            models
+                .iter()
+                .map(|m| m.provider.clone())
+                .collect::<std::collections::BTreeSet<_>>()
+        );
+    }
 }
