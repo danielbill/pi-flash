@@ -168,7 +168,7 @@ fn base_style(size: f32, line_h: f32, color: u32, weight: FontWeight) -> TextSty
 mod blocks;
 mod code_block;
 
-pub(crate) use blocks::{local_img_probe, render_block};
+pub(crate) use blocks::{MdTableWidths, local_img_probe, render_block};
 pub(crate) use code_block::{inline_code_box, render_code_block, render_code_block_doc};
 
 /// pi-web MAX_MARKDOWN_CHARS（v56-3 c16）：超限跳过管线，退纯文本。
@@ -178,19 +178,28 @@ const MAX_MARKDOWN_CHARS: usize = 100_000;
 /// Render a markdown string as a vertical stack of styled GPUI elements.
 /// `streaming`（v56-3 c15）：流式中的消息跳过 syntect 高亮与行号
 /// （pi-web CodeBlock：流式期间 Prism 逐 chunk 重分词是最贵开销）。
-pub fn render(src: &str, t: &Theme, streaming: bool) -> AnyElement {
+/// `widths`（pi-flash patch）：表格行宽缓存——Some 则进入作用域探测折减
+/// （机制见 blocks::MdTableWidths），None 不探测。
+pub fn render(src: &str, t: &Theme, streaming: bool, widths: &MdTableWidths) -> AnyElement {
     set_md_spec(crate::appearance::session_font());
-    render_impl(src, t, streaming, false)
+    render_impl(src, t, streaming, false, Some(widths))
 }
 
 /// 用户气泡专用（v57）：HTML 标签不渲染、按原文显示——用户消息是发出
 /// 内容的凭证，气泡吞标签会让用户无法核对 agent 实际收到的文本。
+/// 无行宽缓存作用域：用户表不探测不折减（保持旧行为）。
 pub fn render_user(src: &str, t: &Theme) -> AnyElement {
     set_md_spec(crate::appearance::session_font());
-    render_impl(src, t, false, false)
+    render_impl(src, t, false, false, None)
 }
 
-fn render_impl(src: &str, t: &Theme, streaming: bool, html: bool) -> AnyElement {
+fn render_impl(
+    src: &str,
+    t: &Theme,
+    streaming: bool,
+    html: bool,
+    widths: Option<&MdTableWidths>,
+) -> AnyElement {
     if src.chars().count() > MAX_MARKDOWN_CHARS {
         return render_oversize(src, t);
     }
@@ -204,7 +213,14 @@ fn render_impl(src: &str, t: &Theme, streaming: bool, html: bool) -> AnyElement 
     if blocks.is_empty() {
         return div().into_any_element();
     }
-    render_blocks(&blocks, 1, t, streaming, t.text).into_any_element()
+    if let Some(w) = widths {
+        blocks::md_table_scope(w, 0);
+    }
+    let el = render_blocks(&blocks, 1, t, streaming, t.text).into_any_element();
+    if widths.is_some() {
+        blocks::md_table_scope_clear();
+    }
+    el
 }
 
 mod cache;

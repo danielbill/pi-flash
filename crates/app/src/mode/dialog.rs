@@ -37,6 +37,10 @@ pub(crate) struct PlanUi {
     /// 批准/否决钮焦点句柄（tab 循环 + Enter 确认焦点组件的锚点）
     pub focus_approve: FocusHandle,
     pub focus_reject: FocusHandle,
+    /// pi-flash patch: 计划正文表格行宽缓存（blocks::MdTableWidths）——
+    /// 与 Chat.ws 预览缓存分开（计划弹窗与文件预览可同屏，宽度不同，
+    /// 共用缓存会逐帧互踩）
+    pub md_table_widths: crate::editor::markdown::MdTableWidths,
 }
 
 impl PlanUi {
@@ -54,6 +58,7 @@ impl PlanUi {
             }),
             focus_approve: cx.focus_handle(),
             focus_reject: cx.focus_handle(),
+            md_table_widths: Default::default(),
         }
     }
 }
@@ -218,7 +223,12 @@ pub(crate) fn render_plan_approval(
                                 .py(px(space::SP6))
                                 .overflow_y_scroll()
                                 .track_scroll(&scroll)
-                                .child(crate::editor::markdown::render(&body, t, false)),
+                                .child(crate::editor::markdown::render(
+                                    &body,
+                                    t,
+                                    false,
+                                    &chat.dlg.plan.md_table_widths,
+                                )),
                         )
                         .child(crate::ui::psp_scrollbar::menu_scrollbar(&scroll)),
                 )

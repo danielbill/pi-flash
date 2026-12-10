@@ -93,6 +93,7 @@ impl Chat {
                 md_preview_scrollbar: gpui_component::scroll::ScrollbarState::default(),
                 md_preview_list: gpui::ListState::new(0, gpui::ListAlignment::Top, px(1000.)),
                 md_preview_list_path: None,
+                md_table_widths: Default::default(),
                 md_preview_focus: cx.focus_handle(),
                 diff_files: std::sync::Arc::new(Vec::new()),
                 diff_rows: std::sync::Arc::new(Vec::new()),

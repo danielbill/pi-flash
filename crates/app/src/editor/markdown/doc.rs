@@ -170,6 +170,7 @@ pub fn render_doc_item(
     blocks: &std::rc::Rc<Vec<MdBlock>>,
     ix: usize,
     base_dir: Option<&std::path::Path>,
+    widths: &super::MdTableWidths,
 ) -> AnyElement {
     let mut spec = crate::appearance::file_font();
     // 预览 = 源码字号 +1（用户拍板）：保持「预览比源码略大一档」的阅读感，
@@ -179,7 +180,12 @@ pub fn render_doc_item(
     set_md_spec(spec);
     set_doc_mode(true);
     *IMG_BASE.lock().unwrap_or_else(|e| e.into_inner()) = base_dir.map(|p| p.to_path_buf());
+    // pi-flash patch: 表格宽度作用域——base = 块文档序号（虚拟化列表逐
+    // 块建作用域，键跟随文档位置跨帧稳定）；嵌套表（引用块内）计数续走
+    // ix+1…，同宽面板下撞键同值无害
+    super::blocks::md_table_scope(widths, ix);
     let el = render_doc_item_inner(blocks, ix, crate::appearance::theme::theme());
+    super::blocks::md_table_scope_clear();
     set_doc_mode(false);
     el
 }
@@ -293,6 +299,8 @@ pub(crate) fn render_preview_body(
     let weak_preview = weak.clone();
     let weak_click = weak.clone();
     let click_path = path.to_path_buf();
+    // pi-flash patch: 表格行宽缓存 clone 进列表闭包（逐块建作用域用）
+    let md_table_widths = chat.ws.md_table_widths.clone();
     div()
         .id("md-preview")
         .relative()
@@ -375,7 +383,7 @@ pub(crate) fn render_preview_body(
             gpui::list(chat.ws.md_preview_list.clone(), move |ix, _window, _cx| {
                 // 预览内路径点击基准 = 预览文件所在目录（pi-web baseDir 同型）
                 set_link_target(weak_preview.clone(), base.clone());
-                render_doc_item(&blocks_for_list, ix, base.as_deref())
+                render_doc_item(&blocks_for_list, ix, base.as_deref(), &md_table_widths)
             })
             // list 元素自身要 flex_1 从 flex 列父容器拿高度——Auto 尺寸
             // 下无内容贡献、无 grow 会被 taffy 布局成 0 高（条目建了

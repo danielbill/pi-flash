@@ -1,8 +1,11 @@
-use std::future::Future;
-use std::pin::Pin;
-use std::sync::Arc;
-use std::task::Poll;
-use std::time::{Duration, Instant};
+use std::{
+    collections::HashMap,
+    future::Future,
+    pin::Pin,
+    sync::Arc,
+    task::Poll,
+    time::{Duration, Instant},
+};
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
@@ -306,6 +309,10 @@ pub(crate) struct TextViewState {
 
     /// The bounds of the text view
     bounds: Bounds<Pixels>,
+    /// pi-flash patch: 表格行宽缓存（render_table 探测/折减用），与
+    /// bounds 同生命周期：跨帧存活，重解析换表节点指针后 cache miss
+    /// 由探测→refresh 自愈（node.rs render_table）。
+    table_widths: std::sync::Arc<std::sync::Mutex<HashMap<usize, Pixels>>>,
     /// Line height of the last layout. The selection is kept in pixels, so a
     /// font or size change makes it stale.
     line_height: Pixels,
@@ -329,6 +336,7 @@ impl TextViewState {
             last_style: None,
             focus_handle: Some(focus_handle),
             bounds: Bounds::default(),
+            table_widths: std::sync::Arc::default(),
             line_height: Pixels::default(),
             selection_positions: (None, None),
             is_selecting: false,
@@ -423,6 +431,12 @@ impl TextViewState {
             bytes: text.len(),
             elapsed: start.elapsed(),
         });
+        // pi-flash patch: UI 线程同步解析结果注入行宽缓存（NodeContext 随
+        // ParsedResult 过 smol 通道要 Send，解析期恒 None）
+        let mut content = content;
+        if let Ok(parsed) = &mut content {
+            parsed.node_cx.table_widths = Some(self.table_widths.clone());
+        }
         self.parsed = Some(ParsedResult {
             gen: self.generation,
             content,
@@ -521,6 +535,12 @@ impl TextViewState {
         // place, so the selection stays. Replaced text re-lays out everything.
         let grown = self.current_text.starts_with(self.parsed_text.as_ref());
         self.parsed_text = self.current_text.clone();
+        // pi-flash patch: 后台线程解析结果落地时注入行宽缓存（解析侧
+        // 不能持缓存，Send 约束同上）
+        let mut parsed = parsed;
+        if let Ok(content) = &mut parsed.content {
+            content.node_cx.table_widths = Some(self.table_widths.clone());
+        }
         self.parsed = Some(parsed);
         if !grown {
             self.clear_selection();

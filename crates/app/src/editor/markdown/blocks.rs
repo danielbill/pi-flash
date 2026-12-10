@@ -4,6 +4,52 @@
 
 use super::*;
 
+/// pi-flash patch: md 预览表格行宽缓存——render_table 探测溢出（Σ地板 >
+/// 行宽）时按行宽等比折减地板，机制与 TextView 表格（vendor node.rs）
+/// 同坑同修：Σmin ≤ 行宽 → flex 恒有可行解，永不越框。key = 表序数
+/// （作用域内 TLS 计数；render 全文 = 0 起；doc 虚拟化列表 = 块文档序号
+/// 起——同宽面板下撞键也同值无害），value = 上一帧实测行宽。Rc 由视图
+/// 状态持有（Chat.ws / 计划弹窗）跨帧存活；TLS 只在渲染帧内借用（与
+/// doc.rs set_doc_mode/set_md_spec 同款作用域模式）。
+#[derive(Clone, Default)]
+pub(crate) struct MdTableWidths(
+    std::rc::Rc<std::cell::RefCell<std::collections::HashMap<usize, gpui::Pixels>>>,
+);
+
+thread_local! {
+    static MD_TABLE_CTX: std::cell::RefCell<MdTableCtx> = Default::default();
+}
+
+#[derive(Default)]
+struct MdTableCtx {
+    widths: Option<MdTableWidths>,
+    next_ix: usize,
+}
+
+/// 进入表格宽度作用域：`base_ix` 为首表序数（全文渲染传 0；doc 虚拟化
+/// 列表传块文档序号）。渲染结束必须 `md_table_scope_clear`。
+pub(crate) fn md_table_scope(widths: &MdTableWidths, base_ix: usize) {
+    MD_TABLE_CTX.with(|c| {
+        let mut c = c.borrow_mut();
+        c.widths = Some(widths.clone());
+        c.next_ix = base_ix;
+    });
+}
+
+pub(crate) fn md_table_scope_clear() {
+    MD_TABLE_CTX.with(|c| c.borrow_mut().widths = None);
+}
+
+/// 取当前表槽位：(缓存, 本表序数)；无作用域返回 (None, _)——不探测不折减。
+fn md_table_slot() -> (Option<MdTableWidths>, usize) {
+    MD_TABLE_CTX.with(|c| {
+        let mut c = c.borrow_mut();
+        let ix = c.next_ix;
+        c.next_ix += 1;
+        (c.widths.clone(), ix)
+    })
+}
+
 /// 表格：外框圆角 7px、th bg_panel 650 字重、行分隔线、偶数行斑马纹
 /// （pi-web .markdown-table-wrap）。
 /// 单元格显示宽度权重：ASCII 记 1、CJK/全角记 2（HTML 表 auto layout 的
@@ -36,7 +82,7 @@ fn token_units(runs: &[Run]) -> usize {
     best.max(cur)
 }
 
-fn render_table(head: &[Vec<Run>], rows: &[Vec<Vec<Run>>], t: &Theme) -> gpui::Div {
+fn render_table(head: &[Vec<Run>], rows: &[Vec<Vec<Run>>], t: &Theme) -> gpui::AnyElement {
     // 列宽 = 列内最长单元格的显示宽度（钳制 [6,44]），归一化后全表共用
     // 同一组相对宽度——跨行对齐成网格，长单元格换行（pi-web HTML 表
     // auto layout 的近似；flex_1 按内容分配导致每行列位漂移，已废）
@@ -76,6 +122,26 @@ fn render_table(head: &[Vec<Run>], rows: &[Vec<Vec<Run>>], t: &Theme) -> gpui::D
         .iter()
         .map(|&u| u as f32 * BASE * 0.7 + 22.)
         .collect();
+
+    // pi-flash patch: Σ地板 > 行宽时按比例折减（机制见 MdTableWidths；
+    // 同 vendor node.rs render_table）。行宽来自上一帧 prepaint 实测
+    // （下方 listener 写缓存）：无缓存 = 原样渲染，listener 测得溢出后
+    // refresh 下一帧收敛，已收敛时缓存不变、永不死循环。
+    let (md_widths, table_ix) = md_table_slot();
+    let sum_floor: f32 = min_ws.iter().sum();
+    let mut min_ws = min_ws;
+    if let Some(cached) = md_widths
+        .as_ref()
+        .and_then(|m| m.0.borrow().get(&table_ix).copied())
+    {
+        let cached_w = f32::from(cached);
+        if cached_w > 0. && sum_floor > cached_w {
+            let scale = cached_w / sum_floor;
+            for w in min_ws.iter_mut() {
+                *w *= scale;
+            }
+        }
+    }
 
     // 地板只抬不压：其余列按 flex_shrink 让位，各自地板仍受保护；
     // 格内超长仍受 relative(frac) 约束换行
@@ -140,7 +206,7 @@ fn render_table(head: &[Vec<Run>], rows: &[Vec<Vec<Run>>], t: &Theme) -> gpui::D
         })
         .collect();
 
-    div()
+    let table = div()
         .w_full()
         .mt(px(8.))
         .mb(px(8.))
@@ -149,7 +215,28 @@ fn render_table(head: &[Vec<Run>], rows: &[Vec<Vec<Run>>], t: &Theme) -> gpui::D
         .rounded(px(7.))
         .overflow_hidden()
         .child(head_row)
-        .children(body_rows)
+        .children(body_rows);
+    // pi-flash patch: 探测——行 prepaint 拿实测行宽；需要折减（Σ地板 >
+    // 行宽）且缓存未收敛时写入 + refresh 下一帧，已收敛/无需折减时不动。
+    match md_widths {
+        Some(widths) => table
+            .on_children_prepainted(move |bounds, window, _| {
+                let Some(row_w) = bounds.first().map(|b| b.size.width) else {
+                    return;
+                };
+                if row_w <= px(0.) || sum_floor <= f32::from(row_w) {
+                    return;
+                }
+                let mut map = widths.0.borrow_mut();
+                if map.get(&table_ix) != Some(&row_w) {
+                    map.insert(table_ix, row_w);
+                    drop(map);
+                    window.refresh();
+                }
+            })
+            .into_any_element(),
+        None => table.into_any_element(),
+    }
 }
 
 /// 行内 code 盒（pi-web .markdown-inline-code）：mono（槽位字号 -1.12 =

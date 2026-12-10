@@ -5,7 +5,7 @@ use std::{
 };
 
 use gpui::{
-    black, div, img, prelude::FluentBuilder as _, px, relative, rems, AnyElement, App,
+    black, div, img, prelude::FluentBuilder as _, px, relative, rems, AnyElement, App, Bounds,
     DefiniteLength, Div, ElementId, FontStyle, FontWeight, Half, HighlightStyle,
     InteractiveElement as _, IntoElement, Length, ObjectFit, ParentElement, Pixels, SharedString,
     SharedUri, StatefulInteractiveElement, Styled, StyledImage as _, TextRun, Window,
@@ -420,10 +420,23 @@ impl CodeBlock {
 }
 
 /// A context for rendering nodes, contains link references.
-#[derive(Default, Clone, PartialEq)]
+#[derive(Default, Clone)]
 pub(crate) struct NodeContext {
     pub(crate) link_refs: HashMap<SharedString, LinkMark>,
     pub(crate) style: TextViewStyle,
+    /// pi-flash patch: 每张表的可用行宽缓存（key = 表节点地址，value =
+    /// 上一帧 prepaint 实测的行宽）。解析期恒 None——解析可能跑后台线程；
+    /// UI 线程拿到解析结果后注入（text_view.rs parse_now / apply_parsed），
+    /// 随 ParsedContent 存活。Arc<Mutex> 而非 Rc<RefCell>：NodeContext 随
+    /// ParsedResult 过 smol 通道要 Send（注入前恒 None，锁无竞争）。
+    pub(crate) table_widths: Option<Arc<Mutex<HashMap<usize, Pixels>>>>,
+}
+
+// table_widths 是纯缓存，不参与相等语义
+impl PartialEq for NodeContext {
+    fn eq(&self, other: &Self) -> bool {
+        self.link_refs == other.link_refs && self.style == other.style
+    }
 }
 
 impl NodeContext {
@@ -959,8 +972,71 @@ impl Node {
             _ => vec![],
         };
 
+        // pi-flash patch: Σ地板 > 行宽时按比例折减地板。格子挂 min_w(地板)、
+        // 行 w_full：全列长文 + 多列超长不可断 token 叠加时 Σ地板可能超过
+        // 表宽（实测 422+217+313 = 952 > 917），flex 收缩被 min_w 钳住，
+        // 行整体溢出全落末列格——文字画过表格右边框后被祖先滚动容器裁剪
+        // （修法列 `json!(...)` 半词截断）。按 cached/Σ 等比折减后
+        // Σmin ≤ 行宽，flex 恒有可行解，永不越框；代价是极端窄表超长
+        // token 格内紧急断词（002068 式）——物理无解的取舍，宁断词不越框。
+        // 行宽来自上一帧 prepaint 实测（下方 listener 写缓存）：无缓存 =
+        // 原样渲染，listener 测得溢出后 refresh 下一帧收敛，永不死循环
+        // （已收敛时缓存值不再变化）。
+        let table_key = item as *const _ as usize;
+        let table_widths = node_cx.table_widths.clone();
+        let sum_floor = col_min_w.iter().fold(px(0.), |a, &w| a + w);
+        let mut col_min_w = col_min_w;
+        let mut scaled_w: Option<Pixels> = None;
+        if let Some(cached_w) = table_widths
+            .as_ref()
+            .and_then(|m| {
+                m.lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .get(&table_key)
+                    .copied()
+            })
+        {
+            if cached_w > px(0.) && sum_floor > cached_w {
+                let scale = f32::from(cached_w) / f32::from(sum_floor);
+                for w in col_min_w.iter_mut() {
+                    *w = *w * scale;
+                }
+                scaled_w = Some(cached_w);
+            }
+        }
+        if std::env::var("PI_FLASH_TABLE_DIAG").is_ok() {
+            let scaled: Vec<String> = col_min_w.iter().map(|w| format!("{w:?}")).collect();
+            eprintln!(
+                "[table-diag] sum_floor={sum_floor:?} cached={scaled_w:?} scaled_min_w={scaled:?}"
+            );
+        }
+
         match item {
             Node::Table(table) => div()
+                .on_children_prepainted({
+                    let table_widths = table_widths.clone();
+                    move |bounds: Vec<Bounds<Pixels>>, window: &mut Window, _: &mut App| {
+                        let Some(widths) = table_widths.as_ref() else {
+                            return;
+                        };
+                        let Some(row_w) = bounds.first().map(|b| b.size.width) else {
+                            return;
+                        };
+                        // 只在「需要折减（Σ地板 > 实测行宽）且缓存未收敛」
+                        // 时写缓存 + refresh；已收敛或无需折减时不动，终止。
+                        if row_w <= px(0.) || sum_floor <= row_w {
+                            return;
+                        }
+                        let mut map = widths
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner());
+                        if map.get(&table_key) != Some(&row_w) {
+                            map.insert(table_key, row_w);
+                            drop(map);
+                            window.refresh();
+                        }
+                    }
+                })
                 .id("table")
                 .mb(rems(1.))
                 .w_full()
