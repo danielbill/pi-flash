@@ -8,10 +8,14 @@
  * 本文件只负责三件事：
  *   1. taskId 确定性：`sub:<子会话文件名>` —— childId 每次进程重启从 sub-1
  *      重编号（index.ts childKey 注释），不能当跨重启 key；resume 同一子会话
- *      文件 = 同一行，可精确结算。
+ *      文件 = 同一行（续跑在终态之后再落一条 started，结算照常收口）。
  *   2. stopReason → 六态映射（stopReason 原样随行，PF 需要细分时读它）。
- *   3. 孤儿补账幂等：尾部已有该 taskId 终态则不写（session_start 的
- *      orphanChildren 每次打开都会重推，不设防会反复 append）。
+ *   3. 孤儿补账幂等：该 taskId **最后一条**行已是终态则不写（session_start
+ *      的 orphanChildren 每次打开都会重推，不设防会反复 append）。只看最后
+ *      一条而不是「出现过 settled」：resume 沿用同一子会话文件 = 同一
+ *      taskId，「中断 → 续跑 → 完成」是 settled 之后再 started，其结算必须
+ *      落行——按「出现过」判会把续跑的结算吞掉，台账永远停在 running
+ *      （2026-12-10 真机：topbar 常驻 1 个不存在的在跑子代理）。
  *
  * 台账对子代理的定位是**活性索引**（psp/topbar 跨会话计数 + 崩溃收敛），
  * 面板历史仍走内存账本 + transcript——行保持薄：只记起止，不落 prompt/正文，
@@ -101,15 +105,16 @@ export class SubagentLedger {
 	}
 
 	/**
-	 * 结算（正常 settle / 孤儿补账同一条路）。幂等：该 taskId 在台账尾部已有
-	 * 终态行则不重复落（rotate 可能已剪 started，孤行 settled 仍算终态）。
+	 * 结算（正常 settle / 孤儿补账同一条路）。幂等：该 taskId 在台账尾部的
+	 * 最后一条行已是终态则不重复落（rotate 可能已剪 started，孤行 settled 仍
+	 * 算终态）；终态之后又有 started（resume 续跑）则照常落。
 	 */
 	settled(info: SubagentSettleInfo): void {
 		if (!info.childSessionFile) return;
 		const ledger = this.#ledger;
 		if (!ledger) return;
 		const taskId = subagentTaskId(info.childSessionFile);
-		if (hasTerminalRow(ledger.file, taskId)) return;
+		if (lastRowIsTerminal(ledger.file, taskId)) return;
 		ledger.appendRaw({
 			type: "settled",
 			taskId,
@@ -119,6 +124,27 @@ export class SubagentLedger {
 			durationMs: info.durationMs,
 			outputBytes: 0,
 		});
+	}
+
+	/**
+	 * 会话打开时收口遗留的 running 行。manager 是本进程唯一活性源，
+	 * session_start 时它还不认识任何子代理——本会话台账里最后一条仍是
+	 * started 的子代理行，那个子代理必然已经不在了（宿主进程死时 settled
+	 * 没写出来；或旧版幂等门把 resume 续跑的结算吞掉，2026-12-10 真机
+	 * topbar 常驻 1 个不存在的在跑子代理）。只补台账，不动 transcript
+	 * （卡片的收尾走孤儿对账）；只认 carrier=subagent 的行，shell 任务行
+	 * 归 pf-taskrunner / PF 孤儿探针管。
+	 */
+	closeStaleRuns(): void {
+		if (!this.#ledger) return;
+		for (const taskId of staleSubagentTaskIds(this.#ledger.file)) {
+			// 同一条结算路（幂等门同源）：taskId = `sub:<文件名>`，反推文件名即可
+			this.settled({
+				childId: "",
+				childSessionFile: taskId.slice("sub:".length),
+				stopReason: "aborted",
+			});
+		}
 	}
 
 	/** 从 SubagentResult 结算（manager onCompleted）。 */
@@ -133,25 +159,56 @@ export class SubagentLedger {
 	}
 }
 
-/** 尾部扫描：该 taskId 是否已有 settled 行（终态幂等门）。 */
-function hasTerminalRow(file: string, taskId: string): boolean {
+/** 尾部扫描：该 taskId 的最后一条行是否 settled（终态幂等门，见文件头 3）。 */
+function lastRowIsTerminal(file: string, taskId: string): boolean {
 	let text: string;
 	try {
 		text = readTailSync(file, 64 * 1024);
 	} catch {
 		return false;
 	}
+	let terminal = false;
 	for (const line of text.split(/\r?\n/)) {
 		const trimmed = line.trim();
 		if (!trimmed) continue;
 		try {
 			const row = JSON.parse(trimmed) as { taskId?: unknown; type?: unknown };
-			if (row.taskId === taskId && row.type === "settled") return true;
+			if (row.taskId !== taskId) continue;
+			terminal = row.type === "settled";
 		} catch {
 			// 半行坏数据跳过（写手 parseRows 同款容忍）
 		}
 	}
-	return false;
+	return terminal;
+}
+
+/** 尾部扫描：最后一条行仍是 started 的子代理 taskId（carrier=subagent）。 */
+function staleSubagentTaskIds(file: string): string[] {
+	let text: string;
+	try {
+		text = readTailSync(file, 64 * 1024);
+	} catch {
+		return [];
+	}
+	const settled = new Map<string, boolean>();
+	for (const line of text.split(/\r?\n/)) {
+		const trimmed = line.trim();
+		if (!trimmed) continue;
+		try {
+			const row = JSON.parse(trimmed) as {
+				taskId?: unknown;
+				type?: unknown;
+				carrier?: unknown;
+			};
+			if (typeof row.taskId !== "string" || row.carrier !== "subagent") continue;
+			if (row.type === "started" || row.type === "settled") {
+				settled.set(row.taskId, row.type === "settled");
+			}
+		} catch {
+			// 半行坏数据跳过
+		}
+	}
+	return [...settled].filter(([, done]) => !done).map(([taskId]) => taskId);
 }
 
 /** 只读尾部（对齐 PF 侧读盘自限：台账恒 KB 级，异常灌大也不全读）。 */

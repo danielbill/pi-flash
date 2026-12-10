@@ -4,7 +4,7 @@
  */
 
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { appendFileSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -125,6 +125,70 @@ describe("SubagentLedger", () => {
 			const rows = rowsOf(join(dir, "p.tasks.jsonl"));
 			const settledCount = rows.filter((r) => r.type === "settled").length;
 			assert.equal(settledCount, 1);
+		} finally {
+			cleanup();
+		}
+	});
+
+	it("resume 续跑：终态之后再 started 的同一 taskId，结算必须落行", () => {
+		const { dir, cleanup } = makeTmpDir();
+		try {
+			const parent = join(dir, "p.jsonl");
+			const ledger = new SubagentLedger();
+			ledger.ensureSession(parent);
+			// 中断：sub-1 开工后被停掉
+			ledger.started({ childId: "sub-1", sessionFile: "/s/c1.jsonl", label: "AI新闻调研" });
+			ledger.settled({ childId: "sub-1", childSessionFile: "/s/c1.jsonl", stopReason: "aborted" });
+			// 续跑：新 childId、同一子会话文件 = 同一 taskId，再开工再完成
+			ledger.started({ childId: "sub-2", sessionFile: "/s/c1.jsonl" });
+			ledger.settled({ childId: "sub-2", childSessionFile: "/s/c1.jsonl", stopReason: "completed" });
+			// 孤儿补账重推（session_start 每次打开都会来一遍）：最后一条已是终态，不重复
+			ledger.settled({ childId: "sub-2", childSessionFile: "/s/c1.jsonl", stopReason: "completed" });
+			const rows = rowsOf(join(dir, "p.tasks.jsonl"));
+			assert.deepEqual(
+				rows.map((r) => [r.type, r.childId ?? null, r.status ?? null]),
+				[
+					["started", "sub-1", null],
+					["settled", null, "cancelled"],
+					["started", "sub-2", null],
+					["settled", null, "completed"],
+				],
+				"续跑的结算不能被上一次的终态吞掉（否则台账永远 running）",
+			);
+		} finally {
+			cleanup();
+		}
+	});
+
+	it("closeStaleRuns：遗留的 running 行收口为 cancelled，shell 行不动，重开幂等", () => {
+		const { dir, cleanup } = makeTmpDir();
+		try {
+			const parent = join(dir, "p.jsonl");
+			const ledgerFile = join(dir, "p.tasks.jsonl");
+			const ledger = new SubagentLedger();
+			ledger.ensureSession(parent);
+			// 上次进程：sub-1 正常收口；sub-2 的 settled 没写出来（宿主进程死了）
+			ledger.started({ childId: "sub-1", sessionFile: "/s/c1.jsonl" });
+			ledger.settled({ childId: "sub-1", childSessionFile: "/s/c1.jsonl", stopReason: "completed" });
+			ledger.started({ childId: "sub-2", sessionFile: "/s/c2.jsonl" });
+			// shell 任务行（pf-taskrunner 的载体）不归本适配器管
+			appendFileSync(
+				ledgerFile,
+				JSON.stringify({ ts: 1, type: "started", taskId: "t-shell", carrier: "shell", command: "cargo build" }) + "\n",
+			);
+			ledger.closeStaleRuns();
+			ledger.closeStaleRuns(); // session_start 每次打开都来一遍
+			const rows = rowsOf(ledgerFile);
+			assert.deepEqual(
+				rows.map((r) => [r.type, r.taskId, r.carrier, r.status ?? null]),
+				[
+					["started", "sub:c1.jsonl", "subagent", null],
+					["settled", "sub:c1.jsonl", "subagent", "completed"],
+					["started", "sub:c2.jsonl", "subagent", null],
+					["started", "t-shell", "shell", null],
+					["settled", "sub:c2.jsonl", "subagent", "cancelled"],
+				],
+			);
 		} finally {
 			cleanup();
 		}

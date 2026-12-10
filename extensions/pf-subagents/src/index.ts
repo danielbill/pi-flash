@@ -739,6 +739,9 @@ export default function piSubagents(pi: ExtensionAPI): void {
 
 		// 台账跟随本会话（决策 #22）：后续本会话的派发/结算都落 `<本会话>.tasks.jsonl`。
 		subLedger.ensureSession((ctx.sessionManager as unknown as { sessionFile?: string }).sessionFile);
+		// 台账遗留的 running 行在此收口（进程死时 settled 没写出来 / 续跑结算被
+		// 旧幂等门吞掉）：此刻 manager 不认识任何子代理，还在 started 的行必然已死。
+		subLedger.closeStaleRuns();
 
 		// 孤儿对账（2026-11-15）：后台派发的终态只走 `subagent-settled` 条目，
 		// 而子代理活在宿主进程里——进程随应用关闭/侧车重启而死时，那条条目
