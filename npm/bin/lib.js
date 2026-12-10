@@ -300,21 +300,28 @@ function clearProgress() {
 function httpGetOnce(url, redirectsLeft = 5, timeoutMs = 30_000) {
   return new Promise((resolve, reject) => {
     const lib = url.startsWith("http:") ? http : https;
-    const req = lib.get(url, { headers: { "user-agent": "pi-flash-installer" } }, (res) => {
-      const status = res.statusCode || 0;
-      if (status >= 300 && status < 400 && res.headers.location) {
-        res.resume();
-        if (redirectsLeft <= 0) return reject(new Error(`重定向次数过多：${url}`));
-        return resolve(httpGet(new URL(res.headers.location, url).toString(), redirectsLeft - 1, timeoutMs));
-      }
-      if (status !== 200) {
-        res.resume();
-        const err = new Error(`HTTP ${status}: ${url}`);
-        err.status = status;
-        return reject(err);
-      }
-      resolve(res);
-    });
+    // connection 必须显式带 keep-alive：headers 里只要出现任何键，Node 就不再自动补默认的
+    // Connection: keep-alive——缺省按 close 处理，响应后 socket 即销毁，跨请求复用归零
+    // （runner 矩阵实测：每轮新连接=2；keep-alive 竞态兜底与复用场景全都失去前提）。
+    const req = lib.get(
+      url,
+      { headers: { "user-agent": "pi-flash-installer", connection: "keep-alive" } },
+      (res) => {
+        const status = res.statusCode || 0;
+        if (status >= 300 && status < 400 && res.headers.location) {
+          res.resume();
+          if (redirectsLeft <= 0) return reject(new Error(`重定向次数过多：${url}`));
+          return resolve(httpGet(new URL(res.headers.location, url).toString(), redirectsLeft - 1, timeoutMs));
+        }
+        if (status !== 200) {
+          res.resume();
+          const err = new Error(`HTTP ${status}: ${url}`);
+          err.status = status;
+          return reject(err);
+        }
+        resolve(res);
+      },
+    );
     req.setTimeout(timeoutMs, () => req.destroy(new Error(`请求超时：${url}`)));
     req.on("error", (err) => {
       err.reusedSocket = req.reusedSocket === true;
