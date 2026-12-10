@@ -92,9 +92,9 @@ fn loading_body(t: &'static crate::appearance::theme::Theme, viewport_h: f32) ->
         .flex()
         .items_center()
         .justify_center()
-        // PF logo 水印整层（新会话页共用件）：绝对定位不参与 flex 居中，
-        // 载入动画仍是唯一流内子、恒居中
-        .child(new_session::logo_watermark(t, viewport_h))
+        // PF logo 水印整层（新会话页共用件，垂直居中态）：绝对定位不参与
+        // flex 居中，载入动画仍是唯一流内子、恒居中（压墨迹中心）
+        .child(new_session::logo_watermark(t, viewport_h, true))
         .child(
             div()
                 .flex()

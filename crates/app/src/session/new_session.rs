@@ -70,7 +70,7 @@ pub(crate) fn page(
         .child(
             // 墨迹盒 ~0.62×视口高（见 LOGO_SCREEN），窄窗下可横向越界，
             // 裁剪只作用于这层装饰
-            logo_watermark(t, viewport_h),
+            logo_watermark(t, viewport_h, false),
         )
         .child(
             // 欢迎语带：顶对齐 74% 高带内居中 ⇒ 中心 37%（压墨迹下半部）
@@ -131,17 +131,19 @@ pub(crate) fn page(
         .into_any_element()
 }
 
-/// PF logo 水印整层（含越界裁剪容器）：新会话页与加载页共用（加载页
-/// 同位同尺寸挂载，加载→页面切换 logo 不跳）。调用方根节点需 relative。
+/// PF logo 水印整层（含越界裁剪容器）：新会话页与加载页共用。`v_center`
+/// = false：新会话页构图，墨迹中线 25% 视口高；true：整幅垂直居中（墨迹
+/// 中线 50%），加载页用（spinner 居中压墨迹中心）。调用方根节点需 relative。
 pub(crate) fn logo_watermark(
     t: &'static crate::appearance::theme::Theme,
     viewport_h: f32,
+    v_center: bool,
 ) -> AnyElement {
     div()
         .absolute()
         .inset_0()
         .overflow_hidden()
-        .child(logo_backdrop(t, viewport_h * LOGO_SCREEN))
+        .child(logo_backdrop(t, viewport_h * LOGO_SCREEN, v_center))
         .into_any_element()
 }
 
@@ -151,14 +153,21 @@ pub(crate) fn logo_watermark(
 /// ~10%、浅 ~6%）。纯装饰层：无 id/无 handler，不参与命中。越界裁剪由
 /// 调用方的 inset_0 容器承担（根节点不能裁——会切掉上浮的 / @ 菜单，见
 /// page 注释）。
-fn logo_backdrop(t: &'static crate::appearance::theme::Theme, size: f32) -> AnyElement {
+fn logo_backdrop(
+    t: &'static crate::appearance::theme::Theme,
+    size: f32,
+    v_center: bool,
+) -> AnyElement {
     let a = if t.dark { 0x1a } else { 0x10 };
+    // 带 = 0..2×墨迹中线（带内居中 ⇒ 中线 = 带高一半）：新会话页 50% 带
+    // ⇒ 中线 25%；居中态满幅带 ⇒ 中线 50%
+    let band = if v_center { 1.0 } else { LOGO_BAND };
     div()
         .absolute()
         .top_0()
         .left_0()
         .right_0()
-        .h(relative(LOGO_BAND))
+        .h(relative(band))
         .flex()
         .flex_col()
         .justify_center()
