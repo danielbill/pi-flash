@@ -11,7 +11,7 @@
 
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
-import { randomUUID } from "node:crypto";
+import { randomInt } from "node:crypto";
 import type { ChildProcess } from "node:child_process";
 
 import { monotonicMs, spawnShell, terminateTree } from "./bash.ts";
@@ -22,6 +22,20 @@ import { ledgerPathForSession, outputPathForTask } from "./paths.ts";
 import { TaskRegistry, type TaskFilter } from "./registry.ts";
 import { resolveShell } from "./shell.ts";
 import { isTerminalStatus, type TaskSnapshot, type TerminalStatus } from "./types.ts";
+
+/** taskId 随机段字母表：6 位 base36（36⁶≈21.8 亿，同秒碰撞可忽略）。 */
+const ID_ALPHABET = "0123456789abcdefghijklmnopqrstuvwxyz";
+
+/**
+ * taskId：`task-<6 位 base36 随机>-<秒级时间戳>`（2026-12 起替代旧 UUID 全长式）。
+ * 秒级段与 registry.startedAt 同源（Date.now()），模型见 id 即知开始时刻；
+ * 随机段扛同秒并发，文件名/台账/日志全程安全。旧格式仅存量台账重放，不再新造。
+ */
+function newTaskId(): string {
+	let rand = "";
+	for (let i = 0; i < 6; i++) rand += ID_ALPHABET[randomInt(36)];
+	return `task-${rand}-${Math.floor(Date.now() / 1000)}`;
+}
 
 export interface StartOptions {
 	command: string;
@@ -116,7 +130,7 @@ export class TaskRunner {
 		}
 		const command = options.command.trim();
 		if (!command) throw new Error("command is required");
-		const taskId = `task_${randomUUID()}`;
+		const taskId = newTaskId();
 		const outputPath = outputPathForTask(this.#sessionFile, taskId);
 		mkdirSync(dirname(outputPath), { recursive: true });
 		const shell = options.shell ?? resolveShell();

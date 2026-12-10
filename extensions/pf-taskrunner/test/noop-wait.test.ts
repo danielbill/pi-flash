@@ -110,12 +110,14 @@ test("running 摘要：短 id + 单行命令 + 时长", () => {
 	const now = 1_000_000;
 	const summary = runningTasksSummary(
 		[
-			{ taskId: "task_abcd1234-0000", command: "cargo test\n--release", startedAt: now - 81_000 },
+			{ taskId: "task-b1ofuk-1796914248", command: "cargo test\n--release", startedAt: now - 81_000 },
+			{ taskId: "task_abcd1234-0000", command: "cargo build", startedAt: now - 40_000 },
 			{ taskId: "task_efef5678-1111", command: "x".repeat(80), startedAt: now - 5_000 },
 		],
 		now,
 	);
-	assert.match(summary, /task_abcd1234 cargo test --release \(1m21s\)/);
+	assert.match(summary, /task-b1ofuk cargo test --release \(1m21s\)/, "新格式短 id 只留随机段");
+	assert.match(summary, /task_abcd1234 cargo build \(40s\)/, "旧 UUID 格式重放仍截短");
 	assert.match(summary, /task_efef5678/);
 	assert.ok(summary.includes("…"), "长命令截断");
 	assert.equal(runningTasksSummary([], now), "");

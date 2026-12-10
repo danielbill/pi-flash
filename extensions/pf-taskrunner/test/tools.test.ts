@@ -57,7 +57,7 @@ test("转后台回执沿用 run_async 话术：给路不只给禁令（单块 \\
 		const immediate = backgroundReceipt(start(nodeEcho("x"))).content[0]?.text ?? "";
 		assert.match(immediate, /timeout: 10 min \(default\)/);
 		// 回执文案只有一种形态（旧 run_async 原文），不按转后台原因分叉
-		assert.match(immediate, /^Started task_/);
+		assert.match(immediate, /^Started task-/);
 		assert.doesNotMatch(immediate, /exceeded/);
 		// 转后台时把已产出尾巴带上，模型不必先读文件
 		assert.match(text, /already produced \(first 120s\):\npartial-out/);
