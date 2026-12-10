@@ -365,7 +365,10 @@ impl Chat {
     pub(crate) fn agent_tasks_sync(&mut self, cx: &mut gpui::Context<Self>) {
         let live = self.agent_tasks_live(cx);
         self.agent_tasks.owner = self.agent_tasks_session(cx);
-        let deep = if self.agent_tasks.open {
+        // 系统提示词面板开着也算“深读属主”：它的 running_tasks 桶读同一
+        // 投影（实况口径，2026-12-10 用户令）
+        let want_deep = self.agent_tasks.open || self.session_info_open(crate::TopPanel::System);
+        let deep = if want_deep {
             self.agent_tasks.owner.clone()
         } else {
             None
@@ -441,9 +444,18 @@ impl Chat {
             let owner = self.agent_tasks.owner.clone();
             self.agent_tasks.index.set_deep(owner.as_deref());
         }
+        // 系统提示词面板开着也深读属主 + 行变化重绘（实况桶，2026-12-10）
+        let sysinfo_open = self.session_info_open(crate::TopPanel::System);
+        if sysinfo_open && !self.agent_tasks.open {
+            let owner = self.agent_tasks.owner.clone();
+            self.agent_tasks.index.set_deep(owner.as_deref());
+        }
         let sessions = self.agent_tasks_probe_set();
         let out = self.agent_tasks.index.tick(&sessions, now_ms, false, &live);
-        if out.count_changed || (self.agent_tasks.open && out.rows_changed) {
+        if out.count_changed
+            || (self.agent_tasks.open && out.rows_changed)
+            || (sysinfo_open && out.rows_changed)
+        {
             dirty = true;
         }
         if self.agent_tasks.open

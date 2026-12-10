@@ -18,6 +18,7 @@ pub(super) fn system_prompt_panel(
     weak: &gpui::WeakEntity<Chat>,
     scroll: &gpui::ScrollHandle,
     t: &Theme,
+    cx: &gpui::App,
 ) -> gpui::AnyElement {
     // 正文按分类分段渲染：每段整块铺类别色淡背景（~15% alpha，用户定稿：
     // 不要竖条），段间 10px —— 与分析块/长条的类别色一一对应。有声明的桶
@@ -25,7 +26,16 @@ pub(super) fn system_prompt_panel(
     let body = match sys {
         Some(s) if !s.prompt.is_empty() => {
             let agent_dir = pi_link::paths::pi_agent_dir();
-            let segs = pi_link::transcript::segments(s, agent_dir.as_deref());
+            let mut segs = pi_link::transcript::segments(s, agent_dir.as_deref());
+            // `<running_tasks>` 桶 = 实况投影（用户令 2026-12-10：面板按
+            // tool call 频率刷新）——其余节保持 transcript 镜像。数据面
+            // 台账/内存账本直读，120ms 泵已在变化时 notify，无需新链路。
+            let live_tasks = running_tasks_live_text(chat, cx);
+            for (_b, text) in segs.iter_mut() {
+                if text.trim_start().starts_with("<running_tasks>") {
+                    *text = live_tasks.clone();
+                }
+            }
             let decls = pi_link::transcript::declarations(s);
             let n = segs.len();
             div()
@@ -342,5 +352,100 @@ pub(crate) fn bucket_label(b: pi_link::transcript::SystemBucket) -> &'static str
         Mcp => tr("dock.mcp"),
         ProjectPrompt => tr("tokens.project_prompt"),
         Other => tr("dock.other"),
+    }
+}
+
+/// `<running_tasks>` 桶的实况投影（2026-12-10 用户令）：bash 组 = 095-1 台账
+/// 投影（`AgentTaskIndex`，程序派生属主），subagent 组 = 活跃 runtime 内存
+/// 账本。格式与节 `renderRunningTasks` 同构：组 tag 2 空格缩进、行 4 空格、
+/// 单空格分隔、组内 startedAt 升序、空组整体省略、全空 `(none)`。
+/// **注意语义差**：节是 run 轮首快照（模型视角），本桶是实况（tool call
+/// 频率）——run 中途派/收的任务面板先见、模型下一轮轮首才见。
+fn running_tasks_live_text(chat: &Chat, cx: &gpui::App) -> String {
+    // bash 组：只取运行中（台账投影含历史，节口径只要 running）
+    let mut bash_rows: Vec<(String, i64, String)> = chat
+        .agent_tasks
+        .rows()
+        .into_iter()
+        .filter(|r| r.status.is_running())
+        .map(|r| (r.task_id, r.started_at, r.command))
+        .collect();
+    bash_rows.sort_by_key(|(_, started, _)| *started);
+    // subagent 组：活跃 runtime 内存账本（childId 缺省回退 callId——未 ack
+    // 的在途派发也有行，与「实况」语义一致）
+    let mut sub_rows: Vec<(String, i64, String)> = chat
+        .rt()
+        .read(cx)
+        .subagents
+        .records()
+        .filter(|(_, rec)| matches!(rec.status, crate::session::runtime::ChildStatus::Running))
+        .map(|(call_id, rec)| {
+            let head = match (
+                rec.label.as_deref().map(str::trim),
+                rec.profile.as_deref().map(str::trim),
+            ) {
+                (Some(l), Some(p)) if !l.is_empty() && !p.is_empty() => format!("[{l}] {p}"),
+                (Some(l), _) if !l.is_empty() => format!("[{l}]"),
+                (None, Some(p)) if !p.is_empty() => p.to_string(),
+                _ => "subagent".to_string(),
+            };
+            (
+                rec.child_id.clone().unwrap_or_else(|| call_id.to_string()),
+                rec.started_at_ms,
+                head,
+            )
+        })
+        .collect();
+    sub_rows.sort_by_key(|(_, started, _)| *started);
+
+    if bash_rows.is_empty() && sub_rows.is_empty() {
+        return "<running_tasks>\n(none)\n</running_tasks>".to_string();
+    }
+    let mut out = String::from("<running_tasks>");
+    if !bash_rows.is_empty() {
+        out.push_str("\n  <bash>");
+        for (id, started, cmd) in bash_rows {
+            out.push_str(&format!(
+                "\n    {} {} {}",
+                id,
+                stamp_mmdd_hm(started),
+                clip_cmd(&cmd)
+            ));
+        }
+        out.push_str("\n  </bash>");
+    }
+    if !sub_rows.is_empty() {
+        out.push_str("\n  <subagent>");
+        for (child, started, head) in sub_rows {
+            out.push_str(&format!(
+                "\n    {} {} {}",
+                child,
+                stamp_mmdd_hm(started),
+                head
+            ));
+        }
+        out.push_str("\n  </subagent>");
+    }
+    out.push_str("\n</running_tasks>");
+    out
+}
+
+/// `MM-DD HH:MM`（本地时区；与节 `formatStartAt` 同格式，非法回退 `??-?? ??:??`）
+fn stamp_mmdd_hm(ms: i64) -> String {
+    use chrono::TimeZone;
+    match chrono::Local.timestamp_millis_opt(ms) {
+        chrono::LocalResult::Single(t) => t.format("%m-%d %H:%M").to_string(),
+        _ => "??-?? ??:??".to_string(),
+    }
+}
+
+/// 命令摘要：连续空白折一空格，>50 字取前 47 + `…`（与节 `clipSummary` 同口径）
+fn clip_cmd(text: &str) -> String {
+    let one = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if one.chars().count() > 50 {
+        let head: String = one.chars().take(47).collect();
+        format!("{head}…")
+    } else {
+        one
     }
 }
