@@ -30,6 +30,7 @@ import { classifyNoopTick,
 	runningTasksSummary,
 } from "./noop-wait.ts";
 import { evaluateForegroundSleep } from "./sleep-guard.ts";
+import { evalRunningTasksSection, RUNNING_TASKS_SECTION_KEY } from "./running-section.ts";
 import { buildToolDefs } from "./tools.ts";
 import type { TaskSnapshot, TaskStatus } from "./types.ts";
 
@@ -243,6 +244,21 @@ export default function pfTaskrunner(pi: ExtensionAPI): void {
 			return { block: true, reason: noopBlockReason(tick, verdict, runningDesc) };
 		}
 		// 第 1–2 次：放行执行，教学注由 bash-override 预算内完成时追加（annotateNoopTick）。
+	});
+
+	// 095-2【<running_tasks> 环境节】——运行中任务的模型侧任务感知上下文。
+	// 唯一写手（全 extensions/ 清点）；数据非教学、静态字段零 churn、轮首快照，
+	// 机制与纪律见 running-section.ts 头注与 095-2 §2/§4。轮首求值：shell 行
+	// 来自 registry（零 IO），subagent 行来自台账投影（stat 门控）；轮中转后台
+	// 的任务本轮不进节（派发回执已带全信息），下一轮自然出现。空态恒 (none)
+	// 占住节（pi 丢弃空串节）。节失败不阻塞轮启动：任务感知是增益不是依赖。
+	pi.on("before_agent_start", (event, ctx) => {
+		try {
+			(event.systemPromptOptions.sections as Record<string, string>)[RUNNING_TASKS_SECTION_KEY] =
+				evalRunningTasksSection(runner.registry.running(), sessionFileOf(ctx as ExtensionContext));
+		} catch {
+			// fail-soft：求值失败本轮无节，下轮重试
+		}
 	});
 
 	pi.on("session_start", async (_event, ctx) => {

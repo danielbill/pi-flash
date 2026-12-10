@@ -348,6 +348,17 @@ T1 必须落实的两点：
 
 **`-e` 路径陷阱（2026-11-29 实测）**：`-e` 传「相对路径 + 中文目录」时 pi **静默不加载**该扩展（无报错无日志，和没传一样）；同一文件传绝对路径正常。PF 挂扩展一律用绝对路径（`client.rs:186`），不受影响；手工调试/测试脚本必须 `$(pwd)/…`。
 
+## 系统提示词动态节（095-2-T0 源码复核，2026-12-10）
+
+扩展经 `before_agent_start` 向 `event.systemPromptOptions.sections` 写动态节（`<running_tasks>` 即此机制，实现 `extensions/pf-taskrunner/src/running-section.ts`）。源码级结论：
+
+1. **合并与落点**：`buildSystemPromptSections` 把 custom sections 在 `cwd` 之后按 key 插入序追加——自定义节天然落在系统提示词**最末尾**（`<cwd>` 段同级、其下）。每节由 pi 自动包外壳 `<name>\n…\n</name>`，扩展只写**内层内容**，不写标签本身。
+2. **空串节被丢弃**：`if (content)` 过滤——「节恒存在」必须用非空恒定文本占位（空态 `(none)`），否则删空态 = 节增删 = 额外 patch。
+3. **变更合并是共享对象原地改**：`emitBeforeAgentStart` 一次 normalize 后把同一个 `systemPromptOptions` 传给每个 handler，handler 内直接改 `sections[key]` 即生效（pf-taskrunner `wait-protocol` 先例同款）；handler 返回值里的 `systemPrompt` 会整体顶替（`forceSystemPrompt`），与 sections 互斥。
+4. **diff 粒度 = 节**：`diffSystemPromptSections` 按 key 逐节文本比对，只把变化节生成一条 `{role:"system", sections}` patch 消息持久进 transcript；同值写 = 零 patch（幂等），删 key = patch 里 `null`。零 churn 的唯一代价是纪律：节内不放 per-turn 变化字段（elapsed）。
+5. **节名白名单**：`/^[a-z][a-z0-9_-]*$/` 且禁 `preamble`，非法名在 build 时 **throw**——任意扩展写了非法节名会并坏整个轮启动，是跨扩展纪律（唯一写手约定）而非运行时防护。
+6. **provider 序列化形态**（`pi-ai/dist/api/`）：Anthropic——首条 system 进 `params.system`（缓存打点处），**轮中 system 消息折叠进下一轮 user 内容**（不折头部，前缀缓存无损）；OpenAI 兼容端——轮中 system 按序保留为 system/developer 角色。真机 wire 复核待验收，源码形态无「折叠破缓存」风险。
+
 ## 调试
 
 - `PI_FLASH_RPC_LOG` 开线缆日志。

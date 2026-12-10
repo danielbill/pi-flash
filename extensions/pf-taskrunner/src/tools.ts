@@ -96,7 +96,7 @@ export function buildToolDefs(runner: TaskRunner): ToolDef[] {
 		name: "bash_bg_task",
 		label: "Bash BG Task",
 		description:
-			"Two actions on tasks that bash moved to the background. action=list: status, elapsed, exit code, output size — the 20 most recent tasks; pass running_only=1 to list only still-running tasks. action=stop: stop one task (taskId required) and its whole process tree — the task is marked stopped before the kill (so a natural exit cannot win the race); finished tasks are a no-op. The list is an in-memory snapshot, microsecond-cheap, but it is still polling if you call it in a loop; wait for the notification instead.",
+			"Two actions on tasks that bash moved to the background. action=list: status, elapsed, exit code, output size — the 20 most recent tasks; pass running_only=1 to list only still-running tasks. action=stop: stop one task (taskId required) and its whole process tree — the task is marked stopped before the kill (so a natural exit cannot win the race); finished tasks are a no-op. The list is an in-memory snapshot, microsecond-cheap, but it is still polling if you call it in a loop; wait for the notification instead. Running tasks are always visible in the `<running_tasks>` system-prompt section — check that section for liveness instead of calling list; use list for terminal states and history only.",
 		promptSnippet: "List background tasks, or stop one",
 		parameters: {
 			type: "object",

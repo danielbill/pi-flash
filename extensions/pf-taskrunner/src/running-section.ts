@@ -1,0 +1,213 @@
+/**
+ * `<running_tasks>` 环境节（095-2）——运行中任务的模型侧任务感知上下文。
+ *
+ * 定位：把「现在还有谁在跑」变成系统提示词的环境数据（与 `<cwd>` 同语义），
+ * 让 `bash_bg_task list` / `subagent list` 失去活性探测的存在理由。
+ *
+ * **唯一写手**：本文件是 extensions/ 全域唯一向
+ * `systemPromptOptions.sections` 写节的代码（095-2 T0-③ 全仓清点：
+ * pf-svc-runtime / pf-subagents / pfctx-manager 均不触碰 sections）。
+ *
+ * 三条纪律（095-2 §2，改代码前先读）：
+ * 1. **数据非教学**：只写事实行（id / 起始时刻 / 摘要），零指令性文案——
+ *    模型读它像读 `<cwd>`，不像读规则（095-1 删 background_wait 节的教训
+ *    划界：那次删的是教学，本节是数据）；
+ * 2. **静态字段零 churn**：禁 elapsed、不读 Date.now()——before_agent_start
+ *    每 turn 求值 + pi 按 section 文本 diff，elapsed 会让每 turn 产 patch；
+ *    同快照恒同输出 = 空转轮零 patch（决策 #3/#5）；
+ * 3. **渲染为纯函数**：`renderRunningTasks` 无 IO 无时钟，同输入恒同输出。
+ *
+ * 落地形状的两个 pi 机制细节（T0 复核）：
+ * - pi `buildSystemPromptSections` 会给每个非 preamble 节**自动包外壳**
+ *   `<name>\n…\n</name>`，所以本模块只产出**内层内容**，不写
+ *   `<running_tasks>` 标签本身；
+ * - **空字符串节会被丢弃**（`if (content)`），空态必须用恒定 `(none)`
+ *   占住节——这是「空态恒 (none)」的机制级理由，不是审美。
+ */
+
+import { existsSync, readFileSync, statSync } from "node:fs";
+
+import { ledgerPathForSession } from "./paths.ts";
+import type { TaskSnapshot } from "./types.ts";
+
+/** 节 key：合法名（`/^[a-z][a-z0-9_-]*$/`，非法名 pi build 时 throw）+ 同名自解释。 */
+export const RUNNING_TASKS_SECTION_KEY = "running_tasks";
+
+/** 空态恒定文本（095-2 决策 #5）。 */
+const EMPTY_STATE = "(none)";
+
+/** 命令/标签摘要上限：单行化后截断，超长取前 47 + `…`。 */
+const SUMMARY_CHARS = 50;
+
+/** subagent 行的节内载荷（台账 started 行的最小投影）。 */
+export interface SubagentRunningRow {
+	taskId: string;
+	childId?: string;
+	label?: string;
+	profile?: string;
+	startedAt: number;
+}
+
+// ---------------------------------------------------------------------------
+// 渲染（纯函数）
+// ---------------------------------------------------------------------------
+
+/** `MM-DD HH:MM`（本地时区）；epoch 非法回退 `??-?? ??:??`。确定性：固定
+ * epoch + 固定时区 → 恒同输出，是零 patch 幂等的前提（不读 now）。 */
+export function formatStartAt(epochMs: number): string {
+	if (!Number.isFinite(epochMs) || epochMs <= 0) return "??-?? ??:??";
+	const d = new Date(epochMs);
+	const p = (n: number) => String(n).padStart(2, "0");
+	return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+/** 单行化（连续空白折一个空格）+ 截断（超长取前 47 + `…`）。 */
+export function clipSummary(text: string): string {
+	const oneLine = text.replace(/\s+/g, " ").trim();
+	if (oneLine.length <= SUMMARY_CHARS) return oneLine;
+	return `${oneLine.slice(0, SUMMARY_CHARS - 3)}…`;
+}
+
+/** subagent 行摘要：`[label] profile`（label 空则 profile，再空则 `subagent`）。 */
+function subagentSummary(row: SubagentRunningRow): string {
+	const label = row.label?.trim();
+	const profile = row.profile?.trim();
+	if (label) return clipSummary(profile ? `[${label}] ${profile}` : `[${label}]`);
+	if (profile) return clipSummary(profile);
+	return "subagent";
+}
+
+/** 按 startedAt 升序（先派先显）拷贝排序——防御性：不管调用方什么顺序，
+ * 输出顺序恒定（095-2 §4 排序纪律：集合小，排序只为稳定 diff）。 */
+function sortedByStart<T extends { startedAt: number }>(rows: T[]): T[] {
+	return [...rows].sort((a, b) => a.startedAt - b.startedAt);
+}
+
+/**
+ * 渲染节**内层内容**（pi 自动包 `<running_tasks>` 外壳）。
+ *
+ * 空态恒 `(none)`；组 tag 按 carrier 分行包裹、空组整体省略（组级无空态，
+ * 095-2 决策 #11）；行内单空格分隔、不做列宽对齐。
+ */
+export function renderRunningTasks(
+	shellRows: Array<Pick<TaskSnapshot, "taskId" | "command" | "startedAt">>,
+	subRows: SubagentRunningRow[],
+): string {
+	if (shellRows.length === 0 && subRows.length === 0) return EMPTY_STATE;
+	const lines: string[] = [];
+	const bash = sortedByStart(shellRows);
+	if (bash.length > 0) {
+		lines.push("  <bash>");
+		for (const row of bash) {
+			// 全 taskId：`bash_bg_task stop` 是精确匹配，节里的 id 必须可直接用
+			lines.push(`    ${row.taskId} ${formatStartAt(row.startedAt)} ${clipSummary(row.command)}`);
+		}
+		lines.push("  </bash>");
+	}
+	const subs = sortedByStart(subRows);
+	if (subs.length > 0) {
+		lines.push("  <subagent>");
+		for (const row of subs) {
+			// childId 可直接 `subagent({action:"interrupt"})`；childId 缺失回退
+			// 台账 taskId（`sub:<文件名>`，跨重启稳定但不可直接操作）
+			const id = row.childId?.trim() || row.taskId;
+			lines.push(`    ${id} ${formatStartAt(row.startedAt)} ${subagentSummary(row)}`);
+		}
+		lines.push("  </subagent>");
+	}
+	return lines.join("\n");
+}
+
+// ---------------------------------------------------------------------------
+// subagent 运行中行：台账尾部投影（stat 门控缓存）
+// ---------------------------------------------------------------------------
+
+/**
+ * subagent 行的内存视图从哪来：pf-subagents 经 `TaskLedger.appendRaw` 把
+ * carrier:"subagent" 行落进**同一张台账**（决策 #22）；两个扩展是独立模块
+ * 实例、内存不共享，台账文件是唯一共享通道——所以投影读文件。
+ *
+ * IO 预算（对 095-2 §9 的落地修正）：稳态每 turn 只付一次 `statSync`
+ * （mtime/size 门控），台账变化才整读 + 折叠（KB 级、≤200 settled 行上限，
+ * 亚毫秒）。缓存按 (file, mtimeMs, size) 键控，跨会话换路径自动失效。
+ */
+
+/** 折叠台账行：carrier:"subagent" 的 started/settled 按 taskId 折叠，最后一条
+ * 行是 started 的 = 运行中。resume 续跑天然支持（settled 后再 started 重新置
+ * running，2026-12-10 pf-subagents 孤儿补账同款口径）；updated 行与 shell 行忽略。 */
+export function foldSubagentRows(
+	rows: Array<Record<string, unknown>>,
+): SubagentRunningRow[] {
+	const byId = new Map<string, SubagentRunningRow | null>(); // null = 已结算
+	for (const row of rows) {
+		if (row.carrier !== "subagent" || typeof row.taskId !== "string") continue;
+		if (row.type === "started") {
+			byId.set(row.taskId, {
+				taskId: row.taskId,
+				childId: typeof row.childId === "string" ? row.childId : undefined,
+				label: typeof row.label === "string" ? row.label : undefined,
+				profile: typeof row.profile === "string" ? row.profile : undefined,
+				startedAt: typeof row.startedAt === "number" ? row.startedAt : 0,
+			});
+		} else if (row.type === "settled") {
+			byId.set(row.taskId, null);
+		}
+	}
+	return [...byId.values()].filter((r): r is SubagentRunningRow => r !== null);
+}
+
+let projectionCache: {
+	file: string;
+	mtimeMs: number;
+	size: number;
+	rows: SubagentRunningRow[];
+} | null = null;
+
+/** 会话台账 → 运行中 subagent 行（stat 门控；无会话/无台账 = 空数组）。 */
+export function readSubagentRunningRows(sessionFile: string | undefined): SubagentRunningRow[] {
+	if (!sessionFile) return [];
+	const file = ledgerPathForSession(sessionFile);
+	if (!existsSync(file)) return [];
+	const stat = statSync(file);
+	if (
+		projectionCache &&
+		projectionCache.file === file &&
+		projectionCache.mtimeMs === stat.mtimeMs &&
+		projectionCache.size === stat.size
+	) {
+		return projectionCache.rows;
+	}
+	const rows: Array<Record<string, unknown>> = [];
+	for (const line of readFileSync(file, "utf8").split(/\r?\n/)) {
+		const trimmed = line.trim();
+		if (!trimmed) continue;
+		try {
+			const row = JSON.parse(trimmed) as unknown;
+			if (row && typeof row === "object") rows.push(row as Record<string, unknown>);
+		} catch {
+			// 半行（崩溃时写了半条 JSON）跳过：与 ledger.parseRows 同款尽力而为
+		}
+	}
+	const folded = foldSubagentRows(rows);
+	projectionCache = { file, mtimeMs: stat.mtimeMs, size: stat.size, rows: folded };
+	return folded;
+}
+
+// ---------------------------------------------------------------------------
+// 求值入口（before_agent_start 每轮调用）
+// ---------------------------------------------------------------------------
+
+/**
+ * 轮首求值：shell 行来自 executor 内存 registry（零 IO），subagent 行来自
+ * 台账投影（stat 门控）。调用方（index.ts 的 before_agent_start 钩子）把
+ * 返回值写进 `event.systemPromptOptions.sections[RUNNING_TASKS_SECTION_KEY]`。
+ *
+ * 轮首快照语义：轮中转后台的任务本轮不进节（派发回执已带全信息），下一轮
+ * before_agent_start 自然出现（095-2 决策 #4）。
+ */
+export function evalRunningTasksSection(
+	runningShellRows: Array<Pick<TaskSnapshot, "taskId" | "command" | "startedAt">>,
+	sessionFile: string | undefined,
+): string {
+	return renderRunningTasks(runningShellRows, readSubagentRunningRows(sessionFile));
+}
