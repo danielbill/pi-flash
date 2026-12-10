@@ -100,7 +100,7 @@ export class TaskRunner {
 		this.#ledger.load();
 		for (const snap of this.#ledger.replay()) {
 			// carrier 过滤（决策 #22）：同一张流水上还有子代理行（taskId = sub:*），
-			// 它们归 pf-subagents 记账，不进 shell registry ——否则模型 query_async_bash_task
+			// 它们归 pf-subagents 记账，不进 shell registry ——否则模型 bash_bg_task
 			// 会看到一堆空命令幽灵任务。
 			if (snap.carrier !== "shell") continue;
 			// 重放出来的 running 是「上一进程留下的待裁决」：保持 running，等 PF 探活

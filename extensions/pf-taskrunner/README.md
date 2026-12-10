@@ -45,8 +45,7 @@ renderer 全部仍由内置实现负责，我们只接管「等多久」。
 | 工具 | 语义 |
 |---|---|
 | `bash`（接管） | 预算内同步返回真实结果；超预算 → 转后台，回 `taskId` + 输出文件路径 |
-| `query_async_bash_task(status?, running_only?, includeTerminal?, limit?)` | registry 内存快照（状态/耗时/退出码/输出大小）；`running_only=1` 只回 running；单次上限 20 行（最近优先） |
-| `stop_task(taskId)` | 先标 `stopped` 再杀整棵进程树 |
+| `bash_bg_task(action, ...)` | 两 action：`list` = registry 内存快照（状态/耗时/退出码/输出大小；`running_only=1` 只回 running；单次上限 20 行（最近优先））；`stop` = 先标 `stopped` 再杀整棵进程树 |
 
 没有 `wait_task`：等待是 runtime 的 promise，不是模型的时间片。给出 wait 工具，
 模型就会把它当 `sleep` 用，阻塞语义原地复活。

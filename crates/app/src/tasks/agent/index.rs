@@ -332,7 +332,7 @@ impl Chat {
     }
 
     /// 任务行【停止】：扩展命令 `/pf-task-stop <taskId>`（pf-taskrunner 的
-    /// `stop_task` 同一实现——先标 stopped 再杀进程树，自然退出抢不过）。
+    /// `bash_bg_task` stop 同一实现——先标 stopped 再杀进程树，自然退出抢不过）。
     /// 扩展没装/没注册 → 不发（否则会变成一轮用户消息）。
     pub(crate) fn agent_task_stop(&mut self, task_id: &str, cx: &mut gpui::Context<Self>) {
         let cmd = super::panel::STOP_COMMAND;

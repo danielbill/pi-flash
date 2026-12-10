@@ -21,7 +21,7 @@ const messageOf = (error: unknown): string => (error instanceof Error ? error.me
 
 /**
  * `list` shows at most this many agents — the same bound as pf-taskrunner's
- * `query_async_bash_task` (`MAX_QUERY_ROWS`). The answer used to grow with the
+ * `bash_bg_task` (`MAX_QUERY_ROWS`). The answer used to grow with the
  * session's history: one row per run, forever. It is a diagnostic snapshot, the
  * transcript cards and the child session files keep the rest.
  */

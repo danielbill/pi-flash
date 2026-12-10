@@ -38,5 +38,5 @@ fn_bar 位于会话标签下方
 | 子代理一行 = 一个代理 | 排序前先 `merge_by_lineage`（`subagent_panel/mod.rs`）：同一子会话文件的多次运行（spawn → 被打断 → resume）并成一行，状态 / child_id / 开始时刻取最新一次未被拒的运行，标题取最早的非空 label；停止钮指向最新一次运行。合并后「开始于 / 时长」= 最新一次运行（不是累计，2026-12-10 取舍） |
 | 子代理点击 | `open_subagent_session_window(child)`（观察窗） |
 | 任务点击 | `Dialog::TaskCommand`（宽 600、高随内容、封顶 500 超出正文滚动；mono 正文，`scroll` 句柄随弹窗存活）。挂 session/mod.rs **会话域居中浮层槽**（chat-wrap，以 InputPanel 为居中基准，与 ask_card/插件弹窗同一份居中机制；挂全窗根会被左右侧栏挤偏——2026-11-30 用户截图定案） |
-| 停止 | 扩展命令：`/pf-task-stop <taskId>`（pf-taskrunner `runner.stop`）、`/pf-subagent-stop <childId>`（pf-subagents `manager.interruptChild`）——与模型调 `stop_task` / `subagent({ action: "interrupt" })` 同一份实现；`get_commands` 里没有该命令则不发 |
+| 停止 | 扩展命令：`/pf-task-stop <taskId>`（pf-taskrunner `runner.stop`）、`/pf-subagent-stop <childId>`（pf-subagents `manager.interruptChild`）——与模型调 `bash_bg_task` stop / `subagent({ action: "interrupt" })` 同一份实现；`get_commands` 里没有该命令则不发 |
 | 空态 | 按钮 disable（`*_toggle` 兜底：空行集不开面板）；面板内仍留一行空文案兜「开到一半清空」 |

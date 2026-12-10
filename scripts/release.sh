@@ -100,7 +100,7 @@ done
 #   pf-subagents    缺 = 没有 agent 工具（044）
 #   pfctx-manager   缺 = 自我调试工具不注入（001，真机 2026-11-11 实锤）
 #   pf-svc-runtime  缺 = ctx.service 执行域 shim 落空、service 声明告警（090-6）
-#   pf-taskrunner   缺 = run_async/query_tasks/read_task_output/stop_task 不注册（095-1）
+#   pf-taskrunner   缺 = bash_bg_task（list/stop）不注册（095-1）
 # 新增/下线随包扩展：改此清单 + extensions/ 仓库目录 + 对应 *_rs 查找链，三者同步。
 SHIP_EXTS=(pf-subagents pfctx-manager pf-svc-runtime pf-taskrunner)
 

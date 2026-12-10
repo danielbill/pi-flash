@@ -1,16 +1,18 @@
 /**
- * 两件工具（095-1 §4.1 终版）—— 后台化已不是工具，而是 **bash 接管的内部行为**
- * （`bash-override.ts`）：agent 侧只剩「执行 + 查询」。
+ * 一件工具（095-1 §4.1 终版）—— 后台化已不是工具，而是 **bash 接管的内部行为**
+ * （`bash-override.ts`）：agent 侧只剩「执行 + 查询/停止」。
  *
  * - 执行：`bash`（注册同名工具覆盖内置）。预算内同步返回真实结果；超预算 /
  *   声明超预算 → 转后台，回执沿用旧 run_async 那套提示（started / 输出路径 /
  *   结束回合=挂起等闹钟）。
- * - 查询：`query_async_bash_task`；停止：`stop_task`（与 PF 面板停止钮同一实现）。
+ * - 查询/停止：`bash_bg_task` 两 action——`list` 查状态快照、`stop` 停任务
+ *   （与 PF 面板停止钮同一实现）。
  *
  * 为何删 run_async（2026-12-06 对齐 zcode）：它是「手动后台化」，接管后同一件
  * 事自动发生；两个都能跑命令的出口只会诱发误选（模型曾把它当等待器用，
  * echo 毛病的前因）。等待仍不提供工具（一旦有 wait 工具就会被当 sleep 用），
- * 输出也不设读工具（自带 `read` 读文件即可）。
+ * 输出也不设读工具（自带 `read` 读文件即可）。2026-12-10 再收敛：查询/停止
+ * 两件并成一件 `bash_bg_task`（action 分派）——少一个工具名，模型选择面更小。
  */
 
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -90,27 +92,33 @@ export interface ToolDef {
 }
 
 export function buildToolDefs(runner: TaskRunner): ToolDef[] {
-	const queryTasks: ToolDef = {
-		name: "query_async_bash_task",
-		label: "Query Tasks",
+	const bashBgTask: ToolDef = {
+		name: "bash_bg_task",
+		label: "Bash BG Task",
 		description:
-			"List tasks that bash moved to the background: status, elapsed, exit code, output size. Returns the 20 most recent tasks. Pass running_only=1 to list only still-running tasks. In-memory snapshot,microsecond-cheap, but it is still polling if you call it in a loop; wait for the notification instead.",
-		promptSnippet: "List background tasks and their status",
+			"Two actions on tasks that bash moved to the background. action=list: status, elapsed, exit code, output size — the 20 most recent tasks; pass running_only=1 to list only still-running tasks. action=stop: stop one task (taskId required) and its whole process tree — the task is marked stopped before the kill (so a natural exit cannot win the race); finished tasks are a no-op. The list is an in-memory snapshot, microsecond-cheap, but it is still polling if you call it in a loop; wait for the notification instead.",
+		promptSnippet: "List background tasks, or stop one",
 		parameters: {
 			type: "object",
 			properties: {
+				action: { type: "string", enum: ["list", "stop"], description: "list = snapshot of background tasks (default); stop = kill one task's whole process tree." },
+				taskId: { type: "string", description: "action=stop: task id from a backgrounded bash receipt / action=list." },
 				status: {
 					type: "string",
-					description: "Optional filter: running | completed | failed | cancelled | killed | stopped | lost",
+					description: "action=list, optional filter: running | completed | failed | cancelled | killed | stopped | lost",
 				},
-				running_only: { type: "number", description: "1 = return only tasks still running (default 0). Wins over status/includeTerminal." },
-				includeTerminal: { type: "boolean", description: "Include finished tasks (default true)." },
-				limit: { type: "number", description: `Max rows (default and cap: ${MAX_QUERY_ROWS}).` },
+				running_only: { type: "number", description: "action=list: 1 = return only tasks still running (default 0). Wins over status/includeTerminal." },
+				includeTerminal: { type: "boolean", description: "action=list: include finished tasks (default true)." },
+				limit: { type: "number", description: `action=list: max rows (default and cap: ${MAX_QUERY_ROWS}).` },
 			},
+			required: ["action"],
 		},
 		exposure: "direct",
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
 			runner.ensureSession(ctx ? sessionFileOf(ctx) : undefined);
+			const action = String(params.action ?? "list").trim().toLowerCase();
+			if (action === "stop") return stopTask(runner, params);
+			if (action !== "list") return fail(`bash_bg_task: unknown action "${action}" (use "list" or "stop")`);
 			const status = typeof params.status === "string" && params.status.trim() ? params.status.trim() : undefined;
 			// running_only=1：只看活任务，压过 status/includeTerminal（模型不用记三个参数的优先级）。
 			const runningOnly = params.running_only === 1;
@@ -139,44 +147,31 @@ export function buildToolDefs(runner: TaskRunner): ToolDef[] {
 		},
 	};
 
-	const stopTask: ToolDef = {
-		name: "stop_task",
-		label: "Stop Task",
-		description:
-			"Stop a running background task and its whole process tree. The task is marked stopped before the kill (so a natural exit cannot win the race), then killed; finished tasks are a no-op.",
-		promptSnippet: "Stop a running background task",
-		parameters: {
-			type: "object",
-			properties: { taskId: { type: "string", description: "Task id from a backgrounded bash call / query_async_bash_task." } },
-			required: ["taskId"],
-		},
-		exposure: "direct",
-		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
-			runner.ensureSession(ctx ? sessionFileOf(ctx) : undefined);
-			const taskId = String(params.taskId ?? "").trim();
-			if (!taskId) return fail("stop_task: `taskId` is required");
-			try {
-				const before = runner.get(taskId);
-				if (!before) return fail(`stop_task: unknown taskId ${taskId}`);
-				// registry 是原地冻结，stop() 之后同一个对象就变终态了——必须先把
-				// 「调用前是否已终态」记下来，否则永远走进 already 分支。
-				const wasTerminal = isTerminalStatus(before.status);
-				const snap = runner.stop(taskId);
-				if (wasTerminal) {
-					return ok(`${taskId} already ${snap.status}; nothing to stop.`);
-				}
-				return ok(`Stopped ${snap.taskId} (${snap.status}, ${fmtDuration(snap.durationMs)}).`);
-			} catch (error) {
-				return fail(`stop_task: ${error instanceof Error ? error.message : String(error)}`);
-			}
-		},
-	};
+	return [bashBgTask];
+}
 
-	return [queryTasks, stopTask];
+/** action=stop 的执行体（独立成函数：分派层只管 action 路由）。 */
+function stopTask(runner: TaskRunner, params: Record<string, unknown>): ToolTextResult {
+	const taskId = String(params.taskId ?? "").trim();
+	if (!taskId) return fail("bash_bg_task stop: `taskId` is required");
+	try {
+		const before = runner.get(taskId);
+		if (!before) return fail(`bash_bg_task stop: unknown taskId ${taskId}`);
+		// registry 是原地冻结，stop() 之后同一个对象就变终态了——必须先把
+		// 「调用前是否已终态」记下来，否则永远走进 already 分支。
+		const wasTerminal = isTerminalStatus(before.status);
+		const snap = runner.stop(taskId);
+		if (wasTerminal) {
+			return ok(`${taskId} already ${snap.status}; nothing to stop.`);
+		}
+		return ok(`Stopped ${snap.taskId} (${snap.status}, ${fmtDuration(snap.durationMs)}).`);
+	} catch (error) {
+		return fail(`bash_bg_task stop: ${error instanceof Error ? error.message : String(error)}`);
+	}
 }
 
 export function toolNames(): string[] {
-	return ["query_async_bash_task", "stop_task"];
+	return ["bash_bg_task"];
 }
 
 /**
@@ -197,7 +192,7 @@ export function backgroundReceipt(
 	const lines = [
 		`Started ${snap.taskId} (pid ${snap.pid ?? "?"}, ${snap.shell}) — running in background; you will be notified when it exits (status + duration, failure and kill included).`,
 		// 2026-12-06 用户定版：「结束回合等唤醒」提到第二段
-		"The system wake cannot be missed: so end your turn now and do real work, or just wait for further user instruction. There is nothing you can call to pass the time; no-op calls (echo, true, short sleeps) wait for nothing and only burn turns. Use query_async_bash_task or read the output file on demand, never in a poll loop.",
+		"The system wake cannot be missed: so end your turn now and do real work, or just wait for further user instruction. There is nothing you can call to pass the time; no-op calls (echo, true, short sleeps) wait for nothing and only burn turns. Use bash_bg_task or read the output file on demand, never in a poll loop.",
 		`command: ${shortCommand(snap.command, 200)}`,
 		`output: ${snap.outputPath}`,
 		`timeout: ${opts.timeoutMs === undefined ? `${DEFAULT_TASK_TIMEOUT_MS / 60_000} min (default)` : fmtDuration(opts.timeoutMs)} — auto-stopped and notified on expiry.`,

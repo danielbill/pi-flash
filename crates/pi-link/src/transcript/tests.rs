@@ -328,12 +328,14 @@ fn tool_origin_buckets_four_ways() {
     // 四工具合一前的旧名不再是任何工具：别的扩展若注册同名工具归 Ext
     assert_eq!(tool_origin("agent"), ToolOrigin::Ext);
     assert_eq!(tool_origin("pfctx_manager"), ToolOrigin::Flash);
-    assert_eq!(tool_origin("run_async"), ToolOrigin::Flash);
-    assert_eq!(tool_origin("query_tasks"), ToolOrigin::Flash);
-    assert_eq!(tool_origin("stop_task"), ToolOrigin::Flash);
+    assert_eq!(tool_origin("bash_bg_task"), ToolOrigin::Flash);
     assert_eq!(tool_origin("present_plan"), ToolOrigin::Flash);
     assert_eq!(tool_origin("schedule_task"), ToolOrigin::Flash);
     assert_eq!(tool_origin("session_recall"), ToolOrigin::Flash);
+    // pf-taskrunner 旧名（run_async/query_tasks/stop_task）已死：归 Ext 兜底
+    assert_eq!(tool_origin("run_async"), ToolOrigin::Ext);
+    assert_eq!(tool_origin("query_tasks"), ToolOrigin::Ext);
+    assert_eq!(tool_origin("stop_task"), ToolOrigin::Ext);
     // Ext = 用户自装 npm 包 / 扩展（默认兜底）
     assert_eq!(tool_origin("ask_user_question"), ToolOrigin::Ext);
     assert_eq!(tool_origin("web_search"), ToolOrigin::Ext);
@@ -351,7 +353,7 @@ fn grouped_tools_fixed_order_and_alphabetical() {
         decl("pfctx_manager"),
         decl("bash"),
         decl("subagent"),
-        decl("run_async"),
+        decl("bash_bg_task"),
         decl("read"),
         decl("mcp"),
         decl("codemode"),
@@ -370,7 +372,12 @@ fn grouped_tools_fixed_order_and_alphabetical() {
     let names: Vec<&str> = groups[1].1.iter().map(|d| d.name.as_str()).collect();
     assert_eq!(
         names,
-        vec!["pfctx_manager", "run_async", "session_recall", "subagent"]
+        vec![
+            "bash_bg_task",
+            "pfctx_manager",
+            "session_recall",
+            "subagent"
+        ]
     );
     let names: Vec<&str> = groups[2].1.iter().map(|d| d.name.as_str()).collect();
     assert_eq!(names, vec!["web_search"]);

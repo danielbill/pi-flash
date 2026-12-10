@@ -90,7 +90,7 @@ function completionContent(snap: TaskSnapshot): string {
 	const exit = snap.exitCode === undefined || snap.exitCode === null ? "" : ` exit=${snap.exitCode}`;
 	const dur = snap.durationMs === undefined ? "" : ` ${(snap.durationMs / 1000).toFixed(1)}s`;
 	const out = snap.outputPath ? `\nOutput: ${snap.outputPath}` : "";
-	return `Background task ${snap.taskId} ${snap.status}${exit}${dur}.${out}\nRead the output file above for the tail; query_async_bash_task for status.`;
+	return `Background task ${snap.taskId} ${snap.status}${exit}${dur}.${out}\nRead the output file above for the tail; bash_bg_task for status.`;
 }
 
 function sessionFileOf(ctx: ExtensionContext): string | undefined {
@@ -173,7 +173,7 @@ export default function pfTaskrunner(pi: ExtensionAPI): void {
 
 	// 095-1-T3【停止】的用户入口：PF 功能栏行内停止钮发 `/pf-task-stop <id>`。
 	// RPC 没有「调用工具」通道，扩展命令是唯一能让**用户**点到与模型
-	// `stop_task` 同一份实现的方式（pi 在进入 agent 轮之前同步执行，
+	// `bash_bg_task` stop 同一份实现的方式（pi 在进入 agent 轮之前同步执行，
 	// disposition=handled，不进 transcript）。
 	pi.registerCommand("pf-task-stop", {
 		description: "停止一个运行中的后台任务（PF 功能栏停止按钮）",

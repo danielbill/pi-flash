@@ -182,8 +182,7 @@ const BUILTIN_EXT_TOOLS: &[&str] = &["codemode", "tool_search"];
 /// - `pf-subagents`（[`crate::subagents`]）：`subagent`（一个工具五个动作：
 ///   spawn / resume / list / send_message / interrupt）
 /// - `pfctx-manager`（[`crate::pfctx_manager`]）：`pfctx_manager`
-/// - `pf-taskrunner`（[`crate::taskrunner`]）：`run_async` / `query_tasks` /
-///   `stop_task`
+/// - `pf-taskrunner`（095-1）：`bash_bg_task`（一件两 action：list / stop）
 /// - plan 模式扩展（app `mode::PRESENT_PLAN_TOOL`）：`present_plan`
 /// - 计划任务扩展（app `tasks/schedule_task.ts`，046-S6，app 侧 spawn
 ///   `-e` 挂载、不在 dist/pi-flash/extensions）：`schedule_task`
@@ -193,13 +192,11 @@ const BUILTIN_EXT_TOOLS: &[&str] = &["codemode", "tool_search"];
 /// 声明无来源字段，同 [`CORE_TOOLS`] 一样靠名单差集；扩展侧改名由
 /// parity 测试与 app 侧接线测试把关。
 const FLASH_TOOLS: &[&str] = &[
+    "bash_bg_task",
     "pfctx_manager",
     "present_plan",
-    "query_tasks",
-    "run_async",
     "schedule_task",
     "session_recall",
-    "stop_task",
     "subagent",
 ];
 

@@ -28,10 +28,10 @@ function defsFor(dir: string) {
 	return { runner, defs, find, start, ctx: fakeCtx(dir) };
 }
 
-test("工具面就是两件（执行交给 bash 接管），刻意没有 wait_* 与读输出工具", () => {
-	assert.deepEqual(toolNames(), ["query_async_bash_task", "stop_task"]);
+test("工具面就是一件（执行交给 bash 接管），刻意没有 wait_* 与读输出工具", () => {
+	assert.deepEqual(toolNames(), ["bash_bg_task"]);
 	const { defs } = defsFor(makeTmpDir().dir);
-	assert.equal(defs.length, 2);
+	assert.equal(defs.length, 1);
 	assert.ok(!defs.some((d) => /wait|read|poll|status_list/i.test(d.name)));
 	for (const def of defs) assert.equal(def.exposure, "direct");
 });
@@ -63,14 +63,14 @@ test("转后台回执沿用 run_async 话术：给路不只给禁令（单块 \\
 		assert.match(text, /already produced \(first 120s\):\npartial-out/);
 		// PF 渲染把多 text 块/单换行黏成一段，必须用空行分段
 		assert.match(text, /\n\n/);
-		assert.doesNotMatch(text, /query_async_bash_task for status/);
+		assert.doesNotMatch(text, /query_async_bash_task/);
 		runner.stopAll();
 	} finally {
 		cleanup();
 	}
 });
 
-test("query_async_bash_task 全链路：bash 起任务 → 查询 → 输出文件可读（真实子进程）", async () => {
+test("bash_bg_task list 全链路：bash 起任务 → 查询 → 输出文件可读（真实子进程）", async () => {
 	const { dir, cleanup } = makeTmpDir();
 	try {
 		const { runner, find, start, ctx } = defsFor(dir);
@@ -79,7 +79,7 @@ test("query_async_bash_task 全链路：bash 起任务 → 查询 → 输出文�
 			const now = runner.get(snap.taskId);
 			return !!now && now.status !== "running";
 		});
-		const query = await find("query_async_bash_task").execute("call-2", {}, undefined, undefined, ctx);
+		const query = await find("bash_bg_task").execute("call-2", { action: "list" }, undefined, undefined, ctx);
 		const queryText = query.content.map((c) => c.text).join("\n");
 		assert.match(queryText, /tool-hello|echo/);
 		assert.match(queryText, /completed/);
@@ -90,11 +90,11 @@ test("query_async_bash_task 全链路：bash 起任务 → 查询 → 输出文�
 	}
 });
 
-test("stop_task 拒绝未知任务，走 isError", async () => {
+test("bash_bg_task stop 拒绝未知任务，走 isError", async () => {
 	const { dir, cleanup } = makeTmpDir();
 	try {
 		const { find, ctx } = defsFor(dir);
-		const unknown = await find("stop_task").execute("c", { taskId: "task_nope" }, undefined, undefined, ctx);
+		const unknown = await find("bash_bg_task").execute("c", { action: "stop", taskId: "task_nope" }, undefined, undefined, ctx);
 		assert.equal(unknown.isError, true);
 		assert.match(unknown.content[0]?.text ?? "", /unknown taskId/);
 	} finally {
@@ -102,37 +102,40 @@ test("stop_task 拒绝未知任务，走 isError", async () => {
 	}
 });
 
-test("stop_task：运行中 → stopped；已完成 → 明确告知 nothing to stop", async () => {
+test("bash_bg_task stop：运行中 → stopped；已完成 → 明确告知 nothing to stop；未知 action → isError", async () => {
 	const { dir, cleanup } = makeTmpDir();
 	try {
 		const { runner, find, start, ctx } = defsFor(dir);
 		const long = start(nodeDelayedEcho("slow", 30_000));
 		assert.ok(runner.get(long.taskId));
-		const stopped = await find("stop_task").execute("c2", { taskId: long.taskId }, undefined, undefined, ctx);
+		const stopped = await find("bash_bg_task").execute("c2", { action: "stop", taskId: long.taskId }, undefined, undefined, ctx);
 		assert.match(stopped.content[0]?.text ?? "", /Stopped/);
-		const again = await find("stop_task").execute("c3", { taskId: long.taskId }, undefined, undefined, ctx);
+		const again = await find("bash_bg_task").execute("c3", { action: "stop", taskId: long.taskId }, undefined, undefined, ctx);
 		assert.match(again.content[0]?.text ?? "", /nothing to stop/);
 
 		const quick = start(nodeFail("x"));
 		await waitFor(() => runner.get(quick.taskId)?.status === "failed");
 		assert.match(
-			(await find("stop_task").execute("c5", { taskId: quick.taskId }, undefined, undefined, ctx)).content[0]?.text ?? "",
+			(await find("bash_bg_task").execute("c5", { action: "stop", taskId: quick.taskId }, undefined, undefined, ctx)).content[0]?.text ?? "",
 			/already failed/,
 		);
+		const badAction = await find("bash_bg_task").execute("c6", { action: "purge" }, undefined, undefined, ctx);
+		assert.equal(badAction.isError, true);
+		assert.match(badAction.content[0]?.text ?? "", /unknown action/);
 	} finally {
 		cleanup();
 	}
 });
 
-test("query_async_bash_task 支持状态过滤与 limit 上限", async () => {
+test("bash_bg_task list 支持状态过滤与 limit 上限", async () => {
 	const { dir, cleanup } = makeTmpDir();
 	try {
 		const { runner, find, start, ctx } = defsFor(dir);
 		const a = start(nodeEcho("a"));
 		await waitFor(() => runner.get(a.taskId)?.status === "completed");
-		const onlyRunning = await find("query_async_bash_task").execute("c2", { status: "running" }, undefined, undefined, ctx);
+		const onlyRunning = await find("bash_bg_task").execute("c2", { action: "list", status: "running" }, undefined, undefined, ctx);
 		assert.match(onlyRunning.content.map((c) => c.text).join("\n"), /No tasks match/);
-		const capped = await find("query_async_bash_task").execute("c3", { limit: 999 }, undefined, undefined, ctx);
+		const capped = await find("bash_bg_task").execute("c3", { action: "list", limit: 999 }, undefined, undefined, ctx);
 		assert.match(capped.content.map((c) => c.text).join("\n"), /snapshot only/);
 	} finally {
 		cleanup();

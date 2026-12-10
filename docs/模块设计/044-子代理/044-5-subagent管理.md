@@ -148,7 +148,7 @@ X running / Y finished — snapshot only, do not poll: finished children notify 
 (+K earlier agents omitted: the newest 20 are shown)      ← 仅超限时
 ```
 
-**一代理一行、限额 20**（2026-12-10 用户定稿，对齐 `query_async_bash_task` 的「只回最近
+**一代理一行、限额 20**（2026-12-10 用户定稿，对齐 `bash_bg_task` list 的「只回最近
 20 条」）：行按谱系合并（`control.ts` `runList(manager, parentId, lineage)`）——`childId` =
 最新一次运行，`runs` = 运行次数，`phase` / `stopReason` 取最新一次运行（本进程的以
 manager 快照为准，早先进程的取谱系里记的终态）；运行中置顶，其余按最新运行倒序，

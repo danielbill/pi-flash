@@ -162,7 +162,7 @@ $PUI shot D:/ai_workspace/pi-flash/tmp/ui-095-fnbar/fnbar3.png
 
 ## 本卡不做 / 限制（v1 边界）
 
-- 面板**只读**：停止任务仍走模型工具 `stop_task`（PF 侧强杀 pid 需要新的所有权协议）。
+- 面板**只读**：停止任务仍走模型工具 `bash_bg_task` stop（PF 侧强杀 pid 需要新的所有权协议）。
 - 子代理行由 transcript 的 `subagent` 派发块冷启动回放验证；有 `child_id` 的行点击打开
   观察窗由 `PanelAction::OpenSubagent` 代码路径保证，本夹具没有真实 child
   （未跑真实模型派发）。

@@ -22,7 +22,7 @@ export const UPDATED_MIN_INTERVAL_MS = 2000;
 /** settled 行超过此数就轮转（未终态行搬运到新文件头）。 */
 export const SETTLED_ROTATE_CAP = 200;
 
-/** `query_async_bash_task` 单次最多回多少行（防模型一次拉爆上下文；只回最近 N 条）。 */
+/** `bash_bg_task` list 单次最多回多少行（防模型一次拉爆上下文；只回最近 N 条）。 */
 export const MAX_QUERY_ROWS = 20;
 
 /** 前台 `bash` 阻塞预算（**默认 15s**）。

@@ -17,7 +17,7 @@ use crate::session::fn_bar::panel::{self, PanelAction, PanelKind, PanelRow, Stop
 
 use super::ledger::AgentTaskRow;
 
-/// 停止按钮走扩展命令（pf-taskrunner `stop_task` 的同一实现）
+/// 停止按钮走扩展命令（pf-taskrunner `bash_bg_task` stop 的同一实现）
 pub(crate) const STOP_COMMAND: &str = "pf-task-stop";
 
 fn row(r: &AgentTaskRow, now_ms: i64, can_stop: bool) -> PanelRow {
