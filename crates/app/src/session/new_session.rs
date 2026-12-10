@@ -131,9 +131,15 @@ pub(crate) fn page(
         .into_any_element()
 }
 
+/// 加载页居中态的整带抬升（2026-12-13 用户令「居中后抬高 100px」）：带
+/// 顶从 0 上移到 -100px，墨迹中线 = 50% 视口高 - 100px；spinner 不动
+/// （流内居中），落在墨迹下半部——与新会话页「欢迎语压墨迹下半部」同款
+/// 构图关系。
+const LOADING_LIFT: f32 = 100.;
+
 /// PF logo 水印整层（含越界裁剪容器）：新会话页与加载页共用。`v_center`
-/// = false：新会话页构图，墨迹中线 25% 视口高；true：整幅垂直居中（墨迹
-/// 中线 50%），加载页用（spinner 居中压墨迹中心）。调用方根节点需 relative。
+/// = false：新会话页构图，墨迹中线 25% 视口高；true：整幅垂直居中再抬
+/// 100px，加载页用。调用方根节点需 relative。
 pub(crate) fn logo_watermark(
     t: &'static crate::appearance::theme::Theme,
     viewport_h: f32,
@@ -160,11 +166,11 @@ fn logo_backdrop(
 ) -> AnyElement {
     let a = if t.dark { 0x1a } else { 0x10 };
     // 带 = 0..2×墨迹中线（带内居中 ⇒ 中线 = 带高一半）：新会话页 50% 带
-    // ⇒ 中线 25%；居中态满幅带 ⇒ 中线 50%
+    // ⇒ 中线 25%；居中态满幅带顶上移 LOADING_LIFT ⇒ 中线 50%vh - 100px
     let band = if v_center { 1.0 } else { LOGO_BAND };
     div()
         .absolute()
-        .top_0()
+        .top(if v_center { px(-LOADING_LIFT) } else { px(0.) })
         .left_0()
         .right_0()
         .h(relative(band))
