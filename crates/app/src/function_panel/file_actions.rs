@@ -23,6 +23,11 @@ impl Chat {
         if self.ws.changes_only && self.ws.pin_view {
             self.ws.pin_view = false;
         }
+        // 进变更树视图即自动展开（038-4 种子只覆盖首次有数据的刷新，
+        // 中途新出现的变更目录不沾；进视图 = 全展开，可预期）
+        if self.ws.changes_only && self.ws.git_changes_tree {
+            self.seed_changes_tree_expand();
+        }
         self.rebuild_tree();
         self.persist_ui();
         cx.notify();

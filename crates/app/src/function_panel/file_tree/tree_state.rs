@@ -271,6 +271,33 @@ impl Chat {
             .retain(|p| rows.iter().any(|r| same_path(&r.path, p)));
     }
 
+    /// 变更树「自动展开」：把当前变更文件的全部祖先目录收进 expanded_dirs
+    /// （不 rebuild，调用方自接）。调用点只有两类：
+    /// ① refresh_git 首个**有数据**的回执（启动即有变更 → 开机展开；启动
+    ///    时干净树、变更中途才出现 → 首次出现的那笔刷新补播种——种子若
+    ///    空数据即烧掉，之后出现的变更目录永远折叠且树形态点目录是折叠
+    ///    语义，实测 npm/bin 复现）；
+    /// ② 进「只看变更」树形态 / List→Tree 切换（进视图 = 全展开，可预期）。
+    /// 常规刷新（fs 事件连发）不再调：用户手动折叠跨刷新持久。
+    pub(crate) fn seed_changes_tree_expand(&mut self) {
+        let Some(root) = self.ws.tree_root.clone() else {
+            return;
+        };
+        for f in &self.ws.git_files {
+            let Ok(rel) = f.path.strip_prefix(&root) else {
+                continue;
+            };
+            let mut dir = rel.parent();
+            while let Some(d) = dir {
+                if d.as_os_str().is_empty() {
+                    break;
+                }
+                self.ws.expanded_dirs.insert(root.join(d));
+                dir = d.parent();
+            }
+        }
+    }
+
     /// 挂上 fs watcher（递归 watch **树根**；旧句柄 drop 即解除）。切树根/
     /// 切项目时重挂。事件由 startup::spawn_fs_watch_pump 合批后驱动
     /// refresh_git。

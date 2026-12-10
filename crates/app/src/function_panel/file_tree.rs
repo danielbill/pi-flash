@@ -145,6 +145,11 @@ pub(crate) fn files_view(
                     .on_click(move |_, _, cx| {
                         let _ = weak_view.update(cx, |c, cx| {
                             c.ws.git_changes_tree = !c.ws.git_changes_tree;
+                            // 切回树形态即自动展开（与进视图同语义，
+                            // seed_changes_tree_expand 注释）
+                            if c.ws.git_changes_tree {
+                                c.seed_changes_tree_expand();
+                            }
                             c.rebuild_tree();
                             cx.notify();
                         });

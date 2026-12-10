@@ -230,24 +230,15 @@ impl Chat {
                 chat.ws.git_files = files;
                 chat.ws.git_add_del = add_del;
                 chat.ws.has_git_repo = has_repo;
-                // 038-4 Zed 同款初始展开：每个项目首次换入把压缩链目录
-                //（A/B/C）全部展开，变更文件直接可见；与主树展开习惯解耦
+                // 038-4 Zed 同款初始展开：每项目首次换入把变更文件祖先
+                // 目录全部展开，变更文件直接可见；与主树展开习惯解耦
                 //（expanded_dirs 常非空，不能作守卫——曾致进项目不展开）。
-                // 分叉目录仍折叠；之后刷新不再动，用户折叠/展开跨刷新持久
-                if chat.ws.git_tree_seeded.insert(root.clone()) {
-                    for f in &chat.ws.git_files {
-                        let Ok(rel) = f.path.strip_prefix(root.as_path()) else {
-                            continue;
-                        };
-                        let mut dir = rel.parent();
-                        while let Some(d) = dir {
-                            if d.as_os_str().is_empty() {
-                                break;
-                            }
-                            chat.ws.expanded_dirs.insert(root.join(d));
-                            dir = d.parent();
-                        }
-                    }
+                // 种子只在**首个有数据**的回执消费：启动时干净树（空 git_files
+                // 也烧掉种子的话），变更中途出现就永远折叠——实测 npm/bin。
+                // 之后刷新不再动，用户折叠/展开跨刷新持久（重播种点见
+                // seed_changes_tree_expand 注释）
+                if !chat.ws.git_files.is_empty() && chat.ws.git_tree_seeded.insert(root.clone()) {
+                    chat.seed_changes_tree_expand();
                 }
                 // 038-3：变更集变化后勾选集与现存文件取交集——被提交/删除/
                 // 改名的文件不留在勾选里（幽灵路径会让 stage_many 报错）。

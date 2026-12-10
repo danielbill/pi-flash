@@ -485,11 +485,21 @@ fn changes_row(
                 }),
         );
         let dp = row.path.clone();
-        let weak_open = weak.clone();
-        // 039（2026-12-29 定案）：点目录条目 = 打开 diff 页（定位到目录
-        // 内首个变更文件）；勾选只在三态 checkbox 本身（上方 chg-tri）
+        let weak_fold = weak.clone();
+        // 点目录 = 展开/收拢（Zed git panel Tree 同语义；039 的「点目录 =
+        // 开 diff」是扁平列表时代定案——树形态下目录必须有折叠入口，否则
+        // 折叠的目录永不可展开，实测 npm/bin。diff 入口只剩文件行点击。
+        // row.path = 压缩链尾目录，与 flatten_changes_tree 的展开判据
+        //（expanded.contains(tail_dir)）同一把钥匙）；勾选仍在三态
+        // checkbox 本身（上方 chg-tri，stop_propagation 不冒泡）
         el = el.on_click(move |_, _, cx| {
-            let _ = weak_open.update(cx, |c, cx| c.open_git_diff_tab(Some(dp.clone()), cx));
+            let _ = weak_fold.update(cx, |c, cx| {
+                if !c.ws.expanded_dirs.remove(&dp) {
+                    c.ws.expanded_dirs.insert(dp.clone());
+                }
+                c.rebuild_tree();
+                cx.notify();
+            });
         });
         return el
             .child(super::rows::tree_right_click(&weak, &row))
