@@ -628,7 +628,7 @@ fn inline_math_becomes_marker_run() {
 fn render_smoke_all_paths_both_modes() {
     let src = "# 标题\n\n正文 **bold** `code` [link](https://x.y) $E=mc^2$\n\n```rust\nfn a() {}\n```\n\n> 引用 **内粗**\n\n- [x] done\n- [ ] todo\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n---\n";
     for t in crate::appearance::theme::ALL {
-        let el = render(src, &t.1, false);
+        let el = render(src, &t.1, false, &MdTableWidths::default());
         let _ = el.into_any_element();
     }
 }

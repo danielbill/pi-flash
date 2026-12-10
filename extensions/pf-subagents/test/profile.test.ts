@@ -217,7 +217,7 @@ describe("profile loading", () => {
 		assert.equal(profile.tools, "read-only");
 		assert.equal(profile.maxTurns, undefined, "轮次「指定」= 不写 maxTurns（委派方给 maxloop）");
 		assert.deepEqual(profile.skills, [], "skills 关闭（裸键 = 空清单）");
-		assert.match(profile.appendSystemPrompt ?? "", /只读探索员/);
+		assert.match(profile.appendSystemPrompt ?? "", /本地探索员/);
 		assert.equal(profile.source, "<builtin>");
 	});
 
@@ -237,7 +237,7 @@ describe("profile loading", () => {
 		assert.equal(profile.tools, undefined, "no tools key = inherit the delegator's assembly");
 		assert.equal(profile.maxTurns, undefined, "轮次「指定」= 不写 maxTurns");
 		assert.equal(profile.skills, undefined, "skills 继承 = 不写键");
-		assert.match(profile.appendSystemPrompt ?? "", /通用子代理/);
+		assert.match(profile.appendSystemPrompt ?? "", /委派者Clone/);
 		assert.equal(profile.source, "<builtin>");
 	});
 
@@ -250,7 +250,7 @@ describe("profile loading", () => {
 		assert.equal(profile.cwd, "pf-data", "不继承 cwd → PF 数据目录");
 		assert.equal(profile.maxTurns, 5, "摘要机固定 5 轮");
 		assert.deepEqual(profile.skills, [], "skills 关闭");
-		assert.match(profile.appendSystemPrompt ?? "", /摘要机/);
+		assert.match(profile.appendSystemPrompt ?? "", /摘要员/);
 		assert.equal(profile.source, "<builtin>");
 	});
 

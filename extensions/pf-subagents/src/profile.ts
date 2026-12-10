@@ -53,7 +53,7 @@ export const BUILTIN_PROFILE_DOCS: Readonly<Record<string, string>> = {
 	[BUILTIN_IDS.explorer]: [
 		"---",
 		"name: 本地探索者",
-		"description: 只读探索 · 调研与定位",
+		"description: 本地只读探索 · 目录调研、资料收集与定位",
 		"tools: read-only",
 		// 044-0 技能设置三态：键省略 = 继承系统开启集；裸键 = 关闭
 		"skills:",

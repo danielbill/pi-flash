@@ -100,10 +100,15 @@ describe("syncModuleConfig (live reload, config.json is the only source)", () =>
 	after(() => rmSync(dir, { recursive: true, force: true }));
 	beforeEach(() => rmSync(file, { force: true }));
 
+	// 投影链隔离：第三参 dataDir 指向不存在的目录 → ext-context.json 投影 absent
+	// → 走 legacy config.json。不传第三参时默认 pfDataDir()，真机会读到真实投影
+	// （投影优先于 legacy），config.json 里的测试值就被真机设置覆盖了。
+	const noProjection = join(tmpdir(), "pf-subagents-sync-no-projection");
+
 	it("applies capacity and depth from the file", () => {
 		writeFileSync(file, JSON.stringify({ capacity: { default: 5, min: 2, max: 10 }, maxDepth: { default: 2, min: 1, max: 3 } }));
 		const manager = new SubagentManager({ capacity: 3, maxDepth: 1 });
-		syncModuleConfig(manager, dir);
+		syncModuleConfig(manager, dir, noProjection);
 		assert.equal(manager.capacity, 5);
 		assert.equal(manager.maxDepth, 2);
 	});
@@ -111,28 +116,28 @@ describe("syncModuleConfig (live reload, config.json is the only source)", () =>
 	it("honours a max of 10 — the old hardcoded 5 ceiling is gone", () => {
 		writeFileSync(file, JSON.stringify({ capacity: { default: 10, min: 2, max: 10 } }));
 		const manager = new SubagentManager({ capacity: 3, maxDepth: 1 });
-		syncModuleConfig(manager, dir);
+		syncModuleConfig(manager, dir, noProjection);
 		assert.equal(manager.capacity, 10);
 	});
 
 	it("re-reads on every sync, so an edit applies without a restart", () => {
 		const manager = new SubagentManager({ capacity: 3, maxDepth: 1 });
 		writeFileSync(file, JSON.stringify({ capacity: { default: 2, min: 2, max: 10 } }));
-		syncModuleConfig(manager, dir);
+		syncModuleConfig(manager, dir, noProjection);
 		assert.equal(manager.capacity, 2);
 		writeFileSync(file, JSON.stringify({ capacity: { default: 9, min: 2, max: 10 } }));
-		syncModuleConfig(manager, dir);
+		syncModuleConfig(manager, dir, noProjection);
 		assert.equal(manager.capacity, 9);
 	});
 
 	it("keeps current values on a broken/missing file", () => {
 		const manager = new SubagentManager({ capacity: 4, maxDepth: 2 });
 		writeFileSync(file, "{not json");
-		syncModuleConfig(manager, dir);
+		syncModuleConfig(manager, dir, noProjection);
 		assert.equal(manager.capacity, 4);
 		assert.equal(manager.maxDepth, 2);
 		rmSync(file, { force: true });
-		syncModuleConfig(manager, dir);
+		syncModuleConfig(manager, dir, noProjection);
 		assert.equal(manager.capacity, 4);
 	});
 
@@ -143,7 +148,7 @@ describe("syncModuleConfig (live reload, config.json is the only source)", () =>
 		const manager = new SubagentManager({ capacity: 8, maxDepth: 1 });
 		const provider = new ScriptedProvider("scripted");
 		manager.registry.register(provider);
-		syncModuleConfig(manager, dir);
+		syncModuleConfig(manager, dir, noProjection);
 		assert.equal(manager.capacity, 3);
 		const runs = [
 			manager.start(baseRequest()),
@@ -163,7 +168,7 @@ describe("syncModuleConfig (live reload, config.json is the only source)", () =>
 		const manager = new SubagentManager({ capacity: 3, maxDepth: 1 });
 		const provider = new ScriptedProvider("scripted");
 		manager.registry.register(provider);
-		syncModuleConfig(manager, dir);
+		syncModuleConfig(manager, dir, noProjection);
 		assert.equal(manager.capacity, 10);
 		const runs = [0, 1, 2, 3].map(() => manager.start(baseRequest()));
 		await Promise.all(runs);
