@@ -738,6 +738,22 @@
   格式与归属三分法。
 - 验证：单测 `purge_ghosts_drops_only_unbacked_providers`；手工——启动后开一个会话，
   catalog-cache 不含 ds/glm，上组无二者、dds 在分隔线下、freeflow 在上组。
+- 【2026-12-10 废除】该机制拿首条会话答复当全量真值清洗缓存，误杀扩展注册商
+  （freeflow 全局停用期首答复不挂它 → 30 条缓存模型被清 → 冷启动设置页永久失去）。
+  职责移交启动期扩展 sweep（`spawn_ext_catalog_sweep` → `replace_ext_provider_entries`），
+  0.3.2 幽灵场景由 sweep 快照收敛覆盖，见 010-启动.md §2。
+
+## 2026-12-10——freeflow 插件不生效（设置-模型页无该商）✅ 修复
+
+- 根因链：`settings.json` packages 里 `npm:pi-freeflow` 处于停用形态（对象、资源四数组
+  全空）→ 所有新会话不装载 → 无实时答复供给；缓存残留又被首个答复 `purge_ghosts`
+  （局部真值清洗）清掉 → 磁盘/缓存/会话三处皆无 → 启动后设置-模型页无 freeflow。
+  purge 是放大器非源头，但其设计前提（任意首答复 = 全量真相）本身错误，整体废除。
+- 修法：①废除 `purge_ghosts` + `catalog_provisional`（会话答复只增不删）；②启动期
+  扩展 sweep（隐藏 pi 进程挂全部启用全局包，答复 = 扩展商条目全量真值：并入 + 收敛
+  扩展商桶 + 回写 + 刷新）；③用户侧恢复包启用（设置-Pi 扩展开关）。
+- 验证：单测 `replace_ext_entries_sweep_reply_is_whole_truth` / `replace_ext_entries_empty_reply_purges_ext_bucket`
+  （0.3.2 幽灵场景入列回归）；真机——重启不开会话设置页 freeflow 在，停用包重启后消失。
 
 ## 结构债务（0.3.2 口径复核放行）——check_arch 行数红线 5 处超线 ✅ 已偿清
 

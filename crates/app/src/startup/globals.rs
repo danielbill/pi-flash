@@ -25,12 +25,6 @@ pub(crate) struct Globals {
     pub default_tools: Option<Vec<String>>,
     /// 全局插件声明（`settings.json packages`）。
     pub packages: Vec<serde_json::Value>,
-    /// 模型清单仍是缓存种子、尚未经任何会话进程答复校验。首个
-    /// `SessionEvent::Models` 到达时走一次 [`purge_ghosts`] 后清零——缓存里
-    /// 已从 models.json 删除的商（051 测试商 ds/glm 残留）否则永不淘汰：
-    /// `merge_models` 是并集，且它们"不在静态注册表 ∧ 不在 models.json"正好
-    /// 落进设置页「扩展 provider」兜底桶、上组恒入列。
-    pub catalog_provisional: bool,
 }
 
 /// 一个项目的上下文（010-启动.md §5）：启动集合内逐项目装载一次，切项目直接命中。
@@ -109,7 +103,6 @@ pub(crate) fn load_globals() -> Globals {
         global_skill_commands,
         default_tools: pi_link::config::read_default_tools(&settings_path).unwrap_or(None),
         packages: pi_link::config::read_packages(&settings_path).unwrap_or_default(),
-        catalog_provisional: true,
     }
 }
 
@@ -264,21 +257,37 @@ pub(crate) fn merge_models(globals: &mut Globals, rpc: &[ModelInfo]) -> bool {
     changed
 }
 
-/// 首个会话进程答复到达时淘汰缓存幽灵：`globals.models` 里 provider **既不在
-/// 实时答复、也不在 `keep` 集**的条目删掉。`keep` = models.json 账本商 ∪
-/// registry 静态商（有磁盘佐证，不是幽灵）；扩展注册商（freeflow）由实时答复
-/// 佐证。返回是否有删除。只在 `catalog_provisional` 期调一次——之后多 runtime
-/// 答复照旧并集（多 cwd 语义）。
-pub(crate) fn purge_ghosts(
+/// 启动期扩展目录 sweep 的替换语义（替代 2026-12-10 废除的 `purge_ghosts`）。
+///
+/// sweep 进程（挂全部启用全局包的隐藏 pi 进程）的答复是扩展商条目的**全量
+/// 真值**——它装载了全部启用包，是唯一有资格说"哪些扩展商该存在"的目击者：
+/// 「不在静态注册表 ∧ 不在 models.json」的商（= 扩展商桶，含已停用/卸载
+/// 包的残留、已从 models.json 删除的幽灵测试商）按答复快照收敛，答复没
+/// 带来的删除；有磁盘/注册表佐证的商（自定义商、内置商）sweep 无权动。
+/// 答复条目再经 [`merge_models`] 并入（值优先语义同 RPC 答复）。
+/// 返回是否有变化。失败安全由调用方保证：sweep 进程起不来/超时时不调本函数
+/// （宁旧勿误删）。
+pub(crate) fn replace_ext_provider_entries(
     globals: &mut Globals,
-    live: &[ModelInfo],
-    keep: &std::collections::HashSet<String>,
+    sweep: &[ModelInfo],
+    registry_providers: &std::collections::HashSet<String>,
+    models_json_providers: &std::collections::HashSet<String>,
 ) -> bool {
+    let backed = |p: &str| registry_providers.contains(p) || models_json_providers.contains(p);
+    // 扩展商收敛到条目级（provider+id）：答复快照就是该商在 pi 处的目录全量，
+    // 同商内答复没带来的旧条目（下架模型）同轮删除；保留的条目由
+    // merge_models 以 sweep 值覆盖更新（同键答案优先）
+    let sweep_keys: std::collections::HashSet<(&str, &str)> = sweep
+        .iter()
+        .map(|m| (m.provider.as_str(), m.id.as_str()))
+        .collect();
     let before = globals.models.len();
-    globals
-        .models
-        .retain(|m| keep.contains(&m.provider) || live.iter().any(|l| l.provider == m.provider));
-    globals.models.len() != before
+    globals.models.retain(|m| {
+        backed(&m.provider) || sweep_keys.contains(&(m.provider.as_str(), m.id.as_str()))
+    });
+    let purged = globals.models.len() != before;
+    let merged = merge_models(globals, sweep);
+    purged || merged
 }
 
 /// 把 RPC 答到的扩展命令并进全局命令清单（`skill:` 前缀不入全局，skill 走磁盘
@@ -356,7 +365,7 @@ mod tests {
     }
 
     #[test]
-    fn purge_ghosts_drops_only_unbacked_providers() {
+    fn replace_ext_entries_sweep_reply_is_whole_truth() {
         let mk = |provider: &str, id: &str| ModelInfo {
             id: id.into(),
             name: id.into(),
@@ -368,8 +377,13 @@ mod tests {
             input: None,
             cost: None,
         };
-        // 缓存种子：ds/glm = 已从 models.json 删掉的测试商（幽灵）；dds = 账本商；
-        // deepseek = 静态注册表商；freeflow = 扩展商（只有实时答复佐证）
+        let registry: std::collections::HashSet<String> =
+            ["deepseek".to_string()].into_iter().collect();
+        let models_json: std::collections::HashSet<String> =
+            ["dds".to_string()].into_iter().collect();
+        // 缓存种子：ds/glm = 已从 models.json 删掉的测试商（幽灵，0.3.2 回归
+        // 场景）；freeflow = 扩展商（旧快照，含已下架模型）；dds/deepseek 有
+        // 磁盘/注册表佐证，sweep 无权动
         let mut g = Globals {
             models: vec![
                 mk("ds", "deepseek-flash"),
@@ -377,20 +391,72 @@ mod tests {
                 mk("dds", "glm-5.3-flash"),
                 mk("deepseek", "deepseek-chat"),
                 mk("freeflow", "free-pro"),
+                mk("freeflow", "free-stale"),
             ],
-            catalog_provisional: true,
             ..Default::default()
         };
-        let live = vec![mk("freeflow", "free-pro"), mk("deepseek", "deepseek-chat")];
-        let keep: std::collections::HashSet<String> = ["dds".to_string(), "deepseek".to_string()]
-            .into_iter()
-            .collect();
+        // sweep 进程（挂全部启用包）答复：freeflow 只剩 free-pro，另带新商 mimo
+        let sweep = vec![mk("freeflow", "free-pro"), mk("mimo", "mimo-flash")];
 
-        assert!(purge_ghosts(&mut g, &live, &keep));
-        let provs: Vec<&str> = g.models.iter().map(|m| m.provider.as_str()).collect();
-        assert_eq!(provs, vec!["dds", "deepseek", "freeflow"], "只删 ds/glm");
-        // 幽灵已清，再跑一次无删除
-        assert!(!purge_ghosts(&mut g, &live, &keep));
+        assert!(replace_ext_provider_entries(
+            &mut g,
+            &sweep,
+            &registry,
+            &models_json
+        ));
+        let mut keys: Vec<String> = g
+            .models
+            .iter()
+            .map(|m| format!("{}/{}", m.provider, m.id))
+            .collect();
+        keys.sort();
+        assert_eq!(
+            keys,
+            vec![
+                "dds/glm-5.3-flash",      // models.json 商原样
+                "deepseek/deepseek-chat", // 注册表商原样
+                "freeflow/free-pro",      // 答复保留
+                "mimo/mimo-flash",        // 答复新增
+            ],
+            "幽灵 + 停用残留清除，答复快照收敛，佐证商不动"
+        );
+        // 收敛后再跑一次无变化
+        assert!(!replace_ext_provider_entries(
+            &mut g,
+            &sweep,
+            &registry,
+            &models_json
+        ));
+    }
+
+    #[test]
+    fn replace_ext_entries_empty_reply_purges_ext_bucket() {
+        let mk = |provider: &str, id: &str| ModelInfo {
+            id: id.into(),
+            name: id.into(),
+            provider: provider.into(),
+            context_window: None,
+            max_tokens: None,
+            reasoning: None,
+            thinking_level_map: None,
+            input: None,
+            cost: None,
+        };
+        let registry: std::collections::HashSet<String> =
+            ["anthropic".to_string()].into_iter().collect();
+        // 全部扩展包停用后 sweep 答复为空：扩展商桶清空，注册表商不动
+        let mut g = Globals {
+            models: vec![mk("freeflow", "free-pro"), mk("anthropic", "claude-x")],
+            ..Default::default()
+        };
+        assert!(replace_ext_provider_entries(
+            &mut g,
+            &[],
+            &registry,
+            &std::collections::HashSet::new()
+        ));
+        assert_eq!(g.models.len(), 1);
+        assert_eq!(g.models[0].provider, "anthropic");
     }
 
     #[test]

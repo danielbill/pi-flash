@@ -322,6 +322,10 @@ fn spawn_splash_gate(cx: &mut gpui::Context<Chat>) {
             // 的内置商模型目录 → 并进全局态 + 回写 catalog-cache（重启仍在）。
             // 网络探测走后台线程，失败静默，不阻塞揭幕后的任何交互
             c.spawn_builtin_catalog_sweep(cx);
+            // 010-启动.md §4.1（2026-12-10 freeflow 修复）：启动后台 sweep 全部
+            // 启用全局包的隐藏 pi 进程拿模型目录全量真值 → 替代废除的
+            // purge_ghosts；启动后 1-2s 设置页恒有全局插件 Provider
+            c.spawn_ext_catalog_sweep(cx);
             // 081 延迟加载：新版本首启开「更新日志」tab + 后台检查更新
             // （timeout 30s、失败重试 2 次间隔 10min，全程后台线程不阻塞）
             c.spawn_startup_update_hooks(cx);

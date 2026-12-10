@@ -200,7 +200,72 @@ impl Chat {
         })
         .detach();
     }
+
+    /// 启动期扩展目录 sweep（2026-12-10 freeflow 事故修复，替代废除的
+    /// `purge_ghosts`）：起一个隐藏 pi 进程挂**全部启用全局包**，取一条
+    /// `get_available_models` 答复作为扩展商条目的全量真值——并入全局态 +
+    /// 按快照收敛扩展商桶 + 回写缓存 + 刷新设置页。与会话无关：启动后
+    /// 1-2s 设置页恒有全局插件 Provider；停用/卸载包的残留条目同轮清除
+    /// （purge 的原始职责以正确语义完成）。全程后台不碰首帧；进程失败/
+    /// 超时 15s 静默放弃（宁旧勿误删，下轮启动再试）。
+    pub(crate) fn spawn_ext_catalog_sweep(&mut self, cx: &mut Context<Self>) {
+        let sources = pi_link::skills::enabled_sources_in_packages(&self.pool.globals.packages);
+        if sources.is_empty() {
+            return; // 无启用全局包：扩展商桶本就无供给，零新进程
+        }
+        let args: Vec<String> = sources
+            .iter()
+            .flat_map(|s| ["-e".to_string(), s.clone()])
+            .collect();
+        cx.spawn(async move |this, cx| {
+            let swept = cx
+                .background_executor()
+                .spawn(async move { ext_catalog_sweep_process(&args) })
+                .await;
+            let Some(sweep) = swept else { return };
+            let _ = this.update(cx, |c, cx| {
+                // 注册表商佐证集：启动 dump sweep 正常已就绪；未就绪则磁盘
+                // 缓存兜底；两者皆无 → 放弃替换只并入（内置商条目不可被误删）
+                let registry: Option<std::collections::HashSet<String>> = c
+                    .cfg
+                    .provider_registry
+                    .as_deref()
+                    .map(|d| d.providers.iter().map(|p| p.id.clone()).collect())
+                    .or_else(|| {
+                        pi_link::registry::read_cache()
+                            .map(|d| d.providers.iter().map(|p| p.id.clone()).collect())
+                    });
+                let Some(registry) = registry else {
+                    crate::startup::merge_models(&mut c.pool.globals, &sweep);
+                    return;
+                };
+                let doc = crate::Chat::mj_doc();
+                let models_json: std::collections::HashSet<String> =
+                    pi_link::models_json::providers(&doc)
+                        .into_iter()
+                        .map(|(p, _)| p)
+                        .collect();
+                let changed = crate::startup::replace_ext_provider_entries(
+                    &mut c.pool.globals,
+                    &sweep,
+                    &registry,
+                    &models_json,
+                );
+                if changed {
+                    let _ = crate::startup::write_cache(
+                        &c.pool.globals.models,
+                        &c.pool.globals.commands,
+                    );
+                    c.cfg.mc_state =
+                        models_config::compute_state(c.cfg.mc_patterns.as_ref(), &c.mc_refs());
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
 }
+
 impl Chat {
     /// Whether the provider has an api_key credential（detail 头部状态点用；
     /// 侧栏已改 provider logo，不再用凭据状态点缀行）。
@@ -208,4 +273,47 @@ impl Chat {
         // api_key 与 oauth 都算「该商在用」（列表成员资格 = 有凭据）
         self.cfg.mc_creds.iter().any(|(p, _)| p == provider)
     }
+}
+
+/// sweep 阻塞体（后台线程跑）：拉隐藏 pi RPC 进程（`-e` 全部启用全局包）→
+/// 发 `get_available_models` → 等一条成功答复即返回；超时 15s / 进程死亡 /
+/// spawn 失败返回 None（调用方不动缓存）。PiSession Drop 即杀进程树。
+fn ext_catalog_sweep_process(args: &[String]) -> Option<Vec<pi_link::protocol::ModelInfo>> {
+    use std::time::{Duration, Instant};
+    let workdir = pi_link::paths::ensure_dir()?;
+    let arg_refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+    let (session, mut rx) =
+        pi_link::client::spawn(&workdir, &arg_refs, &[], false, false, false).ok()?;
+    if session
+        .send(&pi_link::protocol::Command::GetAvailableModels)
+        .is_err()
+    {
+        return None;
+    }
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let mut result = None;
+    loop {
+        if Instant::now() >= deadline {
+            break;
+        }
+        match rx.try_recv() {
+            Ok(pi_link::protocol::Event::Response {
+                command,
+                success,
+                data,
+                ..
+            }) if command == "get_available_models" => {
+                if success {
+                    result = data.as_ref().map(pi_link::protocol::parse_model_list);
+                }
+                break;
+            }
+            Ok(pi_link::protocol::Event::ProcessExited { .. }) => break,
+            Ok(_) => {}
+            Err(e) if e.is_closed() => break,
+            Err(_) => std::thread::sleep(Duration::from_millis(100)),
+        }
+    }
+    drop(session);
+    result
 }
