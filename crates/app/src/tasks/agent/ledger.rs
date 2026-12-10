@@ -280,6 +280,69 @@ fn read_tail(path: &Path, max_bytes: u64) -> Option<String> {
     Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
+/// 裁决即标记（2026-12-10 用户令，二次修订：标记优于删除）：孤儿翻 lost
+/// 后补写 `settled(status=lost)` 行收口僵尸组——append-only 单行追加，与
+/// 扩展同写法（无重写竞态窗口，原行字节保真）。`"lost"` 是两侧一致的终态
+/// 字面量（扩展 `TERMINAL_STATUSES` 含 lost，重放即收口、轮转预算照常；
+/// PF `from_wire("lost")` → Lost，被标记行不进显示）。并发边界：调用方
+/// 保证属主会话无活 runtime（活会话等扩展 quit stopAll 自愈）。标记行占用
+/// 扩展轮转的 settled 预算 → 会话再活跃时最老的组自然轮出，台账自洁。
+pub(super) fn append_lost_markers(
+    path: &Path,
+    tasks: &[(String, AgentCarrier)],
+) -> std::io::Result<usize> {
+    if tasks.is_empty() {
+        return Ok(0);
+    }
+    // seq 续号：扫现有最大 seq。台账被扩展轮转封顶（KB 级），超限视为
+    // 病态跳过（护 UI 线程；尾读窗里也看不见那批行）
+    const SCAN_MAX_BYTES: u64 = 16 * 1024 * 1024;
+    if std::fs::metadata(path).map(|m| m.len()).unwrap_or(0) > SCAN_MAX_BYTES {
+        return Ok(0);
+    }
+    let text = match std::fs::read_to_string(path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(e) => return Err(e),
+    };
+    let mut max_seq = 0u64;
+    for line in text.lines() {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(line) {
+            if let Some(s) = v.get("seq").and_then(|x| x.as_u64()) {
+                max_seq = max_seq.max(s);
+            }
+        }
+    }
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0);
+    let mut buf = String::new();
+    for (i, (task_id, carrier)) in tasks.iter().enumerate() {
+        let carrier = match carrier {
+            AgentCarrier::Shell => "shell",
+            AgentCarrier::Subagent => "subagent",
+        };
+        let line = serde_json::json!({
+            "ts": ts,
+            "seq": max_seq + 1 + i as u64,
+            "type": "settled",
+            "taskId": task_id,
+            "carrier": carrier,
+            "status": "lost",
+            "stopReason": "orphan-adjudicated",
+        });
+        buf.push_str(&line.to_string());
+        buf.push('\n');
+    }
+    use std::io::Write as _;
+    std::fs::OpenOptions::new()
+        .append(true)
+        .open(path)?
+        .write_all(buf.as_bytes())?;
+    Ok(tasks.len())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -380,5 +443,67 @@ mod tests {
     fn unknown_terminal_maps_to_lost() {
         assert_eq!(AgentStatus::from_wire("weird"), AgentStatus::Lost);
         assert!(AgentStatus::from_wire("running").is_running());
+    }
+
+    #[test]
+    fn append_lost_markers_appends_terminal_rows() {
+        let dir = std::env::temp_dir().join(format!("pf-ledger-mark-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("t.jsonl");
+        let shell = r#"{"ts":1,"type":"started","taskId":"t1","command":"x","pid":1,"startedAt":1,"seq":1}"#;
+        let sub = r#"{"ts":2,"type":"started","taskId":"sub:c1.jsonl","carrier":"subagent","command":"","pid":2,"startedAt":2,"seq":2}"#;
+        let done = r#"{"ts":3,"type":"settled","taskId":"t2","status":"completed","seq":9}"#;
+        std::fs::write(&p, format!("{shell}\n{sub}\n{done}\n")).unwrap();
+        let n = append_lost_markers(
+            &p,
+            &[
+                ("t1".to_string(), AgentCarrier::Shell),
+                ("sub:c1.jsonl".to_string(), AgentCarrier::Subagent),
+            ],
+        )
+        .unwrap();
+        assert_eq!(n, 2);
+        let text = std::fs::read_to_string(&p).unwrap();
+        // 原行字节保真（append-only，不重写）
+        assert!(text.starts_with(&format!("{shell}\n{sub}\n{done}\n")));
+        // 追加两行 settled(lost)，seq 续号（max=9 → 10,11）
+        let extras: Vec<_> = text
+            .lines()
+            .skip(3)
+            .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap())
+            .collect();
+        assert_eq!(extras.len(), 2);
+        assert_eq!(extras[0]["taskId"], "t1");
+        assert_eq!(extras[0]["status"], "lost");
+        assert_eq!(extras[0]["carrier"], "shell");
+        assert_eq!(extras[0]["seq"], 10);
+        assert_eq!(extras[1]["taskId"], "sub:c1.jsonl");
+        assert_eq!(extras[1]["carrier"], "subagent");
+        // 重投影：僵尸行收口为 Lost，载体不被标记行改写
+        let rows = parse(&text);
+        let t1 = rows.iter().find(|r| r.task_id == "t1").unwrap();
+        assert!(matches!(t1.status, AgentStatus::Lost));
+        assert_eq!(t1.carrier, AgentCarrier::Shell);
+        let c1 = rows.iter().find(|r| r.task_id == "sub:c1.jsonl").unwrap();
+        assert!(matches!(c1.status, AgentStatus::Lost));
+        assert_eq!(c1.carrier, AgentCarrier::Subagent);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn append_lost_markers_missing_or_empty_tasks_is_ok() {
+        let dir = std::env::temp_dir().join(format!("pf-ledger-mark2-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let miss = dir.join("missing.jsonl");
+        let _ = std::fs::remove_file(&miss);
+        assert_eq!(
+            append_lost_markers(&miss, &[("t".into(), AgentCarrier::Shell)]).unwrap(),
+            0
+        );
+        let empty = dir.join("empty.jsonl");
+        std::fs::write(&empty, "").unwrap();
+        assert_eq!(append_lost_markers(&empty, &[]).unwrap(), 0);
+        assert_eq!(std::fs::read_to_string(&empty).unwrap(), "");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

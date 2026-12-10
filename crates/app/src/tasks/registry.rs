@@ -374,10 +374,10 @@ impl crate::Chat {
         // 聚合视图（决策 #22，与 095-1 面板同口径）
         for (session, rows) in self.agent_tasks.index.entries() {
             let _ = session;
-            for row in rows
-                .iter()
-                .filter(|r| r.carrier == crate::tasks::agent::ledger::AgentCarrier::Shell)
-            {
+            for row in rows.iter().filter(|r| {
+                r.carrier == crate::tasks::agent::ledger::AgentCarrier::Shell
+                    && !matches!(r.status, TaskStatus::Lost)
+            }) {
                 inputs.push(from_agent_row(row));
             }
         }

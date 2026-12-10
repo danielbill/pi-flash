@@ -175,8 +175,15 @@ impl AgentTaskIndex {
     }
 
     /// 1s 节拍：刷新清单圈 + 观察圈。`force` 跳过门控（面板打开 / 事件后
-    /// 立刻取数，泵 120ms 内生效）。
-    pub(crate) fn tick(&mut self, sessions: &[PathBuf], now_ms: i64, force: bool) -> TickOutcome {
+    /// 立刻取数，泵 120ms 内生效）。`live` = 本 PF 实例的活会话文件清单
+    /// （裁决即标记的守卫：活会话不动台账，见 `mark_lost_tasks`）。
+    pub(crate) fn tick(
+        &mut self,
+        sessions: &[PathBuf],
+        now_ms: i64,
+        force: bool,
+        live: &[PathBuf],
+    ) -> TickOutcome {
         if !force && now_ms - self.last_probe_ms < PROBE_MS {
             return TickOutcome::NONE;
         }
@@ -190,7 +197,7 @@ impl AgentTaskIndex {
 
         let mut out = TickOutcome::NONE;
         for path in sessions {
-            let r = self.probe_entry(path);
+            let r = self.probe_entry(path, live);
             out.count_changed |= r.0;
             out.rows_changed |= r.1;
         }
@@ -200,7 +207,7 @@ impl AgentTaskIndex {
                 // 清单圈会话由上面那轮管养，观察保护不再需要
                 continue;
             }
-            let (c, r) = self.probe_entry(&path);
+            let (c, r) = self.probe_entry(&path, live);
             out.count_changed |= c;
             out.rows_changed |= r;
             let entry = self.map.entry(path.clone()).or_default();
@@ -231,7 +238,7 @@ impl AgentTaskIndex {
 
     /// 单会话探测：stat 签名 →（变了或深读）读文件重投影；没变但有常驻行
     /// 则孤儿探活。返回 `(计数是否变化, 行是否变化)`。
-    fn probe_entry(&mut self, path: &Path) -> (bool, bool) {
+    fn probe_entry(&mut self, path: &Path, live: &[PathBuf]) -> (bool, bool) {
         let __t = std::time::Instant::now();
         let sig = super::ledger_sig(&pi_link::paths::agent_task_ledger_path(path));
         let deep_wanted = self.deep.as_deref() == Some(path);
@@ -243,7 +250,11 @@ impl AgentTaskIndex {
         if entry.sig == sig && !(deep_wanted && !entry.deep) {
             // 签名没变但还有活：孤儿探活（pid 死了台账未必补 settled）
             let lost = super::orphan::apply(&mut entry.rows);
-            return (lost > 0, lost > 0);
+            if !lost.is_empty() {
+                mark_lost_tasks(path, &lost, live);
+                return (true, true);
+            }
+            return (false, false);
         }
 
         // 签名变了 / 首见有台账 / 深读升级：唯一读盘点
@@ -258,12 +269,12 @@ impl AgentTaskIndex {
             entry.deep = true;
         }
         let lost = super::orphan::apply(&mut rows);
-        if lost > 0 {
-            // 只进日志：视图裁决不写台账，避免与扩展双写
+        if !lost.is_empty() {
             pf_context::log(
                 "agent_tasks",
-                &format!("orphan adjudication: {lost} task(s) marked lost"),
+                &format!("orphan adjudication: {} task(s) marked lost", lost.len()),
             );
+            mark_lost_tasks(path, &lost, live);
         }
         let was = entry.running();
         // 结算行也留着：聚合视图（095-0-B）要历史；`shape` 已把每会话历史
@@ -274,6 +285,46 @@ impl AgentTaskIndex {
     }
 }
 
+/// 裁决即标记：孤儿翻 lost 后给台账补 settled(lost) 收口行（内存视图已同
+/// 步翻失，下拍重读投影收口，计数无回弹；被标记行从显示面隐藏）。
+///
+/// 活会话守卫：属主还在本 PF 的 runtime 池里就不动盘——扩展的 registry
+/// 里还持着这些任务的恢复快照，quit 时 stopAll 会补 settled 自愈；PF 若
+/// 在此刻追加行会跟扩展追加行交错。死会话无写者，追加安全；标记行与扩展
+/// 同为 append-only 单行写，即便两 PF 实例同扩同库也只是重复标记，重放幂等。
+fn mark_lost_tasks(path: &Path, tasks: &[(String, super::ledger::AgentCarrier)], live: &[PathBuf]) {
+    if tasks.is_empty() {
+        return;
+    }
+    if live.iter().any(|p| p == path) {
+        pf_context::log(
+            "agent_tasks",
+            &format!(
+                "orphan mark skipped (session live, quit 自愈): {}",
+                path.display()
+            ),
+        );
+        return;
+    }
+    let ledger = pi_link::paths::agent_task_ledger_path(path);
+    match super::ledger::append_lost_markers(&ledger, tasks) {
+        Ok(n) if n > 0 => pf_context::log(
+            "agent_tasks",
+            &format!(
+                "orphan mark: {} settled(lost) row(s) for {} zombie task(s) in {}",
+                n,
+                tasks.len(),
+                ledger.display()
+            ),
+        ),
+        Ok(_) => {}
+        Err(e) => pf_context::log(
+            "agent_tasks",
+            &format!("orphan mark failed ({e}): {}", ledger.display()),
+        ),
+    }
+}
+
 impl Chat {
     /// 当前活跃会话文件（程序派生：活动 runtime 的会话；不来自任何输入）
     pub(crate) fn agent_tasks_session(&self, cx: &gpui::Context<Self>) -> Option<PathBuf> {
@@ -281,6 +332,15 @@ impl Chat {
             .runtimes
             .get(&self.pool.active_key)
             .and_then(|rt| rt.read(cx).file.clone())
+    }
+
+    /// 本 PF 实例的活会话清单（`mark_lost_tasks` 的守卫输入）
+    fn agent_tasks_live(&self, cx: &gpui::Context<Self>) -> Vec<PathBuf> {
+        self.pool
+            .runtimes
+            .values()
+            .filter_map(|rt| rt.read(cx).file.clone())
+            .collect()
     }
 
     /// 探测清单 = psp 全部会话 ∪ 当前会话（面板属主可能不在 psp 清单里，
@@ -303,6 +363,7 @@ impl Chat {
     /// 唯一的「现在重读」入口：同步属主 + 深读目标 + 强制节拍。
     /// 面板打开、pif-ui 操作、切会话、事件驱动都走这里。
     pub(crate) fn agent_tasks_sync(&mut self, cx: &mut gpui::Context<Self>) {
+        let live = self.agent_tasks_live(cx);
         self.agent_tasks.owner = self.agent_tasks_session(cx);
         let deep = if self.agent_tasks.open {
             self.agent_tasks.owner.clone()
@@ -312,7 +373,7 @@ impl Chat {
         self.agent_tasks.index.set_deep(deep.as_deref());
         let sessions = self.agent_tasks_probe_set();
         let now = crate::services::format::now_ms();
-        let _ = self.agent_tasks.index.tick(&sessions, now, true);
+        let _ = self.agent_tasks.index.tick(&sessions, now, true, &live);
         cx.notify();
     }
 
@@ -368,6 +429,7 @@ impl Chat {
     /// - psp 行 / topbar：计数变化才重绘；
     /// - 面板开着：行变化重绘，并在有运行中任务时 1s 刷 elapsed。
     pub(crate) fn agent_tasks_tick(&mut self, now_ms: i64, cx: &mut gpui::Context<Self>) -> bool {
+        let live = self.agent_tasks_live(cx);
         let session = self.agent_tasks_session(cx);
         let mut dirty = false;
         if session != self.agent_tasks.owner {
@@ -380,7 +442,7 @@ impl Chat {
             self.agent_tasks.index.set_deep(owner.as_deref());
         }
         let sessions = self.agent_tasks_probe_set();
-        let out = self.agent_tasks.index.tick(&sessions, now_ms, false);
+        let out = self.agent_tasks.index.tick(&sessions, now_ms, false, &live);
         if out.count_changed || (self.agent_tasks.open && out.rows_changed) {
             dirty = true;
         }
@@ -482,7 +544,7 @@ mod tests {
         );
         let s = session_with_ledger(&dir, "mix", &body);
         let mut idx = AgentTaskIndex::default();
-        idx.tick(std::slice::from_ref(&s), PROBE_MS, false);
+        idx.tick(std::slice::from_ref(&s), PROBE_MS, false, &[]);
         use super::super::ledger::AgentCarrier;
         // 同一张流水，载体分开计数
         assert_eq!(idx.count_by(&s, AgentCarrier::Shell), 1);
@@ -519,7 +581,7 @@ mod tests {
         chat_state.owner = Some(s.clone());
         chat_state
             .index
-            .tick(std::slice::from_ref(&s), PROBE_MS, false);
+            .tick(std::slice::from_ref(&s), PROBE_MS, false, &[]);
         use super::super::ledger::AgentCarrier;
         let rows = chat_state.rows();
         assert_eq!(rows.len(), 1, "子代理行不进 095-1 面板");
@@ -537,7 +599,7 @@ mod tests {
         let body = format!("{}\n{}\n", sub_started_line("c1.jsonl", pid), ledger_line);
         let s = session_with_ledger(&dir, "cs", &body);
         let mut idx = AgentTaskIndex::default();
-        idx.tick(std::slice::from_ref(&s), PROBE_MS, false);
+        idx.tick(std::slice::from_ref(&s), PROBE_MS, false, &[]);
         use super::super::ledger::AgentCarrier;
         assert_eq!(
             idx.count_by(&s, AgentCarrier::Subagent),
@@ -554,7 +616,7 @@ mod tests {
         let body = r#"{"type":"settled","taskId":"sub:c9.jsonl","seq":4,"carrier":"subagent","status":"failed","outputBytes":0}"#;
         let s = session_with_ledger(&dir, "co", body);
         let mut idx = AgentTaskIndex::default();
-        idx.tick(std::slice::from_ref(&s), PROBE_MS, false);
+        idx.tick(std::slice::from_ref(&s), PROBE_MS, false, &[]);
         use super::super::ledger::AgentCarrier;
         let rows = idx.rows_of(&s);
         assert_eq!(rows.len(), 1);
@@ -567,13 +629,13 @@ mod tests {
         let dir = tmpdir("settle");
         let s = session_with_ledger(&dir, "a", &started_line("t1", std::process::id()));
         let mut idx = AgentTaskIndex::default();
-        let out = idx.tick(std::slice::from_ref(&s), PROBE_MS, false);
+        let out = idx.tick(std::slice::from_ref(&s), PROBE_MS, false, &[]);
         assert!(out.count_changed);
         assert_eq!(count_by_shell(&idx, &s), 1);
         assert_eq!(total_running_by_shell(&idx), 1);
         assert_eq!(idx.rows_of(&s).len(), 1);
         // 台账没变再拍：不变化（不 notify）
-        let out = idx.tick(std::slice::from_ref(&s), PROBE_MS * 2, false);
+        let out = idx.tick(std::slice::from_ref(&s), PROBE_MS * 2, false, &[]);
         assert!(!out.any());
         // settled 落盘（len+mtime 变）：计数归零并通知
         let ledger = pi_link::paths::agent_task_ledger_path(&s);
@@ -581,7 +643,7 @@ mod tests {
         body.push('\n');
         body.push_str(&settled_line("t1", "completed"));
         std::fs::write(&ledger, body).unwrap();
-        let out = idx.tick(std::slice::from_ref(&s), PROBE_MS * 3, false);
+        let out = idx.tick(std::slice::from_ref(&s), PROBE_MS * 3, false, &[]);
         assert!(out.count_changed);
         assert_eq!(count_by_shell(&idx, &s), 0);
         assert_eq!(total_running_by_shell(&idx), 0);
@@ -596,14 +658,14 @@ mod tests {
         let s = session_with_ledger(&dir, "deep", &started_line("t1", std::process::id()));
         let mut idx = AgentTaskIndex::default();
         idx.set_deep(Some(&s));
-        idx.tick(std::slice::from_ref(&s), PROBE_MS, false);
+        idx.tick(std::slice::from_ref(&s), PROBE_MS, false, &[]);
         assert_eq!(idx.rows_of(&s).len(), 1);
         let ledger = pi_link::paths::agent_task_ledger_path(&s);
         let mut body = std::fs::read_to_string(&ledger).unwrap();
         body.push('\n');
         body.push_str(&settled_line("t1", "completed"));
         std::fs::write(&ledger, body).unwrap();
-        idx.tick(std::slice::from_ref(&s), PROBE_MS * 2, false);
+        idx.tick(std::slice::from_ref(&s), PROBE_MS * 2, false, &[]);
         assert_eq!(count_by_shell(&idx, &s), 0);
         // 深读入口保持历史行（面板要看结算记录），计数仍为 0
         assert_eq!(idx.rows_of(&s).len(), 1);
@@ -616,7 +678,7 @@ mod tests {
         let s = session_with_ledger(&dir, "b", &started_line("t1", std::process::id()));
         let mut idx = AgentTaskIndex::default();
         assert!(
-            idx.tick(std::slice::from_ref(&s), PROBE_MS, false)
+            idx.tick(std::slice::from_ref(&s), PROBE_MS, false, &[])
                 .count_changed
         );
         assert_eq!(count_by_shell(&idx, &s), 1);
@@ -625,13 +687,13 @@ mod tests {
         // 容错窗：连续 PROBE_FAIL_GRACE 拍假才翻（活任务瞬时探活假不误标）
         let e = idx.map.get_mut(&s).unwrap();
         e.rows[0].pid = Some(4_000_000);
-        let out = idx.tick(std::slice::from_ref(&s), PROBE_MS * 2, false);
+        let out = idx.tick(std::slice::from_ref(&s), PROBE_MS * 2, false, &[]);
         assert!(!out.any(), "容错窗内保持 running，静默无通知");
         assert_eq!(count_by_shell(&idx, &s), 1);
-        let out = idx.tick(std::slice::from_ref(&s), PROBE_MS * 3, false);
+        let out = idx.tick(std::slice::from_ref(&s), PROBE_MS * 3, false, &[]);
         assert!(!out.any());
         assert_eq!(count_by_shell(&idx, &s), 1);
-        let out = idx.tick(std::slice::from_ref(&s), PROBE_MS * 4, false);
+        let out = idx.tick(std::slice::from_ref(&s), PROBE_MS * 4, false, &[]);
         assert!(out.count_changed && out.rows_changed);
         assert_eq!(count_by_shell(&idx, &s), 0);
     }
@@ -644,12 +706,12 @@ mod tests {
         let s = session_with_ledger(&dir, "d", &started_line("t1", std::process::id()));
         let mut idx = AgentTaskIndex::default();
         let list = vec![bare.clone(), s.clone()];
-        assert!(idx.tick(&list, PROBE_MS, false).count_changed);
+        assert!(idx.tick(&list, PROBE_MS, false, &[]).count_changed);
         assert_eq!(count_by_shell(&idx, &bare), 0); // 无台账 = 恒 0
         assert_eq!(count_by_shell(&idx, &s), 1);
         // 清单收缩：条目被 GC，老键查表落空
         assert!(
-            !idx.tick(std::slice::from_ref(&bare), PROBE_MS * 2, false)
+            !idx.tick(std::slice::from_ref(&bare), PROBE_MS * 2, false, &[])
                 .any()
         );
         assert!(idx.map.get(&s).is_none());
@@ -662,18 +724,18 @@ mod tests {
         let mut idx = AgentTaskIndex::default();
         // 同拍窗口内的第二次 tick 直接短路（哪怕台账已变）
         assert!(
-            idx.tick(std::slice::from_ref(&s), PROBE_MS, false)
+            idx.tick(std::slice::from_ref(&s), PROBE_MS, false, &[])
                 .count_changed
         );
         let ledger = pi_link::paths::agent_task_ledger_path(&s);
         std::fs::write(&ledger, settled_line("t1", "failed")).unwrap();
         assert!(
-            !idx.tick(std::slice::from_ref(&s), PROBE_MS + 100, false)
+            !idx.tick(std::slice::from_ref(&s), PROBE_MS + 100, false, &[])
                 .any()
         );
         assert_eq!(count_by_shell(&idx, &s), 1); // 仍是旧投影
         // force 跳门控（面板打开/事件后立刻取数）
-        let out = idx.tick(std::slice::from_ref(&s), PROBE_MS + 100, true);
+        let out = idx.tick(std::slice::from_ref(&s), PROBE_MS + 100, true, &[]);
         assert!(out.count_changed);
         assert_eq!(count_by_shell(&idx, &s), 0);
     }
@@ -685,11 +747,11 @@ mod tests {
         let dir = tmpdir("dead");
         let s = session_with_ledger(&dir, "f", &started_line("t1", 4_000_000));
         let mut idx = AgentTaskIndex::default();
-        let out = idx.tick(std::slice::from_ref(&s), PROBE_MS, false);
+        let out = idx.tick(std::slice::from_ref(&s), PROBE_MS, false, &[]);
         assert!(out.count_changed, "首拍在容错窗内：短暂点亮");
         assert_eq!(count_by_shell(&idx, &s), 1);
-        idx.tick(std::slice::from_ref(&s), PROBE_MS * 2, false);
-        let out = idx.tick(std::slice::from_ref(&s), PROBE_MS * 3, false);
+        idx.tick(std::slice::from_ref(&s), PROBE_MS * 2, false, &[]);
+        let out = idx.tick(std::slice::from_ref(&s), PROBE_MS * 3, false, &[]);
         assert!(out.count_changed && out.rows_changed, "第 3 拍翻 Lost");
         assert_eq!(count_by_shell(&idx, &s), 0);
         assert_eq!(total_running_by_shell(&idx), 0);
@@ -710,7 +772,7 @@ mod tests {
         let mut idx = AgentTaskIndex::default();
         // 隐藏会话不在清单：只 tick 清单时看不见它
         assert!(
-            idx.tick(std::slice::from_ref(&listed), PROBE_MS, false)
+            idx.tick(std::slice::from_ref(&listed), PROBE_MS, false, &[])
                 .count_changed
         );
         assert_eq!(count_by_shell(&idx, &hidden), 0);
@@ -718,7 +780,7 @@ mod tests {
         // S7 事件到达：note 进观察圈 → 下拍即点亮，总数求和
         idx.note_session(&hidden);
         assert!(
-            idx.tick(std::slice::from_ref(&listed), PROBE_MS * 2, false)
+            idx.tick(std::slice::from_ref(&listed), PROBE_MS * 2, false, &[])
                 .count_changed
         );
         assert_eq!(count_by_shell(&idx, &hidden), 1);
@@ -728,7 +790,7 @@ mod tests {
         std::fs::write(&ledger, settled_line("t2", "completed")).unwrap();
         idx.note_session(&hidden);
         assert!(
-            idx.tick(std::slice::from_ref(&listed), PROBE_MS * 3, false)
+            idx.tick(std::slice::from_ref(&listed), PROBE_MS * 3, false, &[])
                 .count_changed
         );
         assert_eq!(count_by_shell(&idx, &hidden), 0);
@@ -747,11 +809,11 @@ mod tests {
         // 首拍是「行变化」重置，之后连续 OBSERVED_TTL_PROBES 拍才算退休
         for _ in 0..OBSERVED_TTL_PROBES {
             now += PROBE_MS;
-            idx.tick(std::slice::from_ref(&listed), now, false);
+            idx.tick(std::slice::from_ref(&listed), now, false, &[]);
             assert!(idx.observed.contains(&quiet), "拍 {now} 不该撤");
         }
         now += PROBE_MS;
-        idx.tick(std::slice::from_ref(&listed), now, false);
+        idx.tick(std::slice::from_ref(&listed), now, false, &[]);
         assert!(!idx.observed.contains(&quiet));
         assert!(idx.map.get(&quiet).is_none());
         // 有活的观察条目不退休
@@ -759,7 +821,7 @@ mod tests {
         idx.note_session(&hidden_live);
         for _ in 0..(OBSERVED_TTL_PROBES + 5) {
             now += PROBE_MS;
-            idx.tick(std::slice::from_ref(&listed), now, false);
+            idx.tick(std::slice::from_ref(&listed), now, false, &[]);
         }
         assert!(idx.observed.contains(&hidden_live));
         assert_eq!(count_by_shell(&idx, &hidden_live), 1);
@@ -774,16 +836,16 @@ mod tests {
         stash_baseline(vec![stale.clone()]);
         let mut idx = AgentTaskIndex::default();
         assert!(
-            idx.tick(std::slice::from_ref(&listed), PROBE_MS, false)
+            idx.tick(std::slice::from_ref(&listed), PROBE_MS, false, &[])
                 .count_changed
         );
         // 容错窗内死 pid 行短暂点亮，过窗（连续 3 拍）后裁决归零
-        idx.tick(std::slice::from_ref(&listed), PROBE_MS * 2, false);
-        idx.tick(std::slice::from_ref(&listed), PROBE_MS * 3, false);
+        idx.tick(std::slice::from_ref(&listed), PROBE_MS * 2, false, &[]);
+        idx.tick(std::slice::from_ref(&listed), PROBE_MS * 3, false, &[]);
         assert_eq!(count_by_shell(&idx, &stale), 0); // 死 pid 裁决，不点亮
         assert!(idx.observed.contains(&stale)); // 但进了观察圈
         stash_baseline(vec![]); // 空基线不炸不覆盖
-        idx.tick(std::slice::from_ref(&listed), PROBE_MS * 4, false);
+        idx.tick(std::slice::from_ref(&listed), PROBE_MS * 4, false, &[]);
     }
 
     /// 聚合视图派生：entries() 给出全部非空投影（唯一数据面）
@@ -794,9 +856,88 @@ mod tests {
         let b = session_with_ledger(&dir, "o", &settled_line("t2", "completed"));
         let mut idx = AgentTaskIndex::default();
         idx.note_session(&b);
-        idx.tick(&[a.clone(), b.clone()], PROBE_MS, false);
+        idx.tick(&[a.clone(), b.clone()], PROBE_MS, false, &[]);
         let mut seen: Vec<&Path> = idx.entries().map(|(p, _)| p).collect();
         seen.sort();
         assert_eq!(seen.len(), 2, "两条投影都该在");
+    }
+
+    /// 裁决即标记：死 pid 僵尸组过完容错窗后，磁盘台账尾部追加
+    /// settled(lost) 标记行（append-only，原行字节保真）；下一拍重读投影
+    /// 收口为 Lost，运行计数不回弹
+    #[test]
+    fn zombie_rows_marked_in_ledger() {
+        let dir = tmpdir("mark");
+        let zomb = started_line("zomb", 4_000_000);
+        let alive = started_line("alive", std::process::id());
+        let fin = settled_line("fin", "completed");
+        let s = session_with_ledger(&dir, "p", &format!("{zomb}\n{alive}\n{fin}\n"));
+        let ledger = pi_link::paths::agent_task_ledger_path(&s);
+        let mut idx = AgentTaskIndex::default();
+        // 容错窗三拍（首拍读盘 + 两拍缓存探活）
+        idx.tick(std::slice::from_ref(&s), PROBE_MS, false, &[]);
+        idx.tick(std::slice::from_ref(&s), PROBE_MS * 2, false, &[]);
+        let out = idx.tick(std::slice::from_ref(&s), PROBE_MS * 3, false, &[]);
+        assert!(out.count_changed && out.rows_changed, "第 3 拍翻 Lost");
+        // 磁盘：原三行字节保真，尾部追加标记行（seq 续号）
+        let on_disk = std::fs::read_to_string(&ledger).unwrap();
+        let prefix = format!("{zomb}\n{alive}\n{fin}\n");
+        assert!(on_disk.starts_with(&prefix), "append-only 不重写原行");
+        let extra = &on_disk[prefix.len()..];
+        assert!(
+            extra.contains("\"taskId\":\"zomb\"") && extra.contains("\"status\":\"lost\""),
+            "尾部应有 zomb 的 settled(lost) 标记行"
+        );
+        assert!(extra.contains("\"seq\":3"), "seq 续号（fin 用了 seq:2）");
+        // 下一拍重读：投影收口为 Lost（不删行），运行计数不回弹
+        idx.tick(std::slice::from_ref(&s), PROBE_MS * 4, false, &[]);
+        let rows = idx.rows_of(&s);
+        assert_eq!(rows.len(), 3);
+        let zomb_row = rows.iter().find(|r| r.task_id == "zomb").unwrap();
+        assert!(matches!(
+            zomb_row.status,
+            pf_context::domain::tasks::TaskStatus::Lost
+        ));
+        assert_eq!(count_by_shell(&idx, &s), 1);
+        assert_eq!(total_running_by_shell(&idx), 1);
+    }
+
+    /// 被标记 lost 的行不再显示（面板 rows() 同时滤内存翻失与磁盘标记两来路）
+    #[test]
+    fn lost_rows_hidden_from_panel_rows() {
+        let dir = tmpdir("hide");
+        let s = session_with_ledger(&dir, "h", &started_line("zomb", 4_000_000));
+        let mut st = crate::tasks::agent::AgentTasksState::default();
+        st.owner = Some(s.clone());
+        st.index
+            .tick(std::slice::from_ref(&s), PROBE_MS, false, &[]);
+        st.index
+            .tick(std::slice::from_ref(&s), PROBE_MS * 2, false, &[]);
+        st.index
+            .tick(std::slice::from_ref(&s), PROBE_MS * 3, false, &[]);
+        assert_eq!(st.running_count(), 0);
+        assert!(st.rows().is_empty(), "翻 lost 即从面板隐藏");
+    }
+
+    /// 活会话守卫：属主在本 PF runtime 池里时只翻视图不写盘，磁盘原样
+    #[test]
+    fn live_session_zombies_not_marked() {
+        let dir = tmpdir("mark-live");
+        let zomb = started_line("zomb", 4_000_000);
+        let s = session_with_ledger(&dir, "pl", &format!("{zomb}\n"));
+        let ledger = pi_link::paths::agent_task_ledger_path(&s);
+        let mut idx = AgentTaskIndex::default();
+        let live = vec![s.clone()];
+        idx.tick(std::slice::from_ref(&s), PROBE_MS, false, &live);
+        idx.tick(std::slice::from_ref(&s), PROBE_MS * 2, false, &live);
+        let out = idx.tick(std::slice::from_ref(&s), PROBE_MS * 3, false, &live);
+        assert!(out.count_changed);
+        // 视图已翻 Lost…
+        assert_eq!(count_by_shell(&idx, &s), 0);
+        // …但磁盘一字未动（扩展 quit stopAll 会补 settled 自愈）
+        assert_eq!(
+            std::fs::read_to_string(&ledger).unwrap(),
+            format!("{zomb}\n")
+        );
     }
 }

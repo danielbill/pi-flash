@@ -2,9 +2,13 @@
 //! 自动任务**平级不合并**——task 与 session 互嵌，归属在任务域）。
 //!
 //! 数据面只有一处：会话旁的 `tasks.jsonl`（扩展写的 append-only 台账）。
-//! 本模块只读、只派生视图：
+//! 本模块只派生视图；唯一写动作是孤儿裁决的 settled(lost) 标记行（见
+//! [`orphan`]）：
 //! - [`ledger`]：台账全文 → 视图行（started 建、updated 补、settled 收口）；
-//! - [`orphan`]：running 行 pid 探活，死了判 lost（只改视图，不写台账）；
+//! - [`orphan`]：running 行 pid 探活，死了判 lost；判定即标记（2026-12-10）
+//!   ——补写 settled(lost) 行收口僵尸组（`ledger::append_lost_markers`，
+//!   append-only，仅无活 runtime 会话；活会话不动盘等扩展 quit stopAll
+//!   自愈）；被标记行不再显示（面板/聚合过滤 Lost）；
 //! - [`index`]：**PF 侧唯一台账投影**（单会话行 / 全 PF 总数 / 面板行 /
 //!   聚合视图全从这里查；读盘路径结构性唯一，见该文件模块注释）；
 //! - [`panel`]：fn bar【任务】按钮的锚定弹层。
@@ -26,7 +30,7 @@ pub(crate) mod panel;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use ledger::{AgentCarrier, AgentTaskRow};
+use ledger::{AgentCarrier, AgentStatus, AgentTaskRow};
 
 /// 每会话的任务视图状态（`Chat` 直属字段 `agent_tasks`）。
 ///
@@ -60,14 +64,17 @@ impl Default for AgentTasksState {
 impl AgentTasksState {
     /// 当前面板属主会话的视图行（查投影，不读盘）。只回 shell 载体：
     /// 决策 #22 后同一张流水还有子代理活性行，它们不进 095-1 面板
-    /// （子代理面板继续用内存账本，字段更富）。
+    /// （子代理面板继续用内存账本，字段更富）；被标记失联（Lost）的
+    /// 也不再显示（2026-12-10 用户令，含内存翻失与磁盘标记两来路）。
     pub(crate) fn rows(&self) -> Vec<AgentTaskRow> {
         match self.owner.as_deref() {
             Some(p) => self
                 .index
                 .rows_of(p)
                 .iter()
-                .filter(|r| r.carrier == AgentCarrier::Shell)
+                .filter(|r| {
+                    r.carrier == AgentCarrier::Shell && !matches!(r.status, AgentStatus::Lost)
+                })
                 .cloned()
                 .collect(),
             None => Vec::new(),
