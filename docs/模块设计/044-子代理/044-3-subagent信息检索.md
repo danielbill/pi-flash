@@ -15,7 +15,8 @@
 | caller 交付卡片（状态/错误/开子会话） | 工具 result details（扩展 `tool.ts success()`：child_id / stop_reason / session_file / error_code / duration_ms 全齐） |
 | background 交付卡片终态 | 双通道按 childId 折进 ToolCall details：`subagent-settled` custom entry（`entry_appended` 当帧，live）+ `subagent-completion` custom 消息（`messages::apply_completion_messages`，装载 / 磁盘链路 / live 事件三处收口） |
 | 子会话 tab 标题 | 主会话反查 agent 调用 args：`label → profile → prompt 首行`，查不到占位「子代理」（任务会话先走 046 run 台账反查） |
-| 卡片点开子会话（details 缺 session_file 窗口期） | `Chat::session_file_for_child`：主会话消息里按 details.child_id 反查 |
+| 面板行点标题开子会话 | 行自带 `session_file`（账本 `ChildRecord.session_file`：实时取派发 details——流式首帧/ack，快照重建取块 details）直接开。**不按 child_id 反查**：childId 每次进程重启从 sub-1 重编号，重开的会话里历史与本轮的 sub-2 并存，取首条会开到别的子会话（2026-12-10 真机：菜单末项点开不是它自己的续跑会话） |
+| 卡片点开子会话（details 缺 session_file 窗口期，兜底） | 卡片自己的 details.session_file → `Chat::session_file_for_child`：主会话消息**从最新往回**按 details.child_id 反查（刚派发的那张卡最可能是它） |
 
 ## 2 结构：无轮询、单一状态
 

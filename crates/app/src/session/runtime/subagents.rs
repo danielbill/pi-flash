@@ -226,6 +226,12 @@ pub(crate) struct ChildRecord {
     pub profile: Option<String>,
     pub child_id: Option<String>,
     pub status: ChildStatus,
+    /// 这一行自己的子会话文件（派发 details 的 `session_file`，ack / 流式
+    /// 首帧 / 块 details 同源）。面板行点标题**直接用它**，不再按 child_id
+    /// 反查消息：childId 每次进程重启从 sub-1 重编号，重开的会话里历史与
+    /// 本轮的 sub-2 并存，按 child_id 取首条会打开别的子会话
+    /// （2026-12-10 真机：菜单末项点了开的不是它自己的续跑会话）。
+    pub session_file: Option<String>,
     /// 派发时所在分支代号（095-0-C/D4）：fork 后旧代记录不再渲染、不再收
     /// 终态（settle 会记 miss 台账）。
     pub branch_gen: u64,
@@ -293,6 +299,7 @@ impl SubagentLedger {
                 label,
                 profile,
                 child_id: None,
+                session_file: None,
                 status: ChildStatus::Running,
                 branch_gen,
                 started_at_ms: crate::services::format::now_ms(),
@@ -341,6 +348,11 @@ impl SubagentLedger {
         let detail_status = details
             .and_then(|d| d.get("status"))
             .and_then(|v| v.as_str());
+        let session_file = details
+            .and_then(|d| d.get("session_file"))
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
         let status = match (stop.as_deref(), is_error, detail_status) {
             (Some(s), _, _) => ChildStatus::from_stop(s),
             // 后台派发（`delivery: parent`）的 toolResult 只是回执：
@@ -359,6 +371,9 @@ impl SubagentLedger {
                 if child_id.is_some() {
                     rec.child_id = child_id;
                 }
+                if session_file.is_some() {
+                    rec.session_file = session_file;
+                }
                 rec.status = status;
                 if !matches!(status, ChildStatus::Running) {
                     rec.settled_at_ms = crate::services::format::now_ms();
@@ -375,6 +390,7 @@ impl SubagentLedger {
                         label: None,
                         profile: None,
                         child_id,
+                        session_file,
                         status,
                         branch_gen,
                         // 没有派发记录（快照重建）：起点未知，终点按收到终态算
@@ -394,18 +410,30 @@ impl SubagentLedger {
     }
 
     /// 运行中状态回填（`tool_execution_update.partialResult.details`，前台
-    /// 派发先给 `status=running` + `child_id`）——只补 child_id，不动终态。
+    /// 派发先给 `status=running` + `child_id`）——只补 child_id /
+    /// session_file，不动终态。
     pub(crate) fn touch(&mut self, tool_call_id: &str, details: &serde_json::Value) -> bool {
         let Some(cid) = details.get("child_id").and_then(|v| v.as_str()) else {
             return false;
         };
+        let sf = details
+            .get("session_file")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty());
         let Some(rec) = self.by_call.get_mut(tool_call_id) else {
             return false;
         };
-        if rec.child_id.as_deref() == Some(cid) {
+        let child_changed = rec.child_id.as_deref() != Some(cid);
+        let file_changed = sf.is_some() && rec.session_file.as_deref() != sf;
+        if !child_changed && !file_changed {
             return false;
         }
-        rec.child_id = Some(cid.to_string());
+        if child_changed {
+            rec.child_id = Some(cid.to_string());
+        }
+        if file_changed {
+            rec.session_file = sf.map(str::to_string);
+        }
         self.bump();
         true
     }
@@ -508,6 +536,7 @@ impl SubagentLedger {
                         label: seed.label,
                         profile: seed.profile,
                         child_id: seed.child_id,
+                        session_file: seed.session_file,
                         status: ChildStatus::from_tone(seed.tone),
                         branch_gen,
                         // 快照重建的行：起点用回放消息墙钟戳（≈派发时刻，

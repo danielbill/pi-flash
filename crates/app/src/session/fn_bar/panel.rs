@@ -106,8 +106,10 @@ pub(crate) struct PanelRow {
 #[derive(Clone, Debug)]
 pub(crate) enum PanelAction {
     None,
-    /// 打开子代理观察窗（子会话）
+    /// 打开子代理观察窗（子会话）：按 child_id 反查文件（ack 未到的兜底）
     OpenSubagent(String),
+    /// 打开子代理观察窗（子会话）：行自带的子会话文件
+    OpenSubagentFile(std::path::PathBuf),
     /// 后台任务：命令全文弹窗（宽 600、高随内容封顶 500，`Dialog::TaskCommand`）
     TaskCommand {
         task_id: String,
@@ -341,6 +343,10 @@ fn row(
                                 c.subagent_list.open = false;
                                 c.open_subagent_session_window(path, cx);
                             }
+                        }
+                        PanelAction::OpenSubagentFile(path) => {
+                            c.subagent_list.open = false;
+                            c.open_subagent_session_window(path, cx);
                         }
                         PanelAction::TaskCommand { task_id, command } => {
                             c.agent_tasks.open = false;

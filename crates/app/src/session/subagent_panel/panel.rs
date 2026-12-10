@@ -63,11 +63,13 @@ fn row(r: &SubagentListRow, now_ms: i64, can_stop: bool) -> PanelRow {
         status,
         status_text: crate::i18n::tr(label_key(status)).to_string(),
         duration,
-        action: r
-            .child_id
-            .clone()
-            .map(PanelAction::OpenSubagent)
-            .unwrap_or(PanelAction::None),
+        // 行自带子会话文件就直接开（child_id 跨进程重号，按它反查会开错）；
+        // 没有（ack 未到）才退回按 child_id 反查
+        action: match (&r.session_file, &r.child_id) {
+            (Some(sf), _) => PanelAction::OpenSubagentFile(sf.clone()),
+            (None, Some(child_id)) => PanelAction::OpenSubagent(child_id.clone()),
+            (None, None) => PanelAction::None,
+        },
         stop: (running && can_stop)
             .then(|| r.child_id.clone().map(StopTarget::Subagent))
             .flatten(),

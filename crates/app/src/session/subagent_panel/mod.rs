@@ -32,6 +32,9 @@ use crate::session::runtime::ChildStatus;
 pub(crate) struct SubagentListRow {
     pub call_id: String,
     pub child_id: Option<String>,
+    /// 这一行的子会话文件（账本记录自带）：点标题直接开它，不经
+    /// [`Chat::session_file_for_child`]（按 child_id 反查，重号会开错）。
+    pub session_file: Option<PathBuf>,
     pub label: Option<String>,
     pub profile: Option<String>,
     pub status: ChildStatus,
@@ -113,6 +116,7 @@ impl Chat {
                     .map(|(call_id, rec)| SubagentListRow {
                         call_id: call_id.to_string(),
                         child_id: rec.child_id.clone(),
+                        session_file: rec.session_file.clone().map(PathBuf::from),
                         label: rec.label.clone(),
                         profile: rec.profile.clone(),
                         status: rec.status,
@@ -239,15 +243,18 @@ impl Chat {
         cx.notify();
     }
 
-    /// 内存里反查某个子代理的子会话文件：卡片点击时 details 还没带
-    /// session_file 的窗口期（background 派发尚未落 completion）用。
+    /// 内存里反查某个子代理的子会话文件：**兜底**——卡片点击时 details
+    /// 还没带 session_file 的窗口期（ack 未到）用。childId 每次进程重启从
+    /// sub-1 重编号，同一会话里可能重号：从最新消息往回找（刚派发的那张
+    /// 卡最可能是它），拿不到就不开——账本记录自带 session_file 的行
+    /// 直接开自己的文件，不经这里。
     pub(crate) fn session_file_for_child(
         &self,
         cx: &mut gpui::Context<Self>,
         child_id: &str,
     ) -> Option<PathBuf> {
-        for m in self.rt().read(cx).messages.as_slice() {
-            for b in &m.blocks {
+        for m in self.rt().read(cx).messages.as_slice().iter().rev() {
+            for b in m.blocks.iter().rev() {
                 if let Block::ToolCall {
                     details: Some(d), ..
                 } = b
@@ -352,6 +359,9 @@ pub(crate) struct AgentCallSeed {
     /// 持久化）——快照重建行必须带上，否则重开后面板行 action 退化为
     /// None，点标题打不开子会话观察窗（2026-12-04 报障）。
     pub child_id: Option<String>,
+    /// 同一份 details 的 `session_file`——行自己的子会话（child_id 重号时
+    /// 按 child_id 反查会开错，2026-12-10 报障）。
+    pub session_file: Option<String>,
 }
 
 /// 从派发调用 args 取 label/profile（宽松：args_partial/非法 JSON → None），
@@ -407,6 +417,12 @@ pub(crate) fn project_turn_agent_calls(
                                 child_id: details
                                     .as_ref()
                                     .and_then(|d| d.get("child_id"))
+                                    .and_then(|v| v.as_str())
+                                    .filter(|s| !s.is_empty())
+                                    .map(str::to_string),
+                                session_file: details
+                                    .as_ref()
+                                    .and_then(|d| d.get("session_file"))
                                     .and_then(|v| v.as_str())
                                     .filter(|s| !s.is_empty())
                                     .map(str::to_string),

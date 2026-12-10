@@ -175,6 +175,68 @@ fn settle_targets_the_unsettled_record_when_child_ids_repeat() {
     assert!(!led.settle("sub-2", Some("completed"), 0));
 }
 
+/// 2026-12-10 真机：菜单末项点标题开的是别的子会话。childId 跨进程重号
+/// （历史种子与本轮的 sub-2 并存），行必须自带**自己的**子会话文件——实时
+/// 路径取自派发 details（ack / 流式首帧），快照重建取自块 details。
+#[test]
+fn records_carry_their_own_session_file() {
+    let mut seed = unified(
+        "old",
+        r#"{"action":"resume","sessionFile":"/s/old.jsonl","message":"继续"}"#,
+    );
+    if let Block::ToolCall {
+        details,
+        result_arrived,
+        ..
+    } = &mut seed
+    {
+        *details = Some(serde_json::json!({
+            "action": "resume", "child_id": "sub-2", "status": "completed",
+            "stop_reason": "completed", "session_file": "/s/old.jsonl",
+        }));
+        *result_arrived = true;
+    }
+    let msgs = vec![
+        msg(Role::User, Vec::new()),
+        msg(Role::Assistant, vec![seed]),
+    ];
+    let mut led = SubagentLedger::default();
+    led.reset_and_seed(&msgs, 0);
+    // 不捕获 led：后面还要可变借用（start/touch/finish）
+    let file_of = |led: &SubagentLedger, id: &str| {
+        led.records()
+            .find(|(k, _)| *k == id)
+            .unwrap()
+            .1
+            .session_file
+            .clone()
+    };
+    assert_eq!(
+        file_of(&led, "old").as_deref(),
+        Some("/s/old.jsonl"),
+        "快照重建行带块 details 的 session_file"
+    );
+
+    // 本轮：流式首帧就带 session_file（ack 未到也能开）
+    let resume =
+        serde_json::json!({ "action": "resume", "sessionFile": "/s/new.jsonl", "message": "继续" });
+    assert!(led.start("new", SUBAGENT_TOOL, None, 1, Some(&resume), 0));
+    assert!(led.touch(
+        "new",
+        &serde_json::json!({ "action": "resume", "child_id": "sub-2", "status": "running", "session_file": "/s/new.jsonl" })
+    ));
+    assert_eq!(file_of(&led, "new").as_deref(), Some("/s/new.jsonl"));
+    // ack：同值不推进修订号
+    let ack = serde_json::json!({ "action": "resume", "child_id": "sub-2", "status": "started", "session_file": "/s/new.jsonl" });
+    let rev = led.revision();
+    assert!(!led.touch("new", &ack), "同值不推进");
+    assert_eq!(led.revision(), rev);
+    assert!(led.finish("new", SUBAGENT_TOOL, false, Some(&ack), 1, 0));
+    // 同号两条 sub-2，各自的文件不串
+    assert_eq!(file_of(&led, "old").as_deref(), Some("/s/old.jsonl"));
+    assert_eq!(file_of(&led, "new").as_deref(), Some("/s/new.jsonl"));
+}
+
 /// 同一 child 名下多条都未收口（重复派发）：一次终态全部落齐。
 #[test]
 fn settle_closes_every_running_record_of_the_child() {
