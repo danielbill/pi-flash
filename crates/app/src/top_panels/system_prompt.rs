@@ -359,6 +359,8 @@ pub(crate) fn bucket_label(b: pi_link::transcript::SystemBucket) -> &'static str
 /// 投影（`AgentTaskIndex`，程序派生属主），subagent 组 = 活跃 runtime 内存
 /// 账本。格式与节 `renderRunningTasks` 同构：组 tag 2 空格缩进、行 4 空格、
 /// 单空格分隔、组内 startedAt 升序、空组整体省略、全空 `(none)`。
+/// startedAt 注入暂时不用（2026-12-10 用户拍板）：新格式 taskId 自带
+/// yymmddhhmmss 开始时刻，子代理行无时间决策场景；恢复点见下方注释行。
 /// **注意语义差**：节是 run 轮首快照（模型视角），本桶是实况（tool call
 /// 频率）——run 中途派/收的任务面板先见、模型下一轮轮首才见。
 fn running_tasks_live_text(chat: &Chat, cx: &gpui::App) -> String {
@@ -404,25 +406,19 @@ fn running_tasks_live_text(chat: &Chat, cx: &gpui::App) -> String {
     let mut out = String::from("<running_tasks>");
     if !bash_rows.is_empty() {
         out.push_str("\n  <bash>");
-        for (id, started, cmd) in bash_rows {
-            out.push_str(&format!(
-                "\n    {} {} {}",
-                id,
-                stamp_mmdd_hm(started),
-                clip_cmd(&cmd)
-            ));
+        for (id, _started, cmd) in bash_rows {
+            // startedAt 注入暂时不用（2026-12-10 用户拍板，恢复时取消注释）：
+            // out.push_str(&format!("\n    {} {} {}", id, stamp_mmdd_hm(_started), clip_cmd(&cmd)));
+            out.push_str(&format!("\n    {} {}", id, clip_cmd(&cmd)));
         }
         out.push_str("\n  </bash>");
     }
     if !sub_rows.is_empty() {
         out.push_str("\n  <subagent>");
-        for (child, started, head) in sub_rows {
-            out.push_str(&format!(
-                "\n    {} {} {}",
-                child,
-                stamp_mmdd_hm(started),
-                head
-            ));
+        for (child, _started, head) in sub_rows {
+            // startedAt 注入暂时不用（2026-12-10 用户拍板，恢复时取消注释）：
+            // out.push_str(&format!("\n    {} {} {}", child, stamp_mmdd_hm(_started), head));
+            out.push_str(&format!("\n    {} {}", child, head));
         }
         out.push_str("\n  </subagent>");
     }
@@ -431,13 +427,15 @@ fn running_tasks_live_text(chat: &Chat, cx: &gpui::App) -> String {
 }
 
 /// `MM-DD HH:MM`（本地时区；与节 `formatStartAt` 同格式，非法回退 `??-?? ??:??`）
-fn stamp_mmdd_hm(ms: i64) -> String {
-    use chrono::TimeZone;
-    match chrono::Local.timestamp_millis_opt(ms) {
-        chrono::LocalResult::Single(t) => t.format("%m-%d %H:%M").to_string(),
-        _ => "??-?? ??:??".to_string(),
-    }
-}
+/// 暂时不用（2026-12-10 用户拍板）：running_tasks 桶停注 startedAt；整块保留
+/// 便于恢复。
+// fn stamp_mmdd_hm(ms: i64) -> String {
+//     use chrono::TimeZone;
+//     match chrono::Local.timestamp_millis_opt(ms) {
+//         chrono::LocalResult::Single(t) => t.format("%m-%d %H:%M").to_string(),
+//         _ => "??-?? ??:??".to_string(),
+//     }
+// }
 
 /// 命令摘要：连续空白折一空格，>50 字取前 47 + `…`（与节 `clipSummary` 同口径）
 fn clip_cmd(text: &str) -> String {
