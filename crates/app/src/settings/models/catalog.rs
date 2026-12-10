@@ -207,15 +207,18 @@ impl Chat {
     /// 按快照收敛扩展商桶 + 回写缓存 + 刷新设置页。与会话无关：启动后
     /// 1-2s 设置页恒有全局插件 Provider；停用/卸载包的残留条目同轮清除
     /// （purge 的原始职责以正确语义完成）。全程后台不碰首帧；进程失败/
-    /// 超时 15s 静默放弃（宁旧勿误删，下轮启动再试）。
+    /// 超时 25s 静默放弃（宁旧勿误删，下轮启动再试）。实测 6 个启用包
+    /// 装载 ~14s 才答复——Provider 出现的时间取决于包装载耗时，不是固定 1-2s。
+    /// `-ne` 必须带：禁 agent 目录自动发现（真机 2026-12-10：显式 -e 的
+    /// pi-web-access 与自动发现的两份装载同名工具冲突 → pi fatal exit；
+    /// token_probe 同款先例）。
     pub(crate) fn spawn_ext_catalog_sweep(&mut self, cx: &mut Context<Self>) {
         let sources = pi_link::skills::enabled_sources_in_packages(&self.pool.globals.packages);
         if sources.is_empty() {
             return; // 无启用全局包：扩展商桶本就无供给，零新进程
         }
-        let args: Vec<String> = sources
-            .iter()
-            .flat_map(|s| ["-e".to_string(), s.clone()])
+        let args: Vec<String> = std::iter::once("-ne".to_string())
+            .chain(sources.iter().flat_map(|s| ["-e".to_string(), s.clone()]))
             .collect();
         pi_link::client::ext_trace(&format!("ext-sweep start sources={sources:?}"));
         cx.spawn(async move |this, cx| {
@@ -303,7 +306,7 @@ fn ext_catalog_sweep_process(args: &[String]) -> Option<Vec<pi_link::protocol::M
     {
         return None;
     }
-    let deadline = Instant::now() + Duration::from_secs(15);
+    let deadline = Instant::now() + Duration::from_secs(25); // 实测 6 包装载 ~14s，留并发余量
     let mut result = None;
     loop {
         if Instant::now() >= deadline {
@@ -338,7 +341,12 @@ mod sweep_probe_tests {
     /// Rust 链路必须同样通。）
     #[test]
     fn ext_sweep_process_reaches_pi() {
-        let args = vec!["-e".to_string(), "npm:pi-freeflow".to_string()];
+        // 与真机 spawn_ext_catalog_sweep 同形状：-ne（禁自动发现）+ 显式 -e
+        let args = vec![
+            "-ne".to_string(),
+            "-e".to_string(),
+            "npm:pi-freeflow".to_string(),
+        ];
         let r = crate::settings::models::catalog::ext_catalog_sweep_process(&args);
         let models = r.expect("sweep 15s 内没拿到答复（进程/协议链路断）");
         assert!(
