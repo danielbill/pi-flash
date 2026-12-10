@@ -144,7 +144,7 @@ Snapshot only — do not poll: finished children notify you on their own.
 subagent({ action: "resume", sessionFile: "…/2026-11-08T05-20-11-330Z_01a1b….jsonl", message: "continue the survey" })
 ```
 
-- **语义**：新 childId + **同一会话文件**。子代理带着完整历史续跑，父会话看到一张新卡、一条新结算；不复用旧 childId（卡片=一次运行，复用会让已结算卡二次结算，破坏 044-3 的「一个状态」不变量）。
+- **语义**：新 childId + **同一会话文件**。子代理带着完整历史续跑，父会话看到一张新卡、一条新结算；不复用旧 childId（卡片=一次运行，复用会让已结算卡二次结算，破坏 044-3 的「一个状态」不变量）。注意 childId **每次进程重启从 sub-1 重编号**：重开的会话里，历史种子的 sub-2 与本轮实时的 sub-2 在宿主账本并存，`SubagentLedger::settle` 只把终态落给**尚未收口**的记录（旧实现按 HashMap 任意序取第一条、同值即 return，撞上历史行就让本轮那条永远转圈——2026-12-10 真机：续跑的子代理已完成，fn bar 仍「子代理 1」）。
 - **准入**（先于容量，失败不花槽位）：`assertResumable()`（`backends/local.ts`）要求 `*.jsonl` + 文件存在 + 非目录；`tool.ts` 另拒「父会话自己的文件」（会把父 transcript 写成子会话）与 `manager.liveSessionFiles()` 里的会话（两个写者交错同一文件）。错误码统一 `NOT_RESUMABLE`。
 - **构造**：`index.ts` 用 `SessionManager.open(file, parentSessionDir)`，cwd 取会话头的 `getCwd()`（历史工具结果都相对于它）；**不重打 `subagent/child` 标记**（文件里已有，重复 append 会污染侧栏过滤与深度恢复）。
 - **发现入口**：完成通知（`completion.ts`）在 `max_turns`/`aborted` 且带 `session_file` 时附「Resume it with `subagent({ action: "resume", sessionFile: "<file>", message: "…" })` …」（`resumeCall`，`tool.ts`），卡片 details 里也一直有 `session_file`；对已结算子代理 `send_message` 的报错同样内嵌 `continue it with subagent({ action: "resume", sessionFile: … })` 指引（`ADMISSION_CLOSED`）。

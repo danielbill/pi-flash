@@ -415,27 +415,60 @@ impl SubagentLedger {
     ///
     /// 不命中 = 该 child 属于别的分支/别的会话（fork 后账本只留本代）：
     /// 显式按代数记一条台账，不再当「良性空转」静默吞掉（095-0-C）。
+    ///
+    /// **childId 每次进程重启从 sub-1 重编号**（扩展 ledger.ts 注）：重开的
+    /// 会话里，历史种子的 sub-2 与本轮实时的 sub-2 并存。终态只落给**尚未
+    /// 收口**（Running）的记录——多条都未收口就都落；全部已收口时只看最近
+    /// 一条（同值幂等返回 false，异值按新终态改写）。旧实现按 HashMap 任意序
+    /// 取第一条、同值即 return：撞上历史行，本轮那条就永远转圈（2026-12-10
+    /// 真机：续跑的子代理已完成，fn bar 仍「子代理 1」、行上还有停止框）。
     pub(crate) fn settle(&mut self, child_id: &str, stop: Option<&str>, branch_gen: u64) -> bool {
         let Some(stop) = stop else { return false };
         let status = ChildStatus::from_stop(stop);
-        for rec in self.by_call.values_mut() {
-            if rec.child_id.as_deref() == Some(child_id) && rec.branch_gen == branch_gen {
-                if rec.status == status {
-                    return false;
+        let changed = {
+            let mut matched: Vec<&mut ChildRecord> = self
+                .by_call
+                .values_mut()
+                .filter(|rec| {
+                    rec.child_id.as_deref() == Some(child_id) && rec.branch_gen == branch_gen
+                })
+                .collect();
+            if matched.is_empty() {
+                None
+            } else {
+                if !matched.iter().any(|rec| rec.status == ChildStatus::Running) {
+                    // 全部已收口：只留最近一条（started_at_ms 最大），不看任意序
+                    matched.sort_by_key(|rec| std::cmp::Reverse(rec.started_at_ms));
+                    matched.truncate(1);
                 }
-                rec.status = status;
-                rec.settled_at_ms = crate::services::format::now_ms();
+                let now = crate::services::format::now_ms();
+                let mut changed = false;
+                for rec in matched {
+                    if rec.status != status {
+                        rec.status = status;
+                        rec.settled_at_ms = now;
+                        changed = true;
+                    }
+                }
+                Some(changed)
+            }
+        };
+        match changed {
+            Some(true) => {
                 self.bump();
-                return true;
+                true
+            }
+            Some(false) => false,
+            None => {
+                pf_context::log(
+                    "subagents",
+                    &format!(
+                        "settle missed: child={child_id} stop={stop} gen={branch_gen} (other branch?)"
+                    ),
+                );
+                false
             }
         }
-        pf_context::log(
-            "subagents",
-            &format!(
-                "settle missed: child={child_id} stop={stop} gen={branch_gen} (other branch?)"
-            ),
-        );
-        false
     }
 
     /// fork 落地后调用：只保留当前分支的记录（旧代记录属于父分支——

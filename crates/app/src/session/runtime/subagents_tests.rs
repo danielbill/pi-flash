@@ -124,6 +124,72 @@ fn settle_by_child_id_fills_the_terminal_state() {
     assert!(!led.settle("nope", Some("completed"), 0));
 }
 
+/// 2026-12-10 真机：childId 跨进程重编号，重开的会话里历史种子的 sub-2
+/// （已终态）与本轮实时的 sub-2（运行中）并存——续跑的子代理完成后终态
+/// 必须落到**未收口的那条**，不能被同 child 的历史行吞掉（旧行为按
+/// HashMap 任意序取第一条、同值即 return，面板行永远转圈）。
+#[test]
+fn settle_targets_the_unsettled_record_when_child_ids_repeat() {
+    let mut seed = unified("old", r#"{"action":"spawn","prompt":"x","label":"上一轮"}"#);
+    if let Block::ToolCall {
+        details,
+        result_arrived,
+        ..
+    } = &mut seed
+    {
+        *details = Some(
+            serde_json::json!({ "action": "spawn", "child_id": "sub-2", "status": "completed", "stop_reason": "completed" }),
+        );
+        *result_arrived = true;
+    }
+    let msgs = vec![
+        msg(Role::User, Vec::new()),
+        msg(Role::Assistant, vec![seed]),
+    ];
+    let mut led = SubagentLedger::default();
+    led.reset_and_seed(&msgs, 0);
+    // 本轮：新进程里又一个 sub-2（此处是 resume），后台派发 ack 后运行中
+    let resume =
+        serde_json::json!({ "action": "resume", "sessionFile": "/s/c.jsonl", "message": "继续" });
+    assert!(led.start("new", SUBAGENT_TOOL, None, 1, Some(&resume), 0));
+    let ack = serde_json::json!({ "action": "resume", "child_id": "sub-2", "status": "started" });
+    assert!(led.finish("new", SUBAGENT_TOOL, false, Some(&ack), 1, 0));
+    assert!(matches!(
+        led.records().find(|(k, _)| *k == "new").unwrap().1.status,
+        ChildStatus::Running
+    ));
+
+    // 续跑的子代理完成：终态必须落到本轮那条
+    assert!(
+        led.settle("sub-2", Some("completed"), 0),
+        "不能被同 child 的历史行吞掉"
+    );
+    let status_of = |id: &str| led.records().find(|(k, _)| *k == id).unwrap().1.status;
+    assert!(matches!(status_of("new"), ChildStatus::Completed));
+    assert!(
+        matches!(status_of("old"), ChildStatus::Completed),
+        "历史行不动"
+    );
+    assert_eq!(led.running_count(), 0);
+    // 幂等：同值再来不报变更
+    assert!(!led.settle("sub-2", Some("completed"), 0));
+}
+
+/// 同一 child 名下多条都未收口（重复派发）：一次终态全部落齐。
+#[test]
+fn settle_closes_every_running_record_of_the_child() {
+    let mut led = SubagentLedger::default();
+    let ack = serde_json::json!({ "child_id": "sub-1", "status": "started" });
+    for id in ["a", "b"] {
+        assert!(led.start(id, AGENT_TOOL, None, 0, None, 0));
+        assert!(led.finish(id, AGENT_TOOL, false, Some(&ack), 0, 0));
+    }
+    assert_eq!(led.running_count(), 2);
+    assert!(led.settle("sub-1", Some("aborted"), 0));
+    assert_eq!(led.running_count(), 0);
+    assert_eq!(led.turn_tones()[0], vec![DotTone::Warn, DotTone::Warn]);
+}
+
 /// 派发轮序**定格**在派发那一刻：之后到达的消息（含新一轮 User）不会把
 /// 既有记录挪走——旧投影实现的「第 2 轮的点画在第 3 轮卡上」由此根除。
 #[test]
