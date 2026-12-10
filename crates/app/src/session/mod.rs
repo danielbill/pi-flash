@@ -81,14 +81,20 @@ pub(crate) fn skin(_chat: &Chat) -> &'static template::SessionPageSkin {
 /// 加载页主体（2026-11-07 用户定夺）：文件已绑定、权威内容未到第一份——
 /// 空白页 + 居中载入动画，不用欢迎语冒充加载态。放行条件见
 /// `SessionRuntime::messages_loaded`（投影落定/失败响应/tail 非空）与
-/// `open_loading`（打开窗口，2026-12-10）。
-fn loading_body(t: &crate::appearance::theme::Theme) -> gpui::AnyElement {
+/// `open_loading`（打开窗口，2026-12-10）。PF logo 水印与新会话页同款
+/// 同位同尺寸（2026-12-13 用户令），加载→页面切换不跳；spinner 行绘制
+/// 序在水印之后恒盖其上。
+fn loading_body(t: &'static crate::appearance::theme::Theme, viewport_h: f32) -> gpui::AnyElement {
     div()
+        .relative()
         .flex_1()
         .min_h_0()
         .flex()
         .items_center()
         .justify_center()
+        // PF logo 水印整层（新会话页共用件）：绝对定位不参与 flex 居中，
+        // 载入动画仍是唯一流内子、恒居中
+        .child(new_session::logo_watermark(t, viewport_h))
         .child(
             div()
                 .flex()
@@ -220,6 +226,7 @@ pub(crate) fn main_column(
                     // 012 新会话页：标题 + 超大背景 logo + inputpanel +
                     // 额外操作栏；扩展行照旧挂页面上下。034 状态带**不挂**
                     // （draft 无扩展状态，且会破坏空态构图）。
+                    let viewport_h = f32::from(window.viewport_size().height);
                     wrap = wrap
                         .children(ext_widget_rows(chat, t, true))
                         .child(new_session::page(
@@ -228,15 +235,16 @@ pub(crate) fn main_column(
                             page_skin,
                             streaming,
                             input_focused,
-                            f32::from(window.viewport_size().height),
+                            viewport_h,
                             cx,
                         ))
                         .children(ext_widget_rows(chat, t, false));
                 } else if loading_page {
-                    // 加载页：空白页 + 居中载入动画，composer/footer 不渲染
-                    // （pi 还没建完会话，此时发送只会堆进未挂线的队列）；
-                    // 放行条件见上方 loading_page。
-                    wrap = wrap.child(loading_body(t));
+                    // 加载页：空白页 + 背景 PF logo（新会话页同款）+ 居中
+                    // 载入动画，composer/footer 不渲染（pi 还没建完会话，
+                    // 此时发送只会堆进未挂线的队列）；放行条件见上方
+                    // loading_page。
+                    wrap = wrap.child(loading_body(t, f32::from(window.viewport_size().height)));
                 } else {
                     wrap = wrap
                         // message list（底部 135px 让位悬浮 composer；

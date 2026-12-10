@@ -70,11 +70,7 @@ pub(crate) fn page(
         .child(
             // 墨迹盒 ~0.62×视口高（见 LOGO_SCREEN），窄窗下可横向越界，
             // 裁剪只作用于这层装饰
-            div()
-                .absolute()
-                .inset_0()
-                .overflow_hidden()
-                .child(logo_backdrop(t, viewport_h * LOGO_SCREEN)),
+            logo_watermark(t, viewport_h),
         )
         .child(
             // 欢迎语带：顶对齐 74% 高带内居中 ⇒ 中心 37%（压墨迹下半部）
@@ -132,6 +128,20 @@ pub(crate) fn page(
                         }),
                 ),
         )
+        .into_any_element()
+}
+
+/// PF logo 水印整层（含越界裁剪容器）：新会话页与加载页共用（加载页
+/// 同位同尺寸挂载，加载→页面切换 logo 不跳）。调用方根节点需 relative。
+pub(crate) fn logo_watermark(
+    t: &'static crate::appearance::theme::Theme,
+    viewport_h: f32,
+) -> AnyElement {
+    div()
+        .absolute()
+        .inset_0()
+        .overflow_hidden()
+        .child(logo_backdrop(t, viewport_h * LOGO_SCREEN))
         .into_any_element()
 }
 
