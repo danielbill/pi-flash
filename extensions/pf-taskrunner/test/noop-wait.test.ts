@@ -110,7 +110,7 @@ test("running 摘要：短 id + 单行命令 + 时长", () => {
 	const now = 1_000_000;
 	const summary = runningTasksSummary(
 		[
-			{ taskId: "task-b1ofuk-1796914248", command: "cargo test\n--release", startedAt: now - 81_000 },
+			{ taskId: "task-b1ofuk-261210223728", command: "cargo test\n--release", startedAt: now - 81_000 },
 			{ taskId: "task_abcd1234-0000", command: "cargo build", startedAt: now - 40_000 },
 			{ taskId: "task_efef5678-1111", command: "x".repeat(80), startedAt: now - 5_000 },
 		],

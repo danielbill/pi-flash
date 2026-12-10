@@ -136,7 +136,7 @@ export function runningTasksSummary(
 function shortId(taskId: string): string {
 	// 新格式 task-<rand6>-<秒级时间戳>：短 id 只留随机段；旧 UUID 格式（存量台账
 	// 重放）仍截前 8 位十六进制。
-	const m = /^task-([0-9a-z]{6})-[0-9]{10}$/.exec(taskId);
+	const m = /^task-([0-9a-z]{6})-[0-9]{12}$/.exec(taskId);
 	if (m) return `task-${m[1]}`;
 	const legacy = /^task_([0-9a-f]{8})/.exec(taskId);
 	return legacy ? `task_${legacy[1]}` : taskId;

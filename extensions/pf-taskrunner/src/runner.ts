@@ -26,15 +26,21 @@ import { isTerminalStatus, type TaskSnapshot, type TerminalStatus } from "./type
 /** taskId 随机段字母表：6 位 base36（36⁶≈21.8 亿，同秒碰撞可忽略）。 */
 const ID_ALPHABET = "0123456789abcdefghijklmnopqrstuvwxyz";
 
+/** 本地时间戳段：yymmddhhmmss——agent/人眼零换算直读（无时区歧义），字典序=时间序。 */
+function localStamp(d: Date): string {
+	const p = (n: number) => String(n).padStart(2, "0");
+	return `${p(d.getFullYear() % 100)}${p(d.getMonth() + 1)}${p(d.getDate())}${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+}
+
 /**
- * taskId：`task-<6 位 base36 随机>-<秒级时间戳>`（2026-12 起替代旧 UUID 全长式）。
- * 秒级段与 registry.startedAt 同源（Date.now()），模型见 id 即知开始时刻；
+ * taskId：`task-<6 位 base36 随机>-<本地 yymmddhhmmss>`（2026-12 起替代旧 UUID 全长式）。
+ * 时间戳段与 registry.startedAt 同源（Date.now()），模型见 id 即知开始时刻；
  * 随机段扛同秒并发，文件名/台账/日志全程安全。旧格式仅存量台账重放，不再新造。
  */
 function newTaskId(): string {
 	let rand = "";
 	for (let i = 0; i < 6; i++) rand += ID_ALPHABET[randomInt(36)];
-	return `task-${rand}-${Math.floor(Date.now() / 1000)}`;
+	return `task-${rand}-${localStamp(new Date())}`;
 }
 
 export interface StartOptions {
