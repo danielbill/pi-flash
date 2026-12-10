@@ -5,7 +5,7 @@ use std::{
 };
 
 use gpui::{
-    black, div, img, prelude::FluentBuilder as _, px, relative, rems, AnyElement, App, Bounds,
+    black, div, img, prelude::FluentBuilder as _, px, relative, rems, AnyElement, App,
     DefiniteLength, Div, ElementId, FontStyle, FontWeight, Half, HighlightStyle,
     InteractiveElement as _, IntoElement, Length, ObjectFit, ParentElement, Pixels, SharedString,
     SharedUri, StatefulInteractiveElement, Styled, StyledImage as _, TextRun, Window,
@@ -420,23 +420,10 @@ impl CodeBlock {
 }
 
 /// A context for rendering nodes, contains link references.
-#[derive(Default, Clone)]
+#[derive(Default, Clone, PartialEq)]
 pub(crate) struct NodeContext {
     pub(crate) link_refs: HashMap<SharedString, LinkMark>,
     pub(crate) style: TextViewStyle,
-    /// pi-flash patch: 每张表的可用行宽缓存（key = 表节点地址，value =
-    /// 上一帧 prepaint 实测的行宽）。解析期恒 None——解析可能跑后台线程；
-    /// UI 线程拿到解析结果后注入（text_view.rs parse_now / apply_parsed），
-    /// 随 ParsedContent 存活。Arc<Mutex> 而非 Rc<RefCell>：NodeContext 随
-    /// ParsedResult 过 smol 通道要 Send（注入前恒 None，锁无竞争）。
-    pub(crate) table_widths: Option<Arc<Mutex<HashMap<usize, Pixels>>>>,
-}
-
-// table_widths 是纯缓存，不参与相等语义
-impl PartialEq for NodeContext {
-    fn eq(&self, other: &Self) -> bool {
-        self.link_refs == other.link_refs && self.style == other.style
-    }
 }
 
 impl NodeContext {
@@ -863,16 +850,30 @@ impl Node {
         window: &mut Window,
         cx: &mut App,
     ) -> impl IntoElement {
+        // pi-flash patch: 列数取**表头**（GFM：行缺格补空、多格丢弃）。列宽
+        // 度量（col_lens / col_min_w）只由满格行贡献，短行不参与。坑：pi 的
+        // subagent 完成文案把 `Structured result: {...}` 紧贴表格末行（无空
+        // 行），GFM 会把它吞成一条单格行，其中 ~200 字符 JSON 是唯一一个
+        // 不可断 token，把第 1 列像素地板抬到 > 表宽，横向滚动兜底后其后各
+        // 列整体被顶出视口（2 列表的第 2 列直接不显示）。短行仍照常渲染
+        // （内容在格内折行），只是不再污染列宽。
+        let n_cols = match item {
+            Node::Table(table) => table
+                .children
+                .first()
+                .map(|row| row.children.len())
+                .unwrap_or(0),
+            _ => 0,
+        };
         const DEFAULT_LENGTH: usize = 5;
         let col_lens = match item {
             Node::Table(table) => {
-                let mut col_lens = vec![];
+                let mut col_lens = vec![DEFAULT_LENGTH; n_cols];
                 for row in table.children.iter() {
+                    if row.children.len() != n_cols {
+                        continue;
+                    }
                     for (ix, cell) in row.children.iter().enumerate() {
-                        if col_lens.len() <= ix {
-                            col_lens.push(DEFAULT_LENGTH);
-                        }
-
                         let len = cell.children.text_len();
                         if len > col_lens[ix] {
                             col_lens[ix] = len;
@@ -922,10 +923,10 @@ impl Node {
         // 单元格 px_2×2 + 边框圆整余量
         let cell_pad = px(18.);
         let col_min_w: Vec<Pixels> = match item {
-            Node::Table(table) => (0..col_lens.len())
+            Node::Table(table) => (0..n_cols)
                 .map(|ix| {
                     let mut best = (0usize, String::new());
-                    for row in &table.children {
+                    for row in table.children.iter().filter(|r| r.children.len() == n_cols) {
                         if let Some(cell) = row.children.get(ix) {
                             let token = cell.children.longest_token();
                             if token.0 > best.0 {
@@ -972,97 +973,45 @@ impl Node {
             _ => vec![],
         };
 
-        // pi-flash patch: Σ地板 > 行宽时按比例折减地板。格子挂 min_w(地板)、
-        // 行 w_full：全列长文 + 多列超长不可断 token 叠加时 Σ地板可能超过
-        // 表宽（实测 422+217+313 = 952 > 917），flex 收缩被 min_w 钳住，
-        // 行整体溢出全落末列格——文字画过表格右边框后被祖先滚动容器裁剪
-        // （修法列 `json!(...)` 半词截断）。按 cached/Σ 等比折减后
-        // Σmin ≤ 行宽，flex 恒有可行解，永不越框；代价是极端窄表超长
-        // token 格内紧急断词（002068 式）——物理无解的取舍，宁断词不越框。
-        // 行宽来自上一帧 prepaint 实测（下方 listener 写缓存）：无缓存 =
-        // 原样渲染，listener 测得溢出后 refresh 下一帧收敛，永不死循环
-        // （已收敛时缓存值不再变化）。
-        let table_key = item as *const _ as usize;
-        let table_widths = node_cx.table_widths.clone();
-        let sum_floor = col_min_w.iter().fold(px(0.), |a, &w| a + w);
-        let mut col_min_w = col_min_w;
-        let mut scaled_w: Option<Pixels> = None;
-        if let Some(cached_w) = table_widths
-            .as_ref()
-            .and_then(|m| {
-                m.lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .get(&table_key)
-                    .copied()
-            })
-        {
-            if cached_w > px(0.) && sum_floor > cached_w {
-                let scale = f32::from(cached_w) / f32::from(sum_floor);
-                for w in col_min_w.iter_mut() {
-                    *w = *w * scale;
-                }
-                scaled_w = Some(cached_w);
-            }
-        }
-        if std::env::var("PI_FLASH_TABLE_DIAG").is_ok() {
-            let scaled: Vec<String> = col_min_w.iter().map(|w| format!("{w:?}")).collect();
-            eprintln!(
-                "[table-diag] sum_floor={sum_floor:?} cached={scaled_w:?} scaled_min_w={scaled:?}"
-            );
-        }
-
+        // pi-flash patch（pi-web 模式）：格子 min_w(地板) 只抬不压，行、
+        // 表框都不再做任何折减/测宽——Σmin 可超过行宽，row 内容溢出由
+        // 表框 overflow_x_scroll 接住（pi-web `.markdown-table-wrap`
+        // `overflow-x: auto` 同款匌底），横向滚动消化，格子永不破格。
+        // 竖滚穿透外层列表（shift+wheel/触控板横滚），见
+        // restrict_scroll_to_axis。pi-web 的 min-width:100% 语义由
+        // 表框 w_full 提供：表 ≤ 容器时拉满，超出时内部滚。
+        // id 用节点指针：同一条消息可含多张兄弟表，同父同 id 会让
+        // Stateful 滚动状态串台
         match item {
             Node::Table(table) => div()
-                .on_children_prepainted({
-                    let table_widths = table_widths.clone();
-                    move |bounds: Vec<Bounds<Pixels>>, window: &mut Window, _: &mut App| {
-                        let Some(widths) = table_widths.as_ref() else {
-                            return;
-                        };
-                        let Some(row_w) = bounds.first().map(|b| b.size.width) else {
-                            return;
-                        };
-                        // 只在「需要折减（Σ地板 > 实测行宽）且缓存未收敛」
-                        // 时写缓存 + refresh；已收敛或无需折减时不动，终止。
-                        if row_w <= px(0.) || sum_floor <= row_w {
-                            return;
-                        }
-                        let mut map = widths
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner());
-                        if map.get(&table_key) != Some(&row_w) {
-                            map.insert(table_key, row_w);
-                            drop(map);
-                            window.refresh();
-                        }
-                    }
-                })
-                .id("table")
+                .id(("table", item as *const _ as usize))
                 .mb(rems(1.))
                 .w_full()
+                .overflow_x_scroll()
+                .restrict_scroll_to_axis(true)
                 .border_1()
                 .border_color(cx.theme().border)
                 .rounded(cx.theme().radius)
                 .children({
                     let mut rows = Vec::with_capacity(table.children.len());
                     for (row_ix, row) in table.children.iter().enumerate() {
-                        // pi-flash patch: 首行 = 表头，加底色区分（单元格加粗
-                        // 在 cell 容器上挂，下同）
+                        // pi-flash patch: 首行 = 表头。表头底色/行分隔线落在
+                        // 单元格层而非行层：溢出滚动区（超出行盒的部分）也
+                        // 能带上底色与底线（单元格加粗在 cell 容器上挂，下同）
                         let is_header = row_ix == 0;
+                        let is_last_row = row_ix == table.children.len() - 1;
                         rows.push(
                             div()
                                 .id("row")
                                 .w_full()
-                                .when(is_header, |this| this.bg(cx.theme().secondary))
-                                .when(row_ix < table.children.len() - 1, |this| this.border_b_1())
-                                .border_color(cx.theme().border)
                                 .flex()
                                 .flex_row()
                                 .children({
-                                    let mut cells = Vec::with_capacity(row.children.len());
-                                    for (ix, cell) in row.children.iter().enumerate() {
+                                    let mut cells = Vec::with_capacity(n_cols);
+                                    // 短行补空格（GFM 语义）——网格与列线跨行对齐
+                                    for ix in 0..n_cols {
                                         let align = table.column_align(ix);
-                                        let is_last_col = ix == row.children.len() - 1;
+                                        let is_last_col = ix + 1 == n_cols;
 
                                         cells.push(
                                             div()
@@ -1078,7 +1027,12 @@ impl Node {
                                                         .unwrap_or(px(0.)),
                                                 )
                                                 .when(is_header, |this| {
-                                                    this.font_weight(FontWeight::SEMIBOLD)
+                                                    this.bg(cx.theme().secondary)
+                                                        .font_weight(FontWeight::SEMIBOLD)
+                                                })
+                                                .when(!is_last_row, |this| {
+                                                    this.border_b_1()
+                                                        .border_color(cx.theme().border)
                                                 })
                                                 .when(align == ColumnumnAlign::Center, |this| {
                                                     this.justify_center()
@@ -1100,12 +1054,15 @@ impl Node {
                                                 // 撑出格缘（文本 min-content 测量
                                                 // 不可靠不收缩），定宽后 StyledText
                                                 // 拿到约束才在格内折行
-                                                .child(
-                                                    div()
-                                                        .w_full()
-                                                        .min_w_0()
-                                                        .child(cell.children.render(node_cx, window, cx)),
-                                                ),
+                                                .child({
+                                                    let mut inner = div().w_full().min_w_0();
+                                                    if let Some(cell) = row.children.get(ix) {
+                                                        inner = inner.child(cell.children.render(
+                                                            node_cx, window, cx,
+                                                        ));
+                                                    }
+                                                    inner
+                                                }),
                                         )
                                     }
                                     cells

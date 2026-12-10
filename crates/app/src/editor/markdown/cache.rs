@@ -183,7 +183,7 @@ pub(super) fn render_oversize(src: &str, t: &Theme) -> AnyElement {
                 .id("md-oversize")
                 .max_h(px(420.))
                 .overflow_y_scroll()
-                .restrict_scroll_to_axis()
+                .restrict_scroll_to_axis(true)
                 .font_family(MONO_FAMILY)
                 .text_size(px(crate::ui::tokens::fixed::MD_OVERSIZE))
                 .line_height(relative(1.5))

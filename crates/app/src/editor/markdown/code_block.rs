@@ -105,7 +105,7 @@ pub(crate) fn render_code_block_doc(lang: &str, code: &str, t: &Theme) -> gpui::
                 .whitespace_nowrap()
                 .overflow_x_scroll()
                 // 锁轴：纵向滚轮穿透给外层页面滚动，横向滚轮只滚本块
-                .restrict_scroll_to_axis()
+                .restrict_scroll_to_axis(true)
                 .track_scroll(&scroll.handle)
                 .child(
                     div()
@@ -282,7 +282,7 @@ pub(crate) fn render_code_block(lang: &str, code: &str, t: &Theme, streaming: bo
                         .whitespace_nowrap()
                         .overflow_x_scroll()
                         // 锁轴：纵向滚轮穿透给外层页面滚动，横向滚轮只滚本块
-                        .restrict_scroll_to_axis()
+                        .restrict_scroll_to_axis(true)
                         .track_scroll(&scroll.handle)
                         .child(div().flex_none().child(
                             StyledText::new(text).with_default_highlights(&base, highlights),

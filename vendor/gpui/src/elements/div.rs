@@ -1074,6 +1074,19 @@ pub trait StatefulInteractiveElement: InteractiveElement {
         self
     }
 
+    /// PF patch: restrict wheel scroll deltas to the overflow axis (see
+    /// `Style::restrict_scroll_to_axis`). Web-like nested scroller: a
+    /// vertical wheel over a horizontally-scrollable element keeps bubbling
+    /// to the outer vertical list; shift+wheel / touchpad scrolls it
+    /// horizontally. Without this, the wheel would be hijacked into
+    /// horizontal scrolling as soon as it hovers the element (gpui's wheel
+    /// listener falls back to the other axis; upstream exposes this setter
+    /// in 0.3+, backported here writing base_style directly).
+    fn restrict_scroll_to_axis(mut self, restricted: bool) -> Self {
+        self.interactivity().base_style.restrict_scroll_to_axis = Some(restricted);
+        self
+    }
+
     /// Track the scroll state of this element with the given handle.
     fn track_scroll(mut self, scroll_handle: &ScrollHandle) -> Self {
         self.interactivity().tracked_scroll_handle = Some(scroll_handle.clone());

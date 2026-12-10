@@ -48,13 +48,22 @@ impl AgentMarkdown {
     /// 解析——浅色主题下渲染过的消息切到暗主题后，代码块永远停在浅色
     /// 语法盘上（暗底配 #0433ff/#0000A2，即用户截图的难读色）。
     pub(crate) fn new(id: SharedString, text: impl Into<SharedString>) -> Self {
+        // pi-web（micromark）口径的表格守卫：表格后面紧跟的无竖线行请出表格
+        // （pi 的 subagent 完成文案里 `Structured result: {...}` 紧贴表末行，
+        // 否则被 GFM 吞成缺格行、把第 2 列顶出视口），见 editor/markdown/
+        // table_guard.rs。无命中时不拷贝（聊天区每帧都会重建元素）。
+        let text: SharedString = text.into();
+        let text = match markdown::table_guard::terminate_tables(&text) {
+            std::borrow::Cow::Borrowed(_) => text,
+            std::borrow::Cow::Owned(fixed) => SharedString::from(fixed),
+        };
         Self {
             id_str: SharedString::from(format!(
                 "{}#{}",
                 id,
                 crate::appearance::theme::theme_name()
             )),
-            text: text.into(),
+            text,
             live: false,
         }
     }

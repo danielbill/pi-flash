@@ -116,9 +116,6 @@ pub(crate) struct WsUi {
     /// reset 归零滚动
     pub(crate) md_preview_list: gpui::ListState,
     pub(crate) md_preview_list_path: Option<PathBuf>,
-    /// pi-flash patch: md 预览表格行宽缓存（blocks::MdTableWidths）——
-    /// 表格探测溢出/折减地板用，跨帧存活（预览虚拟化列表逐块建作用域）
-    pub(crate) md_table_widths: crate::editor::markdown::MdTableWidths,
     /// 082 三期：md 预览容器焦点句柄（key_context "MdPreview"，track_focus
     /// 挂 render_preview_body 容器）——预览态的键盘滚动焦点，逐帧仲裁在
     /// File+预览态补焦；切换/回收永远不碰内容区，预览是被动只读视图

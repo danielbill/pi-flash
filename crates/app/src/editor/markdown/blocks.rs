@@ -4,49 +4,35 @@
 
 use super::*;
 
-/// pi-flash patch: md 预览表格行宽缓存——render_table 探测溢出（Σ地板 >
-/// 行宽）时按行宽等比折减地板，机制与 TextView 表格（vendor node.rs）
-/// 同坑同修：Σmin ≤ 行宽 → flex 恒有可行解，永不越框。key = 表序数
-/// （作用域内 TLS 计数；render 全文 = 0 起；doc 虚拟化列表 = 块文档序号
-/// 起——同宽面板下撞键也同值无害），value = 上一帧实测行宽。Rc 由视图
-/// 状态持有（Chat.ws / 计划弹窗）跨帧存活；TLS 只在渲染帧内借用（与
-/// doc.rs set_doc_mode/set_md_spec 同款作用域模式）。
-#[derive(Clone, Default)]
-pub(crate) struct MdTableWidths(
-    std::rc::Rc<std::cell::RefCell<std::collections::HashMap<usize, gpui::Pixels>>>,
-);
-
 thread_local! {
     static MD_TABLE_CTX: std::cell::RefCell<MdTableCtx> = Default::default();
 }
 
 #[derive(Default)]
 struct MdTableCtx {
-    widths: Option<MdTableWidths>,
     next_ix: usize,
 }
 
-/// 进入表格宽度作用域：`base_ix` 为首表序数（全文渲染传 0；doc 虚拟化
-/// 列表传块文档序号）。渲染结束必须 `md_table_scope_clear`。
-pub(crate) fn md_table_scope(widths: &MdTableWidths, base_ix: usize) {
+/// 进入表格渲染作用域：`base_ix` 为首表序数（全文渲染传 0；doc 虚拟化
+/// 列表传块文档序号）——用于生成同父下唯一的滚动容器 id。渲染结束必须
+/// `md_table_scope_clear`。
+pub(crate) fn md_table_scope(base_ix: usize) {
     MD_TABLE_CTX.with(|c| {
-        let mut c = c.borrow_mut();
-        c.widths = Some(widths.clone());
-        c.next_ix = base_ix;
+        c.borrow_mut().next_ix = base_ix;
     });
 }
 
 pub(crate) fn md_table_scope_clear() {
-    MD_TABLE_CTX.with(|c| c.borrow_mut().widths = None);
+    // 无状态可清，保留与调用方成对的接口形状
 }
 
-/// 取当前表槽位：(缓存, 本表序数)；无作用域返回 (None, _)——不探测不折减。
-fn md_table_slot() -> (Option<MdTableWidths>, usize) {
+/// 取当前表槽位序数（同父下唯一 id 用）。
+fn md_table_slot() -> usize {
     MD_TABLE_CTX.with(|c| {
         let mut c = c.borrow_mut();
         let ix = c.next_ix;
         c.next_ix += 1;
-        (c.widths.clone(), ix)
+        ix
     })
 }
 
@@ -86,18 +72,21 @@ fn render_table(head: &[Vec<Run>], rows: &[Vec<Vec<Run>>], t: &Theme) -> gpui::A
     // 列宽 = 列内最长单元格的显示宽度（钳制 [6,44]），归一化后全表共用
     // 同一组相对宽度——跨行对齐成网格，长单元格换行（pi-web HTML 表
     // auto layout 的近似；flex_1 按内容分配导致每行列位漂移，已废）
-    let n_cols = head
-        .len()
-        .max(rows.iter().map(|r| r.len()).max().unwrap_or(0))
-        .max(1);
+    // pi-flash patch: 列数以**表头**为准（GFM 行缺格补空、多格丢弃）。列宽
+    // /地板只由满格行贡献——短行不参与：pi 的 subagent 完成文案把
+    // `Structured result: {...}` 紧贴表格末行（无空行），GFM 会吞成一条单
+    // 格行，其 ~200 字符 JSON 是不可断 token，会把第 1 列地板抬到 > 表宽，
+    // 横向滚动兜底后其后各列被整体顶出视口（2 列表的第 2 列直接不显示）。
+    // 短行照常渲染，只是不污染列宽。
+    let n_cols = head.len().max(1);
     const MIN_W: usize = 6;
     const MAX_W: usize = 44;
     let mut weights = vec![MIN_W; n_cols];
     for (ci, cell) in head.iter().enumerate() {
         weights[ci] = weights[ci].max(cell_weight(cell).clamp(MIN_W, MAX_W));
     }
-    for row in rows {
-        for (ci, cell) in row.iter().enumerate().take(n_cols) {
+    for row in rows.iter().filter(|r| r.len() == n_cols) {
+        for (ci, cell) in row.iter().enumerate() {
             weights[ci] = weights[ci].max(cell_weight(cell).clamp(MIN_W, MAX_W));
         }
     }
@@ -113,8 +102,8 @@ fn render_table(head: &[Vec<Run>], rows: &[Vec<Vec<Run>>], t: &Theme) -> gpui::A
     for (ci, cell) in head.iter().enumerate() {
         token_w[ci] = token_w[ci].max(token_units(cell));
     }
-    for row in rows {
-        for (ci, cell) in row.iter().enumerate().take(n_cols) {
+    for row in rows.iter().filter(|r| r.len() == n_cols) {
+        for (ci, cell) in row.iter().enumerate() {
             token_w[ci] = token_w[ci].max(token_units(cell));
         }
     }
@@ -123,25 +112,12 @@ fn render_table(head: &[Vec<Run>], rows: &[Vec<Vec<Run>>], t: &Theme) -> gpui::A
         .map(|&u| u as f32 * BASE * 0.7 + 22.)
         .collect();
 
-    // pi-flash patch: Σ地板 > 行宽时按比例折减（机制见 MdTableWidths；
-    // 同 vendor node.rs render_table）。行宽来自上一帧 prepaint 实测
-    // （下方 listener 写缓存）：无缓存 = 原样渲染，listener 测得溢出后
-    // refresh 下一帧收敛，已收敛时缓存不变、永不死循环。
-    let (md_widths, table_ix) = md_table_slot();
-    let sum_floor: f32 = min_ws.iter().sum();
-    let mut min_ws = min_ws;
-    if let Some(cached) = md_widths
-        .as_ref()
-        .and_then(|m| m.0.borrow().get(&table_ix).copied())
-    {
-        let cached_w = f32::from(cached);
-        if cached_w > 0. && sum_floor > cached_w {
-            let scale = cached_w / sum_floor;
-            for w in min_ws.iter_mut() {
-                *w *= scale;
-            }
-        }
-    }
+    // pi-flash patch（pi-web 模式）：格子 min_w(地板) 只抬不压，行、表框
+    // 不再做任何折减/测宽——Σmin 可超过行宽，row 内容溢出由表框
+    // overflow_x_scroll 接住（pi-web .markdown-table-wrap overflow-x: auto
+    // 同款匌底），横向滚动消化，格子永不破格。竖滚穿透外层列表
+    // （restrict_scroll_to_axis），shift+wheel/触控板横滚。
+    let table_ix = md_table_slot();
 
     // 地板只抬不压：其余列按 flex_shrink 让位，各自地板仍受保护；
     // 格内超长仍受 relative(frac) 约束换行
@@ -153,13 +129,17 @@ fn render_table(head: &[Vec<Run>], rows: &[Vec<Vec<Run>>], t: &Theme) -> gpui::A
             .py(px(6.))
     };
 
-    // 字体大小设置.md：表格头 = 槽位字号，表格内容 = 槽位字号 -1，行高 1.7
-    // （字号经 sized_text 挂容器，见其注释）
+    // pi-flash patch（pi-web 模式）：底色/分隔线/斑马纹全部落在单元格层
+    // （非行层）——溢出滚动区（超出首行/斑马行盒的部分）同样带色带线。
+    // 表头 bg_panel + 底线：
     let head_cells: Vec<gpui::AnyElement> = head
         .iter()
         .enumerate()
         .map(|(ci, cell)| {
             cell_div(fracs[ci], min_ws[ci])
+                .bg(rgb(t.bg_panel))
+                .border_b_1()
+                .border_color(rgb(t.border))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(rgb(crate::appearance::theme::mix_rgb(
                     t.text,
@@ -177,66 +157,51 @@ fn render_table(head: &[Vec<Run>], rows: &[Vec<Vec<Run>>], t: &Theme) -> gpui::A
                 .into_any_element()
         })
         .collect();
-    let head_row = div()
-        .flex()
-        .bg(rgb(t.bg_panel))
-        .border_b_1()
-        .border_color(rgb(t.border))
-        .children(head_cells);
+    let head_row = div().flex().children(head_cells);
 
     let body_rows: Vec<gpui::AnyElement> = rows
         .iter()
         .enumerate()
         .map(|(ri, row)| {
-            let mut line = div().flex().border_b_1().border_color(rgb(t.border));
-            if ri % 2 == 1 {
-                line = line.bg(rgba(t.bg_subtle));
-            }
-            for (ci, cell) in row.iter().enumerate().take(n_cols) {
-                line = line.child(cell_div(fracs[ci], min_ws[ci]).child(sized_text(
-                    cell,
-                    t,
-                    13.,
-                    1.7,
-                    t.text,
-                    FontWeight::NORMAL,
-                )));
+            let zebra = ri % 2 == 1;
+            let is_last_row = ri == rows.len() - 1;
+            let mut line = div().flex();
+            // pi-flash patch: 按表头列数铺满（GFM 短行补空格）——网格与
+            // 列线跨行对齐，短行不再只占部分宽度
+            for ci in 0..n_cols {
+                let mut cell_el = cell_div(fracs[ci], min_ws[ci]);
+                if zebra {
+                    cell_el = cell_el.bg(rgba(t.bg_subtle));
+                }
+                if !is_last_row {
+                    cell_el = cell_el.border_b_1().border_color(rgb(t.border));
+                }
+                if let Some(cell) = row.get(ci) {
+                    cell_el =
+                        cell_el.child(sized_text(cell, t, 13., 1.7, t.text, FontWeight::NORMAL));
+                }
+                line = line.child(cell_el);
             }
             line.into_any_element()
         })
         .collect();
 
-    let table = div()
+    // pi-flash patch（pi-web 模式）：表框 = w_full + overflow_x_scroll +
+    // 轴限滚（唯一 id 由 TLS 序数保证，同父下多表不撞），替代原
+    // overflow_hidden（矩形裁剪）+折减匌底。
+    div()
+        .id(("md-table", table_ix))
         .w_full()
         .mt(px(8.))
         .mb(px(8.))
+        .overflow_x_scroll()
+        .restrict_scroll_to_axis(true)
         .border_1()
         .border_color(rgb(t.border))
         .rounded(px(7.))
-        .overflow_hidden()
         .child(head_row)
-        .children(body_rows);
-    // pi-flash patch: 探测——行 prepaint 拿实测行宽；需要折减（Σ地板 >
-    // 行宽）且缓存未收敛时写入 + refresh 下一帧，已收敛/无需折减时不动。
-    match md_widths {
-        Some(widths) => table
-            .on_children_prepainted(move |bounds, window, _| {
-                let Some(row_w) = bounds.first().map(|b| b.size.width) else {
-                    return;
-                };
-                if row_w <= px(0.) || sum_floor <= f32::from(row_w) {
-                    return;
-                }
-                let mut map = widths.0.borrow_mut();
-                if map.get(&table_ix) != Some(&row_w) {
-                    map.insert(table_ix, row_w);
-                    drop(map);
-                    window.refresh();
-                }
-            })
-            .into_any_element(),
-        None => table.into_any_element(),
-    }
+        .children(body_rows)
+        .into_any_element()
 }
 
 /// 行内 code 盒（pi-web .markdown-inline-code）：mono（槽位字号 -1.12 =

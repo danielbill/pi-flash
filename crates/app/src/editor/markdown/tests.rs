@@ -628,7 +628,7 @@ fn inline_math_becomes_marker_run() {
 fn render_smoke_all_paths_both_modes() {
     let src = "# 标题\n\n正文 **bold** `code` [link](https://x.y) $E=mc^2$\n\n```rust\nfn a() {}\n```\n\n> 引用 **内粗**\n\n- [x] done\n- [ ] todo\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n---\n";
     for t in crate::appearance::theme::ALL {
-        let el = render(src, &t.1, false, &MdTableWidths::default());
+        let el = render(src, &t.1, false);
         let _ = el.into_any_element();
     }
 }
@@ -691,4 +691,55 @@ fn chinese_text_roundtrip() {
         }
         other => panic!("{other:?}"),
     }
+}
+
+/// 表格守卫：pi 的 subagent 完成文案（表末行后单换行跟 `Structured result:`）
+/// ——补空行把它请出表格。实测两列都被 GFM 吞掉：第 1 列地板被 ~200 字符
+/// JSON 顶到超过表宽，第 2 列整体被推出视口。
+#[test]
+fn table_guard_breaks_table_before_structured_result() {
+    let src = "统计结果：\n\n| 文件 | 行数 |\n|---|---|\n| engineering.md | 345 |\n| gpui.md | 594 |\n| market.md | 215 |\n| pi-rpc.md | 365 |\nStructured result: {\"childId\":\"sub-2\",\"stopReason\":\"completed\"}\n";
+    let fixed = super::table_guard::terminate_tables(src);
+    assert!(
+        fixed.contains("| pi-rpc.md | 365 |\n\nStructured result:"),
+        "{fixed}"
+    );
+    // 修补后表格回到干净的 2 列、5 行（表头 + 4 数据行），JSON 落到表外
+    let blocks = super::doc_blocks(&fixed);
+    let (head, rows) = blocks
+        .iter()
+        .find_map(|b| match b {
+            MdBlock::Table { head, rows } => Some((head, rows)),
+            _ => None,
+        })
+        .expect("表格块");
+    assert_eq!(head.len(), 2);
+    assert_eq!(rows.len(), 4);
+    assert!(rows.iter().all(|r| r.len() == 2));
+}
+
+/// 表格守卫：已经是干净表格（后面有空行）时零改动、且不拷贝。
+#[test]
+fn table_guard_is_noop_for_well_formed_table() {
+    let src = "| 文件 | 行数 |\n|---|---|\n| gpui.md | 594 |\n\n后话\n";
+    assert!(matches!(
+        super::table_guard::terminate_tables(src),
+        std::borrow::Cow::Borrowed(_)
+    ));
+    // 无竖线的普通文本同样零改动
+    let plain = "普通段落\n没有表格\n";
+    assert!(matches!(
+        super::table_guard::terminate_tables(plain),
+        std::borrow::Cow::Borrowed(_)
+    ));
+}
+
+/// 表格守卫：代码围栏内的「表格 + 无竖线行」原样保留（不插空行）。
+#[test]
+fn table_guard_leaves_fenced_code_alone() {
+    let src = "```\n| a | b |\n|---|---|\nplain\n```\n";
+    assert!(matches!(
+        super::table_guard::terminate_tables(src),
+        std::borrow::Cow::Borrowed(_)
+    ));
 }
