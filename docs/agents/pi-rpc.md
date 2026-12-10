@@ -177,6 +177,15 @@
 - **三个 breaking 均无感**（逐条核实）：① Git Bash on Windows `getShellConfig()` 改 `commandTransport:"env"`（命令走 `PI_BASH_COMMAND` 环境变量，修 >8KB 命令被 Cygwin 运行时截断跑一半还返回 0）——PF 全仓**零** `getShellConfig` 使用点，pi bash 工具内部自适配，纯利好；② `SessionManager.open()` 不再从文件父目录派生新会话目录，`/new`/`/fork`/`/clone` 落 cwd 默认目录、目录改**首写懒创建**（`agent-session-runtime.js` 的 fork/clone 随之改传 `getCustomSessionDir()`）——PF fork 走 RPC `fork`（仅 entryId），无 sessionDir 依赖，sessions 发现全盘扫描不受影响；③ `openrouter-images` 改名 `openrouter-chat-images`（前者让位真 `POST /images`）——PF 全仓不产出该 `api` 值。
 - MCP 2026-07-28：auto 语义仍**先 `initialize`**，仅 server 拒绝时才降级无状态协议（stdio 拒后重启一次 + `subscriptions/listen` 跟工具变化）；PF mcp.json 形状无感，新增 `$schema` 可选。cross-spawn 安全升级副作用：Windows 下 MCP `command` 内嵌参数（`"npx -y foo"`）现在整体当一个命令并报错——PF 043 写 command/args 分离，不产出该形状。multiplex.mjs 装载的 15 个 pi 内部件 1.8.0 全部在位、签名兼容。
 
+## 1.9.0 升级复核（2026-12-10，node_modules 实装 + npm tarball dist diff，跨 1.8.0 直升）
+
+- **wire 层零变化**：`rpc-types.js`/`rpc-client.js`/`rpc-mode.js`/`jsonl.js` 与 1.8.0 **逐字节一致**（multiplex 两镜像源锚点全安，`script_carries_envelope_entrypoints` 照绿）；`main.js`/`index.js`/`auth-storage.js`/`session-manager.js`/`agent-session-services.js`/`image-resize.js` 全 SAME（ReadOnlyAuthStorage 只读闸、registry dump、坐标标注剥除照旧）；`agent-session.js`/`.d.ts` 唯一增量 = `getAllTools` 结果多可选键 `outputSchema`（1.2.0 namespace/reachesTools 同款，pi-link 无 deny_unknown_fields 直接容忍），事件字符串集零增删；内置工具名仍 8 个；`get_commands` 未触碰；`"Model not found: "` 锡串原样。protocol.rs 未动。
+- pi-ai 1.9.0：`utils/retry.js` 纯增 3 条 **NON_RETRYABLE** pattern（Google AI Ultra 月度限额 429 文案，限额语义未变，auto_retry 泛化消费照旧）；`utils/transcript.js` **SAME**（transcript.rs 照旧）；`bedrock-converse-stream.js` 加 custom-fetch 守卫（PF 不传 custom fetch）；其余全是新增 google-interactions API 文件（Google AI Ultra 专属，additive）。pi-agent-core dist 零差异。
+- `model-runtime.js`：目录并上 Google AI Ultra provider（`googleAiUltraProvider` + 新 `core/client-identity.js`）；`ModelRuntime.create` 签名未变（registry dump / 预热对账照旧）。模型 `label`/`rank` 新可选字段（`/model` 排序用，扩展 provider 可设）——PF 菜单快照容忍未知字段，无感。
+- **codemode 大改（非 wire）**：描述缩短约 1/3 且全会话同形；可调工具清单移进新 `codemode` 系统提示词 section（含 deferred 命名空间一行一条；MCP server 从 `mcp_servers` section 挪入该 section，带 summary）；脚本新增 `api()` 按名/按命名空间/按查询查找工具（`searchTools` 按命名空间自身描述污染排序的 bug 同修）；`codemode.inlineBudget` 默认 3000→0（settings-defaults 唯一变化）。system prompt 面板/重放按 sections 走且 transcript.js SAME，无需动；PF 默认加载 `builtin:codemode`，agent 走 codemode 脚本路径直接受益。
+- MCP 两修利好：stdio server 自退出后 wrapper/helper 子进程不再残留（#12714 同源）；OAuth 回调对非 URL request target 回 400 不再抛。`ProviderModelConfig` 类型补齐（`samplingParamsByThinkingLevel`/classifier `compat`，`pi.registerProvider()` 早已生效）——PF 无扩展 provider 生产者，无感。
+- 其余交互层（`/login google-ai-ultra`、keybindings.json 损坏启动警告、`pi update` autoload 修复）PF 不消费。
+
 ## 共享 node 子进程（048 P1，2026-12-03 起）
 
 PF 多会话共车入口 `crates/pi-link/assets/multiplex.mjs`（信封协议见
