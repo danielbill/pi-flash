@@ -1,18 +1,24 @@
 # GitHub Issues 镜像
 
-> 仓库：danielbill/pi-flash ｜ 同步：2026-11-25 17:47 ｜ 共 9 条（open 1）
+> 仓库：danielbill/pi-flash ｜ 同步：2026-12-11 17:41 ｜ 共 9 条（open 0）
 >
 > 本文件由 `scripts\sync-issues.bat` 自动生成，手动修改会被下次同步覆盖；评论/关闭请走 `gh issue`。
 
-## 🔴 Open（1）
+## ✅ Closed（9）
 
 ### #9 建议把命令行窗口放在下面，像vscode的命令窗口那样。方便同时看代码和运行命令
-- 状态：open ｜ 标签：— ｜ 作者：yuanjingking ｜ 创建：2026-11-25 ｜ 更新：2026-11-25
+- 状态：closed ｜ 标签：— ｜ 作者：yuanjingking ｜ 创建：2026-11-25 ｜ 更新：2026-11-30 ｜ 关闭：2026-11-30
 - https://github.com/danielbill/pi-flash/issues/9
 
 建议把命令行窗口放在下面，像vscode的命令窗口那样。方便同时看代码和运行命令
 
-## ✅ Closed（8）
+<details><summary>评论（1）</summary>
+
+**@danielbill**（2026-11-30）：
+
+这正是设计意图
+
+</details>
 
 ### #8 没设置模型费用，会导致Error Cannot read properties of undefined (reading 'tiers')
 - 状态：closed ｜ 标签：— ｜ 作者：zengdaming ｜ 创建：2026-10-26 ｜ 更新：2026-11-05 ｜ 关闭：2026-11-05
