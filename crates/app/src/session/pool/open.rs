@@ -467,9 +467,10 @@ impl Chat {
         }
     }
 
-    /// pi-web DELETE /api/sessions/{id}: unlink the session file; a live
-    /// (active) session is aborted + shut down first and the shell resets
-    /// to a fresh draft with the same cwd.
+    /// pi-web DELETE /api/sessions/{id}：live（活跃）会话先 abort + shut
+    /// down，shell 重置为同 cwd 的新草稿。pi-web 端主文件 unlink；PF
+    /// **主会话本体也进回收站**（2026-12-11：铁律「删除须进回收站防误删」
+    /// 对齐 052 自动清理，手动删除可恢复）。
     ///
     /// 级联（2026-11-30）：主会话 transcript 里引用的子代理子会话随删
     /// （回收站；引用只活在主文件里，**先扫后删**——收集器读原文件抽
@@ -493,7 +494,7 @@ impl Chat {
             })
             .unwrap_or(false);
         // tear down the runtime (abort + process kill; dropping the entity
-        // clears the file handle on Windows before unlink)
+        // clears the file handle on Windows before trash)
         if let Some(rt) = self.pool.runtimes.remove(&key) {
             rt.update(cx, |r, _| {
                 r.rpc(&Command::Abort);
@@ -527,73 +528,66 @@ impl Chat {
             self.dlg.plan.approval = None;
             self.new_session(cx);
         }
-        match std::fs::remove_file(&path) {
-            Ok(_) => {
-                // 级联子会话：回收站搬运（级联无人确认，更要可恢复；trash
-                // 失败——句柄占用等——只跳过该文件，不回滚主删除）。台账
-                // 摘除与主会话同源（purge_session_state，只对会话文件）。
-                // **回收站搬运必须在后台线程**（engineering.md「trash 禁上
-                // 主线程」）：UI 线程被 gpui OleInitialize 成 STA，trash 的
-                // thread_local CoInitializeEx(MTA)（Cargo.toml 定的
-                // coinit_multithreaded，后台池线程必须）在 STA 上必返
-                // RPC_E_CHANGED_MODE → trash panic → unwind 撞 gpui WndProc
-                // nounwind 边界 → 整 app abort（真机事故 2026-11-30 两连崩，
-                // 73ec5e91 引入违规点）。tree_delete_commit 同款范式：后台
-                // spawn + catch_unwind 双保险 + 回主线程收尾；purge 仅对
-                // trash 成功的子会话执行，保住「trash 失败该子会话留在列表」
-                // 的旧语义。
-                let children: Vec<PathBuf> = targets.sessions.iter().skip(1).cloned().collect();
-                let artifacts = targets.artifacts.clone();
-                cx.spawn(async move |this, cx| {
-                    let trashed = cx
-                        .background_spawn(async move {
-                            let mut ok = Vec::with_capacity(children.len());
-                            for child in &children {
-                                let r =
-                                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                                        trash::delete(child)
-                                    }))
-                                    .unwrap_or_else(|_| {
-                                        Err(trash::Error::Unknown {
-                                            description: "trash::delete panicked".into(),
-                                        })
-                                    });
-                                if r.is_ok() {
-                                    ok.push(child.clone());
-                                }
-                            }
-                            for artifact in &artifacts {
-                                let _ =
-                                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                                        trash::delete(artifact)
-                                    }))
-                                    .unwrap_or_else(|_| {
-                                        Err(trash::Error::Unknown {
-                                            description: "trash::delete panicked".into(),
-                                        })
-                                    });
-                            }
-                            ok
-                        })
-                        .await;
-                    let _ = this.update(cx, |c, cx| {
-                        for child in &trashed {
-                            c.purge_session_state(child);
-                        }
-                        cx.notify();
-                    });
+        // 主会话本体 + 级联子会话 + 脚本任务产物：统一后台回收站搬运。
+        // 级联无人确认，更要可恢复；trash 失败——句柄占用等——只跳过该
+        // 文件不中断：主失败报 remove_failed 且子/产物不跟删（维持旧
+        // unlink 失败语义：磁盘上什么都没少），子失败不回滚主删除。台账
+        // 摘除与主会话同源（purge_session_state，只对会话文件）。
+        // **回收站搬运必须在后台线程**（engineering.md「trash 禁上
+        // 主线程」）：UI 线程被 gpui OleInitialize 成 STA，trash 的
+        // thread_local CoInitializeEx(MTA)（Cargo.toml 定的
+        // coinit_multithreaded，后台池线程必须）在 STA 上必返
+        // RPC_E_CHANGED_MODE → trash panic → unwind 撞 gpui WndProc
+        // nounwind 边界 → 整 app abort（真机事故 2026-11-30 两连崩，
+        // 73ec5e91 引入违规点）。tree_delete_commit 同款范式：后台
+        // spawn + catch_unwind 双保险 + 回主线程收尾；purge 仅对
+        // trash 成功的子会话执行，保住「trash 失败该子会话留在列表」
+        // 的旧语义。重扫（refresh_sessions）也放回收站落地之后——扫描
+        // 早于搬运会把未删净的行复活（见 refresh_sessions 在飞合并注释）。
+        fn trash_one(p: &std::path::Path) -> Result<(), trash::Error> {
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| trash::delete(p)))
+                .unwrap_or_else(|_| {
+                    Err(trash::Error::Unknown {
+                        description: "trash::delete panicked".into(),
+                    })
                 })
-                .detach();
-                self.set_status("session deleted".into(), cx);
-            }
-            Err(e) => {
-                self.set_status(
-                    crate::i18n::tf("extensions.remove_failed", &[("e", e.to_string())]),
-                    cx,
-                );
-            }
         }
-        self.refresh_sessions(cx);
+        let children: Vec<PathBuf> = targets.sessions.iter().skip(1).cloned().collect();
+        let artifacts = targets.artifacts.clone();
+        let main = path.clone();
+        cx.spawn(async move |this, cx| {
+            let (main_err, trashed) = cx
+                .background_spawn(async move {
+                    let main_err = trash_one(&main).err().map(|e| e.to_string());
+                    let mut ok = Vec::with_capacity(children.len());
+                    if main_err.is_none() {
+                        for child in &children {
+                            if trash_one(child).is_ok() {
+                                ok.push(child.clone());
+                            }
+                        }
+                        for artifact in &artifacts {
+                            let _ = trash_one(artifact);
+                        }
+                    }
+                    (main_err, ok)
+                })
+                .await;
+            let _ = this.update(cx, |c, cx| {
+                match main_err {
+                    Some(e) => {
+                        c.set_status(crate::i18n::tf("extensions.remove_failed", &[("e", e)]), cx)
+                    }
+                    None => c.set_status("session deleted".into(), cx),
+                }
+                for child in &trashed {
+                    c.purge_session_state(child);
+                }
+                c.refresh_sessions(cx);
+                cx.notify();
+            });
+        })
+        .detach();
         cx.notify();
     }
 
