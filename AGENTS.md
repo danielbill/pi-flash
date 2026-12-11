@@ -21,7 +21,7 @@ cargo test -p pi-link                           # 协议/路径测试都在 pi-l
 - 复杂需求编写testcase，存 `test/` 目录，按功能模块编号分目录存放
 - **GitHub 推送**：origin 已直连 SSH，`git push`/`git fetch` 直接推拉即可；勿走 HTTPS 远端、勿手拼 GIT_SSH_COMMAND
 - UI绘制遵循 docs\UI设计\UI组件规范.md，禁手写参数造新组件
-- **插件唯一开发载体 = Rust→wasm**：禁止先写 `main.js` 再移植 wasm，新能力先落 WIT；提交前 L1（编译+契约）+L2（wasm 逻辑）+L3（pif-ui 接线）全绿（`docs/模块设计/90-插件系统/90-8-插件开发闭环.md`）
+- **插件唯一开发载体 = Rust→wasm**：禁止先写 `main.js` 再移植 wasm，新能力先落 WIT；提交前 L1（编译+契约）+L2（wasm 逻辑）+L3（pif-ui 接线）全绿（`docs/模块设计/090-插件系统/90-8-插件开发闭环.md`）
 - 构建产物只留在 `target/`，禁替换本机安装的 `D:\softwares\...\payload\pi-flash.exe`
 - CHANGELOG 发版驱动，勿碰！
 - 禁止排版！pre-commit 自动对暂存的 crates/**.rs 跑 rustfmt；**提交后必须全量 `git status --porcelain` 验净**（查工作区 ` M` 行，不能只看暂存区——rustfmt 差异遗留过三次），机制见 `docs/agents/engineering.md`「格式化」
@@ -46,6 +46,8 @@ crates/pi-link/src/     钉版 pi RPC 协议层（typed bridge，测试在此）
   protocol/               typed pi RPC：command/blocks/events/session/wire + tests/
                           （mod 全量 re-export 保公 API 路径）
   client.rs json.rs       pi 侧车进程所有权与 JSONL 管线 / pi JSON 解析入口
+  multiplex.rs multiplex/ multiplex_pool.rs multiplex_pool/  048 会话共享 node：P1 多路复用 / P2 进程级共车池（pool_prewarm 预热）
+  taskrunner.rs proc_alive.rs  内置异步任务扩展 pf-taskrunner 定位（095-1）/ 进程存活探查
   transcript.rs catalog.rs  transcript 系统提示词重放 / 启动期目录直读
   vendor.rs               vendored pi 运行时定位
   sessions/ recents.rs    会话发现（info/scan/read/search）/ 最近活动会话列表（003）
@@ -62,18 +64,18 @@ crates/pi-link/src/     钉版 pi RPC 协议层（typed bridge，测试在此）
   model_ref.rs model_test.rs model_price/  模型引用 / 连通性测试 / 价格目录 models.dev
   pfctx_manager.rs service_ext.rs  pf-context 守护客户端（001）/ 服务端扩展清单
   dev_flags.rs paths.rs   dev-flags 开发旗标 / PF 自有文件路径（010）
-  market/ automation.rs   扩展市场 pi-link 侧（040-1 索引 / PF 插件扫描 090-4）/ pif-ui 自动化协议
+  market/ automation.rs   扩展市场 pi-link 侧（040-1 npm 数据面 / PF 插件扫描 090-4）/ pif-ui 自动化协议
   bin/                    附属可执行（pif-ui CLI、pif-secret 取 key、pi 全局前置 shim、token-count/probe-sample 统计探查）
 
 crates/app/src/         GPUI 界面（组织方式：Chat = 全应用状态实体，直属字段 = 8 簇
                         子结构 pool/composer/layout/psp/ws/dlg/cfg/aux + 直属域字段
-                        plugins（pf_plugin::PluginUi）/tasks（046）；域方法以 impl Chat
+                        plugins/tasks/agent_tasks（095-1）/subagent_list（044）/registry·bus（095-0）；域方法以 impl Chat
                         块形式住在各领域文件——本仓核心组织方式，详见 ARCHITECTURE.md §3）
   shell/ startup.rs startup/  应用壳（types/chat/render）/ 启动唯一入口（globals/pumps/restore）（010）
   agent_session.rs content.rs  RPC 进程所有权、事件泵、状态机 / 内容区状态机 chat/term/md
   dialogs/                弹窗域（090）：provider/project picker、ask_card、ext_ui
   terminal/               内置终端（alacritty+ConPTY）
-  appearance/ i18n.rs     界面域：八主题色板+字体槽位（006/007）/ 三语（zh-CN 为源）+ 审计
+  appearance/ i18n/ i18n_audit.rs  界面域：主题色板+字体槽位（006/007）/ 三语分表 i18n/table/（zh-CN 为源）+ 审计
   automation/ assets.rs status_bar.rs titlebar.rs top_panels.rs  pif-ui 服务 / 图标编入 / 状态栏 / topbar / 系统提示词面板
   editor/                 文件编辑器域：kind 注册表 + view/tabs + markdown（023/024/025）
   function_panel/         左 dock 域：psp/file_tree 面板（015/020/021/022；git 面板 038-2 已废除，提交域收敛进文件树「只看变更」视图 = git_panel.rs）
@@ -88,7 +90,7 @@ crates/app/src/         GPUI 界面（组织方式：Chat = 全应用状态实�
                           file_icons/at_file/file_index/file_tree/format/git/paths_sort/sound/
                           token_probe/watcher/shell_open/asset_evict/pi_extension_updates（082）/session_clean（052）/
                           custom_models_store/mj_doc_cache/pf_state/pfctx_ops（001）/script_exec/win_pin/
-                          scheduler（046 定时调度）
+                          scheduler（046 定时调度）/eventbus（095-0-A 事件总线）/task_endpoint（046 计划任务工具回调端点）
   session/                会话域：retire（047 空闲退役双窗 600s/30s，参数内定）/runtime（030）/messages（032）/input（031）/nav_panel（033）/
                           pool/chat_list/footer_bar·fn_bar（034）/menu+menu_rows/attachments/fork/diff/
                           model·mcp·pi_extension picker/new_session（012）/tools_recipe（034）/

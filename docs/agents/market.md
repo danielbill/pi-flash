@@ -1,56 +1,31 @@
-# market 域（040-1 Pi 扩展市场）陷阱
+# market 域（040-1 Pi 原生市场 / 090-4 PF 插件市场）陷阱
 
-改动会碰到的文件：`crates/app/src/market/**`（页状态机 + 渲染 + 启动预热）、
-`crates/pi-link/src/market/**`（npm 搜索 / 清单补全 / 磁盘快照）、
-`crates/app/src/shell/types.rs`（`PanelTab::PiExtMarket` / `ContentView::PiExtMarket`）。
-设计稿 `docs/UI设计/Pi扩展市场-原型.html`，规格 `docs/模块设计/040-1-Pi的扩展市场.md`。
+改动会碰到的文件：`crates/app/src/market/**`（两市场页 + 分段外壳/菜单）、
+`crates/pi-link/src/market/**`（npm 数据面 / PF 公域扫描）、
+`crates/app/src/shell/types.rs`（`PanelTab::PiNativeMarket` / `PfMarket`）。
+规格：`docs/模块设计/040-1-Pi的扩展市场.md`（原生页）、090-4（PF 页）。
 
-## 入口与开关
+## 现状总览（2026-11-06 起两页制）
 
-- **入口走 dev-flags `pi_ext_market`，默认关 = 发版不可见**（2026-10-20 用户定夺：
-  页面问题没清完，本版不发）。注册在 pi-link `dev_flags::KNOWN`；env
-  `PI_FLASH_PI_EXT_MARKET=1/0` 最高优先；启动 stderr 打 `pi_ext_market=off/on`。
-- 关态三处闸门，**新增入口必须一起想**：`titlebar::topbar_l` 不渲染「菜单」三横钮
-  / `open_pi_ext_market()` 直接 return（覆盖 pif-ui 自动化 `pi-ext-market`，
-  `automation/handlers/`）/ `spawn_pi_ext_market_prefetch` 直接 return（不为看不见的
-  页面偷跑网络）。**菜单钮与菜单项的上线取舍 2026-10-23 用户否决过一版改动，别再动**
-  （只该碰市场页本体）。
-- `open_pi_ext_market` 是**唯一**打开路径（菜单项、自动化、将来的快捷键都打这里）；它
-  自己 push `PanelTab::PiExtMarket` + `set_content_view` + 建输入框 + 首装载。
-  自动化开页走 `content.view` 的 `pi-ext-market` / `pi-native-market` /
-  `pf-market` 三个键（都打各自 open 口）。
-
-## 页状态机（`aux.market.pi_ext`）
-
-- 行状态（未装 / 有新版 / 已最新）**渲染期派生**，不落状态；开关态从
-  `cfg.mc_pkgs_global` 现查。
-- `gen_ix` = 请求代际：换词/翻页/刷新都 ++，回包不符即丢。**不要用「loading 就 return」
-  做单飞**——那会让当前轮的 loading 永不置位（按钮全灰、下一页点不动，已踩）。
-- `stale` = 当前内容待整体替换：第 1 页重搜时**必须置**，否则 append 的「满 50 跳过」
-  会把新结果全部丢掉（「第二次起搜索结果不变」的根因）。
-- `pager()` 是翻页口径唯一来源：已装页签 = 本地全量 → 恒 `(1, 1)`；若还用全局 total
-  折算，点「下一页」会跳到不存在的页。
-- `loading` 一个标志被搜索/翻页/重试共用 → 摘要行那个转圈就是它的唯一指示器；
-  列表空 + loading = 骨架屏（6 行，尺寸与真卡一致，不跳位）。
-
-## 磁盘快照（唯一的落盘物）
-
-- `HomeSnapshot` → `<PF数据目录>/pi-ext-market-cache.json`（`paths::pi_ext_market_cache_file`）。
-- **只当「默认首页」用**：只有 `query` 为空的快照才上屏、才允许落盘。带搜索词的快照
-  一律不认（重开应用还能看见上次的词 = 用户明确禁止的「留存」，2026-10-20 踩过）。
-- 打开页面时无条件清 `query` + 输入框内容（`set_value("")`），会话内切走再回来也是干净首页。
-- 启动预热只在「已有快照 && 快照 >1h」时跑一次，**只写磁盘不碰 UI 状态**；没有快照 =
-  从没人用过市场页 = 零请求。
-
-## 搜索框
-
-- 打字**不**搜（npm 是远端海量数据，逐键打过去是灾难）；**回车**是唯一触发
-  （`TextInput::set_on_submit`）。页面上的「搜索」按钮 2026-10-20 已删。
-- **`on_submit` 回调里禁止回头 `input.read(cx)`**：回调就是 TextInput 自己在 update 里
-  发出的，重复租 → panic「cannot read … while it is already being updated」（曾表现为
-  「回车搜索程序崩掉」）。它把提交值传进来了，直接用。
-- 页面没有「搜索按钮」之后，`pi_ext_search_now()`（读实体再搜）已一并删除，别再长回来。
-
+- **旧 040-1 pi 扩展市场页已于 2026-11-06 连代码整体删除**：`PanelTab::PiExtMarket`、
+  `market/pi_ext_market/` 目录、`aux.market.pi_ext` 状态机、`HomeSnapshot` 磁盘快照、
+  `open_pi_ext_market` / `spawn_pi_ext_market_prefetch`、自动化键 `pi-ext-market`、
+  `pi-ext-market-cache.json`、dev-flag `pi_ext_market` 键——全部不存在了。
+  本笔记旧版对它的四节描述（入口与开关 / 页状态机 / 磁盘快照 / 搜索框）随之清账，
+  **勿再按旧笔记找那套入口**。
+- 现存两页，`market/mod.rs` 持 `MarketUi { native, pf }`：
+  - **Pi 原生扩展市场（040-1 v2）**：`PanelTab::PiNativeMarket` /
+    `ContentView::PiNativeMarket`，打开唯一入口 `open_pi_native_market`
+    （`pi_native_market/actions.rs`；菜单项与自动化
+    `content.view --arg view=pi-native-market` 都打这里）。**无 dev-flag 闸门**
+    （2026-10-23 定夺：菜单里恒有这一项就必须恒能打开；`pi_native_market` 旗标
+    已无读取点，键暂留 KNOWN 仅为启动状态行不缺项）。
+  - **PF 插件市场（090-4）**：`PanelTab::PfMarket`，打开入口 `open_pf_market`
+    （`pf_market/mod.rs`），自动化键 `pf-market`；台账/扫描见下方 PF 节。
+- 外壳：`market/shell.rs` 分段骨架（几何真值）；`market/menu.rs` topbar「菜单」三横
+  浮层（菜单项随各自页开合出现，壳由 `market_menu_enabled()` 控制渲染）。
+- 改入口先看 `automation/handlers/panel.rs` 的键映射
+  （`pi-native-market` / `pf-market`）。
 ## 布局踩点
 
 - **090-4 PF 插件市场页（v3）只对齐 pi 页的 layout**：复用 `pi_native_market::design`
@@ -59,7 +34,7 @@
   **首段自带 `pt(shell_pad)`**（pi 页那份上内距挂在「最近发布」段上，删段后必须
   自己补，否则贴顶边）；卡行段自带 `pt(card_pad_body)`（原由工具栏容器给）。
   **卡片内部是 PF v1 定稿，不许改成 pi 卡版式**（72 预览槽 / 名称 16 semibold /
-  描述 / meta 行含安装钮）。色板走 theme 语义 token（映射表在 pf_market.rs 文件头），
+  描述 / meta 行含安装钮）。色板走 theme 语义 token（映射表在 pf_market/mod.rs 文件头），
   不共享 pi 的深色字面量。
 - **工具栏不出字段标签行（两页都已删，2026-10-23）**：设计稿里控件的 `<span
   class="visually-hidden">Filter packages by name…</span>` 三枚标签，原意是
@@ -98,23 +73,22 @@
   而旁边注释写着「市场页不要红色按钮」——注释与代码自相矛盾。
 - disabled 透明度：规范 §8 = 0.5；设计 `.btn` = 0.45、`.pager` = 0.38；实现 0.5（ui::button）
   + 0.38（翻页钮）。
-- `docs/模块设计/040-1` 还没跟上实现：文档写「左侧搜索框，右侧【未安装】【已安装】
-  【全部更新(n)】三按钮」，实际已是「排序下拉最左 → 搜索框 → ……(flex) → 未安装/已安装」，
-  「全部更新」移到摘要行右端。
-- i18n `market.search` 随搜索按钮一起变死键（审计只报告不判失败）。
+- i18n `market.*` 键已随 040-1 旧页删除整体清空（`i18n/table/` 现无任何
+  market.* 键，原「死键」本体不存在了）。
 
-## 数据面（pi-link `market::pi_ext_market`）
+## 数据面（pi-link `market::pi_ext_market`，040-1 原生页复用）
 
 - `search(query, from, size)` = npm 搜索（`search_url` 是纯函数，fixture 测试钉着）；
-  `fill_kinds` 并发补包清单（8 条一批 ≈1.0–1.6s）；`HomeSnapshot` 见上。
-- 常量：`PAGE_SIZE` 50、`MAX_PAGES` 20（也是会话内存天花板）、`SNAPSHOT_MAX` 50。
-- **内存只留当前页**（翻页先清空）；`kinds` 表（name → 资源类型）只活会话内，翻回旧页
-  命中即 0 网络。
+  `fill_kinds` 并发补包清单（**10 条一批、批内并发 8**，单包 ~0.4s）。
+- 常量：`PAGE_SIZE` 50（pi-link `pi_ext_market.rs:20`）；`MAX_PAGES` 20 在
+  **app 侧** `pi_native_market/mod.rs:50`（会话内存天花板）；`SNAPSHOT_MAX` 已随旧快照删除。
+- kinds 缓存落盘 = `paths::pi_native_kinds_cache_file()`，读写都在 pi-link
+  `pi_ext_market.rs`（读 :376 / 写 :390）；`kinds` 表（name → 资源类型）
+  翻回旧页命中即 0 网络。
 - 单测：pi-link 侧在 `market/pi_ext_market.rs` 的 `#[cfg(test)]`（搜索 fixture）；
-  app 侧已拆目录模块 `market/pi_ext_market/`（mod.rs 状态机 + 动作；
-  render.rs 页面主体 + 几何常量 + `card_metrics`；toolbar.rs 工具栏 + 右列宽；
-  states.rs 黄条/骨架/空态；card.rs 卡片及子件；pager.rs `page_window` /
-  `pager` / `pager_nav` 及翻页单测），跑
+  app 侧模块 = `market/pi_native_market/`（mod.rs 状态机 + 助手；actions.rs
+  动作链；render.rs page + BarModel；card.rs 分段壳；package.rs 包卡；
+  controls.rs 工具栏/页码条；design.rs 设计稿字面量；time.rs 时间戳文案），跑
   `cargo test -p app --bin pi-flash market`（本机 vendored gpui-component 的 dev 配置会
   先报无关错误，见 engineering.md）。
 
@@ -127,8 +101,9 @@
 > + `remove_confirm_overlay`。pi_native_market 同口径：mod.rs 状态机 +
 > 助手、actions.rs Chat 动作链、render.rs page + BarModel、card.rs 分段壳、
 > package.rs 包卡、controls.rs 工具栏/页码条、design.rs 设计稿字面量、
-> time.rs 时间戳文案。外部入口路径不变（`pi_ext_market::page` /
-> `pi_native_market::page` / `pf_market::page` / `pf_installed::remove_confirm_overlay`）。
+> time.rs 时间戳文案。外部入口：`open_pi_native_market`（`pi_native_market/actions.rs`）/
+> `open_pf_market`（`pf_market/mod.rs`）/ `pf_installed::remove_confirm_overlay`
+> （`pf_installed/actions.rs`；pf_installed 下另有 settings.rs 台账面）。
 
 - **头段是页签行**（v4）：`所有插件 | 已安装` 两签都可点（`tab_row`/`tab_label`，
   `PfTab`），`card_header` 的 title 已从 SharedString 改成 AnyElement——别照旧

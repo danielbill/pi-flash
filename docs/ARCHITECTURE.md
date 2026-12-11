@@ -38,6 +38,7 @@ crates/app/src/
 ├── startup.rs startup/  启动唯一入口(globals/pumps/restore)(010)
 ├── agent_session.rs   无头实体:PiSession/事件泵/epoch/on_event 分发
 ├── content.rs         内容区状态机 chat/term/md
+├── git_diff/          未提交变更 diff 页(038-2:PanelTab::GitDiff,文件树「只看变更」点入)
 ├── appearance/        主题注册表 + ActiveTheme + 字体槽位(theme.rs,rgba_a 等色助手)
 ├── i18n.rs i18n/ i18n_audit.rs   三语(zh-CN 为源;表在 i18n/table/ 按域分表)+ 审计
 ├── assets.rs status_bar.rs titlebar.rs titlebar/ top_panels.rs top_panels/
@@ -57,12 +58,12 @@ crates/app/src/
 │                      psp_*(行模型/项目卡/菜单/拖拽/悬浮卡)+ project_row +
 │                      file_tree.rs(三视图+行渲染)+ file_tree/(lists/rows/
 │                      selection/tree_state/tree_action_bar)+ file_actions* +
-│                      git_panel/(changes/history)+ 菜单原语上移 ui/menu
+│                      git_panel.rs(038-2 提交域:统计行+提交&推送)+ 菜单原语上移 ui/menu
 ├── search/            全局搜索域(083 Zed ProjectSearch 复刻)：actions/engine/
 │                      nav/panel/query/replace/results/sessions
 ├── mode/              计划模式(031)：dialog/state + plan_mode.ts
-├── market/            扩展市场页 + 三市场分段外壳(040-1/090-4):
-│                      pf_market/ + pf_installed/ + pi_native_market/
+├── market/            市场页(pi 原生 040-1 / PF 插件 090-4)+ 分段外壳与菜单:
+│                      pf_market/ + pf_installed/ + pi_native_market/ + menu.rs shell.rs
 ├── pf_plugin/         PF 插件宿主 UI(090-4):manifest/(扫描/校验)+ panel/
 │                      (组件树渲染)+ host_actions/ + host_tabs/ + lifecycle +
 │                      svc(执行域宿主侧)+ wasm_hooks
@@ -123,12 +124,14 @@ system_msgs 含整份系统提示词)随实体释放;双窗:通用 600s,定时�
 
 ## 3. 状态所有权
 
-Chat 是壳实体,**直属字段 = 8 个状态子结构簇 + 两个直属域字段**:`pool`(会话池/
+Chat 是壳实体,**直属字段 = 8 个状态子结构簇 + 七个直属域字段**:`pool`(会话池/
 指针/缓存/启动闸门)、`composer`(输入面板 031)、`layout`(dock/路由/分隔条/
 flyout/焦点)、`psp`(项目/会话列表/搜索/通知点)、`ws`(文件树/编辑器/终端/
 git/cwd)、`dlg`(弹窗/悬浮层/右键菜单/toast/设置句柄)、`cfg`(设置页配置状态)、
 `aux`(扩展 UI/更新/市场/系统提示词弹窗);直属域字段 `plugins`
-(pf_plugin::PluginUi)与 `tasks`(046 自动任务状态面)。跨域字段访问在代码里
+(pf_plugin::PluginUi)、`tasks`(046 自动任务)、`agent_tasks`(095-1 会话后台
+任务视图)、`subagent_list`(044 子代理列表面板)、`registry`/`registry_last_tick`
+(095-0-B 跨源任务聚合)、`bus`(095-0-A 事件总线与唤醒)。跨域字段访问在代码里
 可见可查:`chat.ws.tree_rows` vs `chat.dlg.tree_menu` 一眼可辨归属。
 
 | 状态 | 属主 |

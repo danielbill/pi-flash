@@ -99,8 +99,9 @@
   - 真源可用，无需假源（见上一条）
   - 打断实测（下载完成、待重启时杀进程）：留下 `payload.stage-0.1.10`（263MB）+ `update-staged.json`，`payload\` 本身没被碰（老方案 stage 阶段不动在用目录）
   - `③` 的还原是**硬删**（工作副本可反复重建，不进回收站）；母本 `baseline\` 才是真副本，别手删
-  - **怎么让新代码被测到**（真源下新代码永远"已是最新"，因为自我版本 = 编译进 exe 的 0.1.10 = 真源最新发布）：临时降版窗口——`crates/app/Cargo.toml` 的 version 改 0.1.9 → `cargo build -p app` → `python tools/rig.py rebuild` → 立刻改回 + `git checkout -- Cargo.lock`。实测全程 2 分钟、`git status`/`git diff` 零残留（做不到时先确认没有别的 cargo/rustc 在跑）。改完 updater 想再测一次安装链路，就得重走一遍
-  - **新代码档启动必须带 `PI_FLASH_UPDATE_CHECK=1`**（debug 构建默认不检查更新，真实发版包是 release 默认查）：`rig.py start` 已代设
+  - **怎么让新代码被测到**（真源下新代码永远"已是最新"，因为自我版本 = 编译进 exe 的版本号 = 真源最新发布）：临时降版窗口——`crates/app/Cargo.toml` 的 version 降到旧版 → `cargo build -p app` → 把产物装进测试台载荷 → 立刻改回 + `git checkout -- Cargo.lock`。实测全程 2 分钟、`git status`/`git diff` 零残留（做不到时先确认没有别的 cargo/rustc 在跑）。改完 updater 想再测一次安装链路，就得重走一遍
+  - **新代码档启动必须带 `PI_FLASH_UPDATE_CHECK=1`**（debug 构建默认不检查更新，真实发版包是 release 默认查）
+  - ⚠️ 原 `tools/rig.py` 脚手架与 `D:\pf-test-019\` 测试台已拆除（目录不存在）；要复现升级链路需现搭
   - 实测（2026-10-17，真源 0.1.10 资产 + 新代码）：下载走 `github.com/.../releases/download` → 解压 → 落位 → **`安装收尾：读过 15033/15033 个文件，301 ms`**（8 线程）→ `update.state=ready`。即"安装期把每个文件读一遍"对 15k 文件几乎不增加安装耗时
 - npm ≥11.5.1 的 `allowScripts` 门控会对薄壳 postinstall 报“not yet covered by allowScripts”警告（实测安装仍会跑脚本，失败则 npm 回滚）；命中拦截时的兜底是 `pi-flash.js` 启动时 `payloadOk()` 自愈补齐。
 
@@ -219,8 +220,9 @@ powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { `
 - **`vendor/**` 永不格式化**：gpui / gpui-component 是 vendored 上游副本（workspace
   exclude），格式化会把本地补丁面炸开。钩子与 `scripts/fmt.sh` 都用 `crates/*.rs`
   的 pathspec 限死。
-- `crates/app/src/i18n.rs` 的 TABLE 由文件内 `#[rustfmt::skip]` **局部**豁免（该文件
-  其余部分照常格式化）。**那个属性不能删**：`i18n_audit` 按行解析表行（行 trim 后
+- 文案表已拆 `crates/app/src/i18n/table/` 分表（base/settings/session/market/
+  models/extensions/editor），各分表 `TABLE` 常量由 `#[rustfmt::skip]` 豁免。
+  **那个属性不能删**：`i18n_audit` 扫 `i18n/table/` 目录全部 .rs 按行解析表行（行 trim 后
   以 `(` 起 + 切 4 列），折行即 panic（实测 812 → 2546 行）。
 - 基线提交 `b36f9b2`（121 个文件）登记在根 `.git-blame-ignore-revs`。
 - 手工入口（平时用不到）：`scripts/fmt.sh <file.rs>` / `--all` / `--check --all`。
@@ -316,7 +318,7 @@ lnk + `User Pinned\TaskBar` 死链自愈。这里只记工程陷阱：
 机制主体在 `crates/pi-link/src/dev_flags.rs`（`//!` 头注释），AGENTS.md 原有的长解释收编至此：
 
 - **事实源** = `<PF数据目录>/dev-flags.json`（debug = `./pi-flash-dev/`、release = `~/.pi-flash/`；用户机器无此文件 = 各键走默认值）。解析走 `config::read_json`：容忍 `//` 注释 / 尾逗号 / BOM，缺文件 = 空对象，坏文件 fail-closed。
-- **优先级**：env `PI_FLASH_<键大写>`（`1`/`true` 强开、`0`/`false` 强关）> 文件键值 > 默认值。键住址 = `dev_flags::KNOWN`；**接入约定**：KNOWN 加键 → 消费点调 `dev_flag_enabled("键")` → env 覆盖自动获得。现键：`subagents`（默认**开**，044-0 拍板）、`auto_tasks`（默认**开**，046 / 0.6.0）、`taskrunner`（默认**开**，095-1 / 0.8.0）、`pi_ext_market`、`pi_native_market`（发版排除语义，默认关）、`session_auto_clean`（默认**随构建档位**：release 开 / debug 关——dev 实例不做 052 破坏性回收，防跨 home 互删 pin 会话 + 实验代码误删真实数据，pi-flash-0caq）、`multiplex_pool`（默认**开**，2026-12-03——048 会话共享 node；此前默认关导致「全量切换 ✅」只在文档里，用户机 10 会话仍 10 个 node，回滚 `PI_FLASH_MULTIPLEX_POOL=0`）。
+- **优先级**：env `PI_FLASH_<键大写>`（`1`/`true` 强开、`0`/`false` 强关）> 文件键值 > 默认值。键住址 = `dev_flags::KNOWN`；**接入约定**：KNOWN 加键 → 消费点调 `dev_flag_enabled("键")` → env 覆盖自动获得。现键（7 个）：`subagents`（默认**开**，044-0 拍板）、`auto_tasks`（默认**开**，046 / 0.6.0）、`taskrunner`（默认**开**，095-1 / 0.8.0）、`session_auto_clean`（默认**随构建档位**：release 开 / debug 关——dev 实例不做 052 破坏性回收，防跨 home 互删 pin 会话 + 实验代码误删真实数据，pi-flash-0caq）、`multiplex_pool`（默认**开**，2026-12-03——048 会话共享 node；此前默认关导致「全量切换 ✅」只在文档里，用户机 10 会话仍 10 个 node，回滚 `PI_FLASH_MULTIPLEX_POOL=0`）、`pool_prewarm`（默认**开**，095-0-A 会话池预热；solo 进程不受益，须 `multiplex_pool` 同开）、`pi_native_market`（默认关，**已无读取点**——040-1 原生市场页 2026-10-24 起不加闸门，键暂留 KNOWN 仅为启动状态行不缺项；旧 `pi_ext_market` 键已随旧市场页删除）。
 - **改动重启生效**：渲染侧走 `workspace::dev_flag_enabled` 的 OnceLock 快照，不热加载。
 - **可观测**：debug 构建启动 stderr 打 `[startup] dev-flags:` 状态行（含未知键 typo 提示）；release 包必须 stdout/stderr 零输出（包内烟测门禁，见「发版脚本」节）。
 - 关态生效点示例（subagents，7 处）：不注入 `-e pi-subagents`、full 档 `--tools` 不点名 agent、设置页/操作栏按钮/徽标隐藏、会话激活不建面板缓存不起轮询（零 IO）。

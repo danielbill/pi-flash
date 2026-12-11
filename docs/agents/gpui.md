@@ -43,11 +43,11 @@
 - `on_drag_move` 是 capture 相、**无悬停过滤**：所有在册元素每次 move 都收到，
   必须自查 `event.bounds.contains(&event.event.position)`；做「悬停自动展开」
   用它 + 目标去重状态 + 出界清目标 + timer 任务（pi-flash 文件树 500ms 案例在
-  function_panel/file_tree.rs `tree_drag_wiring`）。
+  function_panel/file_tree/rows.rs `tree_drag_wiring`）。
 - 挂 `drag_over`/`on_drop`/`on_drag_move` 只需 `InteractiveElement`（无 id 的
   div 也行）；`on_drag` 必须 `Stateful`（.id()）。
 - PF 案例（021 文件树拖拽移动）：file_tree_drag.rs（payload/幽灵/落点判定）+
-  file_tree.rs `tree_drag_wiring` + file_actions.rs `tree_move_commit`。
+  file_tree/rows.rs `tree_drag_wiring` + file_actions_fs.rs `tree_move_commit`。
 - **同容器内多个同类可拖元素，元素 id 必须逐个唯一**（`("前缀", ix)`）。
   `div().id()` 的 element_state 按 id 存，共用同一个字符串 id 时
   pending_mouse_down / drag_listener 也是同一条 → 在任意一个元素上起手
@@ -116,9 +116,10 @@
   按 (语言, 注入节点字节范围) 缓存（`update()` 换文本时整表清空），查询用
   `set_byte_range` 裁到请求行在注入内容里的字节段。复测同文件 `app.info`
   8.1s → 0.18s，CSS/JS 高亮颜色不变（pif-ui `shot` A/B 目视）。
-  **复核/回归只能走 app 侧 pif-ui 实测**：`cargo test --lib` 在 vendor/
-  gpui-component 里现在编译不过（上游 `tests/fixtures/layout.json` 未 vendor +
-  `input/text_wrapper.rs` 测试两处 SmallVec 类型推断），高亮单测跑不了。
+  **复核/回归只能走 app 侧 pif-ui 实测**：vendor/gpui-component 的 `cargo test --lib`
+  编译不过（上游 `tests/fixtures/layout.json` 未 vendor；原 `input/text_wrapper.rs`
+  测试的 SmallVec 推断障碍已随 dqjd 重写删 TextWrapper 消失，现况以实际跑为准），
+  高亮单测跑不了。
   量法：隔离实例开文件后连打 `pif-ui exec app.info`，返回值 >1s 即此病复发。
 - svg 未登记进 `assets!()` 会**静默画空白**（有双向一致性测试守卫）。
 - **图标光学大小 = 笔迹占 viewBox 的比例，不是 size 参数**：`ui::icon` 的 size
@@ -178,7 +179,7 @@
 - **实体自己的回调里回头读它自己 = 双租 panic = 进程直接消失。**
   `TextInput::set_on_submit/on_change` 的回调是在 TextInput 自己的 `update`
   里发起的，回调里再 `input.read(cx)`（哪怕绕经 `Chat` 的方法）立刻撞
-  `cannot read … while it is already being updated`（`app/entity_map.rs:184`
+  `cannot read … while it is already being updated`（`app/entity_map.rs:182`
   `double_lease_panic`）。**回调已经给了值就用回调参数**（`on_submit(&str)` /
   `on_change(&str)`），别回头摸实体。实例：插件市场搜索框回车即崩（040-1，
   2026-10-20），`pi_ext_search_now()` 读输入框 → 改成 `pi_ext_search_with(v)`，
@@ -225,7 +226,8 @@
 
 - **`InputState::set_value` 在 `disabled` 时会被静默丢弃（单行走 `replace_text` → `replace_text_in_range` 首行的 `if self.disabled { return }`，多行分支自己也有一道）**：后果是「只读输入框永远显示旧值」——`set_value` 写进去的新值只在实体里，画面上还是上一帧的文本，`value()` 读回来却是对的，所以快照/断言完全看不出问题。042-1 内置模型详情「点哪个模型都显示上一次那个」就是这个（内置 = 只读 `set_disabled(true)`，自定义 = 可编辑，于是两个列表行为分叉）。vendor 已打补丁：`set_value` 里临时解禁再赋值（disabled 只该挡**用户输入**，不该挡宿主程序化赋值），多行同理。**升级 gpui-component 必须重套**。
 - Input `set_value` 全文走 utf16 编辑管线（4.6MB ≈48ms）→ 大文本走 vendor state.rs 的 reset 路径（换 Rope + wrapper.reset）。
-- **md 软换行 ⇄ WYSIWYG 解耦（2026-10-14 用户定夺）**：md 源码编辑器折行恒开（`editor/kind.rs` EditorConfig，stock 路径回行）；折叠与折行**结构互斥**（`element.rs` 折叠分支 `debug_assert!("折叠态必须关软换行")`——折叠改写每行字节长，text_wrapper 换行段按 doc 文本算），WYSIWYG 装饰挂上期间的关折行**只**收口在 `editor/markdown/doc.rs sync_live_decorations`（挂装饰原子关、摘装饰原子恢复；早退 `has_decorations()==live` 蕴含折行已同步）。别在别处单独动 md 编辑器的 soft_wrap，也别给 MdLiveProvider 之外的装饰路径默认开折行。
+- **md 软换行 ⇄ WYSIWYG 解耦（2026-10-14 用户定夺）**：md 源码编辑器折行恒开（`editor/kind.rs` EditorConfig，stock 路径回行）；折叠与折行**结构互斥已解除**（原 element.rs 折叠分支 debug_assert 已随下方
+dqjd 重写疤 A 删除，折叠+软换行经链自然组合），WYSIWYG 装饰挂上期间的关折行**只**收口在 `editor/markdown/doc.rs sync_live_decorations`（挂装饰原子关、摘装饰原子恢复；早退 `has_decorations()==live` 蕴含折行已同步）。别在别处单独动 md 编辑器的 soft_wrap，也别给 MdLiveProvider 之外的装饰路径默认开折行。
 
 ## 版本要点（0.2.2）
 
@@ -235,7 +237,8 @@
 - **vendor 本地改动（升级必须重套）**：`input/state.rs` `set_value` 在 disabled 态也照常赋值（单行分支临时解禁再 `replace_text`；多行去掉整句 return、末尾恢复）——不然后果见上「只读输入框显示旧值」（2026-11-01）。
 - **vendor 本地改动（升级必须重套）**：`input/state.rs` `set_selected_range` 显式清 `selection_reversed`（不变式：该 setter 光标恒在选区尾）+ 新增 `set_selected_range_reversed`（光标锚选区**起点**，滚动保起点可见）——app `TextInput::select_all_on_focus` 全选改走它（改名框头部可见，2026-10-13 用户定夺）；`cursor()`/滚动早有 reversed 分支，此补丁只补公开设置口。
 - **vendor 本地改动（升级必须重套）**：`input/state.rs` `set_soft_wrap` 抽出无 window 变体 `set_soft_wrap_cx`（上游签名里 window 参数本就被忽略）——app 渲染帧同步点（sync_live_decorations）手里只有 `Context<Self>`；`set_soft_wrap` 原签名保留并委托。
-- **vendor 本地改动（升级必须重套）**：`input/element.rs` 视口字节窗（`viewport_byte_window` + `EXTRA_SHAPE_ROWS`：`highlight_lines` 逐行查询与窗求交 + 窗前/窗后默认样式 filler 保「从 0 连续平铺」不变式、`layout_lines` 窗外软换行段垫等 len 空 ShapedLine、`calculate_visible_range` 非等高路径钳逻辑行数）+ `input/text_wrapper.rs`（`LineLayout::paint` 跳空 text 段；`closest_index_for_x`/`closest_index_for_position`/`index_for_position` 字节累加改用覆写后 `len()`）——超大单行（minified js）每帧假死修复，2026-10-14，pi-flash-jtt；平铺 filler 补丁 2026-10-15（CJK 文件 char boundary panic）。
+- **vendor 本地改动（⚠️ 留档：已被下方 dqjd 重写整体取代——TextWrapper/
+  viewport_byte_window 已删，勿按此套补丁）**：`input/element.rs` 视口字节窗（`viewport_byte_window` + `EXTRA_SHAPE_ROWS`：`highlight_lines` 逐行查询与窗求交 + 窗前/窗后默认样式 filler 保「从 0 连续平铺」不变式、`layout_lines` 窗外软换行段垫等 len 空 ShapedLine、`calculate_visible_range` 非等高路径钳逻辑行数）+ `input/text_wrapper.rs`（`LineLayout::paint` 跳空 text 段；`closest_index_for_x`/`closest_index_for_position`/`index_for_position` 字节累加改用覆写后 `len()`）——超大单行（minified js）每帧假死修复，2026-10-14，pi-flash-jtt；平铺 filler 补丁 2026-10-15（CJK 文件 char boundary panic）。
 - **vendor 本地改动（升级必须重套）**：`highlighter/highlighter.rs`（`capture_names`/`InjectionQuery.capture_names` 预建捕获名表 intern，`match_styles`/`handle_injection` 零分配；`unique_styles` 改边界扫描线 O(N log N) 并 `#[doc(hidden)] pub` 导出——语义由 app 侧 `crates/app/tests/vendor_highlight_diff.rs` 差分钉死）+ `input/element.rs`（`snap_line_height` 行高设备像素吸附，request_layout/prepaint/paint 三处统一）+ `scroll/scrollbar.rs`（paint 的 offset-change 不再立即 `cx.notify`，就地调度渐隐定时器——PF 主题 Always 常显下零视觉影响）——滚屏手感对齐 Zed 三项，2026-10-16。
 - **vendor 本地改动（升级必须重套）**：`elements/div.rs` 滚轮累加后滚动位对齐设备像素格点（`(offset*scale).round()/scale`，039 补丁）——滚轮增量（`pixel_delta`）常为分数逻辑像素，累加后 1px 描边跨两格被 AA 发虚：列表 checkbox 竖排视觉不齐、125%/150% 分数缩放放大（上游同款缺陷，uniform_list 自滚路径未查）。2026-12-29。
 - **图片格式全集（editor 打开路由，2026-10-16）**：`ImageKind::try_binary`（zed `create_gpui_image` 同款 match）认 Png/Jpeg/Gif/Webp/Bmp/Tiff/Ico/Pnm 八种，magic bytes 裁决（`image::guess_format`），avif/tga/dds/hdr/exr/qoi/farbfeld 过扩展门但解不出 → None 落灰屏。gpui `img()` 解码内部自己 re-sniff magic（`elements/img.rs` 里 `image::guess_format`，Gif/WebP 动画走专路），`Image::from_bytes` 声明的格式只是 hint，真图后缀配错字节也能渲染出真格式。
@@ -455,7 +458,7 @@ TextView、**id 必须逐段唯一**（`{id}#m{ix}`，use_keyed_state 按全局 
 `GroupHitboxes::push`（div.rs:1846），自引用查不到 hitbox，refinement 永不
 refine——症状是 hover 事件层全部正常（tip 弹、可点击命中、hover 底生效），
 纯视觉显影（opacity 0→1）不动。修法照 settings agents 行（agents/view.rs:
-104 行容器 group / :131 icons div group_hover）：group 挂**祖先容器**。
+103 行容器 group / :133 icons div group_hover）：group 挂**祖先容器**。
 046 任务列表行尾动作钮踩过（buglist 2026-11-22 条目）。
 
 ## psp 渲染热路径：每帧 O(会话×pins) 归一化风暴（2026-11-28，展开功能面板全局卡顿根因）

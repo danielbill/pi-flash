@@ -279,7 +279,8 @@ futures-timer Windows 实现与管道句柄交互）。**后继在本仓等待 p
 
 - pi≥0.86 的 transcript 工具账本：每轮 system 消息记录 `toolsAdded`/`toolsRemoved`；resume 且未发 `--tools` 时跑 `_restoreToolsFromTranscript`——`active := 全分支 add/remove 回放后的当前集 ∪ 「从未在 transcript 出现过且注册即激活」的新工具`。
 - **重绑中途卸载过的扩展 = 工具回不来**：卸载轮把其工具记入 `toolsRemoved`，重挂进程里既不在当前集、又因「出现过」不算新工具 → **注册但永不激活**（getAllTools 有、active 无，模型看不到，用户视角「挂不上」）。扩展侧无法自救：adapter 指纹未变跳过重注册（pi 对已知工具重注册也不激活）、proxy 只补自己 deactivate 过的工具、web-access 设计性遵从 transcript 声明集。凡注册工具的扩展都中招（freeflow 无工具故「看起来正常」）。
-- PF 解法在 `full_activate.ts`（custom 档恒最后挂载）：session_start 并回「transcript 声明过（toolsAdded 出现过）+ 本进程已注册 + exposure==="direct" + 尚未激活」的工具——即 pi 本会给的默认态。deferred/hidden/model-only 不动；首挂（无 system 消息）天然 no-op。改这个脚本先读它的头注释（含收敛性清单与 dynamic 模式不误伤的论证），三步复现见 `test/041/重挂工具恢复/`。
+- PF 解法在 `crates/app/assets/full_activate.ts`（`session/tools_recipe.rs`
+  include_str! 装载；custom 档恒最后挂载）：session_start 并回「transcript 声明过（toolsAdded 出现过）+ 本进程已注册 + exposure==="direct" + 尚未激活」的工具——即 pi 本会给的默认态。deferred/hidden/model-only 不动；首挂（无 system 消息）天然 no-op。改这个脚本先读它的头注释（含收敛性清单与 dynamic 模式不误伤的论证），三步复现见 `test/041/重挂工具恢复/`。
 - 判别口诀：「扩展挂了工具不在」先分两层——getAllTools 无 = 装载/allowlist 问题（031 的 `--tools` 注册级硬闸）；getAllTools 有而 active 无 = 本节账本问题。
 
 ## fork 与深树
@@ -313,7 +314,7 @@ futures-timer Windows 实现与管道句柄交互）。**后继在本仓等待 p
 
 `extension_ui_request` 分两类：**阻塞件**（select/confirm/input/editor——handler promise 挂住，pi 停在原地等答案）与 **fire-and-forget**（notify/setStatus/setWidget/setTitle/set_editor_text/unknown——发出方不等回执）。判定唯一落点 = `pi_link::protocol::ExtUiMethod::is_blocking()`，三处消费方必须同口径：
 
-1. **parked 入队**（`pool.rs` ExtUi 臂）：阻塞件才叫人（toast + 侧栏橙点）；fire-and-forget 只入队等切回时重放，不亮点。
+1. **parked 入队**（`session/pool/runtime_link.rs` ExtUi 臂）：阻塞件才叫人（toast + 侧栏橙点）；fire-and-forget 只入队等切回时重放，不亮点。
 2. **侧栏橙点**（`psp_row_views.rs` awaiting）：只数队列里的阻塞件。真机事故：微信桥/监控类服务会话 park 期间猛发 setStatus，旧口径整个队列非空就点亮，徽标常亮且切回不清（切回 flush 只兑现队首、其余无差别回队 → 永远非空）。
 3. **空闲退役闸**（session/retire.rs spawn_idle_retire）：只拦未兑现阻塞件；fire-and-forget 队尾残留不拦（退役即丢，发出方语义本就不保证送达）。
 
@@ -337,7 +338,7 @@ futures-timer Windows 实现与管道句柄交互）。**后继在本仓等待 p
 | 3 | 当前会话文件路径 / cwd | ✔ `ctx.sessionManager` 直给 | 实测 `session_start reason=startup` 时 `getSessionFile()=…\sessions\--D--…--\2026-11-29T…_<uuid>.jsonl`、`getSessionDir()`、`getCwd()=D:\ai_workspace\pi-flash`、`getSessionId()` 全部有值（docs/extensions.md `ctx.sessionManager` 节） |
 | 4 | 退出收尾钩子 | ✔ 优雅退出有，崩溃没有 | 实测 SIGTERM 与 stdin EOF 都触发 `session_shutdown reason=quit`；docs: `reason ∈ quit/reload/new/resume/fork`，退出覆盖 Ctrl+C、Ctrl+D、SIGHUP、SIGTERM（extensions.md:393）；`ctx.shutdown()` 亦先发事件再退 |
 | 5 | 工具结果进会话 transcript | ✔ 标准 toolResult | 实测会话 jsonl：`{"role":"toolResult","toolCallId":…,"toolName":"bash","content":[…],"isError":false}` —— 后台化返回的「已派发 task id」因此语境完整、resume 后仍在 |
-| 6 | 加载 / 分发改扩展 | ✔ 与 051/044-3 同一条路 | `pi --help` 实测 `--extension, -e <path>`（可多次，`--no-extensions/-ne` 下显式 `-e` 仍生效）；PF 侧四步定位照抄 `crates/pi-link/src/subagents.rs:17`（`REL = "extensions/pf-subagents/src/index.ts"`）+ `client.rs:186` 挂 `-e` |
+| 6 | 加载 / 分发改扩展 | ✔ 与 051/044-3 同一条路 | `pi --help` 实测 `--extension, -e <path>`（可多次，`--no-extensions/-ne` 下显式 `-e` 仍生效）；PF 侧四步定位照抄 `crates/pi-link/src/subagents.rs:17`（`REL = "extensions/pf-subagents/src/index.ts"`）+ `client.rs:230` 挂 `-e` |
 
 T1 必须落实的两点：
 
@@ -346,7 +347,7 @@ T1 必须落实的两点：
 
 另：`pi_extension_updates`（082）管的是 npm 扩展的升级，**不适用**本仓内置扩展；pf-taskrunner 的分发 = 随包分发 + `scripts/release.sh` 的 `SHIP_EXTS` 登记（漏登记 = 静默缺席，0.5.0 实录）。
 
-**`-e` 路径陷阱（2026-11-29 实测）**：`-e` 传「相对路径 + 中文目录」时 pi **静默不加载**该扩展（无报错无日志，和没传一样）；同一文件传绝对路径正常。PF 挂扩展一律用绝对路径（`client.rs:186`），不受影响；手工调试/测试脚本必须 `$(pwd)/…`。
+**`-e` 路径陷阱（2026-11-29 实测）**：`-e` 传「相对路径 + 中文目录」时 pi **静默不加载**该扩展（无报错无日志，和没传一样）；同一文件传绝对路径正常。PF 挂扩展一律用绝对路径（`client.rs:230`），不受影响；手工调试/测试脚本必须 `$(pwd)/…`。
 
 ## 系统提示词动态节（095-2-T0 源码复核，2026-12-10）
 
