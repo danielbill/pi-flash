@@ -135,7 +135,8 @@ pub fn segments(
             }
             "tools" => vec![(SystemBucket::SystemTools, text)],
             "skills" => vec![(SystemBucket::Skills, text)],
-            "cwd" => vec![(SystemBucket::Other, text)],
+            // 1.9.1 起内置 `model` 节（跟模型切换，harness 元数据同 cwd 归 Other）
+            "model" | "cwd" => vec![(SystemBucket::Other, text)],
             "project_context" => project_context_segments(text, agent_dir),
             // 未知名 section = 扩展/包注入（如 agent_browser）
             _ => vec![(SystemBucket::Plugins, text)],

@@ -186,6 +186,14 @@
 - MCP 两修利好：stdio server 自退出后 wrapper/helper 子进程不再残留（#12714 同源）；OAuth 回调对非 URL request target 回 400 不再抛。`ProviderModelConfig` 类型补齐（`samplingParamsByThinkingLevel`/classifier `compat`，`pi.registerProvider()` 早已生效）——PF 无扩展 provider 生产者，无感。
 - 其余交互层（`/login google-ai-ultra`、keybindings.json 损坏启动警告、`pi update` autoload 修复）PF 不消费。
 
+## 1.9.1 升级复核（2026-12-11，npm tarball dist diff，跨 1.9.0 直升）
+
+- **wire 层零变化**：`rpc-types.js`/`rpc-client.js`/`rpc-mode.js`/`jsonl.js` 与 1.9.0 **逐字节一致**（multiplex 两镜像源锚点全安，`script_carries_envelope_entrypoints` 照绿）；`main.js`/`index.js`/`auth-storage.js`/`model-runtime.js`/`agent-session-services.js`/`session-manager.js`/`image-resize.js` 全 SAME；`agent-session.d.ts` 唯一增量 = 私有 `_promptModel`（事件字符串集零增删，`AgentSessionEvent` 无新事件）；`extensions/index.js` 运行时未变，`types.d.ts` 纯增导出类型 `SystemPromptModel`；内置工具名仍 8 个；`get_commands` 未触碰；`"Model not found: "` 锡串原样（rpc-mode SAME 即原样）。protocol.rs 未动。
+- **系统提示词新内置 `model` 节（1.9.1 主变更）**：`agent-session.js` 把 `{id, name, provider}`（`agent.state.model`，恒 = 下一请求真正打到的模型）注入 `BuildSystemPromptOptions.model`，每次 run 前重算（setModel/cycleModel/扩展换模型后下轮即跟）；`system-prompt.js` 新 `renderModel` 渲染 `You are powered by the model <name> (...)`，括号内 name===id 时为 `provider: <p>`，否则 `id: <id>, provider: <p>`。。**节序**：skills 之后、cwd 之前（`...skills → model → cwd → <custom...>`）；sections patch 机制未变，模型切换时以普通 sections patch 进 transcript。PF 侧 `transcript.rs segments()` 原会落到 `_ => Plugins` 兜底臂（分类错），已加 `"model" | "cwd" => Other` 臂。复现器：Qwen4 35B A3B 不点名时约半数 agent 轮跳过推理——PF 走 OSS 模型直接受益。
+- **pi-mcp stdio 双修（#12749，PF 停进程路径直接利好）**：① Windows 非 process-group 退出钩改 `spawnSync taskkill /F /T`（2s 超时，windowsHide）——`cmd /c`/`npx` 包裹启动的孤儿树不再残留（旧逻辑 `process.kill(-pid)` 对已退 leader 无效）；② 关闭等待超时（grace + closeTimeoutMs）时 `stdout/stderr destroy()`——启动器退出但进程攥着输出管的场景不再永久挂死（对应 changelog「pi 退出/reload/禁用 MCP 挂死」）。
+- **Radius 目录（只读透传）**：默认模型 `balanced`→`deepseek-v4.1-flash`（model-resolver.js 唯一一行）；模型目录 json 全换（radius/baseten/fireworks/copilot 等 12 家）；membership 是 Radius 商业化，PF 不消费。settings 新键 `radiusIntroShown`（Pi→Radius 开场动画已播标记）——PF 设置面板不消费，无感。
+- 兄弟包 pi-ai/pi-agent-core/pi-mcp/pi-codemode/pi-tui/pi-schema 锁步 1.9.1；pi-ai 仅 provider 目录 json + `version.js` 变，`utils/transcript.js`/`utils/retry.js` 全 SAME（transcript.rs 与 auto_retry 泛化消费照旧）。interactive 侧修复（长 transcript 非 ASCII 重绘卡顿、easter-egg-radius、/export 统计口径、pi update Bun shebang）PF 均不消费（无 TUI/不走 pi update）。bundle `cli-runtime.js`/`rpc-entry.js`/`index.js` 纯 chunk 哈希重排，setup 语义一致。
+
 ## 共享 node 子进程（048 P1，2026-12-03 起）
 
 PF 多会话共车入口 `crates/pi-link/assets/multiplex.mjs`（信封协议见
