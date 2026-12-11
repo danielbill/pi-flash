@@ -2,6 +2,52 @@
 
 所有对外发布的版本变化记录于此，格式见 `docs/CHANGELOG规范.md`。
 
+## [0.9.6] - 2026-12-11
+
+本次更新核心：
+子代理工具四合一 + 运行中任务注入系统提示词 + 内置 pi 1.9.0
+
+1、子代理四工具合一：subagent 单工具承载 spawn/resume/list/send_message/interrupt，身份两层（续跑归原行、会话内单调编号），台账/面板一批「幽灵在跑」与错行修复；
+2、运行中任务注入系统提示词：<running_tasks> 环境节实况投影，agent 不翻台账即知后台任务在跑什么；后台任务两工具并一件 bash_bg_task（list/stop），taskId 改本地时间戳短格式，人眼/模型零换算直读；
+3、启动期扩展目录 sweep：全局插件 Provider 启动即存在（幽灵 Provider 根治），sweep 禁扩展自动发现修多包装载冲突 pi fatal；
+4、内置 pi 1.8.0→1.9.0：wire 零变化，Google AI Ultra 供应商进目录，MCP 孤儿子进程清理 + OAuth 回调修复；
+5、git 变更树交互重整（目录自动展开、点目录即折叠）+ 表格渲染两处溢出/吞格修复。
+
+### 安装与更新
+
+```bash
+npm install -g pi-flash@latest   # 首次安装与更新同命令
+pi-flash
+```
+
+需要 Node.js ≥ 22.19。也可直接下载 zip 绿色包，解压后双击 `pi-flash.exe` 即用。仅提供 Windows x64 版本。
+
+### 新增
+- 子代理四工具合一（044-3）：spawn/resume/list/send_message/interrupt 收进一个 subagent 工具按 action 分发，工具描述单件自述五动作；第一次尝试因复杂度回退重写后落地。(d8ded85f, b716ea74, 6b6c2cfd)
+- 子代理身份两层（044-3）：续跑归原行 + 会话内单调编号——resume 的子代理不再另起一行；list 限额 20 条防台账爆炸；resume 免 message 可纯续跑。(100f4612)
+- 运行中任务注入系统提示词（095-2）：`<running_tasks>` 环境节实况投影运行中后台任务（taskId/内容/耗时），agent 不查台账即知在跑什么；短命任务（寿命不跨轮首）不进快照，回执+结算消息覆盖。(5a505295, 89b77b0c, 79ccdcea)
+- 后台任务工具两件并一件（095-1）：bash_bg_task 单工具 action=list/stop，query_async_bash_task/stop_task 退役；工具定义面板分组归位（原 query_async_bash_task 被误归 Pi-Ext）。(d90ffa3a)
+- taskId 短格式（095-1）：task-<rand6>-<秒级时间戳>，时间戳段改本地 yymmddhhmmss——模型/人眼见 id 即知开始时刻（epoch 秒有心算错误率+时区盲区），字典序仍=时间序。(459982da, 51b9bef5)
+
+### 修复
+- 启动期全局插件 Provider 幽灵根治（010）：Provider 改启动即存在，废除「先注册再 purge_ghosts 清理」的反序列；新增启动期扩展目录 sweep 预载扩展，sweep 加 -ne 禁扩展自动发现修 6 包装载冲突 pi fatal（真机 FAILED 根因），deadline 15s→25s（实测 6 包 ~14s）；sweep 全程三态留痕（start/FAILED/reply/write_cache）便于真机排障。(bb093e42, 21793323, b202896d)
+- 后台任务 timeout 语义（095-1）：改默认 600s / 绝对上限 7200s，声明按声明走——此前短任务声明被大默认值吞掉。(b50b4f11)
+- 后台任务孤儿裁决「判定即标记」（095-1）：Lost 判定即补 settled(lost) 收口行，被标记行不再无限期挂着显示「在跑」。(6a1cd2c4)
+- 子代理台账续跑结算被幂等门吞掉（044-3）：topbar 常驻幽灵「在跑」子代理——续跑后旧行结算事件被幂等键拦截收不了口。(64fe8a5d)
+- 子代理结算幂等收窄（044-3）：settle 只落给未收口的记录——重开后 childId 重编号撞历史行，续跑的子代理永远显示「运行中」。(49c50d24)
+- 子代理面板点标题开错子会话（044-3）：面板行自带子会话文件路径，不再按 child_id 反查（重编号会开到别的子会话）。(ee89ce91)
+- git 变更树交互重整（038）：目录自动展开（种子只在首个有数据回执消费，空数据烧号致中途变更永不展开）+ 点目录改折叠语义（原先开 diff 抢走点击）；无树根早退不再把刷新在途标志卡死。(dbe733ba, 682d1cb2)
+- 切项目开「未提交变更」内存 4G（038）：ListState 残留旧项目行，行表/列表收敛到唯一写点 flatten_rows。(092a6cec)
+- 表格末列溢出：Σmin_w 超行宽时按比例折减地板宽。(2ac141fe)
+- 表格后紧贴的无竖线行被 GFM 吞成缺格行：第 2 列整列被顶出视口。(7110e6bf)
+- npm 薄壳 httpGetOnce 显式带 Connection: keep-alive：headers 含任意键后 Node 不再自动补默认 Connection（按 close 处理），socket 响应后即销毁、跨请求复用归零。(10eac377)
+- 任务定时 bat 配方加 /D 禁 AutoRun（046）：用户全局 AutoRun 脚本不再被卷进定时任务执行。(404cc296)
+
+### 改进
+- 内置 pi 1.8.0 → 1.9.0：wire 层零变化（rpc 协议与 1.8.0 逐字节一致，符合性测试全绿）；Google AI Ultra 供应商进目录（只读透传）、模型 label/rank 新可选字段；MCP stdio 孤儿子进程清理 + OAuth 回调 400 修复；codemode 大改对 PF 无感。(fce765c3)
+- 编辑器 md 预览列宽对齐会话内容宽度，预览态不挂状态栏。(987222f9)
+- 加载页挂 PF logo 水印：新会话页 logo_watermark 抽共用件，水印整幅垂直居中（logo 居中带整体上移，spinner 不动），加载→页面切换构图不跳。(485457ef, eca53546, 8ed25960)
+- 工具定义面板标题改名「本轮会话工具」。(e51f12d8)
 ## [0.9.5] - 2026-12-09
 
 本次更新核心：

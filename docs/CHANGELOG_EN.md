@@ -2,6 +2,52 @@
 
 All notable changes to released versions live here; see `docs/CHANGELOG规范.md` for the format.
 
+## [0.9.6] - 2026-12-11
+
+Highlights of this update:
+Subagent tools merged into one + running tasks injected into the system prompt + bundled pi 1.9.0
+
+1. Subagent tools merged into one: a single subagent tool carries spawn/resume/list/send_message/interrupt, two-layer identity (resumes stay on the original row, monotonic in-session numbering), plus a batch of "ghost running" and wrong-row fixes in the ledger/panel;
+2. Running tasks injected into the system prompt: a `<running_tasks>` environment section projects live background tasks, so the agent knows what's running without checking the ledger; the two background-task tools merge into one bash_bg_task (list/stop), and taskId switches to a human-readable local-timestamp short format with zero mental conversion;
+3. Startup extension-directory sweep: global plugin Providers exist from startup (ghost Provider root fix), and the sweep disables extension auto-discovery to fix the pi fatal from multi-package load conflicts;
+4. Bundled pi 1.8.0→1.9.0: zero wire changes, Google AI Ultra provider added to the catalog, MCP orphan child-process cleanup + OAuth callback fix;
+5. Git change-tree interaction rework (directories auto-expand, clicking a directory toggles collapse) + two table-rendering overflow/swallowed-row fixes.
+
+### Install & Update
+
+```bash
+npm install -g pi-flash@latest   # same command for first install and updates
+pi-flash
+```
+
+Requires Node.js ≥ 22.19. Alternatively, download the zip portable build, unzip and double-click `pi-flash.exe`. Windows x64 only.
+
+### New
+- Subagent tools merged into one (044-3): spawn/resume/list/send_message/interrupt converge into a single subagent tool dispatched by action, with the tool description self-documenting all five actions; the first attempt was reverted for complexity and re-landed. (d8ded85f, b716ea74, 6b6c2cfd)
+- Two-layer subagent identity (044-3): resumes stay on the original row + monotonic in-session numbering — a resumed subagent no longer starts a new row; list is capped at 20 entries to keep the ledger from exploding; resume works without a message for pure continuation. (100f4612)
+- Running tasks injected into the system prompt (095-2): a `<running_tasks>` environment section projects live background tasks (taskId/content/elapsed), so the agent knows what's running without querying the ledger; short-lived tasks (lifetime not crossing a turn start) stay out of the snapshot — their receipt + settlement messages cover them. (5a505295, 89b77b0c, 79ccdcea)
+- Background-task tools merged into one (095-1): a single bash_bg_task tool with action=list/stop retires query_async_bash_task/stop_task; the tool-definition panel grouping is fixed (query_async_bash_task was misfiled under Pi-Ext). (d90ffa3a)
+- Short taskId format (095-1): task-<rand6>-<seconds-timestamp>, with the timestamp segment switched to local yymmddhhmmss — model/humans read the start time straight off the id (epoch seconds have mental-arithmetic error rate + timezone blindness), and lexicographic order still equals time order. (459982da, 51b9bef5)
+
+### Bug fixes
+- Startup ghost global plugin Providers root fix (010): Providers now exist from startup, retiring the backwards "register first, then purge_ghosts" sequence; a new startup extension-directory sweep preloads extensions, and the sweep adds -ne to disable extension auto-discovery, fixing the pi fatal from 6-package load conflicts (root cause of real-machine FAILED), deadline 15s→25s (measured ~14s for 6 packages); the sweep leaves three-state traces (start/FAILED/reply/write_cache) throughout for real-machine troubleshooting. (bb093e42, 21793323, b202896d)
+- Background-task timeout semantics (095-1): changed to default 600s / absolute cap 7200s, honoring the declared value when present — short task declarations were previously swallowed by the large default. (b50b4f11)
+- Background-task orphan ruling "mark upon judgment" (095-1): a Lost ruling immediately appends the settled(lost) closing row, so flagged rows no longer sit indefinitely showing "running". (6a1cd2c4)
+- Subagent ledger resume settlement swallowed by the idempotence gate (044-3): a ghost "running" subagent permanently parked in the topbar — after resume, the old row's settlement event was blocked by the idempotency key and could never close. (64fe8a5d)
+- Subagent settlement idempotence narrowed (044-3): settle only lands on records not yet closed — after reopening, childId renumbering collided with historical rows, leaving resumed subagents showing "running" forever. (49c50d24)
+- Subagent panel opened the wrong child session on title click (044-3): panel rows now carry the child session file path instead of reverse-looking-up by child_id (renumbering would open a different child session). (ee89ce91)
+- Git change-tree interaction rework (038): directories auto-expand (the seed is consumed only by the first data receipt; empty data burned the seed so mid-run changes never expanded) + clicking a directory toggles collapse (opening a diff used to steal the click); a no-tree-root early return no longer wedges the in-flight refresh flag. (dbe733ba, 682d1cb2)
+- 4G memory when opening "uncommitted changes" after switching projects (038): a stale ListState kept old project rows; row table/list converge onto the single write point flatten_rows. (092a6cec)
+- Table last-column overflow: proportional reduction of floor widths when Σmin_w exceeds the row width. (2ac141fe)
+- A line flush against a table (no leading pipe) was swallowed by GFM into a row missing cells: column 2 was pushed entirely out of the viewport. (7110e6bf)
+- npm thin-shell httpGetOnce now sends Connection: keep-alive explicitly: once headers contain any key, Node no longer auto-fills the default Connection (treated as close), so the socket was destroyed right after the response and cross-request reuse dropped to zero. (10eac377)
+- Scheduled-task bat recipe adds /D to disable AutoRun (046): the user's global AutoRun scripts no longer leak into scheduled task execution. (404cc296)
+
+### Improvements
+- Bundled pi 1.8.0 → 1.9.0: zero wire-layer changes (rpc protocol byte-identical to 1.8.0, conformance tests all green); Google AI Ultra provider added to the catalog (read-only passthrough), model label/rank new optional fields; MCP stdio orphan child-process cleanup + OAuth callback 400 fix; the codemode overhaul is invisible to PF. (fce765c3)
+- Editor md preview column width aligns with the session content width, and preview state no longer mounts the status bar. (987222f9)
+- Loading page now carries the PF logo watermark: the new-session page's logo_watermark is extracted into a shared component, the watermark is vertically centered across the full canvas (the centered logo block shifts up, spinner untouched), and the composition no longer jumps on loading→page transitions. (485457ef, eca53546, 8ed25960)
+- Tool-definition panel title renamed to "本轮会话工具" (this session's tools). (e51f12d8)
 ## [0.9.5] - 2026-12-09
 
 Highlights of this update:
