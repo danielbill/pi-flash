@@ -123,9 +123,9 @@ impl Render for TestView {
                         }
                         None => div().into_any_element(),
                     }
-                })
-                .flex_1()
-                .min_h_0(),
+                }),
+                // 不自己补 flex：外壳内部必须给 list 挂 flex_1（回归锁，
+                // 2026-12-12「文件查询」空白事故就是这行丢了）。
             ))
     }
 }

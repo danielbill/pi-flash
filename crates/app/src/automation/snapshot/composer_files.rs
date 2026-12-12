@@ -54,6 +54,9 @@ pub(crate) fn search_surface(chat: &Chat) -> Value {
                         "line": line.line,
                         "hit": line.hit,
                         "ordinal": line.ordinal,
+                        // 本行命中**出现**次数（计数口径 = 出现，2026-12-12）：
+                        // UI 测试断言「一行两处算两个序号」靠它
+                        "occurrences": line.spans.len(),
                         // 正文截断到 200 字符（快照只做断言，不搬运整段代码）
                         "text": line.text.chars().take(200).collect::<String>(),
                     })

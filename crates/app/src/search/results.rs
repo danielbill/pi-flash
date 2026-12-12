@@ -240,9 +240,6 @@ pub(crate) fn view(
             None => div().into_any_element(),
         }),
     )
-    // list 自身要 flex_1 从父列拿高度（Auto 尺寸下会被布局成 0 高）
-    .flex_1()
-    .min_h_0()
     .into_any_element()
 }
 
@@ -256,7 +253,7 @@ fn results_shell(
     weak: &WeakEntity<Chat>,
     list_state: &gpui::ListState,
     scrollbar: &gpui_component::scroll::ScrollbarState,
-    list: impl gpui::IntoElement,
+    list: gpui::List,
 ) -> gpui::Stateful<gpui::Div> {
     // 083-B 面板级动作（Zed project_search.rs:65-77 专用 action 集的对齐）:
     // alt-enter = SearchOpenExcerpt（Zed OpenExcerpts）；Esc = 聚焦查询框
@@ -283,11 +280,18 @@ fn results_shell(
 }
 
 /// 外壳本体（无面板 action）：布局回归测试直接调这层（无 Chat 句柄可借）。
+///
+/// `list` 取具体类型 `gpui::List` 而非 `impl IntoElement`：列表必须挂
+/// `flex_1 + min_h_0` 才能从父 flex 列拿到高度（`ListSizingBehavior::Auto`
+/// 的 `request_layout` 只读自身 style，没 flex_1 就按 auto 高度布局 = 0 高，
+/// 结果区只剩计数、内容全空——2026-12-12 用户在「文件查询」实测的空白
+/// 就是这条丢了）。把 flex 收进外壳里，生产路径与布局回归测试走同一条
+/// 构造，谁都不必再记得自己补。
 fn results_shell_base(
     t: &'static Theme,
     list_state: &gpui::ListState,
     scrollbar: &gpui_component::scroll::ScrollbarState,
-    list: impl gpui::IntoElement,
+    list: gpui::List,
 ) -> gpui::Stateful<gpui::Div> {
     let mut shell = div()
         .id("search-results")
@@ -308,7 +312,8 @@ fn results_shell_base(
         .pl(px(8.))
         .pr(px(18.))
         .relative()
-        .child(list);
+        // 列表自身要 flex_1 从父列拿高度（Auto 尺寸下会被布局成 0 高）
+        .child(list.flex_1().min_h_0());
     // 竖向滚动条（与 md 预览同一挂法：绝对定位叠在右缘，内容已留 18px）
     if list_state.max_offset_for_scrollbar().height > px(0.) {
         let handle = crate::ui::list_handle::ListStateHandle(list_state.clone());
@@ -392,10 +397,15 @@ fn render_segment(
             window,
             cx,
         } = frame;
-        if let Some(ed) = ensure_segment_input(weak, key, segment, window, cx) {
+        if let Some(ed) = ensure_segment_input(weak, key.clone(), segment, window, cx) {
             // 行号位数/provider/命中装饰逐帧同步（字段交换不 notify）
             sync_segment_frame(&ed, segment, *digits, active, cx);
             let font = crate::appearance::file_font();
+            // 点正文 = 落光标 + 活跃命中跟光标（Zed update_match_index）+ 文件树
+            // 定位。输入件自己的鼠标监听在子层先把光标落好，本层拿到的就是
+            // 点中的位置；defer 一帧更保险（事件下沉后再读）。
+            let weak_click = weak.clone();
+            let key_click = key.clone();
             // 083-B 段输入件：与文件编辑器同款门面（appearance(false) 去外框，
             // focus_bordered(false) 去焦点描边）——父 div 继承 file_font +
             // line_height(1.5)（vendor element 读 window.line_height() 吃
@@ -412,6 +422,13 @@ fn render_segment(
                 .font_family(font.family.clone())
                 .text_size(px(font.size))
                 .line_height(relative(LINE_HEIGHT))
+                .on_mouse_down(gpui::MouseButton::Left, move |_, _, cx| {
+                    let weak = weak_click.clone();
+                    let key = key_click.clone();
+                    cx.defer(move |cx| {
+                        let _ = weak.update(cx, |chat, cx| chat.search_segment_cursor(&key, cx));
+                    });
+                })
                 .child(
                     gpui_component::input::TextInput::new(&ed)
                         .appearance(false)
@@ -586,6 +603,15 @@ fn header_row(
     };
     let open = on_open.clone();
     let toggle = on_toggle.clone();
+    // 点头部 = 开文件：跳到该块**首个命中**行（旧实现固定 1 行 = 总是开到
+    // 文件顶部，与 Zed `OpenExcerpts` 的头行语义不符），活跃命中同步到
+    // 那个出现，开完左边文件树定位到该文件。
+    let (first_line, first_ordinal) = block
+        .segments
+        .iter()
+        .flatten()
+        .find_map(|l| l.ordinal.map(|o| (l.line, o)))
+        .map_or((1, None), |(l, o)| (l, Some(o)));
     card_header(
         block_ix.to_string(),
         name,
@@ -602,7 +628,7 @@ fn header_row(
         }),
         collapsed,
         HeaderCallbacks {
-            open: Rc::new(move |cx| open(block_ix, 1, None, cx)),
+            open: Rc::new(move |cx| open(block_ix, first_line, first_ordinal, cx)),
             toggle: Rc::new(move |cx| toggle(block_ix, cx)),
         },
         t,

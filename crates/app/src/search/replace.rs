@@ -4,6 +4,7 @@ use gpui::Context;
 
 use super::*;
 
+use super::nav::line_occurrences;
 use super::{build_query, replace_in_text, split_globs};
 
 impl Chat {
@@ -64,7 +65,9 @@ impl Chat {
             for (block_ix, block) in self.ws.search.blocks.iter().enumerate() {
                 for segment in &block.segments {
                     for line in segment {
-                        if line.ordinal.is_some() && line.ordinal == active {
+                        // 活跃序号可能落在行的第 2..n 个出现上（一行多处命中），
+                        // 不能只比 line.ordinal —— 那是行内第一个的序号
+                        if active.is_some_and(|a| line_occurrences(line).contains(&a)) {
                             found = Some(block_ix);
                         }
                     }

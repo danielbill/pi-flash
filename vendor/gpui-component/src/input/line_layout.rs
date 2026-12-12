@@ -150,6 +150,32 @@ impl LineLayout {
         size(self.longest_width, self.wrapped_lines.len() * line_height)
     }
 
+    /// pi-flash patch（083）：run 底色（结果命中高亮）。`paint` 只画字形——
+    /// gpui 的 `TextRun.background_color` 走 `ShapedLine::paint_background`
+    /// 另一条路（`StyledText` 自己会调），input 从来没调过：挂在装饰 provider
+    /// 上带 background_color 的 run 因此全隐形（083-B 搜索结果命中高亮在
+    /// 「结果内直接编辑」后消失的根因）。与 `paint` 同构：按软换行段逐条铺
+    /// 底，空段跳过。
+    pub(super) fn paint_backgrounds(
+        &self,
+        pos: Point<Pixels>,
+        line_height: Pixels,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        for (ix, line) in self.wrapped_lines.iter().enumerate() {
+            if line.text.is_empty() {
+                continue;
+            }
+            _ = line.paint_background(
+                pos + point(px(0.), ix * line_height),
+                line_height,
+                window,
+                cx,
+            );
+        }
+    }
+
     pub(super) fn paint(
         &self,
         pos: Point<Pixels>,

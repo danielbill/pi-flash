@@ -1413,12 +1413,24 @@ impl Element for TextElement {
         }
 
         // Paint text
+        // pi-flash patch（083）：先铺 run 底色（命中高亮）——`LineLayout::paint`
+        // 只画字形，background_color 在 `paint_background` 另一条路（见
+        // line_layout.rs）。只在装饰真的带底色时多走一遍（无底色的 md 装饰/普通
+        // 输入不受影响）。
+        let paint_run_bg = prepaint
+            .last_layout
+            .decorations
+            .as_ref()
+            .is_some_and(|d| d.styles.iter().any(|(_, s)| s.background_color.is_some()));
         let mut offset_y = mask_offset_y + invisible_top_padding;
         for line in prepaint.last_layout.lines.iter() {
             let p = point(
                 origin.x + prepaint.last_layout.line_number_width,
                 origin.y + offset_y,
             );
+            if paint_run_bg {
+                line.paint_backgrounds(p, line_height, window, cx);
+            }
             _ = line.paint(p, line_height, window, cx);
             offset_y += line.size(line_height).height;
         }

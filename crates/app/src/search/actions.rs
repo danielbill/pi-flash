@@ -349,7 +349,10 @@ impl Chat {
         let mut block = ResultBlock {
             rel: hit.rel.clone(),
             path_only: false,
-            count: hit.hits.len(),
+            // 出现次数（不是行数）：一行里同一个词出现两次算两个——Zed
+            // `ProjectSearch` 的计数口径（用户 2026-12-12 对齐点：Zed 101
+            // = 出现 101 处，PF 旧口径按行 = 86）
+            count: hit.hits.iter().map(|h| h.spans.len()).sum(),
             segments: Vec::with_capacity(hit.segments.len()),
         };
         for segment in &hit.segments {
@@ -362,10 +365,12 @@ impl Chat {
                     .find(|h| h.line == *line)
                     .map(|h| h.spans.clone())
                     .unwrap_or_default();
-                let is_hit = !spans.is_empty();
+                let span_count = spans.len();
+                let is_hit = span_count > 0;
+                // 一行内 k 个出现 ⇋ 序号 ordinal+k（导航/计数都按出现走）
                 let ordinal = is_hit.then(|| {
                     let o = ui.matches;
-                    ui.matches += 1;
+                    ui.matches += span_count;
                     o
                 });
                 lines.push(ResultLine {

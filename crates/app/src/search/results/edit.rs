@@ -74,10 +74,11 @@ pub(crate) fn ensure_segment_input(
         });
         // 每键/焦点订阅（editor/view.rs 同款；不需要存句柄——实体随
         // `edits` 表换代整体释放，订阅跟着实体走）
-        let rel = key.0.clone();
+        let sub_key = key.clone();
         let _ = cx.subscribe(&ed, move |chat, ed, ev: &InputEvent, cx| match ev {
             InputEvent::Change => on_segment_change(chat, &ed, cx),
-            InputEvent::Focus => segment_focused(chat, &rel, cx),
+            // 获焦 = 光标落到段内（键盘 Tab / 点击）——按光标定 active
+            InputEvent::Focus => chat.search_segment_cursor(&sub_key, cx),
             // 失焦 = 立即落盘（减少待写窗口；重搜/替换/关面板另有 flush 钩子）
             InputEvent::Blur => flush_now(chat, cx),
             _ => {}
@@ -113,11 +114,13 @@ pub(crate) fn sync_segment_frame(
     }
     let mut spans: Vec<(Range<usize>, bool)> = Vec::new();
     for (i, l) in segment.iter().enumerate() {
-        for s in &l.spans {
+        for (k, s) in l.spans.iter().enumerate() {
             let a = offsets[i] + s.start;
             let b = offsets[i] + s.end;
             if a < b {
-                spans.push((a..b, l.ordinal == active));
+                // 活跃标在**具体出现**上：行内第 k 个出现 = ordinal + k
+                let act = l.ordinal.is_some_and(|o| active == Some(o + k));
+                spans.push((a..b, act));
             }
         }
     }
@@ -453,8 +456,12 @@ pub(crate) fn flush_now(chat: &mut Chat, cx: &mut gpui::Context<Chat>) {
             }
         }
     }
-    if skipped_dirty > 0 {
-        let msg = crate::i18n::tf("search.edit_skipped", &[("n", skipped_dirty.to_string())]);
+    // 两种跳过（脏缓冲 + 排队期间外部改动/写盘失败）合并报数：文案本来就
+    // 涵盖两种原因；旧版只报脏缓冲，外部改动那批是**静默丢弃**（编译警告
+    // 也在提示 `skipped_stale` 没被用）
+    let skipped = skipped_dirty + skipped_stale;
+    if skipped > 0 {
+        let msg = crate::i18n::tf("search.edit_skipped", &[("n", skipped.to_string())]);
         chat.ws.search.notice = Some((msg, true));
     }
     cx.notify();
@@ -538,26 +545,6 @@ pub(crate) fn focus_query_from_results(chat: &mut Chat, cx: &mut Context<Chat>) 
         q.update(cx, |input, cx| input.focus_soon(cx));
     }
     cx.notify();
-}
-
-/// 段获焦：active = 该段第一个命中（Zed 是光标最近命中——PF 无
-/// SelectionChanged 事件，取段内首个，偏差记录在案）。
-fn segment_focused(chat: &mut Chat, rel: &str, cx: &mut gpui::Context<Chat>) {
-    let first = chat
-        .ws
-        .search
-        .blocks
-        .iter()
-        .filter(|b| b.rel == rel)
-        .flat_map(|b| b.segments.iter())
-        .flatten()
-        .find_map(|l| l.ordinal);
-    if let Some(o) = first {
-        if chat.ws.search.active != Some(o) {
-            chat.ws.search.active = Some(o);
-            cx.notify();
-        }
-    }
 }
 
 // -------------------------------------------------------------------

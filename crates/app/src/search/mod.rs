@@ -62,7 +62,8 @@ pub(crate) struct ResultBlock {
     pub(crate) rel: String,
     /// 文件名命中（该文件内容里没有命中，只有路径匹配）
     pub(crate) path_only: bool,
-    /// 命中行数（path_only 时为 0）
+    /// 命中**出现**次数（path_only 时为 0；对齐 Zed：同一个词在一行里
+    /// 出现两次算两次）
     pub(crate) count: usize,
     /// 摘录段（每段若干连续行；多段 = 一段代码里的多个命中窗口）
     pub(crate) segments: Vec<Vec<ResultLine>>,
@@ -74,11 +75,13 @@ pub(crate) struct ResultLine {
     /// 1-based 行号
     pub(crate) line: u32,
     pub(crate) text: String,
-    /// 行内命中区间（byte）
+    /// 行内命中区间（byte；一个词多次出现 = 多个区间）
     pub(crate) spans: Vec<Range<usize>>,
     /// 命中行 = true；上下文行 = false
     pub(crate) hit: bool,
-    /// 全场命中序号（0-based；上下文行为 None）
+    /// 本行**第一个**出现在全场的序号（0-based；上下文行为 None）——
+    /// 行内第 k 个出现 = `ordinal + k`（k = `spans` 下标）。Zed 同口径：
+    /// 计数/导航/跳转都按出现走，不按行（一行两次 = 两个序号）。
     pub(crate) ordinal: Option<usize>,
 }
 
@@ -134,12 +137,13 @@ pub(crate) struct SearchUi {
     pub(crate) list: gpui::ListState,
     /// 结果区竖向滚动条状态（gpui-component `Scrollbar`；与 md 预览同款）
     pub(crate) scrollbar: gpui_component::scroll::ScrollbarState,
-    /// 命中的内容文件数 / 文件名命中数 / 命中行总数 / 已读盘文件数
+    /// 命中的内容文件数 / 文件名命中数 / 命中**出现**总数 / 已读盘文件数
     pub(crate) files: usize,
     pub(crate) path_files: usize,
     pub(crate) matches: usize,
     pub(crate) scanned: usize,
-    /// 当前选中的命中序号（对应 `ResultLine.ordinal`）
+    /// 当前选中的**出现**序号（0-based，对应 `ResultLine.ordinal + 行内下标`；
+    /// 计数条 `active + 1 / matches` 的“第几个”）
     pub(crate) active: Option<usize>,
     /// 查询/过滤器的编译错误
     pub(crate) error: Option<String>,
