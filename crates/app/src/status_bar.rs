@@ -249,14 +249,14 @@ fn sysmsg_tab(chat: &Chat, cx: &mut gpui::Context<Chat>) -> impl gpui::IntoEleme
             18.,
             if active { t.accent } else { t.text_muted },
         ))
-        // 未读红点（tab 右上角 8px，t.danger；icon 18 居中 → 右上角偏移
-        // 挂 tab 容器 absolute）
+        // 未读红点（**tab 右上角**，非 icon 角——2026-12-17 用户令：icon 18
+        // 居中，红点贴连体卡顶右角 8px，t.danger）
         .when(show_dot, |d| {
             d.child(
                 div()
                     .absolute()
-                    .top(px(11.))
-                    .right(px(11.))
+                    .top(px(5.))
+                    .right(px(4.))
                     .w(px(8.))
                     .h(px(8.))
                     .rounded_full()
