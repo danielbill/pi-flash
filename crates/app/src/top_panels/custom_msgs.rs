@@ -5,7 +5,8 @@
 //! `custom`（pi.sendMessage / before_agent_start，含被 transcript 三路径
 //! 滤出不渲染的 internal/agent-only：pf-plan-context / pf-running-tasks /
 //! task-completion…）/ `compactionSummary` / `branchSummary`。本面板是
-//! agent-only 消息唯一的人的可见面。
+//! agent-only 消息唯一的人的可见面。面板口径 = 模型当前上下文快照（
+//! `SNAPSHOT_CUSTOM_TYPES` 四类白名单，逐类型 keep-latest，见 messages/model.rs）。
 //!
 //! 数据面 = **拦截器**（2026-12-12 用户令：不做扫盘流水）：三臂在各自
 //! 滤除点之前铸 `CustomMsgRec` 进 `rt.custom_msgs` ——

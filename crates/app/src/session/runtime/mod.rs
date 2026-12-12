@@ -429,7 +429,7 @@ pub(crate) struct SessionRuntime {
 
 impl SessionRuntime {
     /// 逐条收臂（live/快照入口）统一入口：面板 = 活跃状态镜像——
-    /// snapshot_filter 同口径（空壳=清除、非空=恒单条、事件型不收）。
+    /// snapshot_filter 同口径（空壳=清除、非空=恒单条、名单外不收）。
     pub(crate) fn record_custom_msg(&mut self, rec: crate::session::messages::CustomMsgRec) {
         self.custom_msgs.push(rec);
         self.custom_msgs =
