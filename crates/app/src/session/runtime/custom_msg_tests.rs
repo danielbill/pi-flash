@@ -102,7 +102,7 @@ fn task_completion_msg_is_hidden_from_transcript(cx: &mut TestAppContext) {
 // ---- 事件型（completion/compaction/branch）收到即滤出，不显示。
 
 /// live 臂：internal（pf-plan-context）/agent-only（task-completion）被
-/// transcript 滤除，但拦截器照收；面板只留状态类（plan），事件型滤出。
+/// transcript 滤除，但拦截器照收；面板只留名单类（plan/completion）。
 #[gpui::test]
 fn interceptor_captures_filtered_out_custom(cx: &mut TestAppContext) {
     let rt = cx.new(|_| {
@@ -123,11 +123,12 @@ fn interceptor_captures_filtered_out_custom(cx: &mut TestAppContext) {
         assert_eq!(r.messages.len(), 1, "只有 normal-ext 进 transcript");
         assert_eq!(
             r.custom_msgs.len(),
-            1,
-            "拦截臂照收三类，面板实况口径只留状态注入"
+            2,
+            "拦截臂照收三类，面板快照口径 = plan + completion"
         );
         assert_eq!(r.custom_msgs[0].custom_type, "pf-plan-context");
         assert!(!r.custom_msgs[0].display);
+        assert_eq!(r.custom_msgs[1].custom_type, "task-completion");
     });
 }
 
@@ -171,7 +172,7 @@ fn keep_latest_types_dedup_to_snapshot(cx: &mut TestAppContext) {
         r.sound_on = false;
         r
     });
-    // 实况口径：面板 = 活跃状态镜像；completion 是一次性事件，不进面板。
+    // 快照口径：面板 = 模型当前上下文；每类 keep-latest。
     for (ty, text) in [
         ("pf-plan-context", "plan v1"),
         ("pf-running-tasks", "<tasks>a</tasks>"),
@@ -190,11 +191,12 @@ fn keep_latest_types_dedup_to_snapshot(cx: &mut TestAppContext) {
             .collect();
         assert_eq!(
             tys,
-            vec!["pf-plan-context", "pf-running-tasks"],
-            "状态注入恒单条最新；completion 事件型不进面板"
+            vec!["pf-plan-context", "pf-running-tasks", "task-completion"],
+            "状态注入恒单条最新；completion 同口径只留最近一次"
         );
         assert_eq!(r.custom_msgs[0].content, "plan v2");
         assert_eq!(r.custom_msgs[1].content, "<tasks>b</tasks>");
+        assert_eq!(r.custom_msgs[2].content, "task 2 done");
     });
     // 空壳 = 清除信号：任务集合 N→0，扩展发 content 空的 pf-running-tasks，
     // 面板收到即撤下旧快照（不残留历史注入）。
@@ -205,7 +207,12 @@ fn keep_latest_types_dedup_to_snapshot(cx: &mut TestAppContext) {
             .iter()
             .map(|m| m.custom_type.as_str())
             .collect();
-        assert_eq!(tys, vec!["pf-plan-context"], "空壳撤下旧快照");
+        assert_eq!(
+            tys,
+            vec!["pf-plan-context", "task-completion"],
+            "空壳撤下旧快照，completion 保留"
+        );
+        assert_eq!(r.custom_msgs[1].content, "task 2 done");
     });
     // 快照重建同口径：磁盘重放含历史 completion + 空壳 + plan×2，
     // 铸后只留最后一次非空状态。
@@ -217,8 +224,13 @@ fn keep_latest_types_dedup_to_snapshot(cx: &mut TestAppContext) {
     ];
     rt.update(cx, |r, cx| r.project_rpc_messages(msgs, cx));
     rt.read_with(cx, |r, _| {
-        assert_eq!(r.custom_msgs.len(), 1, "快照重建恒单条最新");
+        assert_eq!(
+            r.custom_msgs.len(),
+            2,
+            "快照重建：plan 单条最新 + completion 最近一次"
+        );
         assert_eq!(r.custom_msgs[0].content, "plan new");
+        assert_eq!(r.custom_msgs[1].content, "task 0 done");
     });
 }
 

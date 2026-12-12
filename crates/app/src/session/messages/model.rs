@@ -682,21 +682,27 @@ pub(crate) fn custom_msg_rec_from_parts(
     }
 }
 
-/// 面板口径 = **活跃状态注入的实时镜像**（2026-12-12 用户定调，否决
-/// 「面板=历史」）：只有两类状态注入进面板，各自恒单条最新；**content
-/// 为空的空壳 = 清除信号**（扩展在状态消失时发：任务集合 N→0、计划
-/// 模式关闭），收到即从面板撤下——面板不残留已失效的历史快照。
-/// 其余定制消息（task-completion 完成通知、compaction/branch_summary
-/// 结构事件、旧注入流水）一律不进面板：它们是一次性事件，不是状态。
-pub(crate) const SNAPSHOT_CUSTOM_TYPES: &[&str] = &["pf-plan-context", "pf-running-tasks"];
+/// 面板口径 = **模型当前上下文快照**（2026-12-12 用户定调：对齐 agent、
+/// 供 debug，不是历史）：状态类注入各恒单条最新，**content 为空的空壳 =
+/// 清除信号**（扩展在状态消失时发：任务集合 N→0、计划模式关闭），收到
+/// 即从面板撤下。`task-completion` 列在末尾：完成通知也是模型收到的，
+/// 恒显最近一次（与状态类同口径 keep-latest）。其余定制消息（compaction /
+/// branch_summary 结构事件、旧注入流水）不进面板。
+/// （2026-12-12 二改：原先漏了 task-completion，用户调试时看不到终态通知。）
+pub(crate) const SNAPSHOT_CUSTOM_TYPES: &[&str] = &[
+    "pf-plan-context",
+    "pf-running-tasks",
+    "task-completion",
+    "pf-preset-context", // 切档告知：agent 仅切档后首轮可见（context 钩子滤旧不回填），面板 keep-latest 挂最新一条
+];
 
 /// 面板快照铸形（record 逐条收臂与整表铸臂共用）：对 SNAPSHOT 类型
-/// 「空壳=清除、非空=恒单条最新」；其余类型全滤（不进面板）。
+/// 「空壳=清除、非空=恒单条最新」；名单外类型全滤（不进面板）。
 pub(crate) fn snapshot_filter(recs: Vec<CustomMsgRec>) -> Vec<CustomMsgRec> {
     let mut out: Vec<CustomMsgRec> = Vec::new();
     for r in recs {
         if !SNAPSHOT_CUSTOM_TYPES.contains(&r.custom_type.as_str()) {
-            continue; // 事件型消息不进面板
+            continue; // 名单外消息不进面板
         }
         out.retain(|x| x.custom_type != r.custom_type); // 恒单条：先撤旧
         if !r.content.is_empty() {
