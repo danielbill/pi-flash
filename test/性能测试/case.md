@@ -96,7 +96,7 @@ node "test/性能测试/profile-bash.mjs" --sessions=<dir>   # 单跑某个 / �
 | 输出预算 | output-tokens | 各工具输出字节占比 | web_search 29.0%：属 pi-web-access 的 `maxInlineContentChars`（默认 30000），是配置项 |
 | Job Object 进程树回收 | bench-spawn E | 非性能项（稳健性） | 检查时孤儿进程 0，暂不需要 |
 | 就绪通知（wait_for） | polling | 轮询耗时占比 | 0.8%，不做 |
-| 非 UTF-8（GBK）回退 | output-tokens 乱码段 | 乱码率 | 0.84%，可选小修 |
+| 非 UTF-8（GBK）回退 | output-tokens 乱码段 | 乱码率 | 历史基线 0.84%；**已修**（2026-12-12，pf-taskrunner `decode.ts` 落盘前按行转 UTF-8）——旧会话仍计入，修后看新会话（`--since`） |
 
 ## 5. 已知局限
 

@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
 import { outputBytes, readTail } from "../src/output.ts";
-import { spawnShell, type ShellHandle } from "../src/bash.ts";
+import { spawnShell, terminateTree, type ShellHandle } from "../src/bash.ts";
 import { resolveShell } from "../src/shell.ts";
 import { makeTmpDir, nodeDelayedEcho, nodeEcho, nodeFail, waitFor } from "./helpers.ts";
 
@@ -82,6 +82,75 @@ test("运行中字节数持续增长（updated 行数据源）", async () => {
 			if (handle.child.exitCode !== null) resolve();
 			else handle.child.once("exit", () => resolve());
 		});
+	} finally {
+		cleanup();
+	}
+});
+
+/** 等 child exit（可能已经退了：别等一个永不再来的事件）。 */
+async function exited(handle: ShellHandle): Promise<void> {
+	if (handle.child.exitCode !== null || handle.child.signalCode !== null) return;
+	await new Promise<void>((resolve) => handle.child.once("exit", () => resolve()));
+}
+
+test("GBK 输出落盘即 UTF-8（输出文件是唯一缓冲，前台回灌 / 台账 tail / 模型 read 都读它）", { skip: process.platform !== "win32", timeout: 20_000 }, async () => {
+	const { dir, cleanup } = makeTmpDir();
+	try {
+		const out = join(dir, "e.out");
+		const shell = process.env.PF_TASKRUNNER_TEST_SHELL ?? resolveShell();
+		// node 直接写 GBK 字节（d6d0 cec4 = 中文）：bash / cmd.exe 两种方言都能跑
+		const handle = spawnShell(`node -e "process.stdout.write(Buffer.from('d6d0cec40a','hex'))"`, {
+			cwd: dir,
+			outputPath: out,
+			shell,
+			fallbackEncoding: "gbk",
+		});
+		await exited(handle);
+		await handle.closed;
+		assert.equal(readFileSync(out, "utf8"), "中文\n");
+	} finally {
+		cleanup();
+	}
+});
+
+test("无结尾换行的最后一行完整落盘：解码器收口在 sink 关闭之前", { timeout: 20_000 }, async () => {
+	const { dir, cleanup } = makeTmpDir();
+	try {
+		const out = join(dir, "f.out");
+		const shell = process.env.PF_TASKRUNNER_TEST_SHELL ?? resolveShell();
+		const handle = spawnShell(`node -e "process.stdout.write('第一行\\n末行没有换行')"`, { cwd: dir, outputPath: out, shell });
+		await exited(handle);
+		await handle.closed;
+		assert.equal(readFileSync(out, "utf8"), "第一行\n末行没有换行");
+	} finally {
+		cleanup();
+	}
+});
+
+test("进程被杀后输出文件照常收口", { timeout: 20_000 }, async () => {
+	const { dir, cleanup } = makeTmpDir();
+	try {
+		const out = join(dir, "g.out");
+		const shell = process.env.PF_TASKRUNNER_TEST_SHELL ?? resolveShell();
+		const handle = spawnShell(`node -e "process.stdout.write('abc'); setTimeout(() => {}, 30000)"`, { cwd: dir, outputPath: out, shell });
+		await waitFor(() => outputBytes(out) >= 3);
+		// 杀整棵树（生产 stop 同款）：只杀 shell 会把 node 留成孤儿，测试尾大不掉
+		terminateTree(handle.pid);
+		await exited(handle);
+		await handle.closed;
+		assert.equal(readFileSync(out, "utf8"), "abc");
+	} finally {
+		cleanup();
+	}
+});
+
+test("shell 不存在：spawnShell 同步抛错，不留未处理的 error 事件", { timeout: 20_000 }, async () => {
+	const { dir, cleanup } = makeTmpDir();
+	try {
+		const out = join(dir, "h.out");
+		assert.throws(() => spawnShell(nodeEcho("x"), { cwd: dir, outputPath: out, shell: join(dir, "no-such-shell.exe") }));
+		// error 事件在这之后才到；没接住的话测试进程会在这里炸
+		await new Promise((resolve) => setTimeout(resolve, 200));
 	} finally {
 		cleanup();
 	}

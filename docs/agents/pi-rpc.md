@@ -357,6 +357,12 @@ T1 必须落实的两点：
 
 **`-e` 路径陷阱（2026-11-29 实测）**：`-e` 传「相对路径 + 中文目录」时 pi **静默不加载**该扩展（无报错无日志，和没传一样）；同一文件传绝对路径正常。PF 挂扩展一律用绝对路径（`client.rs:230`），不受影响；手工调试/测试脚本必须 `$(pwd)/…`。
 
+**输出编码陷阱（2026-12-12 实测，GBK 乱码修复，bd `pi-flash-8tfb`）**：中文 Windows 的控制台工具（tasklist / reg / powershell…）和 GBK 旧文件输出的是系统代码页字节，而输出文件的三处消费（前台回灌 `StringDecoder`、台账 `readTail`、模型事后 `read`）都按 UTF-8 解 → 替换字符（本机基线 0.84% 的 bash 结果）。修法 = 落盘前转码（`extensions/pf-taskrunner/src/decode.ts`，按行判定编码）。三个实测事实：
+
+1. **Node 取不到系统代码页**（无 Win32 绑定；`chcp.com` 能问但要多起一个进程）：只能按 `Intl.DateTimeFormat().resolvedOptions().locale` 推断，`PF_TASKRUNNER_FALLBACK_ENCODING` 覆写。只对有把握的区域回退（zh/ja/ko），表外不猜。
+2. **管道中间插 Transform 后，收口必须听下游**：听源管道的 close 会先 `sink.end()`，解码器攒着的最后一行写不进去。且源管道被 destroy（不走 end，spawn 失败即此路）时下游**不会自己收口**——要替它 `end()`，否则 sink 永远关不掉（实测 `Readable.pipe` 不会代劳）。`ShellHandle.closed` 就是这个「文件已写完关闭」的信号。
+3. `isUtf8` 是 `node:buffer` 的模块导出，**不是** `Buffer.isUtf8`；另外 `node --test` 的超时拦不住同步死循环（这次硬上限分支漏置标志，测试进程空转到手杀）——带循环的纯函数先用带进度日志的脚本单跑。
+
 ## 系统提示词动态节（095-2-T0 源码复核，2026-12-10）
 
 扩展经 `before_agent_start` 向 `event.systemPromptOptions.sections` 写动态节（`<running_tasks>` 即此机制，实现 `extensions/pf-taskrunner/src/running-section.ts`）。源码级结论：

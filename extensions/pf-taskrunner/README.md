@@ -105,7 +105,9 @@ bash 的 until 循环（会被自动转后台），并明确禁止「拆成小 s
 会话文件 `…/<主名>.jsonl` 旁：
 
 - 台账 `…/<主名>.tasks.jsonl`（append-only；行类型 `started` / `updated` / `settled`）
-- 输出 `…/<主名>.tasks/<taskId>.out`（stdout+stderr 直写，永不进内存缓冲）
+- 输出 `…/<主名>.tasks/<taskId>.out`（stdout+stderr 直写，永不进内存缓冲；Windows
+  管道路径落盘前经 `decode.ts` 转成 UTF-8——系统编码的输出不在入口转，前台回灌 /
+  台账 tail / 模型事后 `read` 会同时变替换字符）
 
 Rust 侧对应 `pi_link::paths::agent_task_ledger_path` / `agent_task_output_dir`。
 
@@ -132,6 +134,10 @@ Rust 侧对应 `pi_link::paths::agent_task_ledger_path` / `agent_task_output_dir
   固定路径 → `git.exe` 同级 → PATH；Unix `/bin/bash` → PATH `bash` → `sh`。
   `PF_TASKRUNNER_SHELL` 可覆盖（排障用——模型写的是 bash 语法，落到 cmd.exe 会
   语法错）。
+- 输出里的非 UTF-8 字节按行判定后回退系统编码（`decode.ts`）：Windows 上回退编码
+  按 `Intl` 默认区域推断（简中 gbk / 繁中 big5 / 日 / 韩，表外不猜），非 Windows
+  不回退。`PF_TASKRUNNER_FALLBACK_ENCODING` 可覆盖（取值须是 TextDecoder 认的
+  标签，如 `gbk`、`big5`；设成 `utf-8` 等于关闭回退）。
 
 ## 测试
 
