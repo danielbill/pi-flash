@@ -332,13 +332,11 @@ fn custom_msg_entry(v: &serde_json::Value) -> Option<CustomMsgEntry> {
             .join(""),
         _ => String::new(),
     };
-    let timestamp = m
-        .get("timestamp")
-        .and_then(|t| match t {
-            serde_json::Value::String(s) => Some(s.clone()),
-            serde_json::Value::Number(n) => Some(n.to_string()),
-            _ => None,
-        });
+    let timestamp = m.get("timestamp").and_then(|t| match t {
+        serde_json::Value::String(s) => Some(s.clone()),
+        serde_json::Value::Number(n) => Some(n.to_string()),
+        _ => None,
+    });
     Some(CustomMsgEntry {
         timestamp,
         custom_type: m
