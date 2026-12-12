@@ -240,6 +240,12 @@ impl SessionRuntime {
             if changed && let Err(e) = pi_link::session_ext::write_for(&store, &self.key, &mounts) {
                 eprintln!("[session-ext] 挂载台账自愈回写失败（{}）: {e}", self.key);
             }
+            // custom 档已挂集（换算形态）：ext_sources 存的是 npm: scheme 源，
+            // 与下方换算后的 managed 路径不同形，字符串级 same_source 会漏判
+            // → 同一包 custom 档挂路径、台账段挂 npm: 各一份（pi 里双开 →
+            // 工具冲突 error）。两边统一到换算形态再比。
+            let ext_mounted =
+                crate::session::tools_recipe::resolve_ext_sources(&self.ext_sources, &self.cwd);
             for src in mounts {
                 // 契约 v4：插件的 pi/*.mjs 是执行域入口，再当扩展挂载会整批 -e 失败
                 if pi_link::service_ext::is_exec_entry(std::path::Path::new(&src)) {
@@ -248,11 +254,23 @@ impl SessionRuntime {
                 if !ext_source_allowed(&src, &ledger) {
                     continue;
                 }
+                // npm: 源换 managed 安装路径（custom 档 resolve_ext_sources 同
+                // 口径）：`-e npm:x` 在 pi 按 temporary scope 解析，每次 reload
+                // 都对 registry 查更新（串行 `npm view`，弱网 10s/包）——插件
+                // 尾部（usage/footer）迟到 10s+ 的元凶；换本地目录后走 local
+                // 分支：零网络、零临时安装。未装时原样回退，pi 临时安装兼做
+                // 兜底（2026-12-12 048 会话转圈 3-4s 调查）。
+                let src = crate::session::tools_recipe::resolve_ext_sources_at(
+                    std::slice::from_ref(&src),
+                    &pi_link::config::agent_dir(),
+                    &self.cwd,
+                )
+                .pop()
+                .unwrap_or(src);
                 // 记账：过了过滤的挂载源 = 本次进程会带着的 ext（custom 档经
                 // ext_sources 传的也算——它们同样在 -e 里）
                 spawned_mounts.push(src.clone());
-                if !self
-                    .ext_sources
+                if !ext_mounted
                     .iter()
                     .any(|e| pi_link::session_ext::same_source(e, &src))
                 {
