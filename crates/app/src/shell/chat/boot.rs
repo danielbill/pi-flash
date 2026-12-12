@@ -242,6 +242,7 @@ impl Chat {
                 psp_sb_state: crate::ui::psp_scrollbar::PspScrollbarState::new(),
                 sessions_scan_inflight: false,
                 sessions_scan_queued: false,
+                sessions_scan_queued_cwd: None,
                 search_hits: Vec::new(),
                 search_truncated: false,
                 search_running: false,

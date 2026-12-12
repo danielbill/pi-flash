@@ -4,6 +4,26 @@
 > 与 `docs/agents/*.md`。`待复验` 条目 = 当前待跑的手工清单。2026-11-11 全文压缩：过程
 > 叙事与返工史删去，需要时查 git 历史。
 
+## 待复验（2026-12-12 修复）——跨项目新会话不进「最近更新」列表，须进项目分组点开项目才出现（m00001）
+
+- 现象：Flat 最近更新列表下，在非最近活动项目起新会话（如最近在 pi-flash，切
+  ghzw 发首条消息），该会话不出现；切到 Grouped 点开该项目后才刷出来。
+- 根因（本机 ext-ui.log 时间线实锤，19:00:34 起新会话 → 19:01:13 落盘）：
+  用户在 ghzw 草稿发出首条消息后（等模型弹窗期间）把注意力切回 pi-flash
+  会话 tab——switch_pool_rt 跨项目重挂把 `ws.cwd` 换回 pi-flash；之后
+  FileBound/ListDirty 全走 `refresh_sessions()`（用 ws.cwd 扫描），四重刷新
+  （ListDirty/FileBound/+300ms/AgentEnd）全扫错项目，ghzw 组永不更新；且
+  `apply_session_scan` 的 all 装配只替换 cwd 组、其余组沿用旧缓存。两处
+  ws.cwd 盲区叠加，新会话 Flat/Grouped 双盲，直到用户重新进入该项目
+  （open_session/switch_project → remount → refresh(ghzw)）才被捞出来。
+- 修法：清单刷新携带触发会话自己的项目：`refresh_sessions_in(cwd)`（在飞
+  queued 记住补扫项目）；on_file_bound 与 runtime_link ListDirty 改用
+  `rt.cwd` 口径（与 2026-10-15 折叠自动展开同源对齐）；`apply_session_scan`
+  组缺失时不再整轮丢弃新鲜扫描（平铺进 rebuild 自然建组）。
+- 验收：①ghzw 草稿发首条消息后立即切回别的项目 tab → Flat 顶部几秒内出现
+  新会话；②Grouped 下 ghzw 组同步含新会话；③轮末（AgentEnd）不切注意力也
+  补刷；④原 ws.cwd 口径场景（remount/删除/清理）行为不变。
+
 ## 待复验（2026-12-31 修复）——变更树目录不自动展开且点不开：点目录被 039 的「开 diff」抢走（pi-flash）
 
 - 现象：变更树形态只见压缩链目录行（如 `npm/bin`）不见里面的变更文件；目录折叠着，

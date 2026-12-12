@@ -92,7 +92,13 @@ impl Chat {
                     cx.notify();
                 }
                 SessionEvent::ListDirty => {
-                    chat.refresh_sessions(cx);
+                    // 扫触发会话自己的项目（2026-12-19 m00001）：ListDirty 的
+                    // 语义是「本会话文件有新变化，清单该更新了」——本项目
+                    // 口径，与 ws.cwd（注意力所在）无关；用户在草稿跑轮期间
+                    // 切回别的项目时，ws.cwd 口径的四重刷新全扫错家，新会话
+                    // 在侧栏永不出现（Flat/Grouped 双盲）。
+                    let cwd = rt.read(cx).cwd.clone();
+                    chat.refresh_sessions_in(cwd, cx);
                     cx.notify();
                 }
                 SessionEvent::PendingTab(preview) => {

@@ -218,7 +218,12 @@ impl Chat {
         self.psp
             .collapsed_keys
             .remove(&same_ws_key(&rt.read(cx).cwd.to_string_lossy()));
-        self.refresh_sessions(cx);
+        // 清单刷新扫会话自己的项目（rt.cwd），不是 ws.cwd（2026-12-19 m00001）：
+        // 用户在草稿发出首条消息前后切回别的项目（注意力换家、ws.cwd 已
+        // 随 switch_pool_rt/open_session 重挂），ws.cwd 口径会扫错项目——
+        // 新会话文件已落盘在 rt.cwd 的组目录里，但清单永不更新，Flat/
+        // Grouped 双盲，直到用户重新进入该项目才被 remount 刷新捞出来。
+        self.refresh_sessions_in(rt.read(cx).cwd.clone(), cx);
         // 046 任务派发链：在途上下文随身份搬家（draft-N → 会话文件键）
         crate::tasks::run::on_session_bound(self, &old_key, &path, cx);
         cx.notify();

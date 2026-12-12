@@ -73,12 +73,22 @@ impl Chat {
     /// 并发扫描，落地后补扫一轮——在飞那轮可能扫于本次变更前，结果
     /// 不可信（删除的会话行会被旧扫描复活）。
     pub(crate) fn refresh_sessions(&mut self, cx: &mut Context<Self>) {
-        // 无项目态：没有「当前项目会话清单」可言（psp 窗口分组照常）
         let Some(cwd) = self.ws.cwd.clone() else {
             return;
         };
+        self.refresh_sessions_in(cwd, cx);
+    }
+
+    /// 指定项目清单刷新（2026-12-19 用户报障 m00001）：FileBound/ListDirty
+    /// 携带触发会话自己的项目（rt.cwd），不再笼统扫 ws.cwd——用户在草稿
+    /// 发出首条消息前后切回别的项目（注意力/工作区已换家），ws.cwd 口径
+    /// 的四重刷新全扫错项目，新会话在其所属项目的组里永不出现，直到
+    /// 用户重新进入该项目（点会话行/＋钮）才被 remount 的刷新捞出来。
+    pub(crate) fn refresh_sessions_in(&mut self, cwd: PathBuf, cx: &mut Context<Self>) {
+        // 无项目态：没有「当前项目会话清单」可言（psp 窗口分组照常）
         if self.psp.sessions_scan_inflight {
             self.psp.sessions_scan_queued = true;
+            self.psp.sessions_scan_queued_cwd = Some(cwd);
             return;
         }
         self.psp.sessions_scan_inflight = true;
@@ -92,7 +102,14 @@ impl Chat {
                 c.psp.sessions_scan_inflight = false;
                 if c.psp.sessions_scan_queued {
                     c.psp.sessions_scan_queued = false;
-                    c.refresh_sessions(cx);
+                    let queued = c
+                        .psp
+                        .sessions_scan_queued_cwd
+                        .take()
+                        .or_else(|| c.ws.cwd.clone());
+                    if let Some(cwd) = queued {
+                        c.refresh_sessions_in(cwd, cx);
+                    }
                     return;
                 }
                 c.apply_session_scan(&cwd, full);
@@ -141,18 +158,22 @@ impl Chat {
         }
         self.pool.sessions = sessions;
         // sync the current project's group, then re-pin project order
-        let all: Vec<SessionInfo> = self
-            .psp
-            .projects
-            .iter()
-            .flat_map(|g| {
-                if same_ws(&g.path.to_string_lossy(), cwd) {
-                    self.pool.sessions.clone()
-                } else {
-                    g.sessions.clone()
-                }
-            })
-            .collect();
+        // 组缺失兜底（2026-12-19 m00001）：扫描项目不在项目集（新项目从无组 /
+        // 组被 7 天窗口裁掉）时，新鲜扫描不能整轮丢弃——否则该项目清单永不
+        // 出现，只能靠用户重新进项目自愈。带 s.cwd 平铺进 rebuild 自然建组。
+        let mut matched = false;
+        let mut all: Vec<SessionInfo> = Vec::new();
+        for g in &self.psp.projects {
+            if same_ws(&g.path.to_string_lossy(), cwd) {
+                matched = true;
+                all.extend(self.pool.sessions.iter().cloned());
+            } else {
+                all.extend(g.sessions.iter().cloned());
+            }
+        }
+        if !matched {
+            all.extend(self.pool.sessions.iter().cloned());
+        }
         self.rebuild_projects(all);
         // 侧栏清单刚重扫完，顺手把 topbar 固定段的标题快照对齐真值：
         // 草稿落盘（FileBound）/ pi 端改名回执 / 首条消息预览全走

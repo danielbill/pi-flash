@@ -188,6 +188,10 @@ pub(crate) struct PspUi {
     pub(crate) sessions_scan_inflight: bool,
     /// 在飞扫描落地后需再补一轮（飞行期间又有刷新请求进来）
     pub(crate) sessions_scan_queued: bool,
+    /// 补扫轮要扫的项目（2026-12-19 m00001）：在飞期间的请求可能来自
+    /// 非当前项目的 FileBound/ListDirty（rt.cwd 口径），落地补扫必须
+    /// 重放原请求的项目，不能笼统退回 ws.cwd。None = 旧语义回退。
+    pub(crate) sessions_scan_queued_cwd: Option<PathBuf>,
     // session content search (013): dialog query input + background results
     pub(crate) search_hits: Vec<pi_link::sessions::SearchHit>,
     pub(crate) search_truncated: bool,
