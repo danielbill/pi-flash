@@ -249,8 +249,8 @@ fn sysmsg_tab(chat: &Chat, cx: &mut gpui::Context<Chat>) -> impl gpui::IntoEleme
             18.,
             if active { t.accent } else { t.text_muted },
         ))
-        // 未读红点（**tab 右上角**，非 icon 角——2026-12-17 用户令：icon 18
-        // 居中，红点贴连体卡顶右角 8px，t.danger）
+        // 未读红点（**tab 右上角**，非 icon 角——2026-12-17 用户令；主题
+        // 色 accent，2026-12-17 用户令）
         .when(show_dot, |d| {
             d.child(
                 div()
@@ -260,7 +260,7 @@ fn sysmsg_tab(chat: &Chat, cx: &mut gpui::Context<Chat>) -> impl gpui::IntoEleme
                     .w(px(8.))
                     .h(px(8.))
                     .rounded_full()
-                    .bg(rgb(t.danger)),
+                    .bg(rgb(t.accent)),
             )
         })
 }

@@ -4,7 +4,7 @@
 //! 任务运行日志、按时间倒序；晚于已阅线的消息正常样式，旧消息 dim。
 //! tab 红点判据见 status_bar sysmsg_tab；已阅线维护见 services/system_msgs。
 
-use gpui::{SharedString, div, prelude::*, px, rgb};
+use gpui::{div, prelude::*, px, rgb};
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -32,17 +32,13 @@ pub(crate) fn sysmsg_view(chat: &mut Chat, weak: gpui::WeakEntity<Chat>) -> gpui
             )
         })
         .collect();
-    let count = rows.len().to_string();
     let empty = rows.is_empty();
 
     let list: gpui::AnyElement = if empty {
-        // 空态（任务日志区空壳同款：44px + 壳样式）
+        // 空态（任务日志区空壳同款：44px；本面板 border=0，2026-12-17
+        // 用户令）
         div()
             .h(px(44.))
-            .rounded(px(6.))
-            .border_1()
-            .border_color(rgb(t.border))
-            .overflow_hidden()
             .flex()
             .items_center()
             .px(px(12.))
@@ -77,15 +73,12 @@ pub(crate) fn sysmsg_view(chat: &mut Chat, weak: gpui::WeakEntity<Chat>) -> gpui
                 t,
             ));
         }
-        // 壳同款（rounded 6 + 1px 边框）+ 面板全高滚动（右缘常显滚动条，
-        // psp-scroll-wrap 镜像：relative 包裹 + 兄弟节点）
+        // 面板全高滚动（右缘常显滚动条，psp-scroll-wrap 镜像：relative
+        // 包裹 + 兄弟节点）；border=0（本面板无框，2026-12-17 用户令）
         div()
             .relative()
             .flex_1()
             .min_h_0()
-            .rounded(px(6.))
-            .border_1()
-            .border_color(rgb(t.border))
             .overflow_hidden()
             .child(
                 div()
@@ -109,33 +102,11 @@ pub(crate) fn sysmsg_view(chat: &mut Chat, weak: gpui::WeakEntity<Chat>) -> gpui
         .flex()
         .flex_col()
         .bg(rgb(t.bg))
-        // 标题：系统消息 + 数量（任务日志标题同形制：不加粗不变色分区标题，
-        // 两 child 同色）
+        // 无标题行（2026-12-17 用户令：面板名不占行，列表即面板）；左右
+        // 两侧 padding 缩至 5px
         .child(
             div()
-                .flex_none()
-                .flex()
-                .items_center()
-                .gap(px(crate::ui::tokens::space::SP2))
-                .px(px(15.))
-                .pt(px(10.))
-                .pb(px(6.))
-                .child(
-                    div()
-                        .text_size(ui_size(12.))
-                        .text_color(rgb(t.text))
-                        .child(tr("sysmsg.title").to_string()),
-                )
-                .child(
-                    div()
-                        .text_size(ui_size(12.))
-                        .text_color(rgb(t.text))
-                        .child(SharedString::from(count)),
-                ),
-        )
-        .child(
-            div()
-                .mx(px(15.))
+                .mx(px(5.))
                 .mb(px(12.))
                 .flex_1()
                 .min_h_0()
