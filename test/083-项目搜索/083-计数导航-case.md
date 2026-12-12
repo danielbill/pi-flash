@@ -43,7 +43,6 @@ bash test/083-项目搜索/run.sh
 3. 同一步之后 `files` 面里有 `selected` 且指向 fixture（文件树跟随）。
 
 ### 半自动 / 人工（鼠标坐标依赖排版，不进脚本）
-
 ```bash
 # 1) 起实例 + 打开搜索面板（同 run.sh 前半），点结果正文第 4 行
 PUI=target/debug/pif-ui.exe
@@ -51,4 +50,25 @@ $PUI exec input.mouse --arg action=click --arg x=60 --arg y=<该行中线>
 $PUI snapshot search          # active 应变到被点那一行的首个出现序号；计数分子跟着变
 $PUI snapshot files           # 该文件在树里 selected=true
 $PUI shot tmp/083-highlight.png   # 命中区间应有中性底色（bg_selected），活跃命中 = accent 混色
+```
+
+## 附：结果内编辑落盘（083-B 二次回归，2026-12-12 用户报「改内容无法保存」）
+
+两处独立故障，都表现为**静默失败**（不报错、无提示）：
+
+| 根因 | 修法 |
+|---|---|
+| 段输入件的 `cx.subscribe(&ed, ..)` 写成 `let _ = ...`——`Subscription` Drop 即退订，订阅当帧就死了：打字不发 `Change`、失焦不发 `Blur` ⇒ 补丁队列永远空 | 改 `.detach()`（见 `docs/agents/gpui.md`「订阅」） |
+| 写盘后 `ft.disk_sig = sig_now` 用的是**写前**签名 ⇒ watcher 下一条事件判成外部改动（冲突横幅/重载），且下次编辑撞「脏/冲突跳过」 | 写后重取 `file_sig(&abs)`，与 `replace.rs:142` 同口径 |
+
+人工验证（起隔离实例，搜索→点进结果正文→改一个字符）：
+
+```bash
+PUI=target/debug/pif-ui.exe
+$PUI exec search.query --arg text=<唯一词>
+$PUI exec input.mouse --arg action=click --arg x=200 --arg y=<某结果行>
+$PUI exec input.keys --arg keys=<a-z>     # 打字
+sleep 1                                    # 防抖 250ms
+git diff --stat                            # 磁盘必须变；且之后不该弹冲突横幅
+$PUI snapshot search                       # notice 为空（有「N 处未落盘」= flush 被跳过）
 ```

@@ -4,6 +4,10 @@
 
 依赖形态：gpui 0.2.2 与 gpui-component 经 `[patch.crates-io]` 指 `vendor/gpui`、`vendor/gpui-component`（workspace `exclude`；debug profile 给两者保留行号表，可断点进内部）。随踩随补。
 
+## 订阅
+
+- **`cx.subscribe` / `cx.observe` 返回的 `Subscription` 在 Drop 时就地退订——`let _ = cx.subscribe(..)` 等于「注册完当帧就失效」**：`subscription.rs:197 impl Drop` 直接跑 `unsubscribe.take()()`。写成 `let _ = ...`（本意「句柄不存也不退订」）是静默错误：实体事件永远到不了回调，界面看着一切正常，只是回调里的副作用（落盘/脏态/统计）从不发生。083-B 结果内编辑「改了内容无法保存」就是它——段订阅写了 `let _ = cx.subscribe(&ed, ..)`，打字不发 Change、失焦不落盘。正确写法：`cx.subscribe(..).detach()`（`subscription.rs:175` 清掉退订闭包，订阅活到实体释放），或把 `Subscription` 存进实体字段（编辑器 tab 那套，`editor/view.rs`）。`observe` / `on_release` 同病。
+
 ## 滚动
 
 - `overflow_y_scroll`/`track_scroll` 只在 `Stateful<Div>`（先 `.id()`）；`visible_on_hover` 不存在 → `.group()` + `group_hover`。

@@ -72,17 +72,21 @@ pub(crate) fn ensure_segment_input(
         ed.update(cx, |st, scx| {
             st.set_value(text.clone(), window, scx);
         });
-        // 每键/焦点订阅（editor/view.rs 同款；不需要存句柄——实体随
-        // `edits` 表换代整体释放，订阅跟着实体走）
+        // 每键/焦点订阅（editor/view.rs 同款）。**必须 `.detach()`**：
+        // `cx.subscribe` 返回的 `Subscription` 在 Drop 时就地退订，
+        // `let _ = cx.subscribe(..)` = 订阅注册完当帧即失效——段内打字不发
+        // Change、失焦不落盘、获焦不定 active（083-B 发布版实测：结果内改了
+        // 内容全部不落盘就是这个）。detach 把句柄交出去，订阅活到实体释放。
         let sub_key = key.clone();
-        let _ = cx.subscribe(&ed, move |chat, ed, ev: &InputEvent, cx| match ev {
+        cx.subscribe(&ed, move |chat, ed, ev: &InputEvent, cx| match ev {
             InputEvent::Change => on_segment_change(chat, &ed, cx),
             // 获焦 = 光标落到段内（键盘 Tab / 点击）——按光标定 active
             InputEvent::Focus => chat.search_segment_cursor(&sub_key, cx),
             // 失焦 = 立即落盘（减少待写窗口；重搜/替换/关面板另有 flush 钩子）
             InputEvent::Blur => flush_now(chat, cx),
             _ => {}
-        });
+        })
+        .detach();
         ui.edits.insert(
             key,
             SegEdit {
@@ -450,7 +454,10 @@ pub(crate) fn flush_now(chat: &mut Chat, cx: &mut gpui::Context<Chat>) {
             ft.content = out;
             ft.conflict = None;
             ft.dirty = false;
-            ft.disk_sig = sig_now;
+            // 磁盘基准必须**写后重取**（`sig_now` 是写前签名：拿它当新基准，
+            // watcher 下一条事件就看成外部改动 → 冲突横幅/重载，下次编辑会被
+            // 「脏/冲突跳过」拦下。replace.rs = 写后重取，同口径）
+            ft.disk_sig = crate::services::workspace::file_sig(&abs);
             if ft.editor.is_some() {
                 ft.reload_pending = true;
             }
