@@ -391,6 +391,10 @@ thread_local——paint 期每帧重注册闭包，局部变量活不过一次�
 
 ### 10.2 两栏骨架（`two_pane` + `sidebar_shell` / `sidebar_list` / `detail_shell`）
 
+> 弹窗内页 tab 行（`top_panels.rs::sysprompt_nav`，2026-12-12）：`px 10 / py 7.5`、`mb 1`、r**8**、
+> 字号 ui_size(**12**) mono、行高亮 = `border_l_2` accent 选中 / 透明未选，激活 `bg_selected`+SEMIBOLD+
+> `t.text`，否则 `text_muted`+hover `bg_hover`。tool_row 同款形态（ui-raw: ok 豁免，kit 无件）。
+
 | 部件 | 值 |
 |---|---|
 | 侧栏基座 `sidebar_shell` | 默认 w**240**，但**现有五页（扩展/模型/技能/MCP/子代理）一律 `.w(LIST_W=450)` 覆盖**——新建分栏页照 **450** 抄，240 只当兜底默认值；`h_full`、右边 1px `t.border`、**不刷底色**（列表区与详情同底） |

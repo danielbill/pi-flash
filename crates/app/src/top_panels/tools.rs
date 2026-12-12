@@ -173,17 +173,8 @@ pub(super) fn tool_list(
             list = list.child(empty_state(tr("tool_defs.not_loaded"), t, true));
         }
     }
-    div()
-        .w(px(200.))
-        .flex_shrink_0()
-        .bg(rgb(t.nav))
-        // 左导航贴弹窗左下角，同理自己倒左下角
-        .rounded_bl(px(10.))
-        .border_r_1()
-        .border_color(gpui::rgba(crate::appearance::theme::border_alpha(t, 0x66)))
-        .flex()
-        .flex_col()
-        .p(px(8.))
+    // 容器壳抽出为 dialog_nav_shell（top_panels.rs，ui-raw: ok 登记处）
+    super::dialog_nav_shell(t)
         .pt(px(12.))
         .child(list)
         .into_any_element()

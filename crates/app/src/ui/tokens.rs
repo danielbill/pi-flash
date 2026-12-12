@@ -133,6 +133,9 @@ pub mod dialog {
     pub const RADIUS: f32 = 10.;
     pub const PAD: f32 = 16.;
     pub const TITLE_H: f32 = 36.;
+    /// §10.1 弹窗左导航 tab 行（sysprompt_nav / tool_row 同款）：py 7.5 / mb 1。
+    pub const NAV_ROW_PY: f32 = 7.5;
+    pub const NAV_ROW_MB: f32 = 1.;
 }
 
 /// §5.8 列表行高四档（px）。

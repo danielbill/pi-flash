@@ -80,12 +80,12 @@ pub(crate) fn session_info_dialog(
         .into_any_element()
 }
 
-/// 系统提示词面板左导航 = 两页 tab（工具面板左列表同款行样式：
-/// border_l_2 accent 高亮 + bg_selected；点击切 aux.sysprompt_tab，
-/// 切到「定制消息」页触发一次后台扫盘）。
-fn sysprompt_nav(chat: &Chat, weak: &gpui::WeakEntity<Chat>, t: &Theme) -> gpui::AnyElement {
-    let active_tab = chat.aux.sysprompt_tab;
-    let mut col = div()
+/// 设置弹窗左导航容器壳（tools.rs tool_list / sysprompt_nav 共用）：
+/// 宽 200、nav 底色、左下角倒角（贴弹窗左下角，同自己倒角）。
+/// ui-raw: ok —— 弹窗左导航槽位规格（tools.rs 存量同款链抽出），
+/// 尺寸已在 UI 组件规范 §10 登记（w200/nav 底/rounded_bl 10/p8）。
+fn dialog_nav_shell(t: &Theme) -> gpui::Div {
+    div()
         .w(px(200.))
         .flex_shrink_0()
         .bg(rgb(t.nav))
@@ -94,7 +94,15 @@ fn sysprompt_nav(chat: &Chat, weak: &gpui::WeakEntity<Chat>, t: &Theme) -> gpui:
         .border_color(gpui::rgba(crate::appearance::theme::border_alpha(t, 0x66)))
         .flex()
         .flex_col()
-        .p(px(8.));
+        .p(px(8.))
+}
+
+/// 系统提示词面板左导航 = 两页 tab（工具面板左列表同款行样式：
+/// border_l_2 accent 高亮 + bg_selected；点击切 aux.sysprompt_tab，
+/// 切到「定制消息」页触发一次后台扫盘）。
+fn sysprompt_nav(chat: &Chat, weak: &gpui::WeakEntity<Chat>, t: &Theme) -> gpui::AnyElement {
+    let active_tab = chat.aux.sysprompt_tab;
+    let mut col = dialog_nav_shell(t);
     for (ix, label) in [
         (0u8, tr("session.system_prompt")),
         (1, tr("session.tab_custom_msgs")),
@@ -106,16 +114,16 @@ fn sysprompt_nav(chat: &Chat, weak: &gpui::WeakEntity<Chat>, t: &Theme) -> gpui:
                 .id(SharedString::from(format!("sysprompt-tab-{ix}")))
                 .flex()
                 .items_center()
-                .px(px(10.))
-                .mb(px(1.))
-                .py(px(7.5))
+                .px(px(crate::ui::tokens::space::SP5))
+                .mb(px(crate::ui::tokens::dialog::NAV_ROW_MB))
+                .py(px(crate::ui::tokens::dialog::NAV_ROW_PY))
                 .border_l_2()
                 .border_color(if active {
                     rgb(t.accent)
                 } else {
                     gpui::rgba(0x00000000)
                 })
-                .rounded(px(8.))
+                .rounded(px(crate::ui::tokens::radius::CARD))
                 .text_size(crate::appearance::ui_size(12.))
                 .text_color(rgb(if active { t.text } else { t.text_muted }))
                 .when(active, |d| {
