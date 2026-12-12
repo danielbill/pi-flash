@@ -20,7 +20,7 @@ use crate::search::{Phase, SearchToggle};
 /// 高 **22px**、`px 4`、`gap 4`、`rounded 4`、悬停 `ghost_element_hover`，
 /// 图标 `IconSize::Small` = 14px）。**不加任何快捷键徽标**（用户 2026-10-21
 /// 定案：一律不加快捷键）——点行等于点对应的开关按钮。
-pub(super) fn landing(chat: &mut Chat, weak: &WeakEntity<Chat>, t: &'static Theme) -> AnyElement {
+pub(crate) fn landing(chat: &mut Chat, weak: &WeakEntity<Chat>, t: &'static Theme) -> AnyElement {
     let ui = &chat.ws.search;
     let (heading, body): (&'static str, Option<&'static str>) = match ui.phase {
         Phase::Idle => (tr("search.landing_title"), None),

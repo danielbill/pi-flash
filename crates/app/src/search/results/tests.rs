@@ -1,5 +1,4 @@
-use std::cell::RefCell;
-use std::rc::Rc;
+use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 use gpui::{
     AppContext as _, Context, Entity, IntoElement, ParentElement, Render, Styled, TestAppContext,
@@ -64,7 +63,7 @@ struct TestView {
     seen: Rc<RefCell<Vec<usize>>>,
     heights: Rc<RefCell<Vec<(f32, f32)>>>,
     list: gpui::ListState,
-    blocks: Rc<Vec<ResultBlock>>,
+    blocks: Rc<Vec<Arc<ResultBlock>>>,
     collapsed: bool,
 }
 
@@ -83,7 +82,7 @@ impl Render for TestView {
             .h(px(240.))
             .flex()
             .flex_col()
-            .child(results_shell(
+            .child(super::results_shell_base(
                 crate::appearance::theme::theme(),
                 &self.list,
                 &gpui_component::scroll::ScrollbarState::default(),
@@ -103,6 +102,8 @@ impl Render for TestView {
                                     left: 9.,
                                     right: 9.,
                                 },
+                                // 无 Chat 句柄 → 静态回退路径（布局回归锁）
+                                None,
                             );
                             div()
                                 .w_full()
@@ -134,14 +135,20 @@ fn frame(
     seen: &Rc<RefCell<Vec<usize>>>,
     heights: &Rc<RefCell<Vec<(f32, f32)>>>,
 ) -> Vec<usize> {
-    frame_with(cx, seen, heights, sample_blocks(), false)
+    frame_with(cx, seen, heights, arc_blocks(sample_blocks()), false)
+}
+
+/// 生产模型已是 `Vec<Arc<ResultBlock>>`（083-B：编辑只深拷贝被编辑块），
+/// 测试构造后统一包 Arc。
+fn arc_blocks(v: Vec<ResultBlock>) -> Vec<Arc<ResultBlock>> {
+    v.into_iter().map(Arc::new).collect()
 }
 
 fn frame_with(
     cx: &mut VisualTestContext,
     seen: &Rc<RefCell<Vec<usize>>>,
     heights: &Rc<RefCell<Vec<(f32, f32)>>>,
-    blocks: Vec<ResultBlock>,
+    blocks: Vec<Arc<ResultBlock>>,
     collapsed: bool,
 ) -> Vec<usize> {
     seen.borrow_mut().clear();
@@ -186,7 +193,7 @@ fn collapsed_block_keeps_only_header(cx: &mut TestAppContext) {
     let window = cx.add_empty_window();
     let seen: Rc<RefCell<Vec<usize>>> = Default::default();
     let heights: Rc<RefCell<Vec<(f32, f32)>>> = Default::default();
-    let only_first = vec![sample_blocks().remove(0)];
+    let only_first = arc_blocks(vec![sample_blocks().remove(0)]);
 
     frame_with(&mut *window, &seen, &heights, only_first.clone(), false);
     let expanded = heights.borrow()[0].1;
@@ -214,13 +221,15 @@ fn adjacent_headers_keep_eight_px_gap(cx: &mut TestAppContext) {
     let window = cx.add_empty_window();
     let seen: Rc<RefCell<Vec<usize>>> = Default::default();
     let heights: Rc<RefCell<Vec<(f32, f32)>>> = Default::default();
-    let blocks: Vec<ResultBlock> = sample_blocks()
-        .into_iter()
-        .map(|mut b| {
-            b.segments.clear();
-            b
-        })
-        .collect();
+    let blocks: Vec<Arc<ResultBlock>> = arc_blocks(
+        sample_blocks()
+            .into_iter()
+            .map(|mut b| {
+                b.segments.clear();
+                b
+            })
+            .collect(),
+    );
 
     frame_with(&mut *window, &seen, &heights, blocks, true);
     let hs = heights.borrow().clone();
@@ -248,8 +257,8 @@ fn adjacent_headers_keep_eight_px_gap(cx: &mut TestAppContext) {
 /// `gutter_dimensions` + 默认 `min_line_number_digits = 4`）。
 #[gpui::test]
 fn gutter_width_follows_widest_line_number(cx: &mut TestAppContext) {
-    fn block_with_line(line: u32) -> Vec<ResultBlock> {
-        vec![ResultBlock {
+    fn block_with_line(line: u32) -> Vec<Arc<ResultBlock>> {
+        vec![Arc::new(ResultBlock {
             rel: "a.md".into(),
             path_only: false,
             count: 1,
@@ -260,7 +269,7 @@ fn gutter_width_follows_widest_line_number(cx: &mut TestAppContext) {
                 hit: true,
                 ordinal: Some(0),
             }]],
-        }]
+        })]
     }
     let (three, four, five) = cx.read(|cx| {
         (

@@ -23,6 +23,10 @@ impl Chat {
     }
 
     fn search_replace(&mut self, cx: &mut Context<Self>, next_only: bool) {
+        // 083-B：待写盘段补丁先落盘——替换基于磁盘态逐文件改，结果内未落盘
+        // 的编辑不先写回去会被覆盖丢失（Zed 同：替换编辑 MultiBuffer，源
+        // buffer 已含结果内编辑）
+        super::results::flush_now(self, cx);
         let text = self.ws.search.query_text.clone();
         let replacement = self.ws.search.replace_text.clone();
         if text.is_empty() {

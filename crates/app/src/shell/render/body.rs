@@ -236,8 +236,9 @@ pub(super) fn root_shell(
         // 动作无人处理=按键全死；bubble 走到根=非 composer，重派发组件
         // 原动作（composer 内层有更近 handler，不会到这里）。P0 Zed 对齐：
         // 编辑器本体持焦时 Tab = 块缩进 Indent（Zed editor::Tab 语义，
-        // 多行选区整体缩进/反缩进配 shift-tab→Outdent）；其余（composer/
-        // 搜索面板等单行/聊天输入）仍 IndentInline
+        // 多行选区整体缩进/反缩进配 shift-tab→Outdent）；083-B 结果内段
+        // 输入件同 Indent（Zed 结果编辑器里 Tab 也是缩进）；其余（composer/
+        // 单行输入）仍 IndentInline
         .on_action(cx.listener(|_, _: &ComposerUp, window, cx| {
             window.dispatch_action(Box::new(gpui_component::input::MoveUp), cx);
         }))
@@ -245,7 +246,9 @@ pub(super) fn root_shell(
             window.dispatch_action(Box::new(gpui_component::input::MoveDown), cx);
         }))
         .on_action(cx.listener(|this, _: &ComposerTab, window, cx| {
-            if this.file_editor_body_focused(window, cx) {
+            if this.file_editor_body_focused(window, cx)
+                || crate::search::search_segment_focused(this, window, cx)
+            {
                 window.dispatch_action(Box::new(gpui_component::input::Indent), cx);
             } else {
                 window.dispatch_action(Box::new(gpui_component::input::IndentInline), cx);

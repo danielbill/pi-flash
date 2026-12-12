@@ -110,7 +110,8 @@ actions!(
         PreviewPageDown,
         PreviewHome,
         PreviewEnd,
-        PlanFocusNext
+        PlanFocusNext,
+        SearchOpenExcerpt
     ]
 );
 use crate::appearance::theme::theme as T;
@@ -324,6 +325,13 @@ fn main() {
                 // 023 fileView：编辑器里 Ctrl+S 保存（composer 等其他 Input
                 // 上下文内无人监听该 action，自然空转）
                 KeyBinding::new("ctrl-s", FileSave, Some("Input")),
+                // 083-B 结果内编辑（对齐 Zed project_search）：alt-enter =
+                // 跳转到活跃命中（Zed OpenExcerpts）；锚定 "SearchResults"
+                // context（results_shell）。段输入件 = 裸 InputState（无
+                // alt-enter 绑定）→ 按键沿焦点路径冒泡到这里；Esc 走 vendor
+                // propagate → 面板 on_action(input::Escape) 聚焦查询框
+                //（Zed ToggleFocus 单向：查询框 Esc 保留 PF 关面板语义）
+                KeyBinding::new("alt-enter", SearchOpenExcerpt, Some("SearchResults")),
                 // 082 四期（Zed Pane 模式，替代三期无上下文版）：双绑定锚定——
                 // Some("ContentTabs") 命中内容区任意后代焦点（终端/预览/中性
                 // 锚点，同 gpui 前缀匹配 keymap/context.rs:253）；Some("Input")

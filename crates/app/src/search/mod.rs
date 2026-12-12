@@ -27,6 +27,7 @@ mod sessions;
 
 pub(crate) use panel::{opts_labels, view};
 pub(crate) use query::PathMatcher;
+pub(crate) use results::search_segment_focused;
 pub(crate) use sessions::view as session_view;
 
 use std::ops::Range;
@@ -81,6 +82,34 @@ pub(crate) struct ResultLine {
     pub(crate) ordinal: Option<usize>,
 }
 
+/// 段输入件键：`(文件相对路径, 段首行号)`——同代结果内唯一定位（083-B）。
+pub(crate) type EditKey = (String, u32);
+
+/// 结果内编辑的段输入件（083-B，对齐 Zed `Editor::for_multibuffer` 的结果
+/// 面板 = 真编辑器）：一个摘录段 = 一个多行 InputState，直接可编辑。
+pub(crate) struct SegEdit {
+    /// 段输入件实体（渲染与订阅见 `edit.rs`）
+    pub(crate) ed: gpui::Entity<gpui_component::input::InputState>,
+    /// 与实体同步的文本镜像（diff 基准；也挡 `set_value` 回声）
+    pub(crate) text: String,
+}
+
+/// 一段编辑的待写盘补丁：把文件的 `[first_line..=old_last_line]`（1-based、
+/// **排队时刻的磁盘行号**）替换为 `new_lines`。flush 按段首升序套用。
+#[derive(Debug)]
+pub(crate) struct SegPatch {
+    pub(crate) first_line: u32,
+    pub(crate) old_last_line: u32,
+    pub(crate) new_lines: Vec<String>,
+}
+
+/// 一个文件的补丁集合 + 排队时刻磁盘基准 sig（flush 校验防外部改动竞态）。
+#[derive(Debug)]
+pub(crate) struct FilePatches {
+    pub(crate) patches: Vec<SegPatch>,
+    pub(crate) base_sig: Option<(std::time::SystemTime, u64)>,
+}
+
 /// 项目搜索的界面状态。
 pub(crate) struct SearchUi {
     /// 四个输入框（首次进入搜索面板时懒建，跨开关复用）
@@ -96,8 +125,8 @@ pub(crate) struct SearchUi {
     pub(crate) show_replace: bool,
     pub(crate) show_filters: bool,
     pub(crate) phase: Phase,
-    /// 结果块模型（跨帧只克隆 Arc；追加走 Arc::make_mut）
-    pub(crate) blocks: Arc<Vec<ResultBlock>>,
+    /// 结果块模型（跨帧只克隆 Vec<Arc>；编辑时只深拷贝被编辑的单块）
+    pub(crate) blocks: Vec<Arc<ResultBlock>>,
     /// 被收起（只留文件头）的块：**按相对路径记**——块下标会随查询重排，
     /// 路径不会（Zed 的收起也是挂在 excerpt 头上，不跟序号走）
     pub(crate) collapsed: Arc<std::collections::HashSet<String>>,
@@ -124,6 +153,12 @@ pub(crate) struct SearchUi {
     pub(crate) pending: Option<Task<()>>,
     /// 防抖任务（新输入 drop 旧任务 = 取消旧定时器）
     pub(crate) debounce: Option<Task<()>>,
+    /// 结果内编辑（083-B）：段输入件表（键 = rel + 段首行号；重搜换代清空）
+    pub(crate) edits: std::collections::HashMap<EditKey, SegEdit>,
+    /// 待写盘段补丁（按文件聚合；`flush_task` 防抖落盘）
+    pub(crate) patch_queue: std::collections::HashMap<String, FilePatches>,
+    /// 写盘防抖任务（250ms；新编辑 drop 旧定时器）
+    pub(crate) flush_task: Option<Task<()>>,
 }
 
 impl Default for SearchUi {
@@ -139,7 +174,7 @@ impl Default for SearchUi {
             show_replace: false,
             show_filters: false,
             phase: Phase::Idle,
-            blocks: Arc::new(Vec::new()),
+            blocks: Vec::new(),
             collapsed: Arc::new(std::collections::HashSet::new()),
             list: gpui::ListState::new(0, gpui::ListAlignment::Top, px(1000.)),
             scrollbar: gpui_component::scroll::ScrollbarState::default(),
@@ -155,6 +190,9 @@ impl Default for SearchUi {
             cancel: Arc::new(AtomicBool::new(false)),
             pending: None,
             debounce: None,
+            edits: std::collections::HashMap::new(),
+            patch_queue: std::collections::HashMap::new(),
+            flush_task: None,
         }
     }
 }
@@ -170,7 +208,7 @@ mod tests;
 /// 文件栏——**内容与标题都命中的文件只展示内容组**（2026-10-21 用户定案：
 /// 「只有标题命中肯定显示文件栏，内容和标题都命中了就不重复展示」）。
 /// 返回是否真的摘掉了东西。
-pub(crate) fn drop_path_only_for(blocks: &mut Vec<ResultBlock>, rel: &str) -> bool {
+pub(crate) fn drop_path_only_for(blocks: &mut Vec<Arc<ResultBlock>>, rel: &str) -> bool {
     let before = blocks.len();
     blocks.retain(|b| !(b.path_only && b.rel == rel));
     blocks.len() != before

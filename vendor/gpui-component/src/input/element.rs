@@ -597,14 +597,21 @@ impl TextElement {
         window: &mut Window,
     ) -> (Pixels, usize, Pixels, Pixels) {
         let total_lines = text.lines_len();
-        let line_number_len = match total_lines {
+        let mut line_number_len = match total_lines {
             0..=9999 => 5,
             10000..=99999 => 6,
             100000..=999999 => 7,
             _ => 8,
         };
 
-        let (left_padding, right_padding) = if state.mode.line_number() {
+        // pi-flash patch（083）：位数覆盖——搜索结果整个结果集取最宽行号
+        // 同宽（Zed widest_line_number() 同义），段内行数自算会让各段列宽
+        // 跳动。
+        if let Some(digits) = state.line_number_digits {
+            line_number_len = digits.max(line_number_len);
+        }
+
+        let (left_padding, right_padding) = if state.line_number {
             let ch_width = window
                 .text_system()
                 .shape_line(
@@ -626,7 +633,7 @@ impl TextElement {
             (px(0.), px(0.))
         };
 
-        let line_number_width = if state.mode.line_number() {
+        let line_number_width = if state.line_number {
             let digit_width = window
                 .text_system()
                 .shape_line(
@@ -1124,7 +1131,11 @@ impl Element for TextElement {
             self.layout_document_colors(&document_colors, &last_layout, &bounds, cx);
 
         // ---------- 行号 ----------
-        let line_numbers = if self.state.read(cx).mode.line_number() {
+        // pi-flash patch（083）：行号开关改字段（AutoGrow 也可开）+ 内容
+        // provider（源文件行号）。
+        let st = self.state.read(cx);
+        let line_numbers = if st.line_number {
+            let line_number_provider = st.line_number_provider.clone();
             let mut line_numbers = vec![];
             let other_line_runs = vec![TextRun {
                 len: line_number_len,
@@ -1147,7 +1158,14 @@ impl Element for TextElement {
             // 续行空位）
             for (ix, row) in last_layout.rows.iter().enumerate() {
                 let line_no: SharedString = if row.is_row_start {
-                    format!("{:>width$}", row.buffer_row + 1, width = line_number_len).into()
+                    // pi-flash patch（083）：provider 行号（源文件行号，段内
+                    // 0 基 row 由 provider 映射回文件行）；None = 内建 row+1。
+                    // 两种来源都按 gutter 位数右对齐补齐
+                    let raw: SharedString = match line_number_provider.as_ref() {
+                        Some(p) => p(row.buffer_row),
+                        None => format!("{}", row.buffer_row + 1).into(),
+                    };
+                    format!("{:>width$}", raw, width = line_number_len).into()
                 } else {
                     " ".repeat(line_number_len).into()
                 };

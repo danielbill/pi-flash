@@ -145,4 +145,23 @@ impl Chat {
         self.open_file_tab(abs, cx);
         cx.notify();
     }
+
+    /// alt-enter（083-B，对齐 Zed `project_search::OpenExcerpts`：结果编辑器
+    /// 里 alt-enter = 跳转到活跃命中对应的文件行）。PF 无光标选区事件，跳转
+    /// 目标 = 当前活跃命中（Zed = 光标位置，偏差记录在案）。
+    pub(crate) fn search_open_excerpt(&mut self, cx: &mut Context<Self>) {
+        let Some(active) = self.ws.search.active else {
+            return;
+        };
+        for (block_ix, block) in self.ws.search.blocks.iter().enumerate() {
+            for seg in &block.segments {
+                for line in seg {
+                    if line.ordinal == Some(active) {
+                        self.search_open_block(block_ix, line.line, Some(active), cx);
+                        return;
+                    }
+                }
+            }
+        }
+    }
 }

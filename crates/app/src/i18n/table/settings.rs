@@ -57,6 +57,7 @@ pub(super) const TABLE: &[(&str, &str, &str, &str)] = &[
     ("search.replaced", "已替换 {files} 个文件中的 {hits} 处", "已取代 {files} 個檔案中的 {hits} 處", "Replaced {hits} matches in {files} files"),
     ("search.replace_skipped_dirty", "（跳过 {n} 个有未保存修改的文件）", "（略過 {n} 個有未儲存修改的檔案）", " (skipped {n} unsaved files)"),
     ("search.replace_none", "没有可替换的文件", "沒有可取代的檔案", "Nothing to replace"),
+    ("search.edit_skipped", "（{n} 处结果内修改未落盘：文件有未保存修改或已被外部改动）", "（{n} 處結果內修改未落盤：檔案有未儲存修改或已被外部改動）", "({n} in-result edits not written: file has unsaved changes or changed externally)"),
     ("settings.fonts", "字体", "字體", "Fonts"),
     ("settings.language", "语言", "語言", "Language"),
     ("settings.chat_font", "会话字体", "會話字體", "Chat font"),

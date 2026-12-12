@@ -1,4 +1,5 @@
-//! 搜索结果面板（083）——**对齐 Zed 的排版**，复用 editor 的渲染轮子。
+//! 搜索结果面板（083）——**对齐 Zed 的排版**，复用 editor 的渲染轮子；
+//! 083-B 结果内直接编辑（编辑回流域见 `results/edit.rs`）。
 //!
 //! 2026-10-21 用户两轮返工后的定稿口径：
 //! 1. 搜索框不加 border（`TextInput::flat()`）；
@@ -14,18 +15,35 @@
 //! 显示规则（在 `search/mod.rs` 落实）：**标题命中且内容也命中的文件只显示
 //! 内容组；只有标题命中才显示文件栏**——所以这里 `path_only` 的块是纯文件栏。
 //!
-//! 行号仍是按文件真值画的：Zed 的行号来自 MultiBuffer（每命中一个 excerpt），
-//! 而 PF 的编辑器底座是 gpui-component `InputState`，没有多缓冲概念。
+//! 行号与行号列宽仍是按文件真值画的：Zed 的行号来自 MultiBuffer（每命中一个
+//! excerpt），而 PF 的编辑器底座是 gpui-component `InputState`，没有多缓冲
+//! 概念。
+//!
+//! 083-B（结果内直接编辑，对齐 Zed）：结果面板从静态渲染改为**真输入件**——
+//! 每个摘录段 = 一个多行 InputState（`results/edit.rs`：可编辑、软折行、行号
+//! gutter、命中底色走装饰 provider）。交互照 Zed：
+//! - 打字直接改文件（防抖写盘），编辑不重搜、高亮随编辑漂移；
+//! - **点击正文 = 把光标放进段输入件**（不再开文件——这是对 2026-10-21
+//!   「点击搜索内容 = 打开文件」偷懒设计的替换）；
+//! - **点文件头（内条）= 开文件**（保留）；
+//! - alt-enter = 跳转到活跃命中（Zed `OpenExcerpts`）；Esc = 聚焦查询框
+//!   （Zed `ToggleFocus`）。
 
 use gpui::prelude::*;
-use gpui::{AnyElement, SharedString, WeakEntity, div, px, rgb};
+use gpui::{AnyElement, SharedString, WeakEntity, div, px, relative, rgb};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use super::ResultBlock;
+mod edit;
 mod landing;
 mod lines;
 
-use self::landing::landing;
+pub(crate) use self::edit::{
+    ensure_segment_input, flush_now, focus_query_from_results, search_segment_focused,
+    sync_segment_frame,
+};
+pub(super) use self::landing::landing;
 pub(super) use self::lines::match_highlights;
 use self::lines::render_line;
 
@@ -79,7 +97,7 @@ impl Gutter {
 /// `min_line_number_digits`（Zed 默认 4）
 const MIN_LINE_NUMBER_DIGITS: usize = 4;
 
-fn gutter_for(blocks: &[ResultBlock], cx: &gpui::App) -> Gutter {
+fn gutter_for(blocks: &[Arc<ResultBlock>], cx: &gpui::App) -> Gutter {
     let widest = blocks
         .iter()
         .flat_map(|b| b.segments.iter().flatten())
@@ -107,6 +125,19 @@ fn gutter_for(blocks: &[ResultBlock], cx: &gpui::App) -> Gutter {
         left: ch_w.round(),
         right: ch_w.round(),
     }
+}
+
+/// 结果集最宽行号的位数（083-B：段输入件行号位数覆盖——整份结果一个宽，
+/// 段内自算会让各段列宽跳动；Zed `widest_line_number()` 同义）。与 gutter
+/// 宽度同源（`digits.max(4)`——不足 4 位也按 4 位留宽）。
+fn result_digits(blocks: &[Arc<ResultBlock>]) -> usize {
+    let widest = blocks
+        .iter()
+        .flat_map(|b| b.segments.iter().flatten())
+        .map(|l| l.line)
+        .max()
+        .unwrap_or(1);
+    vidx_digits(widest).max(MIN_LINE_NUMBER_DIGITS)
 }
 
 /// 十进制位数（`ilog10` 在 1 上返回 0，得补 1）
@@ -141,10 +172,20 @@ fn header_h() -> f32 {
 /// 块内留白 = Zed `BUFFER_HEADER_PADDING`
 pub(super) const HEADER_PAD: f32 = 4.;
 
+/// 083-B 编辑回流宿主：列表 item 闭包持有的渲染期上下文（InputState::new
+/// 要 `&mut Window`；实体登记/订阅要 `&mut App`）。无头测试传 None。
+pub(super) struct EditFrame<'a> {
+    pub(crate) weak: &'a WeakEntity<Chat>,
+    pub(crate) digits: usize,
+    pub(crate) window: &'a mut gpui::Window,
+    pub(crate) cx: &'a mut gpui::App,
+}
+
 /// 结果区：空态（Zed 的 landing page）或块列表。
-pub(super) fn view(
+pub(crate) fn view(
     chat: &mut Chat,
     weak: &WeakEntity<Chat>,
+    _window: &mut gpui::Window,
     cx: &gpui::App,
     t: &'static Theme,
 ) -> AnyElement {
@@ -158,6 +199,7 @@ pub(super) fn view(
     let list = ui.list.clone();
     let scrollbar = ui.scrollbar.clone();
     let gutter = gutter_for(&blocks, cx);
+    let digits = result_digits(&blocks);
     let weak_rows = weak.clone();
     let weak_toggle = weak.clone();
     let on_toggle: OnToggle = Rc::new(move |block_ix, cx| {
@@ -168,26 +210,36 @@ pub(super) fn view(
             chat.search_open_block(block_ix, line, ordinal, cx)
         });
     });
-    results_shell(
-        t,
-        &list,
-        &scrollbar,
-        gpui::list(list.clone(), move |ix, _window, _cx| match blocks.get(ix) {
-            Some(block) => render_block(
-                ix,
-                block,
-                active,
-                &on_open,
-                &on_toggle,
-                collapsed.contains(&block.rel),
-                gutter,
-            ),
+    // 083-B：段输入件懒建要 window；宿主每帧随 item 闭包传入
+    // （weak 必须克隆为 owned —— item 闭包 'static，借 param 会被拒）
+    let weak_host = weak.clone();
+    results_shell(t, weak, &list, &scrollbar, gpui::list(
+        list.clone(),
+        move |ix, window, cx| match blocks.get(ix) {
+            Some(block) => {
+                let mut frame = EditFrame {
+                    weak: &weak_host,
+                    digits,
+                    window,
+                    cx,
+                };
+                render_block(
+                    ix,
+                    block,
+                    active,
+                    &on_open,
+                    &on_toggle,
+                    collapsed.contains(&block.rel),
+                    gutter,
+                    Some(&mut frame),
+                )
+            }
             None => div().into_any_element(),
-        })
-        // list 自身要 flex_1 从父列拿高度（Auto 尺寸下会被布局成 0 高）
-        .flex_1()
-        .min_h_0(),
-    )
+        },
+    ))
+    // list 自身要 flex_1 从父列拿高度（Auto 尺寸下会被布局成 0 高）
+    .flex_1()
+    .min_h_0()
     .into_any_element()
 }
 
@@ -198,12 +250,40 @@ pub(super) fn view(
 /// [`tests::real_blocks_render_with_height`] 能直接测生产代码的布局。
 fn results_shell(
     t: &'static Theme,
+    weak: &WeakEntity<Chat>,
+    list_state: &gpui::ListState,
+    scrollbar: &gpui_component::scroll::ScrollbarState,
+    list: impl gpui::IntoElement,
+) -> gpui::Stateful<gpui::Div> {
+    // 083-B 面板级动作（Zed project_search.rs:65-77 专用 action 集的对齐）:
+    // alt-enter = SearchOpenExcerpt（Zed OpenExcerpts）；Esc = 聚焦查询框
+    // （Zed ToggleFocus——段输入件不在 IME 组合态时 vendor escape() 会
+    // propagate，IME 取消优先级保留）
+    let weak_open = weak.clone();
+    let weak_esc = weak.clone();
+    results_shell_base(t, list_state, scrollbar, list)
+        // 083-B 面板 action（键位见 main.rs）：alt-enter = 跳转活跃命中
+        // （Zed OpenExcerpts）；Esc（段输入件 vendor escape() propagate 到
+        // 这里）= 聚焦查询框（Zed ToggleFocus 结果→查询方向）
+        .on_action(move |_: &crate::SearchOpenExcerpt, _window: &mut gpui::Window, cx: &mut gpui::App| {
+            let _ = weak_open.update(cx, |chat, cx| chat.search_open_excerpt(cx));
+        })
+        .on_action(move |_: &gpui_component::input::Escape, _window: &mut gpui::Window, cx: &mut gpui::App| {
+            let _ = weak_esc.update(cx, |chat, cx| focus_query_from_results(chat, cx));
+        })
+}
+
+/// 外壳本体（无面板 action）：布局回归测试直接调这层（无 Chat 句柄可借）。
+fn results_shell_base(
+    t: &'static Theme,
     list_state: &gpui::ListState,
     scrollbar: &gpui_component::scroll::ScrollbarState,
     list: impl gpui::IntoElement,
 ) -> gpui::Stateful<gpui::Div> {
     let mut shell = div()
         .id("search-results")
+        // 面板级 action 键位（alt-enter/esc）锚定此 context，见 main.rs bind_keys
+        .key_context("SearchResults")
         .flex_1()
         .min_h_0()
         .min_w_0()
@@ -239,6 +319,8 @@ fn results_shell(
 }
 
 /// 一个文件结果块：组头 + 若干摘录段（整宽、无外边距、无圆角、块间无空隙）。
+/// `edits: Some(frame)` = 生产路径（段 → 真输入件，083-B）；None = 静态渲染
+/// （无头 gpui 布局测试的回归锁路径）。
 fn render_block(
     block_ix: usize,
     block: &ResultBlock,
@@ -247,6 +329,7 @@ fn render_block(
     on_toggle: &OnToggle,
     collapsed: bool,
     gutter: Gutter,
+    mut edits: Option<&mut EditFrame>,
 ) -> AnyElement {
     let t = T();
     let mut card = div()
@@ -269,13 +352,75 @@ fn render_block(
             // 表达同一件事，不占高度、不刷底色）
             card = card.child(div().w_full().h(px(1.)).bg(rgb(t.border)));
         }
-        for (line_ix, line) in segment.iter().enumerate() {
-            card = card.child(render_line(
-                block_ix, line, active, on_open, seg_ix, line_ix, gutter,
-            ));
-        }
+        card = card.child(render_segment(block, segment, active, gutter, edits.as_deref_mut()));
     }
     card.into_any_element()
+}
+
+/// 一个摘录段：083-B = 多行 InputState（点正文即编辑，不再开文件）；
+/// `edits: None` = 静态回退（无头测试）。
+fn render_segment(
+    block: &ResultBlock,
+    segment: &[super::ResultLine],
+    active: Option<usize>,
+    gutter: Gutter,
+    edits: Option<&mut EditFrame>,
+) -> AnyElement {
+    if let Some(frame) = edits {
+        let key = (
+            block.rel.clone(),
+            segment.first().map(|l| l.line).unwrap_or(1),
+        );
+        let EditFrame {
+            weak,
+            digits,
+            window,
+            cx,
+        } = frame;
+        if let Some(ed) = ensure_segment_input(weak, key, segment, window, cx) {
+            // 行号位数/provider/命中装饰逐帧同步（字段交换不 notify）
+            sync_segment_frame(&ed, segment, *digits, active, cx);
+            let font = crate::appearance::file_font();
+            // 083-B 段输入件：与文件编辑器同款门面（appearance(false) 去外框，
+            // focus_bordered(false) 去焦点描边）——父 div 继承 file_font +
+            // line_height(1.5)（vendor element 读 window.line_height() 吃
+            // 继承值）；无 h_full——auto_grow 按折行后行数自长高
+            return div()
+                .id(SharedString::from(format!(
+                    "psseg-{}-{}",
+                    block.rel,
+                    segment.first().map(|l| l.line).unwrap_or(1)
+                )))
+                .w_full()
+                .min_w_0()
+                .cursor_text()
+                .font_family(font.family.clone())
+                .text_size(px(font.size))
+                .line_height(relative(LINE_HEIGHT))
+                .child(gpui_component::input::TextInput::new(&ed)
+                    .appearance(false)
+                    .bordered(false)
+                    .focus_bordered(false))
+                .into_any_element();
+        }
+    }
+    // 静态回退（无头测试；生产路径 ensure 失败也兜底）
+    let t = T();
+    let on_open: OnOpen = Rc::new(|_: usize, _: u32, _: Option<usize>, _: &mut gpui::App| {});
+    let mut col = div().w_full().flex().flex_col();
+    for (line_ix, line) in segment.iter().enumerate() {
+        col = col.child(render_line(
+            usize::MAX,
+            line,
+            active,
+            &on_open,
+            0,
+            line_ix,
+            gutter,
+        ));
+    }
+    let _ = t;
+    col.into_any_element()
 }
 
 /// 组头（文件操作栏）——版式逐项照 `crates/editor/src/element/header.rs`

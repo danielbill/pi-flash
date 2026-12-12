@@ -32,7 +32,7 @@ fn replace_next_only_touches_first() {
 
 #[test]
 fn path_only_row_is_dropped_once_content_hits() {
-    let mut blocks = vec![
+    let mut blocks: Vec<std::sync::Arc<ResultBlock>> = vec![
         ResultBlock {
             rel: "a/dup.md".into(),
             path_only: true,
@@ -45,7 +45,10 @@ fn path_only_row_is_dropped_once_content_hits() {
             count: 0,
             segments: Vec::new(),
         },
-    ];
+    ]
+    .into_iter()
+    .map(std::sync::Arc::new)
+    .collect();
     // 内容命中到达 a/dup.md → 摘掉它的文件栏，只留内容组
     assert!(drop_path_only_for(&mut blocks, "a/dup.md"));
     assert_eq!(blocks.len(), 1);

@@ -336,6 +336,9 @@ impl Chat {
         // ① 归档旧根的树状态（展开集合 + Pin 视图 → 内存表 + `__tree`）；
         //    必须在 restore_tree_state 覆写 tree_owner 之前
         self.archive_tree_state();
+        // ①a 083-B：旧根的结果内待写补丁先落盘（flush_now 按当前 tree_root
+        //    解析相对路径——必须在换根前；之后 search_invalidate_root 只作废）
+        self.search_flush_pending(cx);
         // ② 换根 + 注册表（纯浏览也注册，用户 2026-12-02 定夺：否则只被树
         //    看过、无任何会话的项目下次启动会从树下拉消失）+ branch 徽章
         self.ws.tree_root = Some(root.clone());

@@ -319,6 +319,18 @@ pub struct InputState {
     /// PF-024: Markdown 所见即所得装饰 provider（None = 原路径：doc 文本 +
     /// tree-sitter；非 md 文件/源码态恒为 None，零开销）。
     pub(super) decorations: Option<Rc<dyn DecorationProvider>>,
+    /// pi-flash patch（083 结果内编辑，升级必须重套）：行号开关改为
+    /// InputState 字段（原长在 CodeEditor mode 变体里，AutoGrow 模式开不了
+    /// 行号）——搜索结果段编辑器 = AutoGrow + 行号（Zed multibuffer
+    /// gutter 同义）。语义不变，code_editor 默认仍开。
+    pub line_number: bool,
+    /// pi-flash patch（083）：行号内容 provider——搜索结果段显示**源文件
+    /// 行号**（buffer_row 是段内 0 基顺序号）；None = 内建 `row+1`。
+    pub line_number_provider: Option<Rc<dyn Fn(u32) -> SharedString>>,
+    /// pi-flash patch（083）：行号位数覆盖（None = 按文本行数自算）——
+    /// 整个结果集取最宽行号同宽（Zed `widest_line_number()`），段内自算
+    /// 会让各段列宽跳动。
+    pub line_number_digits: Option<usize>,
     pub(super) text: Rope,
     /// pi-flash patch（移植）：WrapMap 链层（input/wrap_map.rs = zed
     /// wrap_map.rs 移植，同步版）——tab 空间 → 显示行（软换行 SumTree
@@ -541,6 +553,9 @@ impl InputState {
             validate: None,
             mode: InputMode::SingleLine,
             decorations: None,
+            line_number: false,
+            line_number_provider: None,
+            line_number_digits: None,
             last_layout: None,
             last_bounds: None,
             last_selected_range: None,
@@ -642,9 +657,10 @@ impl InputState {
             tab: TabSize { tab_size: 4, hard_tabs: false },
             language,
             highlighter: Rc::new(RefCell::new(None)),
-            line_number: true,
+            line_number: false,
             diagnostics: DiagnosticSet::new(&Rope::new()),
         };
+        self.line_number = true;
         self.searchable = true;
         self
     }
@@ -698,22 +714,19 @@ impl InputState {
         }
     }
 
-    /// Set enable/disable line number, only for [`InputMode::CodeEditor`] mode.
+    /// Set enable/disable line number（pi-flash patch（083）：不再限
+    /// CodeEditor 模式——AutoGrow 也支持，搜索结果段编辑器用）。
     pub fn line_number(mut self, line_number: bool) -> Self {
-        debug_assert!(self.mode.is_code_editor());
-        if let InputMode::CodeEditor { line_number: l, .. } = &mut self.mode {
-            *l = line_number;
-        }
+        self.line_number = line_number;
         self
     }
 
-    /// Set line number, only for [`InputMode::CodeEditor`] mode.
+    /// Set line number（pi-flash patch（083）：同上改为字段）。
     pub fn set_line_number(&mut self, line_number: bool, _: &mut Window, cx: &mut Context<Self>) {
-        debug_assert!(self.mode.is_code_editor());
-        if let InputMode::CodeEditor { line_number: l, .. } = &mut self.mode {
-            *l = line_number;
+        if self.line_number != line_number {
+            self.line_number = line_number;
+            cx.notify();
         }
-        cx.notify();
     }
 
     /// Set the tab size for the input.
@@ -1252,9 +1265,9 @@ impl InputState {
         self.decorations.is_some()
     }
 
-    /// PF-024: 行号开关读取（非 CodeEditor 恒 false）。
+    /// pi-flash patch（083）：行号开关读取（字段化后全模式可用）。
     pub fn show_line_number(&self) -> bool {
-        self.mode.line_number()
+        self.line_number
     }
 
     /// Set the regular expression pattern of the input field.

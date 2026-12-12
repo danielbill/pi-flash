@@ -9,6 +9,7 @@ use super::engine::{FileHit, SearchMsg};
 use super::*;
 
 use super::DEBOUNCE_MS;
+use super::results::flush_now;
 
 impl Chat {
     // -------------------------------------------------------------------
@@ -57,9 +58,12 @@ impl Chat {
         else {
             return;
         };
+        // 083-B：待写盘段补丁先落盘（编辑态随面板保留，补丁不随关面板丢）
+        flush_now(self, cx);
         self.ws.search.cancel.store(true, Ordering::Relaxed);
         self.ws.search.pending = None;
         self.ws.search.debounce = None;
+        self.ws.search.flush_task = None;
         self.close_panel_tab(ix, cx);
         if self.layout.content_view == ContentView::Search {
             self.fallback_after_closes(cx);
@@ -70,14 +74,20 @@ impl Chat {
     /// 树根切换（switch_tree_root）：旧根的搜索结果与在途任务整体作废——
     /// 结果块的相对路径挂到新根上会指错文件（打开/替换同错）。查询词与
     /// 过滤器保留，再搜即新根结果；代际 +1 让在途批次整批丢弃。
+    ///
+    /// 083-B：调用方已在换根前 flush 旧根补丁（本函数时 tree_root 已是新根，
+    /// 旧根补丁不能在这里写）——这里只作废段输入件与残队。
     pub(crate) fn search_invalidate_root(&mut self, cx: &mut Context<Self>) {
         let ui = &mut self.ws.search;
         ui.cancel.store(true, Ordering::Relaxed);
         ui.pending = None;
         ui.debounce = None;
+        ui.flush_task = None;
+        ui.edits.clear();
+        ui.patch_queue.clear();
         ui.generation += 1;
         ui.cancel = Arc::new(AtomicBool::new(false));
-        ui.blocks = Arc::new(Vec::new());
+        ui.blocks = Vec::new();
         ui.collapsed = Arc::new(std::collections::HashSet::new());
         ui.list.reset(0);
         ui.files = 0;
@@ -184,6 +194,9 @@ impl Chat {
     /// 立即搜索（Enter / 防抖到点 / 开关变化）。
     pub(crate) fn search_start(&mut self, cx: &mut Context<Self>) {
         self.ensure_search_inputs(cx);
+        // 083-B：待写盘段补丁先落盘，新结果集从已编辑的磁盘态扫（Zed 同：
+        // 重搜时 buffer 内容已含编辑）；随后段输入件整体作废（新摘录段重建）
+        flush_now(self, cx);
         let ui = &mut self.ws.search;
         // 旧的一轮先取消（旗标 + drop 泵任务；后台循环每文件查一次旗标）
         ui.cancel.store(true, Ordering::Relaxed);
@@ -191,7 +204,10 @@ impl Chat {
         ui.generation += 1;
         let generation = ui.generation;
         ui.cancel = Arc::new(AtomicBool::new(false));
-        ui.blocks = Arc::new(Vec::new());
+        ui.blocks = Vec::new();
+        ui.edits.clear();
+        ui.patch_queue.clear();
+        ui.flush_task = None;
         // 新查询 → 收起状态作废（旧展开/收起对不上新结果集）
         ui.collapsed = Arc::new(std::collections::HashSet::new());
         ui.list.reset(0);
@@ -285,14 +301,13 @@ impl Chat {
         match msg {
             SearchMsg::PathHits(paths) => {
                 ui.path_files = paths.len();
-                let blocks = Arc::make_mut(&mut ui.blocks);
                 for rel in paths {
-                    blocks.push(ResultBlock {
+                    ui.blocks.push(Arc::new(ResultBlock {
                         rel,
                         path_only: true,
                         count: 0,
                         segments: Vec::new(),
-                    });
+                    }));
                 }
                 self.sync_search_list();
                 false
@@ -326,8 +341,7 @@ impl Chat {
         // （顶部文件栏），这里把同名的 path-only 块摘掉，避免同一个文件出现
         // 两次（Zed 也是这样：它知道两者都命中就不重复展示）。
         if ui.blocks.iter().any(|b| b.path_only && b.rel == hit.rel) {
-            let blocks = Arc::make_mut(&mut ui.blocks);
-            drop_path_only_for(blocks, &hit.rel);
+            drop_path_only_for(&mut ui.blocks, &hit.rel);
             ui.path_files = ui.path_files.saturating_sub(1);
             self.sync_search_list();
         }
@@ -364,7 +378,7 @@ impl Chat {
             }
             block.segments.push(lines);
         }
-        Arc::make_mut(&mut ui.blocks).push(block);
+        ui.blocks.push(Arc::new(block));
         self.sync_search_list();
     }
 
@@ -424,5 +438,8 @@ impl Chat {
                 e.read(cx).has_inner() && e.read(cx).focus_handle_in(cx).is_focused(window)
             })
         })
+        // 083-B：结果内段输入件也是可持焦目标（漏了每帧被推回中性锚点，
+        // 结果区打不进字）
+        || super::results::search_segment_focused(self, window, cx)
     }
 }

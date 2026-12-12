@@ -36,7 +36,7 @@ use crate::ui::tokens::space;
 pub(crate) fn view(
     chat: &mut Chat,
     weak: &gpui::WeakEntity<Chat>,
-    _window: &mut Window,
+    window: &mut Window,
     _cx: &mut Context<Chat>,
 ) -> gpui::AnyElement {
     let t = T();
@@ -49,7 +49,7 @@ pub(crate) fn view(
         .bg(rgb(t.bg))
         .text_color(rgb(t.text))
         .child(search_bar(chat, weak, t))
-        .child(results::view(chat, weak, _cx, t))
+        .child(results::view(chat, weak, window, _cx, t))
         .into_any_element()
 }
 
