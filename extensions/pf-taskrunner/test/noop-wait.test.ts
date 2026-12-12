@@ -116,7 +116,7 @@ test("running 摘要：短 id + 单行命令 + 时长", () => {
 		],
 		now,
 	);
-	assert.match(summary, /task-b1ofuk cargo test --release \(1m21s\)/, "历史两段式剥掉时间戳段");
+	assert.match(summary, /task-b1ofuk cargo test --release \(1m21s\)/, "新格式短 id 只留随机段");
 	assert.match(summary, /task_abcd1234 cargo build \(40s\)/, "旧 UUID 格式重放仍截短");
 	assert.match(summary, /task_efef5678/);
 	assert.ok(summary.includes("…"), "长命令截断");

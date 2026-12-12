@@ -355,7 +355,7 @@ test("toast 主标签 = description（任务列表同款），级别跟终态走
 		// 不带 description：退回 taskId（向后兼容）
 		fake.runner.start({ command: nodeEcho("done"), cwd: dir, sessionFile: join(dir, "sess.jsonl") });
 		await waitFor(() => fake.notices.length === 3);
-		assert.match(fake.notices[2] ?? "", /task-[0-9a-z]{6}/);
+		assert.match(fake.notices[2] ?? "", /task-[0-9a-z]{6}-[0-9]{12}/);
 	} finally {
 		cleanup();
 	}
