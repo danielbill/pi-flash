@@ -111,10 +111,10 @@ tab 不复活（不进 persist）。
 任务结算后处理摘出改动文件写进 `result_json.files`（帽 20，成功/失败/超时行都
 带），日志 tab 主行下增产出行，形制复刻轮末写文件块（mono ui(11) + file 图标
 12 + bg_subtle 描边胶囊 wrap），点文件名 `open_file_tab` 开编辑器页签。
-口径：agent = 会话叶链摘「写文件工具调用」（报错/无结果不算落盘，相对路径按
-会话头 cwd 逐组件 join）；script = 源码静态摘「写文件」模式串 + 运行窗口验证
-（存在 + mtime ≥ 运行开始 − 50ms 竞态容差），git status 对拍同日二次拍板弃用
-（输出可脱离脚本目录、脚本没有 cwd 概念）；运行被中止不摘；解析甩后台线程。
+口径（2026-12-12 三次拍板收窄）：仅 agent = 会话叶链摘「写文件工具调用」
+（报错/无结果不算落盘，相对路径按会话头 cwd 逐组件 join）；脚本侧产出
+检测已删（git 对拍 → 静态摘取+窗口验证+常量表三案均因多语言启发式养
+不起/间接引用漏报难尽除而撤销），脚本行不出产出行；解析甩后台线程。
 
 ### 单测矩阵（追加）
 
@@ -125,13 +125,10 @@ tab 不复活（不进 persist）。
 | 无结果的调用跳过 | pi-link `no_result_call_is_skipped` | 叶链断头不进 |
 | result_json.files 合并 | app `tasks::run::with_files_merges_into_result_payload` | 已有 JSON 打补丁、超帽截断 |
 | agent 摘取去重归一 | app `agent_run_files_resolves_and_dedupes` | 相对路径 join cwd + 去重保序 |
-| 脚本源码摘取 | app `script_outputs_scanned_from_source` | bat `echo > out.csv` 进清单 |
-| 窗口验证 | app `verified_candidates_filter_by_window` | 存在 + mtime 过滤，未来窗口排除旧文件 |
-| output_scan 摘取族 | app `tasks::output_scan` 6 测 | js/py/bat/ps1 提取、URL/模板跳过、未知扩展静默 |
 
 ### 人工验收（真机项）
 
 1. agent 任务跑完 → 日志行下出现产出行，点文件名开编辑器 tab；
-2. 脚本任务（bat `echo data > out.csv`）→ 产出行含 out.csv（非 git 目录同出）；
-3. 失败任务（写一半报错）→ 失败行仍带已落盘文件的产出行；被中止任务无产出行；
-4. 无改动/纯读任务 → 不增产出行（列表行视觉不变）。
+2. 失败任务（写一半报错）→ 失败行仍带已落盘文件的产出行；被中止任务无产出行；
+3. 无改动/纯读任务 → 不增产出行（列表行视觉不变）；
+4. 脚本任务 → 不出产出行（检测已删，仅 620 弹窗看输出尾）。

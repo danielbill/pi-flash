@@ -13,7 +13,6 @@
 
 pub(crate) mod agent;
 pub(crate) mod form;
-pub(crate) mod output_scan;
 pub(crate) mod popup;
 pub(crate) mod registry;
 pub(crate) mod run;

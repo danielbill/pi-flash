@@ -311,7 +311,7 @@ fn spawn_script_run(
     let kill = Arc::new(AtomicBool::new(false));
 
     std::thread::spawn(move || {
-        let outcome = run_script_block(&program, &args, &cwd, &path, &kill, SCRIPT_TIMEOUT);
+        let outcome = run_script_block(&program, &args, &cwd, &kill, SCRIPT_TIMEOUT);
         let _ = tx.send(outcome);
     });
     Ok(())
@@ -323,18 +323,9 @@ fn run_script_block(
     program: &Path,
     args: &[String],
     cwd: &Path,
-    script: &Path,
     kill: &AtomicBool,
     timeout: Duration,
 ) -> JobOutcome {
-    // 046 产出行（2026-12-12 二次拍板：git 对拍弃用——输出可脱离脚本所在
-    // 目录、脚本没有 cwd 概念，cwd 子树对拍覆盖不了真实输出面）：扫脚本
-    // 源码静态摘「写文件」候选路径，运行结束按「存在 + mtime ≥ 运行开始」
-    // 验证——启发式边界（变量拼接漏报/脚本内日志缓存算进）见
-    // output_scan.rs 模块注释。候选必须在 spawn 前摘（>1MB/非 UTF-8/无
-    // 标记族 → 静默放弃，没摘到就不增产出行）。
-    let window_start = std::time::SystemTime::now();
-    let candidates = script_candidates(script);
     let mut cmd = std::process::Command::new(program);
     cmd.args(args)
         .current_dir(cwd)
@@ -415,21 +406,19 @@ fn run_script_block(
         .into_iter()
         .rev()
         .collect();
-    // 046 产出行：脚本子进程改了什么会话里查不到——源码静态摘候选 +
-    // 运行窗口验证（绝对路径候选不受任何目录限域）。
-    let files = verified_candidate_files(cwd, &candidates, window_start);
+    // 046 产出行：脚本侧检测已删（2026-12-12 三次拍板——静态摘取多语言
+    // 养不起/常量表只兜一跳，待更优方案再落）；agent 侧走会话 JSONL 摘取。
     let result = serde_json::json!({
         "exit": exit_status.and_then(|s| s.code()),
         "timeout": timed_out,
         "tail": tail.trim_end(),
     });
-    let result = with_files(Some(result.to_string()), files);
     if timed_out {
-        JobOutcome::failed("timeout", result)
+        JobOutcome::failed("timeout", Some(result.to_string()))
     } else if exit_status.and_then(|s| s.code()) == Some(0) {
-        JobOutcome::ok(result)
+        JobOutcome::ok(Some(result.to_string()))
     } else {
-        JobOutcome::failed("failed", result)
+        JobOutcome::failed("failed", Some(result.to_string()))
     }
 }
 
@@ -458,72 +447,8 @@ fn agent_run_files(session: &Path) -> Vec<String> {
     out
 }
 
-/// 无 git 兑底第一步：读脚本源码静态摘「写文件」候选路径。>1MB / 非
-/// UTF-8 / 无扩展名族标记 → 静默放弃（没摘到就不增产出行，同会话摘取容错）。
-fn script_candidates(script: &Path) -> Vec<String> {
-    let Ok(meta) = std::fs::metadata(script) else {
-        return Vec::new();
-    };
-    if meta.len() > 1_000_000 {
-        return Vec::new();
-    }
-    let ext = script
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("")
-        .to_lowercase();
-    let Ok(src) = std::fs::read_to_string(script) else {
-        return Vec::new();
-    };
-    super::output_scan::scan_candidate_paths(&ext, &src)
-}
-
-/// 文件系统时间戳粗粒度容差：Windows 的 mtime 取自周期刷新的系统时钟，
-/// 可比真实写入时刻落后 ~10ms 量级——窗口起点向后放宽容差，防同刻竞态
-/// 误杀（运行窗口本身是分钟级，50ms 容差无精度损失）。
-const MTIME_SKEW: Duration = Duration::from_millis(50);
-
-/// 无 git 兑底第二步：候选按 cwd 解析，只留「存在 + mtime ≥ 运行窗口起点」
-/// 的普通文件（脚本删掉的 / 运行前就在的都不算产出），去重保序 + 帽截断。
-fn verified_candidate_files(
-    cwd: &Path,
-    candidates: &[String],
-    window_start: std::time::SystemTime,
-) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    for raw in candidates {
-        let p = Path::new(raw);
-        let abs = if p.is_absolute() {
-            p.to_path_buf()
-        } else {
-            cwd.join(p)
-        };
-        let norm = crate::services::workspace::normalize_seps(&abs.to_string_lossy());
-        let pb = Path::new(&norm);
-        let Ok(meta) = std::fs::metadata(pb) else {
-            continue;
-        };
-        if !meta.is_file() {
-            continue;
-        }
-        let Ok(mtime) = meta.modified() else {
-            continue;
-        };
-        if mtime + MTIME_SKEW < window_start {
-            continue;
-        }
-        if !out.contains(&norm) {
-            out.push(norm);
-        }
-        if out.len() >= OUTPUT_FILES_CAP {
-            break;
-        }
-    }
-    out
-}
-
 /// files 非空时并进结果 JSON（`"files": [...]`）；空清单原样返回。
-/// 已有 detail（失败原因 / 脚本结果）直接打补丁，没有则新铸对象。
+/// 已有 detail（失败原因）直接打补丁，没有则新铸对象。
 fn with_files(detail: Option<String>, files: Vec<String>) -> Option<String> {
     if files.is_empty() {
         return detail;
@@ -534,7 +459,7 @@ fn with_files(detail: Option<String>, files: Vec<String>) -> Option<String> {
         .filter(|v| v.is_object())
         .unwrap_or_else(|| serde_json::json!({}));
     if let Some(arr) = v["files"].as_array_mut() {
-        // 截断标记（快照对拍可能超帽；补一次保险）
+        // 已有数组（重复合并）：再补一次帽截断保险
         for f in files {
             if arr.len() >= OUTPUT_FILES_CAP {
                 break;
@@ -542,7 +467,7 @@ fn with_files(detail: Option<String>, files: Vec<String>) -> Option<String> {
             arr.push(serde_json::Value::String(f));
         }
     } else {
-        // 帽截断（两路摘取都可能超帽）
+        // 帽截断
         v["files"] = serde_json::Value::Array(
             files
                 .into_iter()
@@ -676,7 +601,6 @@ mod tests {
             &program,
             &args,
             dir.path(),
-            &p,
             &AtomicBool::new(false),
             SCRIPT_TIMEOUT,
         );
@@ -696,7 +620,6 @@ mod tests {
             &program,
             &args,
             dir.path(),
-            &p,
             &AtomicBool::new(false),
             SCRIPT_TIMEOUT,
         );
@@ -719,7 +642,6 @@ mod tests {
             &program,
             &args,
             dir.path(),
-            &p,
             &AtomicBool::new(false),
             Duration::from_millis(700),
         );
@@ -737,7 +659,7 @@ mod tests {
         );
         let (program, args) = services::script_exec::spawn_plan(&p, None).unwrap();
         let kill = AtomicBool::new(true);
-        let outcome = run_script_block(&program, &args, dir.path(), &p, &kill, SCRIPT_TIMEOUT);
+        let outcome = run_script_block(&program, &args, dir.path(), &kill, SCRIPT_TIMEOUT);
         assert_eq!(outcome.kind, "failed");
         assert!(outcome.detail.unwrap().contains("中止"));
     }
@@ -748,53 +670,7 @@ mod tests {
         assert!(services::script_exec::spawn_plan(Path::new("noext"), None).is_none());
     }
 
-    /// 046 产出行：脚本任务统一走源码静态摘候选 + 运行窗口验证
-    ///（git 对拍 2026-12-12 二次拍板弃用），脚本写出的文件进 result_json.files。
-    #[test]
-    fn script_outputs_scanned_from_source() {
-        let dir = tempfile::tempdir().unwrap();
-        let p = write_script(
-            dir.path(),
-            "gen.bat",
-            "@echo off\r\necho data > out.csv\r\n",
-        );
-        let (program, args) = services::script_exec::spawn_plan(&p, None).unwrap();
-        let outcome = run_script_block(
-            &program,
-            &args,
-            dir.path(),
-            &p,
-            &AtomicBool::new(false),
-            SCRIPT_TIMEOUT,
-        );
-        assert!(outcome.success, "{outcome:?}");
-        let v: serde_json::Value = serde_json::from_str(&outcome.detail.unwrap()).unwrap();
-        let files = v["files"].as_array().unwrap();
-        let names: Vec<&str> = files
-            .iter()
-            .map(|f| f.as_str().unwrap().rsplit(['\\', '/']).next().unwrap())
-            .collect();
-        assert_eq!(names, vec!["out.csv"], "{files:?}");
-    }
-
-    /// 046 兑底验证段：候选里只留「存在 + mtime ≥ 窗口起点」的普通文件。
-    #[test]
-    fn verified_candidates_filter_by_window() {
-        let dir = tempfile::tempdir().unwrap();
-        let window_start = std::time::SystemTime::now();
-        std::fs::write(dir.path().join("new.txt"), "x").unwrap();
-        let got = verified_candidate_files(
-            dir.path(),
-            &["new.txt".to_string(), "ghost.txt".to_string()],
-            window_start,
-        );
-        assert_eq!(got.len(), 1, "{got:?}");
-        // 未来窗口：mtime 早于起点 → 排除（运行前就存在的文件不算产出）
-        let future = window_start + Duration::from_secs(3600);
-        assert!(verified_candidate_files(dir.path(), &["new.txt".to_string()], future).is_empty());
-    }
-
-    /// 046 产出行：files 并进结果 JSON —— 已有对象（脚本结果/失败原因）
+    /// 046 产出行：files 并进结果 JSON —— 已有对象（失败原因）
     /// 打补丁；空清单原样；重复调用不超帽。
     #[test]
     fn with_files_merges_into_result_payload() {
@@ -813,7 +689,7 @@ mod tests {
         let solo = with_files(None, vec!["b.py".into()]).unwrap();
         let v: serde_json::Value = serde_json::from_str(&solo).unwrap();
         assert_eq!(v["files"], serde_json::json!(["b.py"]));
-        // 脚本快照已截断的超帽清单：不再追加
+        // 超帽清单：不再追加
         let full: Vec<String> = (0..OUTPUT_FILES_CAP)
             .map(|i| format!("f{i}").to_string())
             .collect();
