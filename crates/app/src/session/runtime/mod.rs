@@ -428,6 +428,14 @@ pub(crate) struct SessionRuntime {
 }
 
 impl SessionRuntime {
+    /// 逐条收臂（live/快照入口）的统一入口：push 后立即 keep-latest 去重
+    /// （pf-plan-context / pf-running-tasks 恒单条，与扩展 context 钩子
+    /// 同口径——面板 = agent 实际看到的快照，非落盘历史）。
+    pub(crate) fn record_custom_msg(&mut self, rec: crate::session::messages::CustomMsgRec) {
+        self.custom_msgs.push(rec);
+        crate::session::messages::dedup_keep_latest(&mut self.custom_msgs);
+    }
+
     /// 打开期加载态硬上限（2026-12-10 用户令：加载时长不得超过 3s）。
     pub(crate) const OPEN_RPC_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
 

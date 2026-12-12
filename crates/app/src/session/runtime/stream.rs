@@ -34,13 +34,12 @@ impl SessionRuntime {
         // branchSummary 是快照/回灌专属形态，live 到达也一并收（下方
         // match 落兜底不渲染，面板是它们唯一可见面）。
         if role == "custom" || role == "compactionSummary" || role == "branchSummary" {
-            self.custom_msgs
-                .push(crate::session::messages::custom_msg_rec_from_parts(
-                    timestamp,
-                    custom_type.as_deref(),
-                    custom_display,
-                    &blocks,
-                ));
+            self.record_custom_msg(crate::session::messages::custom_msg_rec_from_parts(
+                timestamp,
+                custom_type.as_deref(),
+                custom_display,
+                &blocks,
+            ));
         }
         // 流看门狗活跃窗：assistant 消息壳到达 = 模型流开（首个 SSE 已回），
         // 之后任意 delta 都重置静默锚；message_end 关窗。工具执行期（窗内为

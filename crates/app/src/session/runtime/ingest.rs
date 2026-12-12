@@ -28,7 +28,7 @@ impl SessionRuntime {
         // role 全送 LLM（含 internal/agent-only custom）——滤除分支只管
         // transcript 渲染，面板在滤除之前先收快照
         if let Some(rec) = crate::session::messages::custom_msg_rec_from_json(msg) {
-            self.custom_msgs.push(rec);
+            self.record_custom_msg(rec);
         }
         match role {
             "user" => {

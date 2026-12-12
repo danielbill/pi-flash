@@ -83,7 +83,7 @@ impl Chat {
             let mut r = session::runtime::SessionRuntime::new(key, cwd.clone(), Some(path.clone()));
             r.default_model = services::workspace::default_model_pref();
             r.messages = tail;
-            r.custom_msgs = tail_recs;
+            r.custom_msgs = crate::session::messages::deduped(tail_recs);
             // tail 先装进内存：打开窗口（加载页）散去后即时接上，不等
             // get_messages 投影；窗口内**不再因 tail 非空绕过加载页**
             // （2026-12-10 用户令：会话打开直接给加载动画）。空尾窗（文件
@@ -347,7 +347,7 @@ impl Chat {
                 _ => None,
             };
             r.messages = tail;
-            r.custom_msgs = tail_recs;
+            r.custom_msgs = crate::session::messages::deduped(tail_recs);
             r.messages_loaded = !r.messages.is_empty();
             r.pager.reload(r.messages.len());
             r.status = "resuming".into();
@@ -411,7 +411,7 @@ impl Chat {
                 pi_link::sessions::SessionKind::User => None,
             };
             r.messages = tail;
-            r.custom_msgs = tail_recs;
+            r.custom_msgs = crate::session::messages::deduped(tail_recs);
             r.messages_loaded = !r.messages.is_empty();
             r.pager.reload(r.messages.len());
             r.status = "observer".into();

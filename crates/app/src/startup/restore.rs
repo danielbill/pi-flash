@@ -287,14 +287,16 @@ pub(crate) fn spawn_boot_restore(cx: &mut gpui::Context<Chat>) {
                     let values = pi_link::sessions::read_tail_messages(&path, 256 * 1024, 100);
                     // 095-2 面板拦截：尾窗信封同步铸面板条目（预渲染期
                     // 打开定制消息 tab 也不缺条）
-                    let recs = values
-                        .iter()
-                        .filter_map(|v| {
-                            crate::session::messages::custom_msg_rec_from_json(
-                                v.get("message").unwrap_or(v),
-                            )
-                        })
-                        .collect();
+                    let recs = crate::session::messages::deduped(
+                        values
+                            .iter()
+                            .filter_map(|v| {
+                                crate::session::messages::custom_msg_rec_from_json(
+                                    v.get("message").unwrap_or(v),
+                                )
+                            })
+                            .collect(),
+                    );
                     let msgs = crate::msgs_from_tail(values);
                     // 空 tail 不入缓存（pi-flash-9eck）：空投影会毒化打开路径
                     // ——每次重开都复用空尾窗、永远卡「载入中」等 RPC 放行。

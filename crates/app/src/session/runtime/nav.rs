@@ -40,7 +40,7 @@ impl SessionRuntime {
                     return; // 重绑/换身份/已退出观察态：陈旧快照作废
                 }
                 r.messages = msgs;
-                r.custom_msgs = recs;
+                r.custom_msgs = crate::session::messages::deduped(recs);
                 // 磁盘链是观察窗唯一真相：装载完即放行（2026-11-22 修——
                 // 任务会话 tail 读空时 loading 页永挂，子代理窗全靠 tail
                 // 非空的首帧置位侥幸工作）；空文件出空列表，语义正确
@@ -151,7 +151,7 @@ impl SessionRuntime {
                 if msgs.len() != r.messages.len() {
                     // 整表重读：锚点索引可能失效，重读后按最后一条用户消息重锚
                     r.messages = msgs;
-                    r.custom_msgs = recs;
+                    r.custom_msgs = crate::session::messages::deduped(recs);
                     // fork anchors best-effort (same as the open-time repair path)
                     let mut ids = r.active_user_entry_ids.iter();
                     for m in r.messages.iter_mut() {

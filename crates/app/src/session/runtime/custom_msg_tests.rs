@@ -166,3 +166,78 @@ fn snapshot_rebuild_captures_compaction_and_branch_summary(cx: &mut TestAppConte
         assert_eq!(r.custom_msgs[2].ts, Some(4000));
     });
 }
+
+/// keep-latest（2026-12-12 用户否决「面板=历史」）：pf-plan-context /
+/// pf-running-tasks 与扩展 context 钩子同口径恒单条——多条历史里只留
+/// 最后一条；其他类型（task-completion 等）不去重。
+#[gpui::test]
+fn keep_latest_types_dedup_to_snapshot(cx: &mut TestAppContext) {
+    let rt = cx.new(|_| {
+        let mut r = SessionRuntime::new("custom-t".into(), PathBuf::from("C:/t"), None);
+        r.sound_on = false;
+        r
+    });
+    for (ty, text) in [
+        ("pf-plan-context", "plan v1"),
+        ("pf-running-tasks", "<tasks>a</tasks>"),
+        ("pf-plan-context", "plan v2"),
+        ("task-completion", "task 1 done"),
+        ("pf-running-tasks", "<tasks>b</tasks>"),
+        ("task-completion", "task 2 done"),
+    ] {
+        feed_custom_text(&rt, cx, ty, text);
+    }
+    rt.read_with(cx, |r, _| {
+        let tys: Vec<&str> = r
+            .custom_msgs
+            .iter()
+            .map(|m| m.custom_type.as_str())
+            .collect();
+        assert_eq!(
+            tys,
+            vec![
+                "pf-plan-context",
+                "task-completion",
+                "pf-running-tasks",
+                "task-completion"
+            ],
+            "plan/run 保持最新一份，completion 不去重"
+        );
+        assert_eq!(r.custom_msgs[0].content, "plan v2");
+        assert_eq!(r.custom_msgs[2].content, "<tasks>b</tasks>");
+    });
+    // 快照重建同口径：整表铸后 keep-latest
+    let msgs = vec![
+        serde_json::json!({"role":"custom","customType":"pf-plan-context","content":"plan old","timestamp":1}),
+        serde_json::json!({"role":"custom","customType":"pf-plan-context","content":"plan new","timestamp":2}),
+    ];
+    rt.update(cx, |r, cx| r.project_rpc_messages(msgs, cx));
+    rt.read_with(cx, |r, _| {
+        assert_eq!(r.custom_msgs.len(), 1, "快照重建恒单条最新");
+        assert_eq!(r.custom_msgs[0].content, "plan new");
+    });
+}
+
+/// feed_custom 的多文本变体：正文可区分的 custom 事件。
+fn feed_custom_text(
+    rt: &gpui::Entity<SessionRuntime>,
+    cx: &mut TestAppContext,
+    custom_type: &str,
+    text: &str,
+) {
+    let ev = Event::MessageStart {
+        role: "custom".into(),
+        blocks: vec![pi_link::protocol::Block::Text {
+            content_index: 0,
+            text: text.into(),
+        }],
+        timestamp: None,
+        is_error: false,
+        tool_call_id: None,
+        custom_type: Some(custom_type.to_string()),
+        custom_display: false,
+        details: None,
+        raw_system: None,
+    };
+    rt.update(cx, |r, cx| r.on_event(ev, cx));
+}
