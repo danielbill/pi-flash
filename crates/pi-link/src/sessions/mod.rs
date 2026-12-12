@@ -40,9 +40,9 @@ pub use info::{
     group_name_for_cwd, is_subagent_session, session_header_cwd, session_kind, sessions_root,
 };
 pub use read::{
-    CustomMsgEntry, count_message_entries, list_sessions, list_sessions_excluding,
-    list_sessions_for_cwd, read_custom_messages, read_leaf_messages, read_tail_messages,
-    scan_diagnostics, sessions_for_paths, stale_session_files,
+    count_message_entries, list_sessions, list_sessions_excluding, list_sessions_for_cwd,
+    read_leaf_messages, read_tail_messages, scan_diagnostics, sessions_for_paths,
+    stale_session_files,
 };
 pub use scan::Scanner;
 pub use search::{

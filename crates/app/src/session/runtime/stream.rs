@@ -28,6 +28,20 @@ impl SessionRuntime {
         cx: &mut Context<Self>,
     ) -> Option<bool> {
         let mut user_arrived: Option<bool> = None;
+        // 095-2 定制消息面板拦截（live 臂）：custom 在下方滤除分支（
+        // internal/agent-only）之前先收快照——滤除只管 transcript 渲染，
+        // 面板必须含模型真收到的全部定制消息。compactionSummary/
+        // branchSummary 是快照/回灌专属形态，live 到达也一并收（下方
+        // match 落兜底不渲染，面板是它们唯一可见面）。
+        if role == "custom" || role == "compactionSummary" || role == "branchSummary" {
+            self.custom_msgs
+                .push(crate::session::messages::custom_msg_rec_from_parts(
+                    timestamp,
+                    custom_type.as_deref(),
+                    custom_display,
+                    &blocks,
+                ));
+        }
         // 流看门狗活跃窗：assistant 消息壳到达 = 模型流开（首个 SSE 已回），
         // 之后任意 delta 都重置静默锚；message_end 关窗。工具执行期（窗内为
         // false）静默是常态，不计量（031 卡死修复 2026-11-30）。

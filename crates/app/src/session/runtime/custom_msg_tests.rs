@@ -96,3 +96,73 @@ fn task_completion_msg_is_hidden_from_transcript(cx: &mut TestAppContext) {
         assert!(r.messages.is_empty(), "task-completion 不得进入 transcript");
     });
 }
+
+// ---- 095-2 定制消息面板拦截器（2026-12-12）：滤除只管 transcript，面板
+// ---- 必须含 agent 实际收到的全部定制消息（含 internal/agent-only）。
+
+/// live 臂：internal（pf-plan-context）/agent-only（task-completion）被
+/// transcript 滤除，但拦截器照收——面板 = agent 实际上下文。
+#[gpui::test]
+fn interceptor_captures_filtered_out_custom(cx: &mut TestAppContext) {
+    let rt = cx.new(|_| {
+        let mut r = SessionRuntime::new("custom-t".into(), PathBuf::from("C:/t"), None);
+        r.sound_on = false;
+        r
+    });
+    feed_custom(&rt, cx, Some(crate::mode::CONTEXT_CUSTOM_TYPE), false, None);
+    feed_custom(
+        &rt,
+        cx,
+        Some(crate::session::messages::TASK_COMPLETION_CUSTOM),
+        false,
+        None,
+    );
+    feed_custom(&rt, cx, Some("normal-ext"), true, None);
+    rt.read_with(cx, |r, _| {
+        assert_eq!(r.messages.len(), 1, "只有 normal-ext 进 transcript");
+        assert_eq!(r.custom_msgs.len(), 3, "拦截器三条全收（滤除点之前）");
+        assert_eq!(r.custom_msgs[0].custom_type, "pf-plan-context");
+        assert_eq!(r.custom_msgs[1].custom_type, "task-completion");
+        assert!(!r.custom_msgs[1].display);
+        assert_eq!(r.custom_msgs[2].custom_type, "normal-ext");
+        assert!(r.custom_msgs[2].display);
+    });
+}
+
+/// 快照臂：compactionSummary / branchSummary（convertToLlm 送 LLM、此前
+/// 落兜底丢弃的两类）照铸面板条目；整表重建（project_rpc_messages）
+/// 同步清空重铸，不与 live 残留叠加。
+#[gpui::test]
+fn snapshot_rebuild_captures_compaction_and_branch_summary(cx: &mut TestAppContext) {
+    let rt = cx.new(|_| {
+        let mut r = SessionRuntime::new("custom-t".into(), PathBuf::from("C:/t"), None);
+        r.sound_on = false;
+        r
+    });
+    // 先 live 收一条，快照重建必须把它清掉（整表权威）
+    feed_custom(&rt, cx, Some("stale-live"), true, None);
+    let msgs = vec![
+        serde_json::json!({"role":"user","content":"hi","timestamp":1000}),
+        serde_json::json!({"role":"compactionSummary","summary":"kept a..b","timestamp":2000}),
+        serde_json::json!({"role":"custom","customType":"pf-running-tasks","content":"<tasks/>","display":false,"timestamp":3000}),
+        serde_json::json!({"role":"branchSummary","summary":"forked at c","timestamp":4000}),
+    ];
+    rt.update(cx, |r, cx| r.project_rpc_messages(msgs, cx));
+    rt.read_with(cx, |r, _| {
+        assert_eq!(
+            r.custom_msgs.len(),
+            3,
+            "compaction/custom/branch 三条；live 残留被重建清空"
+        );
+        assert_eq!(r.custom_msgs[0].custom_type, "compaction");
+        assert_eq!(r.custom_msgs[0].content, "kept a..b");
+        assert!(
+            r.custom_msgs[0].display,
+            "非 custom role 无 display 字段，默认 true"
+        );
+        assert_eq!(r.custom_msgs[1].custom_type, "pf-running-tasks");
+        assert_eq!(r.custom_msgs[2].custom_type, "branch_summary");
+        assert_eq!(r.custom_msgs[2].content, "forked at c");
+        assert_eq!(r.custom_msgs[2].ts, Some(4000));
+    });
+}

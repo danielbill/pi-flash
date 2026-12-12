@@ -426,11 +426,9 @@ impl Chat {
         } else {
             Some(Dialog::SessionInfo { kind })
         };
-        // 打开即最新（系统提示词/工具声明走 transcript 重放）；定制消息页
-        // 数据面是扫盘，打开且停在 tab 1（重开面板记住 tab）时补一次扫
-        if !was_open && kind == crate::TopPanel::System && self.aux.sysprompt_tab == 1 {
-            self.scan_custom_msgs(cx);
-        }
+        // 打开即最新（系统提示词/工具声明走 transcript 重放；定制消息页
+        // 数据面 = rt.custom_msgs 拦截缓存，三臂随消息流/投影自动维护，
+        // 打开无需任何拉取动作）
         cx.notify();
     }
 
@@ -440,40 +438,10 @@ impl Chat {
     }
 
     /// 系统提示词面板切 tab（2026-12-12）：0 = 系统提示词，1 = 定制消息。
-    /// 切到 1 时触发一次后台扫盘（打开面板时记住的 tab 也由重开入口补扫）。
+    /// 定制消息页数据面 = rt.custom_msgs 拦截缓存（随消息流自动维护），
+    /// 切换只翻页不拉数据。
     pub(crate) fn sysprompt_set_tab(&mut self, tab: u8, cx: &mut Context<Self>) {
         self.aux.sysprompt_tab = tab;
-        if tab == 1 {
-            self.scan_custom_msgs(cx);
-        }
         cx.notify();
-    }
-
-    /// 定制消息后台扫盘（token_probe 同款 cx.spawn + background_executor）：
-    /// 读会话文件提取全部 custom 条目（`read_custom_messages`），整体替换
-    /// `aux.custom_msgs`。防重入：`custom_msgs_scanning` 期间跳过；跨会话
-    /// 防污染：记录扫盘时会话文件，泵侧 mtime 门控同会话才重扫。面板关着
-    /// / tab≠1 时零开销。
-    pub(crate) fn scan_custom_msgs(&mut self, cx: &mut Context<Self>) {
-        if self.aux.custom_msgs_scanning {
-            return;
-        }
-        let Some(session_file) = self.rt().read(cx).file.clone() else {
-            return;
-        };
-        self.aux.custom_msgs_scanning = true;
-        self.aux.custom_msgs_session = Some(session_file.clone());
-        cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move { pi_link::sessions::read_custom_messages(&session_file, 500) })
-                .await;
-            let _ = this.update(cx, |c, cx| {
-                c.aux.custom_msgs = result;
-                c.aux.custom_msgs_scanning = false;
-                cx.notify();
-            });
-        })
-        .detach();
     }
 }

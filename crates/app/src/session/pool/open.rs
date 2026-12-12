@@ -78,11 +78,12 @@ impl Chat {
         }
         // new runtime: tail render first (cache or disk), process spawns in
         // the background — the conversation is on screen before node exists
-        let tail = self.session_tail(&path);
+        let (tail, tail_recs) = self.session_tail(&path);
         let rt = cx.new(|_| {
             let mut r = session::runtime::SessionRuntime::new(key, cwd.clone(), Some(path.clone()));
             r.default_model = services::workspace::default_model_pref();
             r.messages = tail;
+            r.custom_msgs = tail_recs;
             // tail 先装进内存：打开窗口（加载页）散去后即时接上，不等
             // get_messages 投影；窗口内**不再因 tail 非空绕过加载页**
             // （2026-12-10 用户令：会话打开直接给加载动画）。空尾窗（文件
@@ -332,7 +333,7 @@ impl Chat {
             return None;
         };
         let key = path.to_string_lossy().to_string();
-        let tail = self.session_tail(path);
+        let (tail, tail_recs) = self.session_tail(path);
         let rt = cx.new(|_| {
             let mut r = session::runtime::SessionRuntime::new(
                 key.clone(),
@@ -346,6 +347,7 @@ impl Chat {
                 _ => None,
             };
             r.messages = tail;
+            r.custom_msgs = tail_recs;
             r.messages_loaded = !r.messages.is_empty();
             r.pager.reload(r.messages.len());
             r.status = "resuming".into();
@@ -392,7 +394,7 @@ impl Chat {
             return None;
         };
         let key = path.to_string_lossy().to_string();
-        let tail = self.session_tail(path);
+        let (tail, tail_recs) = self.session_tail(path);
         let rt = cx.new(|_| {
             let mut r = session::runtime::SessionRuntime::new(
                 key.clone(),
@@ -409,6 +411,7 @@ impl Chat {
                 pi_link::sessions::SessionKind::User => None,
             };
             r.messages = tail;
+            r.custom_msgs = tail_recs;
             r.messages_loaded = !r.messages.is_empty();
             r.pager.reload(r.messages.len());
             r.status = "observer".into();
@@ -447,11 +450,24 @@ impl Chat {
     ///（pi-flash-9eck）：老洪泛会话尾段垃圾行读空时缓存空 Vec 会让每次
     /// 重开都复用空投影、永远走慢放行链；扩窗（read_tail_messages 内建）
     /// 读空说明确实真空。
-    fn session_tail(&mut self, path: &Path) -> Vec<Msg> {
+    fn session_tail(
+        &mut self,
+        path: &Path,
+    ) -> (Vec<Msg>, Vec<crate::session::messages::CustomMsgRec>) {
         match self.pool.session_tail_cache.get(path).cloned() {
-            Some(msgs) => msgs,
+            Some(t) => t,
             None => {
-                let msgs = msgs_from_tail(read_tail_messages(path, 256 * 1024, 100));
+                let values = read_tail_messages(path, 256 * 1024, 100);
+                // 095-2 面板拦截：尾窗信封同步铸面板条目
+                let recs: Vec<crate::session::messages::CustomMsgRec> = values
+                    .iter()
+                    .filter_map(|v| {
+                        crate::session::messages::custom_msg_rec_from_json(
+                            v.get("message").unwrap_or(v),
+                        )
+                    })
+                    .collect();
+                let msgs = msgs_from_tail(values);
                 if !msgs.is_empty() {
                     if self.pool.session_tail_cache.len()
                         >= crate::services::workspace::TAIL_PRELOAD * 2
@@ -460,9 +476,9 @@ impl Chat {
                     }
                     self.pool
                         .session_tail_cache
-                        .insert(path.to_path_buf(), msgs.clone());
+                        .insert(path.to_path_buf(), (msgs.clone(), recs.clone()));
                 }
-                msgs
+                (msgs, recs)
             }
         }
     }

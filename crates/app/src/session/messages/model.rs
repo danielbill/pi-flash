@@ -610,6 +610,92 @@ pub(crate) fn msg_is_mcp_banner(m: &Msg) -> bool {
     saw_text
 }
 
+/// 定制消息面板行数据（095-2 拦截器口径，2026-12-12）：面板显示的不是
+/// 会话落盘流水，而是 **agent 实际看到的上下文快照** —— leaf 链上会被
+/// `convertToLlm` 送进 LLM 请求的三类非标消息（pi messages.js）：
+/// `custom` / `compactionSummary` / `branchSummary`。由三臂（live 事件 /
+/// get_messages 快照 / 磁盘回灌）在各自滤除点**之前**拦截铸条目，滤除
+/// 只管 transcript 渲染，面板必须含 internal（pf-plan-context）/agent-only
+/// （pf-running-tasks / task-completion）这些模型真收到的消息。
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct CustomMsgRec {
+    /// epoch ms（pi message timestamp）；None = 无时间戳
+    pub ts: Option<i64>,
+    /// customType；compactionSummary → "compaction"、branchSummary →
+    /// "branch_summary"（磁盘信封同款命名，两臂口径归一）
+    pub custom_type: String,
+    /// display:false = 仅模型（不进用户聊天视图，但模型收到了）
+    pub display: bool,
+    /// 正文全文（string content 直取；块数组取全部 text 块拼接）
+    pub content: String,
+}
+
+/// JSON 形态铸面板条目（快照/回灌臂）：内层 message 引用，收三类 role；
+/// 其余 None。compactionSummary/branchSummary 无 customType/display 字段，
+/// 按磁盘信封命名补齐（custom_type/display=true）。
+pub(crate) fn custom_msg_rec_from_json(m: &serde_json::Value) -> Option<CustomMsgRec> {
+    let (ty, content) = match m["role"].as_str()? {
+        "custom" => (
+            m["customType"].as_str().unwrap_or("").to_string(),
+            custom_content_text(&m["content"]),
+        ),
+        "compactionSummary" => (
+            "compaction".to_string(),
+            m["summary"].as_str().unwrap_or("").to_string(),
+        ),
+        "branchSummary" => (
+            "branch_summary".to_string(),
+            m["summary"].as_str().unwrap_or("").to_string(),
+        ),
+        _ => return None,
+    };
+    Some(CustomMsgRec {
+        ts: m["timestamp"].as_i64(),
+        custom_type: ty,
+        display: m["display"].as_bool().unwrap_or(true),
+        content,
+    })
+}
+
+/// live 臂铸面板条目（事件参数是解析后的零散字段，无 raw JSON）：
+/// 仅 role=="custom"（compactionSummary/branchSummary 是快照/回灌专属
+/// 形态，live 事件若到达由调用方按 None 归属处理）。
+pub(crate) fn custom_msg_rec_from_parts(
+    ts: Option<i64>,
+    custom_type: Option<&str>,
+    display: bool,
+    blocks: &[Block],
+) -> CustomMsgRec {
+    let text = blocks
+        .iter()
+        .filter_map(|b| match b {
+            Block::Text { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("");
+    CustomMsgRec {
+        ts,
+        custom_type: custom_type.unwrap_or("").to_string(),
+        display,
+        content: text,
+    }
+}
+
+/// custom 消息 content 字段提取：string 直取；块数组取全部 text 块拼接
+/// （与旧 custom_msg_entry 同口径）。
+fn custom_content_text(content: &serde_json::Value) -> String {
+    match content {
+        serde_json::Value::String(s) => s.clone(),
+        serde_json::Value::Array(blocks) => blocks
+            .iter()
+            .filter_map(|b| b.get("text").and_then(|t| t.as_str()))
+            .collect::<Vec<_>>()
+            .join(""),
+        _ => String::new(),
+    }
+}
+
 pub(crate) fn msgs_from_tail(values: Vec<serde_json::Value>) -> Vec<Msg> {
     let mut out: Vec<Msg> = Vec::new();
     for v in values {

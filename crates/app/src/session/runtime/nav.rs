@@ -19,15 +19,28 @@ impl SessionRuntime {
         let epoch = self.agent.epoch;
         let f_read = f.clone();
         cx.spawn(async move |this, cx| {
-            let msgs = cx
+            let (msgs, recs) = cx
                 .background_executor()
-                .spawn(async move { msgs_from_tail(read_leaf_messages(&f_read, LEAF_REPAIR_MAX)) })
+                .spawn(async move {
+                    let values = read_leaf_messages(&f_read, LEAF_REPAIR_MAX);
+                    // 095-2 面板拦截（观察窗回灌臂）：磁盘信封同步铸面板条目
+                    let recs = values
+                        .iter()
+                        .filter_map(|v| {
+                            crate::session::messages::custom_msg_rec_from_json(
+                                v.get("message").unwrap_or(v),
+                            )
+                        })
+                        .collect();
+                    (msgs_from_tail(values), recs)
+                })
                 .await;
             let _ = this.update(cx, |r, cx| {
                 if r.agent.epoch != epoch || r.file.as_deref() != Some(f.as_path()) || !r.observer {
                     return; // 重绑/换身份/已退出观察态：陈旧快照作废
                 }
                 r.messages = msgs;
+                r.custom_msgs = recs;
                 // 磁盘链是观察窗唯一真相：装载完即放行（2026-11-22 修——
                 // 任务会话 tail 读空时 loading 页永挂，子代理窗全靠 tail
                 // 非空的首帧置位侥幸工作）；空文件出空列表，语义正确
@@ -112,9 +125,20 @@ impl SessionRuntime {
         let epoch = self.agent.epoch;
         let f_read = f.clone();
         cx.spawn(async move |this, cx| {
-            let msgs = cx
+            let (msgs, recs) = cx
                 .background_executor()
-                .spawn(async move { msgs_from_tail(read_leaf_messages(&f_read, LEAF_REPAIR_MAX)) })
+                .spawn(async move {
+                    let values = read_leaf_messages(&f_read, LEAF_REPAIR_MAX);
+                    let recs = values
+                        .iter()
+                        .filter_map(|v| {
+                            crate::session::messages::custom_msg_rec_from_json(
+                                v.get("message").unwrap_or(v),
+                            )
+                        })
+                        .collect();
+                    (msgs_from_tail(values), recs)
+                })
                 .await;
             let _ = this.update(cx, |r, cx| {
                 r.leaf_watch_in_flight = false;
@@ -127,6 +151,7 @@ impl SessionRuntime {
                 if msgs.len() != r.messages.len() {
                     // 整表重读：锚点索引可能失效，重读后按最后一条用户消息重锚
                     r.messages = msgs;
+                    r.custom_msgs = recs;
                     // fork anchors best-effort (same as the open-time repair path)
                     let mut ids = r.active_user_entry_ids.iter();
                     for m in r.messages.iter_mut() {

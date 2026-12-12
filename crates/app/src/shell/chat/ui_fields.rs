@@ -71,19 +71,8 @@ pub(crate) struct AuxUi {
     /// 系统提示词面板内页 tab（2026-12-12 用户令：0 = 系统提示词，
     /// 1 = 定制消息；跨渲染持久，重开面板记住上次所在页）
     pub(crate) sysprompt_tab: u8,
-    /// 定制消息面板的单条（transcript 两种 custom 条目形态提取，
-    /// `pi_link::sessions::read_custom_messages`）
-    pub(crate) custom_msgs: Vec<pi_link::sessions::CustomMsgEntry>,
-    /// 定制消息 tab 打开时扫盘用的会话文件快照（防跨会话污染：live 期切会话，
-    /// 下次打开 tab 重扫自愈；None = 尚未扫过）
-    pub(crate) custom_msgs_session: Option<PathBuf>,
-    /// 定制消息后台扫盘进行中标记（防泵重入）
-    pub(crate) custom_msgs_scanning: bool,
-    /// 泵节流：上次 mtime 门控检查时刻（ms，2s 节流）
-    pub(crate) custom_msgs_scan_ms: i64,
-    /// 泵门控：上次扫盘时会话文件 mtime（变化才重扫）
-    pub(crate) custom_msgs_mtime: i64,
-    /// 定制消息列表滚动 handle（跨渲染持久）
+    /// 定制消息列表滚动 handle（跨渲染持久）。数据面 = rt.custom_msgs
+    /// 拦截缓存（095-2），扫盘态字段已拆除。
     pub(crate) custom_msgs_scroll: gpui::ScrollHandle,
 }
 
@@ -365,7 +354,8 @@ pub(crate) struct PoolUi {
     /// 后 runtime 不在池，标题仍有出处）。bind 迁移 / 关闭跟随键变化。
     pub(crate) tab_labels: std::collections::HashMap<String, String>,
     pub(crate) sessions: Vec<SessionInfo>,
-    pub(crate) session_tail_cache: std::collections::HashMap<PathBuf, Vec<Msg>>,
+    pub(crate) session_tail_cache:
+        std::collections::HashMap<PathBuf, (Vec<Msg>, Vec<crate::session::messages::CustomMsgRec>)>,
     pub(crate) draft_seq: usize,
     /// model catalog keyed by cwd — **进程答案覆盖层**（010-启动.md §7）：活着的
     /// runtime 的 RPC `get_available_models` 答复写这里（项目级差异），无进程时

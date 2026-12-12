@@ -126,6 +126,11 @@ pub(crate) struct SessionRuntime {
 
     // ---- message log ----
     pub messages: Vec<Msg>,
+    /// 定制消息面板缓存（095-2 拦截器口径）：三臂在各自滤除点之前铸条目
+    /// 追加，快照重建（project_rpc_messages / leaf-repair）整表重铸——
+    /// 即 leaf 链上 agent 实际收到的 custom/compaction/branch_summary 全集。
+    /// 面板读这里，扫盘链路已拆除。
+    pub custom_msgs: Vec<crate::session::messages::CustomMsgRec>,
     /// 子代理派发账本（内存态，见 `subagents.rs`）：点阵/状态的**唯一**数据源，
     /// 事件流增量喂——渲染层不再扫消息反推（扫消息看不见 codemode 嵌套派发）。
     pub subagents: SubagentLedger,
@@ -497,6 +502,7 @@ impl SessionRuntime {
                 .unwrap_or(0),
             agent: AgentSession::new(1),
             messages: Vec::new(),
+            custom_msgs: Vec::new(),
             subagents: SubagentLedger::default(),
             messages_loaded: false,
             rpc_ready: false,

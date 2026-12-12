@@ -24,6 +24,12 @@ impl SessionRuntime {
     ) {
         let role = msg["role"].as_str().unwrap_or("");
         let ts = msg["timestamp"].as_i64();
+        // 095-2 定制消息面板拦截（快照/回灌臂）：convertToLlm 把这三类
+        // role 全送 LLM（含 internal/agent-only custom）——滤除分支只管
+        // transcript 渲染，面板在滤除之前先收快照
+        if let Some(rec) = crate::session::messages::custom_msg_rec_from_json(msg) {
+            self.custom_msgs.push(rec);
+        }
         match role {
             "user" => {
                 // 快照重建路径（打开会话/刷新循环调用）：不做清屏，
@@ -223,6 +229,7 @@ impl SessionRuntime {
         cx: &mut Context<Self>,
     ) {
         self.messages.clear();
+        self.custom_msgs.clear();
         self.pending_echoes.clear();
         // 整表已按权威快照归一：切断窗口随之作废（残包即使再到也不能并入）
         self.stream_cut = false;

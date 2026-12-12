@@ -1,41 +1,46 @@
 //! 定制消息面板（095-2，2026-12-12 用户令）：系统提示词面板的第二页 tab。
 //!
-//! 「定制消息」= transcript 里所有 `role:"custom"` 条目（pi.sendMessage /
-//! before_agent_start message 落盘形态 + compaction 信封），含被 transcript
-//! 三路径滤出不渲染的 agent-only 消息（pf-running-tasks / task-completion /
-//! pf-plan-context…）——本面板是它们唯一的人的可见面。列表倒序（最新在上），
-//! 每条 = 时间 + customType + 仅模型徽标 + 正文全文。
+//! 「定制消息」= **agent 实际看到的上下文快照** —— leaf 链上会被
+//! `convertToLlm`（pi messages.js）送进 LLM 请求的三类非标消息：
+//! `custom`（pi.sendMessage / before_agent_start，含被 transcript 三路径
+//! 滤出不渲染的 internal/agent-only：pf-plan-context / pf-running-tasks /
+//! task-completion…）/ `compactionSummary` / `branchSummary`。本面板是
+//! agent-only 消息唯一的人的可见面。
+//!
+//! 数据面 = **拦截器**（2026-12-12 用户令：不做扫盘流水）：三臂在各自
+//! 滤除点之前铸 `CustomMsgRec` 进 `rt.custom_msgs` ——
+//! - live：`stream.rs on_message_start` 事件到达即收
+//! - 快照：`get_messages` 响应整表重建（`ingest.rs ingest_message` 入口，
+//!   compaction/分支切换自动折叠跟随，与模型上下文严格一致）
+//! - 回灌：磁盘链重建（leaf-repair / 观察窗 / tail 预渲染）
+//! 列表倒序（最新在上），每条 = 时间 + customType + 仅模型徽标 + 正文全文。
 //!
 //! 顶部不设「实况」块（2026-12-12 用户令：常驻 `(none)` 浪费注意力，且与
 //! 列表里的快照重复）。
-//!
-//! 数据面 = `pi_link::sessions::read_custom_messages` 后台扫盘（打开 tab /
-//! 会话文件变化时），120ms 泵 mtime 门控重扫（tasks/agent/index.rs）。
 
-use gpui::{SharedString, div, prelude::*, px, relative, rgb};
+use gpui::{App, SharedString, div, prelude::*, px, relative, rgb};
 
 use super::empty_state;
 use crate::Chat;
 use crate::appearance::theme::Theme;
 use crate::i18n::tr;
 
-pub(super) fn custom_msgs_panel(chat: &Chat, t: &Theme) -> gpui::AnyElement {
-    let scanning = chat.aux.custom_msgs_scanning;
-    let empty = chat.aux.custom_msgs.is_empty();
+pub(super) fn custom_msgs_panel(chat: &Chat, t: &Theme, cx: &App) -> gpui::AnyElement {
+    let recs = chat.rt().read(cx).custom_msgs.clone();
+    let empty = recs.is_empty();
     // psp 同款外层：flex_1 + min_w_0 撑满 body 弹性区（缺 flex_1 = 收缩到
     // 内容宽，2026-12-12 用户指出「消息面板不是全宽」的根因）
     let col = div().flex_1().min_w_0().min_h_0().flex().flex_col();
 
     let mut list = div().flex().flex_col();
     if empty {
-        let empty_text = if scanning {
-            "…".to_string()
-        } else {
-            tr("session.custom_msgs_empty").to_string()
-        };
-        list = list.child(empty_state(&empty_text, t, true));
+        list = list.child(empty_state(
+            &tr("session.custom_msgs_empty").to_string(),
+            t,
+            true,
+        ));
     } else {
-        for rec in chat.aux.custom_msgs.iter().rev() {
+        for rec in recs.iter().rev() {
             list = list.child(msg_row(rec, t));
         }
     }
@@ -78,19 +83,8 @@ pub(super) fn custom_msgs_panel(chat: &Chat, t: &Theme) -> gpui::AnyElement {
 }
 
 /// 单条消息：头行（时间 + customType + 仅模型徽标）+ 正文全文。
-fn msg_row(rec: &pi_link::sessions::CustomMsgEntry, t: &Theme) -> gpui::AnyElement {
-    let stamp = rec
-        .timestamp
-        .as_deref()
-        // ISO 8601 前 19 位 = "YYYY-MM-DDTHH:MM:SS"，T 换空格；其余原样
-        .map(|s| {
-            if s.len() >= 19 && s.as_bytes()[10] == b'T' {
-                format!("{} {}", &s[..10], &s[11..19])
-            } else {
-                s.chars().take(24).collect()
-            }
-        })
-        .unwrap_or_else(|| "—".to_string());
+fn msg_row(rec: &crate::session::messages::CustomMsgRec, t: &Theme) -> gpui::AnyElement {
+    let stamp = rec.ts.map(fmt_stamp).unwrap_or_else(|| "—".to_string());
     let color = crate::appearance::theme::bucket_color(pi_link::transcript::SystemBucket::Plugins);
     let mut head = div()
         .flex()
@@ -140,4 +134,19 @@ fn msg_row(rec: &pi_link::sessions::CustomMsgEntry, t: &Theme) -> gpui::AnyEleme
                 .child(SharedString::from(rec.content.clone())),
         )
         .into_any_element()
+}
+
+/// epoch ms → 本地 "MM-dd HH:mm:ss"（跨年补年份；None 由调用方给 "—"）。
+fn fmt_stamp(ms: i64) -> String {
+    use chrono::{Datelike, TimeZone};
+    match chrono::Local.timestamp_millis_opt(ms) {
+        chrono::LocalResult::Single(t) => {
+            if t.year() == chrono::Local::now().year() {
+                t.format("%m-%d %H:%M:%S").to_string()
+            } else {
+                t.format("%Y-%m-%d %H:%M:%S").to_string()
+            }
+        }
+        _ => "—".to_string(),
+    }
 }
