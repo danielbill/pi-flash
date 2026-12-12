@@ -154,10 +154,10 @@ pub struct WindowState {
 pub const SLP_W_MIN: f32 = 400.;
 pub const SLP_W_MAX: f32 = 550.;
 
-/// 首次使用（工作区未落盘过 slp_w）的初始宽（2026-12 用户令 400；
-/// 2026-12-17 用户令：最小宽也抬到 400，与默认重新合流，双击复位
-/// 同值）。读盘缺省也走它。
-pub const SLP_W_DEFAULT: f32 = 400.;
+/// 首次使用（工作区未落盘过 slp_w）的初始宽（2026-12-17 用户令 450；
+/// 最小宽 400 仍独立——只抬初始值，已落盘的老工作区不受影响。双击
+/// 复位 = SLP_W_MIN=400，见 body.rs）。读盘缺省也走它。
+pub const SLP_W_DEFAULT: f32 = 450.;
 
 /// v54 shell layout state (psp width/modes/panes + collapsed project groups),
 /// one JSON blob under `__ui` in the workspace memory file.
@@ -209,8 +209,8 @@ impl Default for UiState {
     fn default() -> Self {
         Self {
             panel: "sessions".into(),
-            // 初始宽 = SLP_W_DEFAULT（2026-12 用户令 400；最小/双击复位
-            // 同值，见常量注释）
+            // 初始宽 = SLP_W_DEFAULT（2026-12-17 用户令 450；最小/双击
+            // 复位 400，见常量注释）
             slp_w: SLP_W_DEFAULT,
             panes_hidden: false,
             list_mode: "grouped".into(),
