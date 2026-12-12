@@ -444,16 +444,10 @@ impl Chat {
             let owner = self.agent_tasks.owner.clone();
             self.agent_tasks.index.set_deep(owner.as_deref());
         }
-        // 系统提示词面板开着也深读属主 + 行变化重绘（实况块，2026-12-10；
-        // 095-2 2026-12-12：实况块迁到面板第二页 tab「定制消息」，
-        // sysinfo_open 口径不变）。tab=1 时另带定制消息列表：mtime 门控
-        // 后台重扫（节流 2s，扫盘中不重入）——live 新 custom 消息 2s 内
-        // 进列表，面板关着/tab≠1 零开销。
+        // 定制消息 tab（sysprompt_tab==1）开着：mtime 门控后台重扫（节流
+        // 2s，扫盘中不重入）——新 custom 消息 2s 内进列表，面板关着/tab≠1
+        // 零开销。（实况块已随 095-2 决策 #16 下线，深读属主分支同步拆除）
         let sysinfo_open = self.session_info_open(crate::TopPanel::System);
-        if sysinfo_open && !self.agent_tasks.open {
-            let owner = self.agent_tasks.owner.clone();
-            self.agent_tasks.index.set_deep(owner.as_deref());
-        }
         if sysinfo_open
             && self.aux.sysprompt_tab == 1
             && !self.aux.custom_msgs_scanning

@@ -55,7 +55,7 @@ pub(crate) fn session_info_dialog(
     };
     let body = match kind {
         TopPanel::System => match chat.aux.sysprompt_tab {
-            1 => custom_msgs_panel(chat, t, cx),
+            1 => custom_msgs_panel(chat, t),
             _ => system_prompt_panel(sys.as_ref(), chat, weak, &chat.aux.sysprompt_scroll, t),
         },
         TopPanel::Tools => tool_detail(

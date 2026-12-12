@@ -39,7 +39,6 @@ pub(super) const TABLE: &[(&str, &str, &str, &str)] = &[
     ("session.open_dir", "会话目录", "會話目錄", "Sessions folder"),
     ("session.system_prompt", "系统提示词", "系統提示詞", "System prompt"),
     ("session.tab_custom_msgs", "定制消息", "定製訊息", "Custom messages"),
-    ("session.custom_msgs_live", "运行中任务（实况）", "運行中任務（實況）", "Running tasks (live)"),
     ("session.custom_msgs_empty", "暂无定制消息", "暫無定製訊息", "No custom messages"),
     ("session.custom_msgs_hidden", "仅模型", "僅模型", "agent-only"),
     ("session.session_tools", "会话工具集", "會話工具集", "Session tools"),
