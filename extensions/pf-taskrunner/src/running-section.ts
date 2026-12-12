@@ -1,28 +1,28 @@
 /**
- * `<running_tasks>` 环境节（095-2）——运行中任务的模型侧任务感知上下文。
+ * `<running_tasks>` 状态消息（095-2）——运行中任务的模型侧任务感知上下文。
  *
- * 定位：把「现在还有谁在跑」变成系统提示词的环境数据（与 `<cwd>` 同语义），
- * 让 `bash_bg_task list` / `subagent list` 失去活性探测的存在理由。
+ * **频道（2026-12-12 用户令：节 → custom 消息）**：原为系统提示词动态节
+ * （sections diff patch）。探针实测 + 注意力分析推翻：节 patch 折进系统提示词
+ * 区域，模型把它当环境背景（与 `<cwd>` 同权重），改用 role:"custom" 消息
+ * ——请求尾部紧贴用户消息，注意力高位；教训同源：plan_mode.ts 的提醒文本
+ * 此前从未到达模型（见该文件 context 钩子注）。
  *
- * **唯一写手**：本文件是 extensions/ 全域唯一向
- * `systemPromptOptions.sections` 写节的代码（095-2 T0-③ 全仓清点：
- * pf-svc-runtime / pf-subagents / pfctx-manager 均不触碰 sections）。
+ * **变更驱动**：before_agent_start 轮首求值，内容与上次已发快照一致则静默；
+ * 集合变化（任务起/止）才注入一条 display:false 消息。频率 = 任务起止次数，
+ * 与旧节 patch 同频、transcript 堆积有界（095-2 §5 辨析同款例外）。
  *
  * 三条纪律（095-2 §2，改代码前先读）：
  * 1. **数据非教学**：只写事实行（id / 起始时刻 / 摘要），零指令性文案——
- *    模型读它像读 `<cwd>`，不像读规则（095-1 删 background_wait 节的教训
- *    划界：那次删的是教学，本节是数据）；
- * 2. **静态字段零 churn**：禁 elapsed、不读 Date.now()——before_agent_start
- *    每 turn 求值 + pi 按 section 文本 diff，elapsed 会让每 turn 产 patch；
- *    同快照恒同输出 = 空转轮零 patch（决策 #3/#5）；
+ *    消息让模型“看见状态”，不是命令它做任何事（095-1 删 background_wait 节
+ *    的教训划界：那次删的是教学，本模块是数据）；
+ * 2. **静态字段零 churn**：禁 elapsed、不读 Date.now()——变更驱动下内容
+ *    只在集合变化时变，elapsed 会让每轮都“变化”；同快照恒同输出 = 空转轮
+ *    零消息（决策 #3/#5）；
  * 3. **渲染为纯函数**：`renderRunningTasks` 无 IO 无时钟，同输入恒同输出。
  *
- * 落地形状的两个 pi 机制细节（T0 复核）：
- * - pi `buildSystemPromptSections` 会给每个非 preamble 节**自动包外壳**
- *   `<name>\n…\n</name>`，所以本模块只产出**内层内容**，不写
- *   `<running_tasks>` 标签本身；
- * - **空字符串节会被丢弃**（`if (content)`），空态必须用恒定 `(none)`
- *   占住节——这是「空态恒 (none)」的机制级理由，不是审美。
+ * 落地形状与旧节机制的差异：custom 消息**没有 pi 自动外壳**，本模块自己包
+ * `<running_tasks>` 标签（标签名沿用旧节 key，PF 面板桶解析同构）；空态
+ * `(none)` 仍占位——语义从「防 pi 丢空节」变为「清场消息的恒定形状」。
  */
 
 import { existsSync, readFileSync, statSync } from "node:fs";
@@ -30,8 +30,11 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { ledgerPathForSession } from "./paths.ts";
 import type { TaskSnapshot } from "./types.ts";
 
-/** 节 key：合法名（`/^[a-z][a-z0-9_-]*$/`，非法名 pi build 时 throw）+ 同名自解释。 */
+/** 节 key / 消息 XML 外壳标签：合法名（`/^[a-z][a-z0-9_-]*$/`）+ 同名自解释。 */
 export const RUNNING_TASKS_SECTION_KEY = "running_tasks";
+
+/** custom 消息通道的 customType（095-2 决策 #14）。 */
+export const RUNNING_TASKS_CUSTOM_TYPE = "pf-running-tasks";
 
 /** 空态恒定文本（095-2 决策 #5）。 */
 const EMPTY_STATE = "(none)";
@@ -198,16 +201,48 @@ export function readSubagentRunningRows(sessionFile: string | undefined): Subage
 // ---------------------------------------------------------------------------
 
 /**
- * 轮首求值：shell 行来自 executor 内存 registry（零 IO），subagent 行来自
- * 台账投影（stat 门控）。调用方（index.ts 的 before_agent_start 钩子）把
- * 返回值写进 `event.systemPromptOptions.sections[RUNNING_TASKS_SECTION_KEY]`。
+ * 轮首求值（内层内容，旧节机制的纯函数出口，保留供单测与面板对拍）：
+ * shell 行来自 executor 内存 registry（零 IO），subagent 行来自台账投影
+ * （stat 门控）。
  *
- * 轮首快照语义：轮中转后台的任务本轮不进节（派发回执已带全信息），下一轮
- * before_agent_start 自然出现（095-2 决策 #4）。
+ * 轮首快照语义：轮中转后台的任务本轮不进（派发回执已带全信息），下一轮
+ * before_agent_start 集合快照变化自然出现（095-2 决策 #4）。
  */
 export function evalRunningTasksSection(
 	runningShellRows: Array<Pick<TaskSnapshot, "taskId" | "command" | "startedAt">>,
 	sessionFile: string | undefined,
 ): string {
 	return renderRunningTasks(runningShellRows, readSubagentRunningRows(sessionFile));
+}
+
+// ---------------------------------------------------------------------------
+// 消息频道（2026-12-12：节 → custom 消息）
+// ---------------------------------------------------------------------------
+
+/** 空态消息内容（恒定形状：清场消息与面板空桶同构）。 */
+export const RUNNING_TASKS_EMPTY_MESSAGE = `<running_tasks>\n${EMPTY_STATE}\n</running_tasks>`;
+
+/**
+ * 渲染**完整消息内容**：自己包 `<running_tasks>` 外壳（custom 消息没有 pi
+ * 的自动外壳；标签名沿用节 key，PF 面板桶解析同构）。空态 = 恒定清场形状。
+ * 纯函数：同输入恒同输出，是变更驱动「内容不变即静默」的前提。
+ */
+export function renderRunningTasksMessage(
+	shellRows: Array<Pick<TaskSnapshot, "taskId" | "command" | "startedAt">>,
+	subRows: SubagentRunningRow[],
+): string {
+	const inner = renderRunningTasks(shellRows, subRows);
+	return `<running_tasks>\n${inner}\n</running_tasks>`;
+}
+
+/**
+ * 轮首求值（消息频道）：`evalRunningTasksSection` 同款数据面 + 外壳包装。
+ * 调用方（index.ts before_agent_start）拿内容与上次已发快照比对，变化才
+ * 注入 `{customType: RUNNING_TASKS_CUSTOM_TYPE, display: false, content}`。
+ */
+export function evalRunningTasksMessage(
+	runningShellRows: Array<Pick<TaskSnapshot, "taskId" | "command" | "startedAt">>,
+	sessionFile: string | undefined,
+): string {
+	return renderRunningTasksMessage(runningShellRows, readSubagentRunningRows(sessionFile));
 }

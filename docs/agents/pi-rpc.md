@@ -363,9 +363,18 @@ T1 必须落实的两点：
 2. **管道中间插 Transform 后，收口必须听下游**：听源管道的 close 会先 `sink.end()`，解码器攒着的最后一行写不进去。且源管道被 destroy（不走 end，spawn 失败即此路）时下游**不会自己收口**——要替它 `end()`，否则 sink 永远关不掉（实测 `Readable.pipe` 不会代劳）。`ShellHandle.closed` 就是这个「文件已写完关闭」的信号。
 3. `isUtf8` 是 `node:buffer` 的模块导出，**不是** `Buffer.isUtf8`；另外 `node --test` 的超时拦不住同步死循环（这次硬上限分支漏置标志，测试进程空转到手杀）——带循环的纯函数先用带进度日志的脚本单跑。
 
-## 系统提示词动态节（095-2-T0 源码复核，2026-12-10）
+## 系统提示词动态节与 custom 消息通道（095-2-T0 源码复核，2026-12-10；2026-12-12 迁移补充）
 
-扩展经 `before_agent_start` 向 `event.systemPromptOptions.sections` 写动态节（`<running_tasks>` 即此机制，实现 `extensions/pf-taskrunner/src/running-section.ts`）。源码级结论：
+> **2026-12-12 迁移**：`<running_tasks>` 已从本节的 sections 机制迁到
+> `role:"custom"` 状态消息（095-2 决策 #14，变更驱动；详见 095-2 文档顶部
+> 变更记录）。迁移动机：**探针实测**（`tmp/probe-context/`，包
+> `agent.transformContext` 截获请求）证实节 patch 折进系统提示词区域被模型
+> 当环境背景（注意力低位），custom 消息落请求尾部紧贴用户消息；且
+> plan_mode 的 context 钩子曾把当轮提醒也滤掉（致盲），感知全靠工具闸门。
+> 下述 §1–§6 对 sections 机制本身仍然成立（保留供其它动态节参考）；custom
+> 消息通道的机制事实见 §7。
+
+扩展经 `before_agent_start` 向 `event.systemPromptOptions.sections` 写动态节。源码级结论：
 
 1. **合并与落点**：`buildSystemPromptSections` 把 custom sections 在 `cwd` 之后按 key 插入序追加——自定义节天然落在系统提示词**最末尾**（`<cwd>` 段同级、其下）。每节由 pi 自动包外壳 `<name>\n…\n</name>`，扩展只写**内层内容**，不写标签本身。
 2. **空串节被丢弃**：`if (content)` 过滤——「节恒存在」必须用非空恒定文本占位（空态 `(none)`），否则删空态 = 节增删 = 额外 patch。
@@ -373,6 +382,11 @@ T1 必须落实的两点：
 4. **diff 粒度 = 节**：`diffSystemPromptSections` 按 key 逐节文本比对，只把变化节生成一条 `{role:"system", sections}` patch 消息持久进 transcript；同值写 = 零 patch（幂等），删 key = patch 里 `null`。零 churn 的唯一代价是纪律：节内不放 per-turn 变化字段（elapsed）。
 5. **节名白名单**：`/^[a-z][a-z0-9_-]*$/` 且禁 `preamble`，非法名在 build 时 **throw**——任意扩展写了非法节名会并坏整个轮启动，是跨扩展纪律（唯一写手约定）而非运行时防护。
 6. **provider 序列化形态**（`pi-ai/dist/api/`）：Anthropic——首条 system 进 `params.system`（缓存打点处），**轮中 system 消息折叠进下一轮 user 内容**（不折头部，前缀缓存无损）；OpenAI 兼容端——轮中 system 按序保留为 system/developer 角色。真机 wire 复核待验收，源码形态无「折叠破缓存」风险。
+7. **custom 消息通道（before_agent_start 返回 `message` / `pi.sendMessage`）**（探针 + 源码实证，2026-12-12）：
+   - `role:"custom"` 在 `convertToLlm` 转成 **`role:"user"`**——模型视角是一条用户消息，`display:false` 只影响 UI 渲染不影响可见性；请求尾部紧贴用户消息 = 注意力高位。
+   - **上下文钩子直接影响真实请求**：`context` handler 的返回列表经 `restoreSystemMessages` 整体替换可见消息（system 重放后前置），再进 `transformContext` → `convertToLlm`。过滤写错 = 模型真看不到（plan_mode 教训）；handler 抛错被吞（保持未过滤列表）。
+   - **system prompt 是逐请求重建、逐 tool call 重放**：模型上下文里系统提示在每次 API 请求都从 transcript 重放生成（sections patch 持久化后参与重放）；扩展钩子只该依赖轮首求值点（`_prepareRun`），不要假设「run 中途 sections 会重估」。
+   - `sendCustomMessage` 四路投递（`agent-session.js:1989`）：`deliverAs:"nextTurn"` 等下次用户 prompt；流式中 steer/followUp 在 run 内下次 LLM 调用边界注入；非流式 + triggerTurn 新开 run；非流式无 trigger 立即 append。流式中 `triggerTurn=false` 的 custom 消息在 `turn_end`（tool results 落账后）flush——插入点永远避开 tool_use/tool_result 中间（provider 顺序校验）。
 
 ## 调试
 

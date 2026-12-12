@@ -30,11 +30,19 @@ pub(super) fn system_prompt_panel(
             // `<running_tasks>` 桶 = 实况投影（用户令 2026-12-10：面板按
             // tool call 频率刷新）——其余节保持 transcript 镜像。数据面
             // 台账/内存账本直读，120ms 泵已在变化时 notify，无需新链路。
+            // 095-2 2026-12-12：节已改 custom 消息频道，transcript 不再有
+            // `<running_tasks>` 系统节；锚点缺失时面板自己补一块实况投影
+            // （桶归属 Plugins = 未知名节的同款分类），实况语义不变。
             let live_tasks = running_tasks_live_text(chat, cx);
+            let mut anchored = false;
             for (_b, text) in segs.iter_mut() {
                 if text.trim_start().starts_with("<running_tasks>") {
                     *text = live_tasks.clone();
+                    anchored = true;
                 }
+            }
+            if !anchored {
+                segs.push((pi_link::transcript::SystemBucket::Plugins, live_tasks));
             }
             let decls = pi_link::transcript::declarations(s);
             let n = segs.len();
@@ -357,12 +365,13 @@ pub(crate) fn bucket_label(b: pi_link::transcript::SystemBucket) -> &'static str
 
 /// `<running_tasks>` 桶的实况投影（2026-12-10 用户令）：bash 组 = 095-1 台账
 /// 投影（`AgentTaskIndex`，程序派生属主），subagent 组 = 活跃 runtime 内存
-/// 账本。格式与节 `renderRunningTasks` 同构：组 tag 2 空格缩进、行 4 空格、
-/// 单空格分隔、组内 startedAt 升序、空组整体省略、全空 `(none)`。
+/// 账本。格式与状态消息 `renderRunningTasksMessage` 同构：组 tag 2 空格缩进、
+/// 行 4 空格、单空格分隔、组内 startedAt 升序、空组整体省略、全空 `(none)`。
 /// startedAt 注入暂时不用（2026-12-10 用户拍板）：新格式 taskId 自带
 /// yymmddhhmmss 开始时刻，子代理行无时间决策场景；恢复点见下方注释行。
-/// **注意语义差**：节是 run 轮首快照（模型视角），本桶是实况（tool call
-/// 频率）——run 中途派/收的任务面板先见、模型下一轮轮首才见。
+/// **注意语义差**：状态消息是模型视角（变更驱动：集合变化才注入，轮首
+/// 快照），本桶是实况（tool call 频率）——run 中途派/收的任务面板先见、
+/// 模型下一轮轮首才见。
 fn running_tasks_live_text(chat: &Chat, cx: &gpui::App) -> String {
     // bash 组：只取运行中（台账投影含历史，节口径只要 running）
     let mut bash_rows: Vec<(String, i64, String)> = chat

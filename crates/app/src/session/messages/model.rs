@@ -472,10 +472,15 @@ pub(crate) const COMPLETION_CUSTOM: &str = "subagent-completion";
 /// 后台任务终态 custom 消息类型（pf-taskrunner 落盘，模型可见、UI 不渲染）。
 pub(crate) const TASK_COMPLETION_CUSTOM: &str = "task-completion";
 
-/// 任务完成通知只给 agent，不在 PF transcript 里出现（用户定调：不要卡片；
-/// 人的通知走 `ctx.ui.notify` toast——与 subagent 同一条扩展消息通道）。
-pub(crate) fn is_task_completion(custom_type: Option<&str>) -> bool {
-    custom_type == Some(TASK_COMPLETION_CUSTOM)
+/// 运行中任务状态消息类型（095-2，pf-taskrunner 变更驱动注入，同上：
+/// 模型可见、UI 不渲染——集合变化一条 display:false 小消息，不折叠暗卡）。
+pub(crate) const RUNNING_TASKS_CUSTOM: &str = "pf-running-tasks";
+
+/// 只给 agent 的 custom 消息（终态通知 + 状态消息），不在 PF transcript
+/// 里出现（用户定调：不要卡片；人的通知走 `ctx.ui.notify` toast，任务的
+/// 人的视图是 fn bar/聚合面板——与 subagent 同一条扩展消息通道）。
+pub(crate) fn is_agent_only_custom(custom_type: Option<&str>) -> bool {
+    custom_type == Some(TASK_COMPLETION_CUSTOM) || custom_type == Some(RUNNING_TASKS_CUSTOM)
 }
 
 impl Msg {
@@ -659,9 +664,10 @@ pub(crate) fn msgs_from_tail(values: Vec<serde_json::Value>) -> Vec<Msg> {
                 // 031-1/034：计划提醒、档位告知是内部指令，磁盘尾读也不进
                 // transcript（ingest/stream 两路径同款过滤）
             }
-            "custom" if is_task_completion(m["customType"].as_str()) => {
-                // 095-1：任务完成是 agent 通知，不是用户可见消息；
-                // 面板读台账，transcript 零接触（ingest/stream 同款过滤）。
+            "custom" if is_agent_only_custom(m["customType"].as_str()) => {
+                // 095-1/095-2：任务完成通知 + 运行中状态消息都是 agent 通知，
+                // 不是用户可见消息；面板读台账，transcript 零接触
+                //（ingest/stream 同款过滤）。
             }
             "custom" => out.push(Msg {
                 role: Role::Custom,

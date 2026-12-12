@@ -158,8 +158,8 @@ impl SessionRuntime {
                 if crate::session::tools_recipe::is_internal_context(custom_type.as_deref()) {
                     return None;
                 }
-                // 095-1：任务完成 custom message 只给 agent，UI 不落卡。
-                if crate::session::messages::is_task_completion(custom_type.as_deref()) {
+                // 095-1/095-2：终态通知与运行中状态消息只给 agent，UI 不落卡。
+                if crate::session::messages::is_agent_only_custom(custom_type.as_deref()) {
                     return None;
                 }
                 // customType/details 必须落表（pi-flash-9eck）：background

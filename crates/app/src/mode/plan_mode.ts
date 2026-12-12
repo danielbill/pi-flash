@@ -216,18 +216,34 @@ When the plan is complete (and only then), call the '${PLAN_TOOL}' tool with the
 		};
 	});
 
-	// ---- 计划态关闭后，历史提醒不再进上下文（官方示例同款清理）----
+	// ---- 提醒在模型视角只留最新一份（keep-latest）----
+	// 2026-12-12 探针修正：原无条件过滤把**当轮新提醒也滤掉了**——提醒文本
+	// 从未到达模型（createAgentSession 包 transformContext 实证：无过滤
+	// markerCount=1，过滤后 =0），计划态感知全靠工具闸门；官方示例是
+	// `if (planEnabled) return;`（只在关闭后清理残留，开着时接受每轮积累）。
+	// 本钩子取两者之长：keep-latest——只留最后一条 pf-plan-context，旧的滤除。
+	// 效果：ON 态模型看得到最新提醒且历史不积累（031-1 意图「每轮一份最新、
+	// 旧的永不积累」真正兑现）；OFF 态 off-notice 作为最新一条保留（模型知道
+	// 限制已解除）；与官方示例的偏离及理由见上。被否决计划的结果改写不受
+	// 影响（rewriteAbortedPlanResult 仍全量跑）。
 	pi.on("context", async (event) => {
-		// 031-1 两层：(a) 内部提醒卡（pf-plan-context）不进上下文；
-		// (b) 否决走 Abort 后 transcript 留下的是中止错误结果（"This
+		// 031-1 两层：(a) 内部提醒卡（pf-plan-context）只留最新一份；(b) 否决
+		// 走 Abort 后 transcript 留下的是中止错误结果（"This
 		// operation was aborted"），模型视角在本钩子改写为用户裁决的明确
 		// 反馈文案——run 已被 Abort 立即停止，下一轮模型看到的就是这句话
 		// （2026-11-08 用户定稿：反馈 = 用户拒绝或取消了你的计划）。
+		const msgs = event.messages;
+		let lastIdx = -1;
+		for (let i = 0; i < msgs.length; i++) {
+			if ((msgs[i] as AgentMessage & { customType?: string }).customType === CONTEXT_TYPE) {
+				lastIdx = i;
+			}
+		}
 		return {
-			messages: event.messages
-				.filter((m) => {
+			messages: msgs
+				.filter((m, i) => {
 					const msg = m as AgentMessage & { customType?: string };
-					return msg.customType !== CONTEXT_TYPE;
+					return msg.customType !== CONTEXT_TYPE || i === lastIdx;
 				})
 				.map((m) => rewriteAbortedPlanResult(m)),
 		};

@@ -30,7 +30,11 @@ import { classifyNoopTick,
 	runningTasksSummary,
 } from "./noop-wait.ts";
 import { evaluateForegroundSleep } from "./sleep-guard.ts";
-import { evalRunningTasksSection, RUNNING_TASKS_SECTION_KEY } from "./running-section.ts";
+import {
+	evalRunningTasksMessage,
+	RUNNING_TASKS_CUSTOM_TYPE,
+	RUNNING_TASKS_EMPTY_MESSAGE,
+} from "./running-section.ts";
 import { buildToolDefs } from "./tools.ts";
 import type { TaskSnapshot, TaskStatus } from "./types.ts";
 
@@ -248,18 +252,36 @@ export default function pfTaskrunner(pi: ExtensionAPI): void {
 		// 第 1–2 次：放行执行，教学注由 bash-override 预算内完成时追加（annotateNoopTick）。
 	});
 
-	// 095-2【<running_tasks> 环境节】——运行中任务的模型侧任务感知上下文。
-	// 唯一写手（全 extensions/ 清点）；数据非教学、静态字段零 churn、轮首快照，
-	// 机制与纪律见 running-section.ts 头注与 095-2 §2/§4。轮首求值：shell 行
-	// 来自 registry（零 IO），subagent 行来自台账投影（stat 门控）；轮中转后台
-	// 的任务本轮不进节（派发回执已带全信息），下一轮自然出现。空态恒 (none)
-	// 占住节（pi 丢弃空串节）。节失败不阻塞轮启动：任务感知是增益不是依赖。
-	pi.on("before_agent_start", (event, ctx) => {
+	// 095-2【<running_tasks> 状态消息】——运行中任务的模型侧任务感知上下文。
+	// 2026-12-12 用户令：系统提示词节 → role:"custom" 消息（变更驱动）。依据：
+	// 探针实测节 patch 折进系统提示词区被模型当环境背景（与 <cwd> 同权重，
+	// 注意力低位），custom 消息落请求尾部紧贴用户消息；教训同源：plan_mode
+	// 提醒此前从未到达模型。纪律不变：数据非教学、静态字段零 churn、渲染
+	// 纯函数（running-section.ts 头注）。**变更驱动**：内容与上次已发一致则
+	// 静默（空转轮零消息），集合变化才注入一条 display:false 消息——频率
+	// = 任务起止次数，与旧节 patch 同频（095-2 §5 辨析同款例外：非过程流、
+	// 非事件订阅面）。轮首求值：轮中转后台的任务本轮不进（派发回执已带全
+	// 信息），下一轮快照变化自然出现。空态：仅在「非空→空」收尾时注一次
+	// 清场；开局即空不注（模型无需知道「没有任务」）。求值失败不阻塞轮启动。
+	let lastRunningTasksSent: string | null = null; // null = 本会话尚未发过状态
+	pi.on("before_agent_start", (_event, ctx) => {
 		try {
-			(event.systemPromptOptions.sections as Record<string, string>)[RUNNING_TASKS_SECTION_KEY] =
-				evalRunningTasksSection(runner.registry.running(), sessionFileOf(ctx as ExtensionContext));
+			const content = evalRunningTasksMessage(
+				runner.registry.running(),
+				sessionFileOf(ctx as ExtensionContext),
+			);
+			if (content === lastRunningTasksSent) return; // 无变化：静默
+			if (lastRunningTasksSent === null && content === RUNNING_TASKS_EMPTY_MESSAGE) return;
+			lastRunningTasksSent = content;
+			return {
+				message: {
+					customType: RUNNING_TASKS_CUSTOM_TYPE,
+					display: false,
+					content,
+				},
+			};
 		} catch {
-			// fail-soft：求值失败本轮无节，下轮重试
+			// fail-soft：求值失败本轮无消息，下轮重试
 		}
 	});
 

@@ -81,8 +81,8 @@ impl SessionRuntime {
                 if crate::session::tools_recipe::is_internal_context(msg["customType"].as_str()) {
                     return;
                 }
-                // 095-1：任务完成 custom message 只给 agent，UI 不落卡。
-                if crate::session::messages::is_task_completion(msg["customType"].as_str()) {
+                // 095-1/095-2：终态通知与运行中状态消息只给 agent，UI 不落卡。
+                if crate::session::messages::is_agent_only_custom(msg["customType"].as_str()) {
                     return;
                 }
                 self.messages.push(Msg {

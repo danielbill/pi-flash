@@ -1,9 +1,10 @@
 /**
- * running-section 单测（095-2 T1）——钉死四件事：
+ * running-section 单测（095-2 T1；2026-12-12 同步消息频道契约）——钉死四件事：
  * 1. 渲染纯函数：空态 / 组结构 / 排序 / 截断 / 兜底 / 同输入恒同输出（零 churn）；
  * 2. 台账折叠：started/settled/resume 语义，shell 行与 updated 行忽略；
  * 3. stat 门控投影：未变化走缓存（同对象）、台账变化后重读；
- * 4. before_agent_start 接线：节恒写非空文本（空态 (none)），registry 行可见。
+ * 4. before_agent_start 接线（消息频道，变更驱动）：首见/集合变化注入、
+ *    同快照静默、非空→空清场一次、开局即空不注入、求值抛错 fail-soft。
  */
 
 import assert from "node:assert/strict";
@@ -22,7 +23,8 @@ import {
 	formatStartAt,
 	readSubagentRunningRows,
 	renderRunningTasks,
-	RUNNING_TASKS_SECTION_KEY,
+	RUNNING_TASKS_CUSTOM_TYPE,
+	RUNNING_TASKS_EMPTY_MESSAGE,
 } from "../src/running-section.ts";
 import type { TaskSnapshot } from "../src/types.ts";
 import { makeTmpDir } from "./helpers.ts";
@@ -248,7 +250,11 @@ function mountHooks(): Map<string, (...args: unknown[]) => unknown> {
 	return hooks;
 }
 
-test("before_agent_start: 节恒写非空文本；空态 (none)；registry 行与台账行都可见", async () => {
+interface InjectedMessage {
+	message: { customType: string; display: boolean; content: string };
+}
+
+test("before_agent_start: 变更驱动消息——开局空不注入、首见注入、同快照静默、非空→空清场一次", async () => {
 	const tmp = makeTmpDir();
 	try {
 		const hooks = mountHooks();
@@ -256,6 +262,14 @@ test("before_agent_start: 节恒写非空文本；空态 (none)；registry 行�
 		assert.ok(handler, "before_agent_start 钩子必须注册");
 
 		const sessionFile = join(tmp.dir, "w.jsonl");
+		const ctx = { sessionManager: { sessionFile } };
+		const call = (): InjectedMessage | undefined =>
+			handler({ type: "before_agent_start" }, ctx) as InjectedMessage | undefined;
+
+		// 开局即空（无台账无 registry）：不注入（模型无需知道「没有任务」）
+		assert.equal(call(), undefined);
+
+		// 台账 subagent 行出现 → 注入；display:false、customType 对、外壳自包
 		new TaskLedger(ledgerPathForSession(sessionFile)).appendRaw({
 			type: "started",
 			taskId: "sub:w.jsonl",
@@ -269,17 +283,18 @@ test("before_agent_start: 节恒写非空文本；空态 (none)；registry 行�
 			label: "调研",
 			profile: "report.rs 变更影响面",
 		});
+		const first = call();
+		assert.ok(first?.message, "集合非空首见必须注入");
+		assert.equal(first.message.customType, RUNNING_TASKS_CUSTOM_TYPE);
+		assert.equal(first.message.display, false);
+		assert.ok(first.message.content.startsWith("<running_tasks>\n  <subagent>"));
+		assert.ok(first.message.content.includes("sub-2 12-08 08:59 [调研] report.rs 变更影响面"));
 
-		const sections: Record<string, string> = {};
-		const ctx = { sessionManager: { sessionFile } };
-		handler({ type: "before_agent_start", systemPromptOptions: { sections } }, ctx);
+		// 同快照重复 → 静默（零消息零持久化）
+		assert.equal(call(), undefined);
 
-		const text = sections[RUNNING_TASKS_SECTION_KEY];
-		assert.ok(text, "节必须存在（pi 丢弃空串节，恒写非空文本）");
-		assert.ok(text.includes("  <subagent>"), "台账 subagent 行入节");
-		assert.ok(text.includes("sub-2 12-08 08:59 [调研] report.rs 变更影响面"));
-
-		// registry 行（shell）也入节——诊断缝直接 create（不 spawn 真进程）
+		// registry 行（shell）加入 → 内容变化 → 注入；bash 组在前——诊断缝直接
+		// create（不 spawn 真进程）
 		taskrunnerDiagnostics.runner.registry.create({
 			taskId: "task_wire1-aaaa",
 			command: "cargo build --release",
@@ -288,36 +303,47 @@ test("before_agent_start: 节恒写非空文本；空态 (none)；registry 行�
 			startedAt: startAtOf(2026, 12, 8, 8, 57),
 			outputPath: "",
 		});
-		const sections2: Record<string, string> = {};
-		handler({ type: "before_agent_start", systemPromptOptions: { sections: sections2 } }, ctx);
-		const text2 = sections2[RUNNING_TASKS_SECTION_KEY];
-		assert.ok(text2.includes("task_wire1-aaaa 12-08 08:57 cargo build --release"));
-		assert.ok(text2.indexOf("  <bash>") < text2.indexOf("  <subagent>"), "bash 组在前（startedAt 升序由组内排序保证，组间固定 bash→subagent）");
+		const second = call();
+		assert.ok(second?.message.content.includes("task_wire1-aaaa 12-08 08:57 cargo build --release"));
+		assert.ok(
+			second!.message.content.indexOf("  <bash>") < second!.message.content.indexOf("  <subagent>"),
+			"bash 组在前（组间固定 bash→subagent）",
+		);
+		assert.equal(call(), undefined);
 
-		// 同快照恒同输出（零 churn）
-		const sections3: Record<string, string> = {};
-		handler({ type: "before_agent_start", systemPromptOptions: { sections: sections3 } }, ctx);
-		assert.equal(sections3[RUNNING_TASKS_SECTION_KEY], text2);
+		// 非空 → 空（两任务都收尾）→ 清场消息恰好一次；再静默
+		taskrunnerDiagnostics.runner.stop("task_wire1-aaaa");
+		new TaskLedger(ledgerPathForSession(sessionFile)).appendRaw({
+			type: "settled",
+			taskId: "sub:w.jsonl",
+			carrier: "subagent",
+			status: "completed",
+			outputBytes: 0,
+		});
+		const clear = call();
+		assert.ok(clear?.message, "非空→空必须注入一次清场");
+		assert.equal(clear.message.content, RUNNING_TASKS_EMPTY_MESSAGE);
+		assert.equal(call(), undefined);
 	} finally {
 		tmp.cleanup();
 	}
 });
 
-test("before_agent_start: 无会话文件时空态；求值抛错不阻塞轮启动", () => {
+test("before_agent_start: 无会话文件开局空态不注入；求值抛错不阻塞轮启动", () => {
 	const hooks = mountHooks();
 	const handler = hooks.get("before_agent_start")!;
-	const sections: Record<string, string> = {};
 	const ctx = { sessionManager: {} };
-	handler({ type: "before_agent_start", systemPromptOptions: { sections } }, ctx);
-	assert.equal(sections[RUNNING_TASKS_SECTION_KEY], "(none)");
+	// 开局即空：不注入（消息频道语义；旧节恒写 (none) 已废）
+	assert.equal(handler({ type: "before_agent_start" }, ctx), undefined);
 
-	// sessionManager 缺失/异常 → ctx.sessionManager.sessionFile 取值抛错也只 fail-soft
-	const broken: Record<string, string> = {};
-	handler(
-		{ type: "before_agent_start", systemPromptOptions: { sections: broken } },
-		{ get sessionManager(): never { throw new Error("boom"); } } as never,
+	// sessionManager 缺失/异常 → 取值抛错也只 fail-soft（本轮无消息，下轮重试）
+	assert.equal(
+		handler(
+			{ type: "before_agent_start" },
+			{ get sessionManager(): never { throw new Error("boom"); } } as never,
+		),
+		undefined,
 	);
-	assert.equal(broken[RUNNING_TASKS_SECTION_KEY], undefined);
 });
 
 test("evalRunningTasksSection: bash + 台账 subagent 混合投影", () => {
