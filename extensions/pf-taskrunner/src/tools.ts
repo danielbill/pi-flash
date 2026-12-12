@@ -8,6 +8,10 @@
  * - 查询/停止：`bash_bg_task` 两 action——`list` 查状态快照、`stop` 停任务
  *   （与 PF 面板停止钮同一实现）。
  *
+ * 【实验 2026-12-11】list action 暂时注释，工具只剩 stop：防 agent 无意义
+ * 反复调 list 烧 token。运行中任务的活性感知已由 `<running_tasks>` 节承担，
+ * 终态通知必达，输出按需 read 文件。回退：全文件搜「【实验 2026-12-11】」。
+ *
  * 为何删 run_async（2026-12-06 对齐 zcode）：它是「手动后台化」，接管后同一件
  * 事自动发生；两个都能跑命令的出口只会诱发误选（模型曾把它当等待器用，
  * echo 毛病的前因）。等待仍不提供工具（一旦有 wait 工具就会被当 sleep 用），
@@ -17,7 +21,7 @@
 
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 
-import { DEFAULT_TASK_TIMEOUT_MS, MAX_QUERY_ROWS } from "./constants.ts";
+import { DEFAULT_TASK_TIMEOUT_MS /* 【实验 2026-12-11】MAX_QUERY_ROWS 随 list 注销暂不引用 */ } from "./constants.ts";
 import type { TaskRunner } from "./runner.ts";
 import { isTerminalStatus, type TaskSnapshot } from "./types.ts";
 
@@ -95,14 +99,21 @@ export function buildToolDefs(runner: TaskRunner): ToolDef[] {
 	const bashBgTask: ToolDef = {
 		name: "bash_bg_task",
 		label: "Bash BG Task",
+		// 【实验 2026-12-11】description 收成 stop-only，原文见下方注释
+		description:
+			"Stop one task that bash moved to the background (taskId required) and its whole process tree — the task is marked stopped before the kill (so a natural exit cannot win the race); finished tasks are a no-op. There is no list action: every task exit is pushed to you automatically, running tasks are visible in the `<running_tasks>` system-prompt section, and finished output is read from the output file — do not call this for status checks.",
+		/* —— 【实验 2026-12-11】原双 action 描述，回退时还原 ——
 		description:
 			"Two actions on tasks that bash moved to the background. action=list: status, elapsed, exit code, output size — the 20 most recent tasks; pass running_only=1 to list only still-running tasks. action=stop: stop one task (taskId required) and its whole process tree — the task is marked stopped before the kill (so a natural exit cannot win the race); finished tasks are a no-op. The list is an in-memory snapshot, microsecond-cheap, but it is still polling if you call it in a loop; wait for the notification instead. Running tasks are always visible in the `<running_tasks>` system-prompt section — check that section for liveness instead of calling list; use list for terminal states and history only.",
-		promptSnippet: "List background tasks, or stop one",
+		—— 实验注释结束 —— */
+		promptSnippet: "Stop one background task",
 		parameters: {
 			type: "object",
 			properties: {
-				action: { type: "string", enum: ["list", "stop"], description: "list = snapshot of background tasks (default); stop = kill one task's whole process tree." },
-				taskId: { type: "string", description: "action=stop: task id from a backgrounded bash receipt / action=list." },
+				// 【实验 2026-12-11】action 只剩 stop；list 专属参数见下方注释
+				action: { type: "string", enum: ["stop"], description: "stop = kill one task's whole process tree (the only action; there is no list)." },
+				taskId: { type: "string", description: "action=stop: task id from a backgrounded bash receipt or the `<running_tasks>` section." },
+				/* —— 【实验 2026-12-11】list 专属参数，回退时还原 ——
 				status: {
 					type: "string",
 					description: "action=list, optional filter: running | completed | failed | cancelled | killed | stopped | lost",
@@ -110,14 +121,19 @@ export function buildToolDefs(runner: TaskRunner): ToolDef[] {
 				running_only: { type: "number", description: "action=list: 1 = return only tasks still running (default 0). Wins over status/includeTerminal." },
 				includeTerminal: { type: "boolean", description: "action=list: include finished tasks (default true)." },
 				limit: { type: "number", description: `action=list: max rows (default and cap: ${MAX_QUERY_ROWS}).` },
+				—— 实验注释结束 —— */
 			},
 			required: ["action"],
 		},
 		exposure: "direct",
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
 			runner.ensureSession(ctx ? sessionFileOf(ctx) : undefined);
-			const action = String(params.action ?? "list").trim().toLowerCase();
+			const action = String(params.action ?? "stop").trim().toLowerCase();
 			if (action === "stop") return stopTask(runner, params);
+			// 【实验 2026-12-11】list 分支注销：调 list/其它 action 一律报错拦下（错误
+			// 文案给唯一合法值，模型一次即改）。回退：还原下方注释块 + description/parameters。
+			return fail(`bash_bg_task: unknown action "${action}" (only "stop" is available; task exits are pushed to you automatically)`);
+			/* —— 【实验 2026-12-11】原 list 分派，回退时还原 ——
 			if (action !== "list") return fail(`bash_bg_task: unknown action "${action}" (use "list" or "stop")`);
 			const status = typeof params.status === "string" && params.status.trim() ? params.status.trim() : undefined;
 			// running_only=1：只看活任务，压过 status/includeTerminal（模型不用记三个参数的优先级）。
@@ -144,6 +160,7 @@ export function buildToolDefs(runner: TaskRunner): ToolDef[] {
 				`${running} running / ${terminal} finished — snapshot only, not a polling API.`,
 				...rows.map((snap) => describeTask(snap)),
 			);
+			—— 实验注释结束 —— */
 		},
 	};
 
@@ -192,7 +209,9 @@ export function backgroundReceipt(
 	const lines = [
 		`Started ${snap.taskId} (pid ${snap.pid ?? "?"}, ${snap.shell}) — running in background; you will be notified when it exits (status + duration, failure and kill included).`,
 		// 2026-12-06 用户定版：「结束回合等唤醒」提到第二段
-		"The system wake cannot be missed: so end your turn now and do real work, or just wait for further user instruction. There is nothing you can call to pass the time; no-op calls (echo, true, short sleeps) wait for nothing and only burn turns. Use bash_bg_task or read the output file on demand, never in a poll loop.",
+		// 【实验 2026-12-11】「Use bash_bg_task or」摘掉：工具已无 list，留着只会诱导
+		// 模型来查状态吃错误。原句：`Use bash_bg_task or read the output file on demand, never in a poll loop.`
+		"The system wake cannot be missed: so end your turn now and do real work, or just wait for further user instruction. There is nothing you can call to pass the time; no-op calls (echo, true, short sleeps) wait for nothing and only burn turns. Read the output file on demand, never in a poll loop.",
 		`command: ${shortCommand(snap.command, 200)}`,
 		`output: ${snap.outputPath}`,
 		`timeout: ${opts.timeoutMs === undefined ? `${DEFAULT_TASK_TIMEOUT_MS / 60_000} min (default)` : fmtDuration(opts.timeoutMs)} — auto-stopped and notified on expiry.`,

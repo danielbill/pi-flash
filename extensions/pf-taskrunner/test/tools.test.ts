@@ -70,7 +70,8 @@ test("转后台回执沿用 run_async 话术：给路不只给禁令（单块 \\
 	}
 });
 
-test("bash_bg_task list 全链路：bash 起任务 → 查询 → 输出文件可读（真实子进程）", async () => {
+// 【实验 2026-12-11】list 注销，两条 list 测试暂 skip（回退时去掉 skip 即可）
+test("bash_bg_task list 全链路：bash 起任务 → 查询 → 输出文件可读（真实子进程）", { skip: "实验：list action 暂时注销（见 tools.ts【实验 2026-12-11】）" }, async () => {
 	const { dir, cleanup } = makeTmpDir();
 	try {
 		const { runner, find, start, ctx } = defsFor(dir);
@@ -127,7 +128,7 @@ test("bash_bg_task stop：运行中 → stopped；已完成 → 明确告知 not
 	}
 });
 
-test("bash_bg_task list 支持状态过滤与 limit 上限", async () => {
+test("bash_bg_task list 支持状态过滤与 limit 上限", { skip: "实验：list action 暂时注销（见 tools.ts【实验 2026-12-11】）" }, async () => {
 	const { dir, cleanup } = makeTmpDir();
 	try {
 		const { runner, find, start, ctx } = defsFor(dir);

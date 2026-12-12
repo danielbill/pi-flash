@@ -91,7 +91,9 @@ function completionContent(snap: TaskSnapshot): string {
 	const exit = snap.exitCode === undefined || snap.exitCode === null ? "" : ` exit=${snap.exitCode}`;
 	const dur = snap.durationMs === undefined ? "" : ` ${(snap.durationMs / 1000).toFixed(1)}s`;
 	const out = snap.outputPath ? `\nOutput: ${snap.outputPath}` : "";
-	return `Background task ${snap.taskId} ${snap.status}${exit}${dur}.${out}\nRead the output file above for the tail; bash_bg_task for status.`;
+	// 【实验 2026-12-11】「bash_bg_task for status」摘掉：工具已无 list。原句：
+	// `Read the output file above for the tail; bash_bg_task for status.`
+	return `Background task ${snap.taskId} ${snap.status}${exit}${dur}.${out}\nRead the output file above for the tail.`;
 }
 
 function sessionFileOf(ctx: ExtensionContext): string | undefined {

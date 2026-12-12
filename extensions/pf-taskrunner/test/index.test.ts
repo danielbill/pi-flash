@@ -269,7 +269,8 @@ test("tool_call 钩子：cmd 方言放行（until 不可用）", () => {
 	}
 });
 
-test("session_start 打开台账；shutdown(quit) 全杀并落 settled", async () => {
+// 【实验 2026-12-11】测试体内用 list 查证台账，随 list 注销暂 skip（回退时去掉 skip 即可）
+test("session_start 打开台账；shutdown(quit) 全杀并落 settled", { skip: "实验：list action 暂时注销（见 tools.ts【实验 2026-12-11】）" }, async () => {
 	const { dir, cleanup } = makeTmpDir();
 	try {
 		const fake = mountFakePi();
@@ -361,7 +362,7 @@ test("流式中结算走 steer，不抢当前轮", async () => {
 	}
 });
 
-test("shutdown(reload) 不杀任务：后台可脱离 turn，不可脱离 session", async () => {
+test("shutdown(reload) 不杀任务：后台可脱离 turn，不可脱离 session", { skip: "实验：list action 暂时注销（见 tools.ts【实验 2026-12-11】）" }, async () => {
 	const { dir, cleanup } = makeTmpDir();
 	try {
 		const fake = mountFakePi();
@@ -382,7 +383,8 @@ test("shutdown(reload) 不杀任务：后台可脱离 turn，不可脱离 sessio
 	}
 });
 
-test("重启后台账重放：历史任务可查询（命令来自 started 行）", async () => {
+// 【实验 2026-12-11】list 注销，两条 list 测试暂 skip（回退时去掉 skip 即可）
+test("重启后台账重放：历史任务可查询（命令来自 started 行）", { skip: "实验：list action 暂时注销（见 tools.ts【实验 2026-12-11】）" }, async () => {
 	const { dir, cleanup } = makeTmpDir();
 	try {
 		const first = mountFakePi();
@@ -406,7 +408,7 @@ test("重启后台账重放：历史任务可查询（命令来自 started 行�
 	}
 });
 
-test("bash_bg_task list：running_only=1 只回 running；默认上限 20 行（最近优先）", async () => {
+test("bash_bg_task list：running_only=1 只回 running；默认上限 20 行（最近优先）", { skip: "实验：list action 暂时注销（见 tools.ts【实验 2026-12-11】）" }, async () => {
 	const { dir, cleanup } = makeTmpDir();
 	try {
 		const fake = mountFakePi();
