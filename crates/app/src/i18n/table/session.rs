@@ -38,8 +38,8 @@ pub(super) const TABLE: &[(&str, &str, &str, &str)] = &[
     ("session.open_terminal", "打开终端", "開啟終端機", "Open terminal"),
     ("session.open_dir", "会话目录", "會話目錄", "Sessions folder"),
     ("session.system_prompt", "系统提示词", "系統提示詞", "System prompt"),
-    ("session.tab_custom_msgs", "定制消息", "定製訊息", "Custom messages"),
-    ("session.custom_msgs_empty", "暂无定制消息", "暫無定製訊息", "No custom messages"),
+    ("session.tab_custom_msgs", "系统消息", "系統訊息", "System messages"),
+    ("session.custom_msgs_empty", "暂无系统消息", "暫無系統訊息", "No system messages"),
     // （"session.custom_msgs_hidden" 徽标词条 2026-12-12 用户裁决移除：徽标冗余）
     ("session.session_tools", "会话工具集", "會話工具集", "Session tools"),
     ("messages.no_output", "（无输出）", "（無輸出）", "(no output)"),
