@@ -230,10 +230,12 @@ fn tier_trigger(
             Some("wrench"),
             // inherit 显示「继承委派者」，与模型/技能钮一致；档名出中文（与
             // composer 胶囊同链路 preset_display_label，2026-12-08 用户令）——
-            // profile 键 full+ 映射成全量+，旧档（full/chat-only）也走显示名
+            // profile 键 full+ = 菜单键 custom，与档位卡同行同一份档名
+            // （2026-12-13 收口：不再单独查键），旧档（full/chat-only）也走
+            // 显示名
             &match d.ag_tools.as_str() {
                 "inherit" => tr("agents.inherit_tools").to_string(),
-                "full+" => tr("extensions.full").to_string(),
+                "full+" => preset_display_label("custom"),
                 _ => preset_display_label(&d.ag_tools),
             },
             true,

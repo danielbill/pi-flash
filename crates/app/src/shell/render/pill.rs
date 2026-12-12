@@ -106,8 +106,9 @@ impl Chat {
                     items.extend(
                         crate::session::menu_rows::tools_preset_rows(&preset_key)
                             .into_iter()
-                            // 共享表已收敛三档（2026-12-07 用户令：只读/默认/
-                            // 全量+，chat-only/full 旧档自表删除）——spawn 分
+                            // 共享表已收敛三档（2026-12-07 用户令：只读/核心/
+                            // 扩展，2026-12-13 改名，chat-only/full 旧档自表
+                            // 删除）——spawn 分
                             // 支与 `preset_display_label` 保留旧档：存量停档
                             // 的会话 pill 照显示、可换出。046 任务页嵌入态：
                             // 档位固定 full+ 单档（2026-12-01

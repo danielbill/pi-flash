@@ -91,9 +91,13 @@ pub(super) const TABLE: &[(&str, &str, &str, &str)] = &[
     ("tools.preset_readonly_count", "Pi的4个只读工具", "Pi的4個只讀工具", "Pi's 4 read-only tools"),
     ("tools.preset_full_count", "Pi的4个内置工具", "Pi的4個內置工具", "Pi's 4 built-in tools"),
     ("thinking.all_built_in_tools", "全部内置工具", "全部內置工具", "All built-in tools"),
-    // 034/040 会话扩展清单（2026-10 改版：勾选即生效；2026-12-07 档名中文化
-    // 全量+/Full+，与 composer 三档菜单同源）
-    ("extensions.full", "全量+", "全量+", "Full+"),
+    // 034/040 会话扩展清单（2026-10 改版：勾选即生效）
+    // 工具菜单三档档名（2026-12-13 用户令：只读/核心/扩展；英文档名不动）。
+    // 唯一取名口 = `menu_rows::preset_display_label`——InputPanel 胶囊与菜单、
+    // 设置·子代理页触发钮与档位卡、任务表单全经它出档名，各处不许再各自另译
+    ("tools.preset_readonly_name", "只读", "只讀", "Read-only"),
+    ("tools.preset_default_name", "核心", "核心", "Default"),
+    ("tools.preset_custom_name", "扩展", "擴展", "Full+"),
     // full 精确集档名（preset_display_label 用；composer 菜单已隐藏该档）
     ("tools.preset_full_name", "全量", "全量", "Full"),
     ("tools.preset_full_desc", "全部工具+自定义扩展", "全部工具+自訂擴展", "All tools + custom extensions"),
@@ -102,7 +106,7 @@ pub(super) const TABLE: &[(&str, &str, &str, &str)] = &[
     ("extensions.list_next_turn", "扩展清单将在下一轮生效", "擴展清單將在下一輪生效", "The extension list takes effect on the next turn"),
     ("extensions.list_save_failed", "扩展清单保存失败: {e}", "擴展清單儲存失敗: {e}", "Failed to save the extension list: {e}"),
     // 034 扩展按钮 + 勾选菜单
-    ("extensions.only_full_preset", "扩展只能在全量+档勾选", "擴展只能在全量+檔勾選", "Extensions can only be picked in the Full+ preset"),
+    ("extensions.only_full_preset", "扩展只能在「扩展」档勾选", "擴展只能在「擴展」檔勾選", "Extensions can only be picked in the Full+ preset"),
     // 040 说明 token 预览（延迟加载）
     ("tokens.prompt_size", "说明大小", "說明大小", "Prompt size"),
     ("tokens.sum", "合计：", "合計：", "Total:"),

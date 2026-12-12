@@ -274,8 +274,8 @@ impl SessionRuntime {
         if key.is_empty() {
             return "configured".into();
         }
-        // 2026-12-07 用户令：档名出中文（只读/默认/全量/全量+）；扩展数量由
-        // 右边的「扩展(n)」按钮承载，不重复
+        // 2026-12-07 用户令：档名出中文（只读/核心/全量/扩展，2026-12-13
+        // 三档改名）；扩展数量由右边的「扩展(n)」按钮承载，不重复
         crate::session::menu_rows::preset_display_label(key)
     }
 }

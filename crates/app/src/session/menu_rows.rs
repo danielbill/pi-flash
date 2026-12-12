@@ -101,8 +101,9 @@ pub(crate) fn session_model_key(c: &Chat, cx: &Context<Chat>) -> Option<(String,
 }
 
 /// 工具预设三档表（2026-12-07 用户令：菜单收敛三档，全消费方同源）：
-/// 只读 / 默认 / 全量+。主文案 = 中文档名（`preset_display_label`，表内
-/// 统一出显示名，消费方不许再二次加工），右侧 = 档位说明。`cur` = 当前
+/// 只读 / 核心 / 扩展（2026-12-13 用户令改名）。主文案 = 中文档名
+/// （`preset_display_label`，表内统一出显示名，消费方不许再二次加工），
+/// 右侧 = 档位说明。`cur` = 当前
 /// 预设键（profile「full+」档在子代理侧映射成 composer
 /// 键 `custom` 后传入）。chat-only / full 旧档不再进任何菜单——档位本身
 /// 与 spawn 分支保留（存量会话可能停在该档，pill 照显示
@@ -117,9 +118,10 @@ pub(crate) fn tools_preset_rows(cur: &str) -> Vec<PillRow> {
     ROWS.iter()
         .map(|(k, desc)| PillRow {
             key: k,
-            // 档名中文化（2026-12-07 用户令）表内统一出：只读/默认/全量+
-            // ——composer 与设置·子代理页共用，消费方禁再各自覆盖 label
-            // （上次只改 composer 消费端导致设置页露英文键，2026-12-08 修正）
+            // 档名中文化（2026-12-07 用户令）表内统一出：只读/核心/扩展
+            // （2026-12-13 改名）——composer 与设置·子代理页共用，消费方禁再
+            // 各自覆盖 label（上次只改 composer 消费端导致设置页露英文键，
+            // 2026-12-08 修正）
             label: preset_display_label(k),
             desc: tr(desc).to_string(),
             active: *k == cur,
@@ -127,17 +129,19 @@ pub(crate) fn tools_preset_rows(cur: &str) -> Vec<PillRow> {
         .collect()
 }
 
-/// 工具档显示名（2026-12-07 用户令：中文界面出中文档名）：chat-only→仅聊天 /
-/// read-only→只读 / default→默认 / full→全量 / custom→全量+（extensions.full）。
-/// composer 胶囊行、runtime `tool_preset_label`、任务表单 `tools_display`
-/// 三处共用；未知键（configured 等运行态）原样返回。
+/// 工具档显示名（2026-12-07 用户令：中文界面出中文档名；2026-12-13 用户令
+/// 三档改名）：chat-only→仅聊天 / read-only→只读 / default→核心 / full→全量 /
+/// custom→扩展。档名键 = i18n 表 `tools.preset_*_name` 三行相邻，InputPanel
+/// 与设置·子代理页不许各自另译。composer 胶囊行、runtime `tool_preset_label`、
+/// 任务表单 `tools_display`、设置·子代理页触发钮共用；未知键（configured 等
+/// 运行态）原样返回。
 pub(crate) fn preset_display_label(key: &str) -> String {
     match key {
         "chat-only" => tr("thinking.chat_only").to_string(),
-        "read-only" => tr("tools.read_only").to_string(),
-        "default" => tr("tools.default").to_string(),
+        "read-only" => tr("tools.preset_readonly_name").to_string(),
+        "default" => tr("tools.preset_default_name").to_string(),
         "full" => tr("tools.preset_full_name").to_string(),
-        "custom" => tr("extensions.full").to_string(),
+        "custom" => tr("tools.preset_custom_name").to_string(),
         other => other.to_string(),
     }
 }
