@@ -76,8 +76,8 @@ pub(crate) const WINDOW_H_MIN: f32 = 600.;
 // psp 全局三动作（OpenProjectPicker/NewSession/OpenSessionSearch）：无上下
 // 文全局绑定 Ctrl+P / Ctrl+N / Ctrl+K；psp 头部三钮的 tooltip 键位 chip 也
 // 查这三个动作（键位单一事实源 = keymap，绑定改了 chip 自动跟随）。
-// 082 全局两动作（MaximizeSessionList/MaximizeFileTree）：子面板最大化，
-// Alt+1 / Alt+2，与 psp/文件树头部最大化钮同一语义。
+// 082 全局动作（MaximizeSessionList）：会话面板 max↔min 两态切换
+//（Alt+1，与 psp 头部最大化钮同一语义；文件树侧无键无钮）
 // 082 视图切换两动作（ViewLeft/ViewRight）：Ctrl+←/→ 切到当前标签左/右
 // 邻视图。082 三期用户拍板：这是**壳层专属键**——注册为无上下文（gpui
 // keymap 语义「无上下文 = 最深上下文」，任意焦点下都命中，且绑定期先于
@@ -100,7 +100,6 @@ actions!(
         OpenSessionSearch,
         CopyMessageSelection,
         MaximizeSessionList,
-        MaximizeFileTree,
         ViewLeft,
         ViewRight,
         OpenFileSearch,
@@ -369,10 +368,9 @@ fn main() {
                 // 方法 = 083 搜索面板（文件+内容同搜）。2026-10-21 起旧弹窗
                 // 退役，两条快捷键同一面板
                 KeyBinding::new("ctrl-l", OpenFileSearch, None),
-                // 082 子面板最大化两键（无上下文 = 任意焦点可用，与上面三键
+                // 082 子面板最大化键（无上下文 = 任意焦点可用，与上面三键
                 // 同款；tooltip 键位 chip 反查这里）
                 KeyBinding::new("alt-1", MaximizeSessionList, None),
-                KeyBinding::new("alt-2", MaximizeFileTree, None),
             ]);
             perf_mark("font catalog + component init + keymap");
             appearance::sync_gpui_tokens(cx);

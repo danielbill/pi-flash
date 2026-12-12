@@ -270,18 +270,13 @@ pub(super) fn root_shell(
         .on_action(cx.listener(|this, _: &OpenFileSearch, _window, cx| {
             this.open_file_search(cx);
         }))
-        // 082 全局最大化两键（Alt+1 / Alt+2，绑定见 main.rs bind_keys）：
-        // 与 psp/文件树头部最大化钮同一语义（点谁谁填满、对面收起到控制栏）
+        // 082 全局最大化键（Alt+1，绑定见 main.rs bind_keys）：与 psp
+        // 头部最大化钮同一语义——max↔min 两态直切，不落平分态
         .on_action(cx.listener(|this, _: &MaximizeSessionList, _window, cx| {
-            this.layout.files_min = true;
-            this.layout.sess_min = false;
-            // 最大化态立即落盘（重启还原）
-            this.persist_ui();
-            cx.notify();
-        }))
-        .on_action(cx.listener(|this, _: &MaximizeFileTree, _window, cx| {
-            this.layout.sess_min = true;
-            this.layout.files_min = false;
+            let was_max = this.layout.files_min;
+            this.layout.files_min = !was_max;
+            this.layout.sess_min = was_max;
+            // 状态立即落盘（重启还原）
             this.persist_ui();
             cx.notify();
         }))

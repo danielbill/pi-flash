@@ -43,11 +43,6 @@ pub(crate) fn mc_shortcuts_view(window: &Window) -> gpui::AnyElement {
             "",
             action_key(&crate::MaximizeSessionList, window),
         ),
-        (
-            tr("file_tree.maximize"),
-            "",
-            action_key(&crate::MaximizeFileTree, window),
-        ),
         (tr("shortcuts.view_left"), "", Some(bare_key("ctrl-left"))),
         (tr("shortcuts.view_right"), "", Some(bare_key("ctrl-right"))),
     ];

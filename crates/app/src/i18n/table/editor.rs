@@ -73,7 +73,6 @@ pub(super) const TABLE: &[(&str, &str, &str, &str)] = &[
     ("file_tree.no_changes", "暂无变更", "暫無變更", "No changes"),
     ("file_tree.show_changes_only", "Git面板", "Git面板", "Git Panel"),
     ("git.commit_placeholder", "提交信息不能为空，回车发送", "提交資訊", "Commit message"),
-    ("file_tree.maximize", "最大化文件树", "最大化文件樹", "Maximize file tree"),
     ("file_tree.switch_project", "切换项目", "切換專案", "Switch project"),
     ("tree.delete_root_denied", "不能删除项目根目录", "不能刪除專案根目錄", "Cannot delete the project root"),
     ("tree.deleting", "正在删除「{name}」…（大目录移入回收站可能较久）", "正在刪除「{name}」…（大目錄移至資源回收筒可能較久）", "Deleting \"{name}\"… (large folders may take a while to move to the recycle bin)"),
