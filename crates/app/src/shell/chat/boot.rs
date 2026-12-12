@@ -334,7 +334,7 @@ impl Chat {
                 sysprompt_scroll: gpui::ScrollHandle::new(),
                 decl_open: [false; 7],
                 sysprompt_tab: 0,
-                custom_msgs: None,
+                custom_msgs: Vec::new(),
                 custom_msgs_session: None,
                 custom_msgs_scanning: false,
                 custom_msgs_scan_ms: 0,

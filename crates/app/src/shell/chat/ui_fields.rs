@@ -71,18 +71,17 @@ pub(crate) struct AuxUi {
     /// 系统提示词面板内页 tab（2026-12-12 用户令：0 = 系统提示词，
     /// 1 = 定制消息；跨渲染持久，重开面板记住上次所在页）
     pub(crate) sysprompt_tab: u8,
-    /// 定制消息面板数据 = 模型上下文 dump（pf-taskrunner `context_with_system`
-    /// 钩子写的 `ContextView`：模型当前请求里真正收到的 custom 条目，
-    /// `pi_link::sessions::read_context_view`）；None = 尚未读到（无 dump）
-    pub(crate) custom_msgs: Option<pi_link::sessions::ContextView>,
-    /// 定制消息 tab 读 dump 时对应的会话文件（防跨会话污染：live 期切会话，
-    /// 下次重读自愈；None = 尚未读过）
+    /// 定制消息面板的单条（transcript 两种 custom 条目形态提取，
+    /// `pi_link::sessions::read_custom_messages`）
+    pub(crate) custom_msgs: Vec<pi_link::sessions::CustomMsgEntry>,
+    /// 定制消息 tab 打开时扫盘用的会话文件快照（防跨会话污染：live 期切会话，
+    /// 下次打开 tab 重扫自愈；None = 尚未扫过）
     pub(crate) custom_msgs_session: Option<PathBuf>,
-    /// 定制消息后台读进行中标记（防泵重入）
+    /// 定制消息后台扫盘进行中标记（防泵重入）
     pub(crate) custom_msgs_scanning: bool,
     /// 泵节流：上次 mtime 门控检查时刻（ms，2s 节流）
     pub(crate) custom_msgs_scan_ms: i64,
-    /// 泵门控：上次读时 dump 文件 mtime（变化才重读）
+    /// 泵门控：上次扫盘时会话文件 mtime（变化才重扫）
     pub(crate) custom_msgs_mtime: i64,
     /// 定制消息列表滚动 handle（跨渲染持久）
     pub(crate) custom_msgs_scroll: gpui::ScrollHandle,

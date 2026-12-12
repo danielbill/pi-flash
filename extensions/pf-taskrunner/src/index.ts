@@ -30,7 +30,6 @@ import { classifyNoopTick,
 	runningTasksSummary,
 } from "./noop-wait.ts";
 import { evaluateForegroundSleep } from "./sleep-guard.ts";
-import { extractContextView, writeContextView } from "./context-dump.ts";
 import {
 	evalRunningTasksMessage,
 	RUNNING_TASKS_CUSTOM_TYPE,
@@ -284,23 +283,6 @@ export default function pfTaskrunner(pi: ExtensionAPI): void {
 		} catch {
 			// fail-soft：求值失败本轮无消息，下轮重试
 		}
-	});
-
-	// 095-2 决策 #17【模型上下文 dump】（2026-12-12 用户令：「面板上不是 agent
-	// 看到的信息都去掉」）：数据面 = `context_with_system`——runner.js 请求期
-	// 变换的最后一步（`context` 处理器 keep-latest 滤旧已跑完），这里的
-	// messages 就是发给 provider 的最终集合，且 role:"custom"/customType 原样
-	// 保留（wire 层 convertToLlm 才把 custom 折成 user——before_provider_request
-	// 太晚，分不出哪条是定制消息）。每次请求把 custom 条目全量原子覆盖写一份
-	// JSON（永远只有最新一份 = 零历史堆积；落盘流水口径的脏根因）。env 未设
-	// 不写（独立跑 pi 零影响）；只读不改 messages（返回 undefined = 原样透传）。
-	pi.on("context_with_system", (event, ctx) => {
-		const dir = process.env.PI_FLASH_CONTEXT_DIR;
-		if (!dir) return undefined;
-		const view = extractContextView(event.messages);
-		if (!view) return undefined;
-		writeContextView(dir, sessionFileOf(ctx as ExtensionContext), view);
-		return undefined;
 	});
 
 	pi.on("session_start", async (_event, ctx) => {

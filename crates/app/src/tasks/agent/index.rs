@@ -444,9 +444,9 @@ impl Chat {
             let owner = self.agent_tasks.owner.clone();
             self.agent_tasks.index.set_deep(owner.as_deref());
         }
-        // 定制消息 tab（sysprompt_tab==1）开着：mtime 门控后台重读（节流
-        // 2s，读中不重入）——模型每次请求 dump 覆盖写、文件 mtime 变即重读，
-        // 面板关着/tab≠1 零开销。
+        // 定制消息 tab（sysprompt_tab==1）开着：mtime 门控后台重扫（节流
+        // 2s，扫盘中不重入）——新 custom 消息 2s 内进列表，面板关着/tab≠1
+        // 零开销。（实况块已随 095-2 决策 #16 下线，深读属主分支同步拆除）
         let sysinfo_open = self.session_info_open(crate::TopPanel::System);
         if sysinfo_open
             && self.aux.sysprompt_tab == 1
@@ -456,18 +456,15 @@ impl Chat {
             self.aux.custom_msgs_scan_ms = now_ms;
             if let Some(f) = self.rt().read(cx).file.clone() {
                 if self.aux.custom_msgs_session.as_deref() == Some(f.as_path()) {
-                    if let Some(dir) = pi_link::paths::context_view_dir() {
-                        let dump = pi_link::sessions::context_view_path(&dir, &f);
-                        let mtime = std::fs::metadata(&dump)
-                            .and_then(|m| m.modified())
-                            .ok()
-                            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                            .map(|d| d.as_millis() as i64)
-                            .unwrap_or(0);
-                        if mtime != self.aux.custom_msgs_mtime {
-                            self.aux.custom_msgs_mtime = mtime;
-                            self.scan_custom_msgs(cx);
-                        }
+                    let mtime = std::fs::metadata(&f)
+                        .and_then(|m| m.modified())
+                        .ok()
+                        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                        .map(|d| d.as_millis() as i64)
+                        .unwrap_or(0);
+                    if mtime != self.aux.custom_msgs_mtime {
+                        self.aux.custom_msgs_mtime = mtime;
+                        self.scan_custom_msgs(cx);
                     }
                 }
             }

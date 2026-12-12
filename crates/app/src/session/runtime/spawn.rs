@@ -339,15 +339,6 @@ impl SessionRuntime {
         if let Some(t) = self.session_type {
             envs.push(("PF_SESSION_TYPE".into(), t.to_string()));
         }
-        // 095-2 决策 #17：模型上下文 dump 目录——pf-taskrunner 的
-        // context_with_system 钩子把模型真正收到的 custom 条目写到这里，
-        // 面板「定制消息」tab 直读（未注入 = 扩展不写，面板空态）。
-        if let Some(d) = pi_link::paths::context_view_dir() {
-            envs.push((
-                "PI_FLASH_CONTEXT_DIR".into(),
-                d.to_string_lossy().into_owned(),
-            ));
-        }
         // 046-S6 计划任务工具回调（127.0.0.1 + token）：task 会话不注入
         // =（递归硬门）任务会话里工具因无 env 不注册；端点未起（auto_tasks
         // 关）同样不注入。user/sub 会话拿到后，schedule_task 工具才可用。

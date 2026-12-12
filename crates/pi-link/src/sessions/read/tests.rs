@@ -353,46 +353,49 @@ fn leaf_two_pass_cycle_guard_terminates() {
 }
 
 #[test]
-fn read_context_view_parses_dump_and_tolerates_bad_files() {
-    // 095-2 决策 #17：面板数据面 = pf-taskrunner context_with_system 钩子的
-    // dump 文件（模型真正收到的 custom 条目），不再是会话落盘流水
-    let root = temp_root("context-view");
-    let dir = root.join("context-view");
-    std::fs::create_dir_all(&dir).unwrap();
-    let session = root.join("2026-12-12T05-45-43_01a268c9.jsonl");
-    let path = context_view_path(&dir, &session);
-    assert_eq!(path, dir.join("2026-12-12T05-45-43_01a268c9.json"));
+fn read_custom_messages_two_shapes_and_bad_lines() {
+    // 095-2 面板「定制消息」tab：两种 custom 条目形态 + 坏行跳过 + max 丢最旧
+    let root = temp_root("custom-msgs");
+    let body = concat!(
+        r#"{"type":"session","version":3,"id":"cm1","cwd":"/w"}"#,
+        "\n",
+        // 形态一：custom_message 落盘条目（pi.sendMessage / before_agent_start）
+        r#"{"type":"custom_message","customType":"pf-running-tasks","content":"<running_tasks>\n(none)\n</running_tasks>","display":false,"id":"a1","timestamp":"2026-12-12T04:15:31.656Z"}"#,
+        "\n",
+        // 半行坏 JSON（崩溃残留）——跳过不炸
+        r#"{"type":"custom_message","customType":"broken""#,
+        "\n",
+        // 形态二：message 信封内 role=custom（compaction 摘要等）
+        r#"{"type":"message","id":"m1","parentId":"a1","timestamp":"2026-12-12T05:00:00.000Z","message":{"role":"custom","customType":"compaction","content":"summary text"}}"#,
+        "\n",
+        // 非 custom 的 message 信封不收
+        r#"{"type":"message","id":"m2","parentId":"m1","message":{"role":"user","content":"hi"}}"#,
+        "\n",
+        // 未知 type 不收
+        r#"{"type":"plan-mode-state","data":{}}"#,
+        "\n",
+    );
+    let path = write_session(&root, "D:\\proj-a", "cm1", body);
 
-    let dump = r#"{"ts":"2026-12-12T06:30:00.000Z","total":7,"customCount":2,"entries":[
-{"idx":2,"customType":"pf-running-tasks","display":false,"content":"<running_tasks>
-(none)
-</running_tasks>"},
-{"idx":5,"customType":"pf-plan-context","display":false,"content":"Plan mode is off now."}
-]}"#;
-    std::fs::write(&path, dump).unwrap();
-    let view = read_context_view(&path).expect("好文件必须解析");
-    assert_eq!(view.ts.as_deref(), Some("2026-12-12T06:30:00.000Z"));
-    assert_eq!(view.total, 7);
-    assert_eq!(view.entries.len(), 2);
-    assert_eq!(view.entries[0].idx, 2);
-    assert_eq!(view.entries[0].custom_type, "pf-running-tasks");
-    assert!(!view.entries[0].display);
-    assert!(view.entries[0].content.contains("<running_tasks>"));
-    assert_eq!(view.entries[1].idx, 5);
-    assert_eq!(view.entries[1].content, "Plan mode is off now.");
+    let all = read_custom_messages(&path, 100);
+    assert_eq!(all.len(), 2, "两种形态各收一条，其余跳过");
+    assert_eq!(all[0].custom_type, "pf-running-tasks");
+    assert!(!all[0].display);
+    assert!(all[0].content.contains("<running_tasks>"));
+    assert_eq!(
+        all[0].timestamp.as_deref(),
+        Some("2026-12-12T04:15:31.656Z")
+    );
+    assert_eq!(all[1].custom_type, "compaction");
+    assert_eq!(all[1].content, "summary text");
 
-    // 坏 JSON / 缺文件 / 半截文件（tmp+rename 原子写保证不会发生，仍兜底）→ None
-    std::fs::write(&path, "{not json").unwrap();
-    assert!(read_context_view(&path).is_none());
-    std::fs::write(&path, "").unwrap();
-    assert!(read_context_view(&path).is_none());
-    assert!(read_context_view(&root.join("nope.json")).is_none());
+    // max 封顶：丢最旧保最新
+    let newest = read_custom_messages(&path, 1);
+    assert_eq!(newest.len(), 1);
+    assert_eq!(newest[0].custom_type, "compaction");
 
-    // entries 缺失 → 空列表而非 None（帧头仍有效）
-    std::fs::write(&path, r#"{"ts":"2026-12-12T06:31:00.000Z","total":3}"#).unwrap();
-    let v = read_context_view(&path).unwrap();
-    assert_eq!(v.total, 3);
-    assert!(v.entries.is_empty());
+    // 缺失文件 → 空
+    assert!(read_custom_messages(&root.join("nope.jsonl"), 10).is_empty());
 
-    std::fs::remove_dir_all(&root).ok();
+    std::fs::remove_file(&path).ok();
 }
