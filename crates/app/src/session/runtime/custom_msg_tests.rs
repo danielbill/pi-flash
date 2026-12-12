@@ -215,7 +215,9 @@ fn keep_latest_types_dedup_to_snapshot(cx: &mut TestAppContext) {
         assert_eq!(r.custom_msgs[1].content, "task 2 done");
     });
     // 快照重建同口径：磁盘重放含历史 completion + 空壳 + plan×2，
-    // 铸后只留最后一次非空状态。
+    // 铸后只留最后一次非空状态。序 = 各类型最近一次出现的先后（面板
+    // 倒序渲染「最新在上」）：plan new（ts 4）晚于 task-completion（ts 2），
+    // 撤旧后排在其后。
     let msgs = vec![
         serde_json::json!({"role":"custom","customType":"pf-plan-context","content":"plan old","timestamp":1}),
         serde_json::json!({"role":"custom","customType":"task-completion","content":"task 0 done","timestamp":2}),
@@ -229,8 +231,8 @@ fn keep_latest_types_dedup_to_snapshot(cx: &mut TestAppContext) {
             2,
             "快照重建：plan 单条最新 + completion 最近一次"
         );
-        assert_eq!(r.custom_msgs[0].content, "plan new");
-        assert_eq!(r.custom_msgs[1].content, "task 0 done");
+        assert_eq!(r.custom_msgs[0].content, "task 0 done");
+        assert_eq!(r.custom_msgs[1].content, "plan new");
     });
 }
 
