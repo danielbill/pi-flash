@@ -103,19 +103,7 @@ fn msg_row(rec: &crate::session::messages::CustomMsgRec, t: &Theme) -> gpui::Any
                 .text_color(rgb(t.accent))
                 .child(SharedString::from(rec.custom_type.clone())),
         );
-    if !rec.display {
-        head = head.child(
-            div()
-                .rounded(px(3.))
-                .px(px(4.))
-                .py(px(1.))
-                .text_size(crate::appearance::ui_size(10.))
-                .text_color(rgb(t.text_muted))
-                .child(SharedString::from(
-                    tr("session.custom_msgs_hidden").to_string(),
-                )),
-        );
-    }
+    // 2026-12-12 用户裁决：面板全部条目本就只给用户看，「仅模型」徽标冗余去掉
     div()
         .w_full()
         .rounded(px(4.))

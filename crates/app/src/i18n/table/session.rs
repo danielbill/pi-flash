@@ -40,7 +40,7 @@ pub(super) const TABLE: &[(&str, &str, &str, &str)] = &[
     ("session.system_prompt", "系统提示词", "系統提示詞", "System prompt"),
     ("session.tab_custom_msgs", "定制消息", "定製訊息", "Custom messages"),
     ("session.custom_msgs_empty", "暂无定制消息", "暫無定製訊息", "No custom messages"),
-    ("session.custom_msgs_hidden", "仅模型", "僅模型", "agent-only"),
+    // （"session.custom_msgs_hidden" 徽标词条 2026-12-12 用户裁决移除：徽标冗余）
     ("session.session_tools", "会话工具集", "會話工具集", "Session tools"),
     ("messages.no_output", "（无输出）", "（無輸出）", "(no output)"),
     ("messages.tool_interrupted", "pi 进程中断，工具调用未返回", "pi 程式中斷，工具呼叫未返回", "pi process died before the tool returned"),
