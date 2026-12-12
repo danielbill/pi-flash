@@ -163,6 +163,7 @@ pub(super) fn app_surface(chat: &Chat, window: &gpui::Window, cx: &Context<Chat>
             crate::DockPanel::Default => "sessions",
             crate::DockPanel::Git => "git",
             crate::DockPanel::Plugin(_) => "plugin",
+            crate::DockPanel::SystemMsg => "sysmsg",
         },
         "plugin_panel_ix": match chat.layout.dock_panel {
             crate::DockPanel::Plugin(ix) => json!(ix),

@@ -41,6 +41,10 @@ pub(crate) struct Chat {
     pub(crate) registry: tasks::registry::TaskRegistry,
     /// 聚合刷新去抖（`bus_pump` 每跳调，内部 1s 自限）
     pub(crate) registry_last_tick: std::time::Instant,
+    /// 015 系统消息聚合盒：各消息渠道的订阅者（不扫渠道），内存 100 条
+    /// FIFO + 已阅线 last_close（UiState 落盘）。与 `tasks` 平级的视图域
+    /// 状态；对账喂入口 = tasks_refresh（渠道唯一刷新出口）。
+    pub(crate) sys_msgs: services::system_msgs::SysMsgBox,
     /// 事件总线与唤醒器（095-0-A）：后台事件 → 合批 → 三分支投递。
     /// 与 `tasks` 平级——它是基础设施，不是任何业务域的从属态。
     pub(crate) bus: session::pool::wake::WakeState,

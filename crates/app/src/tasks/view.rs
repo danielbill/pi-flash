@@ -128,7 +128,7 @@ pub(crate) fn fmt_stamp(ms: i64) -> String {
 }
 
 /// 行 hover 摘要（时间 + 结果 + 原因）。
-fn run_tip(r: &TaskRun) -> String {
+pub(crate) fn run_tip(r: &TaskRun) -> String {
     let outcome = match r.outcome {
         Outcome::Running => tr("task.running"),
         Outcome::Ok => tr("task.outcome_ok"),
@@ -569,6 +569,97 @@ fn tasks_detail(
     detail.into_any_element()
 }
 
+/// 单条运行日志行（组间分隔线 + 主行 + 产出行），任务页日志区与系统
+/// 消息面板（015）共用：「同组件，同内容」。dim = 行文字灰显（系统
+/// 消息面板的已阅旧消息；任务页恒 false——日志是已发生的历史，不随
+/// 态变灰，2026-11-22 用户令）。id_prefix 两处挂载点防撞 element id。
+pub(crate) fn run_log_row(
+    gi: usize,
+    id_prefix: &str,
+    r: &TaskRun,
+    title: &str,
+    open_path: Option<&PathBuf>,
+    files: &[String],
+    dim: bool,
+    weak: &gpui::WeakEntity<Chat>,
+    t: &'static Theme,
+) -> AnyElement {
+    let id = SharedString::from(format!("{}-{}-{}", id_prefix, r.def_id, r.started_at));
+    let dot_id = SharedString::from(format!("{id}-dot"));
+    let weak_open = weak.clone();
+    let open_path = open_path.cloned();
+    div()
+        .w_full()
+        .relative()
+        // 组间分隔线内缩对齐内容留白（2026-11-23 用户令：不满铺顶两头）
+        .when(gi > 0, |d| {
+            d.child(list_row_divider(
+                crate::ui::tokens::space::SP6,
+                crate::ui::tokens::space::SP6,
+            ))
+        })
+        // 主行（结果点 + 任务名 + mono 时间，形制同前）
+        .child(
+            div()
+                .id(id)
+                .w_full()
+                .h(px(crate::ui::tokens::row::TASK))
+                .pl(px(crate::ui::tokens::space::SP6))
+                .pr(px(crate::ui::tokens::space::SP6))
+                .flex()
+                .items_center()
+                .gap(px(crate::ui::tokens::space::SP4))
+                // 结果点（hover 摘要同前；状态语义色不随 dim 变灰）
+                .child(
+                    div()
+                        .id(dot_id)
+                        .w(px(crate::ui::tokens::icon::MD))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .when_some(run_slot(r, t), |d, s| d.child(s))
+                        .with_tip_text(run_tip(r)),
+                )
+                // 一行：名正常色（日志=历史，不随任务启停变灰，2026-11-22
+                // 用户令；系统消息面板已阅旧消息 dim——015 文档口径）+
+                // 右对齐 mono 时间
+                .child({
+                    let mut name_el = div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(ui_size(12.))
+                        .cursor_pointer()
+                        .text_color(rgb(if dim { t.text_dim } else { t.text }))
+                        .when(open_path.is_some(), |d| {
+                            d.hover(|h| h.text_color(rgb(t.accent)))
+                        })
+                        .child(SharedString::from(title.to_string()));
+                    if let Some(sp) = open_path {
+                        name_el = name_el.on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                            let _ = weak_open.update(cx, |c, cx| {
+                                c.open_task_session(sp.clone(), cx);
+                            });
+                        });
+                    }
+                    name_el
+                })
+                .child(
+                    div()
+                        .flex_none()
+                        .font_family(MONO_FAMILY)
+                        .text_size(ui_size(11.))
+                        .text_color(rgb(t.text_faint))
+                        .child(SharedString::from(fmt_stamp(r.started_at))),
+                ),
+        )
+        // 产出行（046）：有产出文件才画，chips 复刻轮末写文件块
+        .when(!files.is_empty(), |d| {
+            d.child(log_output_row(gi, files, weak, t, dim))
+        })
+        .into_any_element()
+}
+
 /// 右列下方任务日志**区域**（恒 50% 高，2026-11-23 二令恢复定高稳定版
 /// 式）：区域内表格卡**向上对齐**，高度随内容条数自动调整（上限 360
 /// 统一模型列表口径，超上限出滚动）——2026-11-23 一令。模型列表卡样式
@@ -658,84 +749,17 @@ fn run_log_panel(
     } else {
         let mut children: Vec<AnyElement> = Vec::with_capacity(rows.len());
         for (gi, (r, title, open_path, files)) in rows_v.iter().enumerate() {
-            let id = SharedString::from(format!("task-log-{}-{}", r.def_id, r.started_at));
-            let dot_id = SharedString::from(format!("{id}-dot"));
-            let weak_open = weak_rows.clone();
-            let open_path = open_path.clone();
-            children.push(
-                div()
-                    .w_full()
-                    .relative()
-                    // 组间分隔线内缩对齐内容留白（2026-11-23 用户令：不满铺顶两头）
-                    .when(gi > 0, |d| {
-                        d.child(list_row_divider(
-                            crate::ui::tokens::space::SP6,
-                            crate::ui::tokens::space::SP6,
-                        ))
-                    })
-                    // 主行（结果点 + 任务名 + mono 时间，形制同前）
-                    .child(
-                        div()
-                            .id(id)
-                            .w_full()
-                            .h(px(crate::ui::tokens::row::TASK))
-                            .pl(px(crate::ui::tokens::space::SP6))
-                            .pr(px(crate::ui::tokens::space::SP6))
-                            .flex()
-                            .items_center()
-                            .gap(px(crate::ui::tokens::space::SP4))
-                            // 结果点（hover 摘要同前）
-                            .child(
-                                div()
-                                    .id(dot_id)
-                                    .w(px(crate::ui::tokens::icon::MD))
-                                    .flex_none()
-                                    .flex()
-                                    .items_center()
-                                    .when_some(run_slot(r, t), |d, s| d.child(s))
-                                    .with_tip_text(run_tip(r)),
-                            )
-                            // 一行：名恒正常色（日志=历史，不随任务启停变灰，
-                            // 2026-11-22 用户令）+ 右对齐 mono 时间
-                            .child({
-                                let mut name_el = div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_size(ui_size(12.))
-                                    .cursor_pointer()
-                                    .text_color(rgb(t.text))
-                                    .when(open_path.is_some(), |d| {
-                                        d.hover(|h| h.text_color(rgb(t.accent)))
-                                    })
-                                    .child(SharedString::from(title.clone()));
-                                if let Some(sp) = open_path {
-                                    name_el = name_el.on_mouse_down(
-                                        MouseButton::Left,
-                                        move |_, _, cx| {
-                                            let _ = weak_open.update(cx, |c, cx| {
-                                                c.open_task_session(sp.clone(), cx);
-                                            });
-                                        },
-                                    );
-                                }
-                                name_el
-                            })
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .font_family(MONO_FAMILY)
-                                    .text_size(ui_size(11.))
-                                    .text_color(rgb(t.text_faint))
-                                    .child(SharedString::from(fmt_stamp(r.started_at))),
-                            ),
-                    )
-                    // 产出行（046）：有产出文件才画，chips 复刻轮末写文件块
-                    .when(!files.is_empty(), |d| {
-                        d.child(log_output_row(gi, files, &weak_rows, t))
-                    })
-                    .into_any_element(),
-            );
+            children.push(run_log_row(
+                gi,
+                "task-log",
+                r,
+                title,
+                open_path.as_ref(),
+                files,
+                false,
+                &weak_rows,
+                t,
+            ));
         }
         // 壳同款（rounded 6 + 1px 边框，画边不画底）+ 上限 360 出滚动 +
         // 右缘常显滚动条（psp-scroll-wrap 镜像：relative 包裹 + 兄弟节点）
@@ -816,6 +840,7 @@ fn log_output_row(
     files: &[String],
     weak: &gpui::WeakEntity<Chat>,
     t: &'static Theme,
+    dim: bool,
 ) -> AnyElement {
     let mut row = div()
         .flex()
@@ -850,7 +875,7 @@ fn log_output_row(
                 .border_color(rgb(t.border))
                 .font_family(MONO_FAMILY)
                 .text_size(ui_size(11.))
-                .text_color(rgb(t.text))
+                .text_color(rgb(if dim { t.text_dim } else { t.text }))
                 .cursor_pointer()
                 .hover(|s| s.text_color(rgb(t.text)))
                 .on_mouse_down(MouseButton::Left, move |_, _, cx| {

@@ -34,7 +34,9 @@ pub(crate) fn control_bar(chat: &mut Chat, cx: &mut gpui::Context<Chat>) -> impl
         // tab 隐藏——文件树已并入上方整合面板）。tab 位保留，后续
         // 新面板在此续可点 tab。插件全屏功能页不占 statusbar 图标位
         // （2026-10-23：入口收三横菜单）。
-        .child(project_tab(chat, cx));
+        .child(project_tab(chat, cx))
+        // 015 系统消息面板 tab：2 号位（「项目」icon 右侧，插件顺序其后）
+        .child(sysmsg_tab(chat, cx));
     for (pix, p) in chat.plugins.plugins.iter().enumerate() {
         let Some(sb) = p.manifest.status_bar.as_ref() else {
             continue;
@@ -196,11 +198,7 @@ fn project_tab(_chat: &Chat, cx: &mut gpui::Context<Chat>) -> impl gpui::IntoEle
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(move |this, _: &gpui::MouseDownEvent, _w, cx| {
-                if this.layout.dock_panel != crate::DockPanel::Default {
-                    this.layout.dock_panel = crate::DockPanel::Default;
-                    crate::services::pf_state::publish_dock(this.layout.dock_panel);
-                    cx.notify();
-                }
+                this.set_dock_panel(crate::DockPanel::Default, cx);
             }),
         )
         // 大图标档 LG18（020-1 图标两档定夺：与设置钮同档）
@@ -211,8 +209,85 @@ fn project_tab(_chat: &Chat, cx: &mut gpui::Context<Chat>) -> impl gpui::IntoEle
         ))
 }
 
+/// 「系统消息」tab（015）：mail icon 连体卡（「项目」tab 同形，2 号位
+/// 排「项目」右侧、插件之前），点击切 DockPanel::SystemMsg（
+/// set_dock_panel 收口）。未读红点 = 消息盒 unread() > 0 且面板未开
+/// （打开即已阅，红点随开随消；已阅线维护见 services/system_msgs）。
+fn sysmsg_tab(chat: &Chat, cx: &mut gpui::Context<Chat>) -> impl gpui::IntoElement {
+    let t = T();
+    let active = crate::services::pf_state::dock_is("sysmsg");
+    let show_dot = !active && chat.sys_msgs.unread() > 0;
+    div()
+        .id("sysmsg-tab")
+        // ui-raw: ok 与「项目」tab 同形的 46px tab（w46/mt−4），§10.8
+        .w(px(46.))
+        .h(px(HEIGHT - 4.))
+        .relative()
+        .flex()
+        .items_center()
+        .justify_center()
+        .when(active, |d| {
+            d.bg(rgb(t.nav))
+                .border_1()
+                .border_t_0()
+                .border_color(gpui::rgba(crate::appearance::theme::border_alpha(t, 0x8c)))
+                .rounded_bl(px(9.))
+                .rounded_br(px(9.))
+        })
+        .mt(px(-4.))
+        .cursor_pointer()
+        .when(!active, |d| d.hover(|s| s.bg(rgb(t.bg_hover))))
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, _: &gpui::MouseDownEvent, _w, cx| {
+                this.set_dock_panel(crate::DockPanel::SystemMsg, cx);
+            }),
+        )
+        // 大图标档 LG18（020-1 图标两档定夺：与设置钮同档）
+        .child(crate::ui::icon(
+            "mail",
+            18.,
+            if active { t.accent } else { t.text_muted },
+        ))
+        // 未读红点（tab 右上角 8px，t.danger；icon 18 居中 → 右上角偏移
+        // 挂 tab 容器 absolute）
+        .when(show_dot, |d| {
+            d.child(
+                div()
+                    .absolute()
+                    .top(px(11.))
+                    .right(px(11.))
+                    .w(px(8.))
+                    .h(px(8.))
+                    .rounded_full()
+                    .bg(rgb(t.danger)),
+            )
+        })
+}
+
 /// Persist the current shell layout (panel/width/modes/collapse).
 impl Chat {
+    /// dock 面板切换**唯一赋值口**（015）：离开系统消息面板即刷已阅线
+    /// 落盘（打开面板后所有新消息视作已阅——关闭时刻覆盖打开期间到达的
+    /// 一切消息，所以只在关闭点刷一处）；同值切换早退。
+    pub(crate) fn apply_dock_panel(&mut self, panel: crate::DockPanel) {
+        if self.layout.dock_panel == panel {
+            return;
+        }
+        let leaving_sys = matches!(self.layout.dock_panel, crate::DockPanel::SystemMsg);
+        self.layout.dock_panel = panel;
+        if leaving_sys {
+            self.sys_msgs.mark_close();
+        }
+        crate::services::pf_state::publish_dock(panel);
+    }
+
+    /// [`Self::apply_dock_panel`] + notify（有 cx 的调用方用这层）。
+    pub(crate) fn set_dock_panel(&mut self, panel: crate::DockPanel, cx: &mut gpui::Context<Self>) {
+        self.apply_dock_panel(panel);
+        cx.notify();
+    }
+
     pub(crate) fn persist_ui(&mut self) {
         let mut st = ui_state();
         st.panel = self.layout.dock_panel.as_str().to_string();

@@ -111,6 +111,9 @@ pub(super) const TABLE: &[(&str, &str, &str, &str)] = &[
     ("task.log_title", "任务日志", "任務日誌", "Task log"),
     ("task.log_none_sel", "选择任务后查看其运行日志", "選擇任務後查看其執行日誌", "Select a task to view its run log"),
     ("task.log_empty", "暂无运行记录", "暫無執行記錄", "No runs yet"),
+    // 015 系统消息面板
+    ("sysmsg.title", "系统消息", "系統訊息", "System messages"),
+    ("sysmsg.empty", "暂无系统消息", "暫無系統訊息", "No system messages"),
     ("task.remove", "移除", "移除", "Remove"),
     ("task.run_at", "于", "於", "at"),
     ("task.minute_nth", "第", "第", "at"),

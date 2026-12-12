@@ -128,8 +128,7 @@ impl Chat {
             entry.section_scrolls.borrow_mut().clear();
         }
         if docked {
-            self.layout.dock_panel = crate::DockPanel::Default;
-            crate::services::pf_state::publish_dock(self.layout.dock_panel);
+            self.apply_dock_panel(crate::DockPanel::Default);
         }
     }
 
@@ -182,8 +181,7 @@ impl Chat {
             removed += 1;
             // 下标位移：插件面板存的是位置，任何一条被摘都退默认
             if matches!(self.layout.dock_panel, crate::DockPanel::Plugin(_)) {
-                self.layout.dock_panel = crate::DockPanel::Default;
-                crate::services::pf_state::publish_dock(self.layout.dock_panel);
+                self.apply_dock_panel(crate::DockPanel::Default);
             }
         }
         if removed > 1 && cfg!(debug_assertions) {

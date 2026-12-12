@@ -189,6 +189,10 @@ impl Chat {
         running.sort();
         self.tasks.running = running;
         self.tasks.runs = store::list_runs_cached();
+        // 015 系统消息盒对账（订阅渠道刷新点：唯一出口喂全量 runs，
+        // 聚合盒自持 100 条 FIFO 记忆，不随台账窗口收缩丢条目）
+        let titles = crate::function_panel::sysmsgs::task_titles(&self.tasks.defs);
+        self.sys_msgs.sync_runs(&self.tasks.runs, &titles);
     }
 }
 

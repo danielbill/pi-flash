@@ -30,6 +30,7 @@ pub(crate) mod psp_row_views;
 pub(crate) mod psp_term_menu;
 pub(crate) mod psp_tree_proj_menu;
 pub(crate) mod psp_view;
+pub(crate) mod sysmsgs;
 pub(crate) mod tab_menu;
 pub(crate) mod tree_menu;
 pub(crate) mod tree_menu_ext;
@@ -78,6 +79,19 @@ pub(crate) fn dock(
             .flex_col()
             .bg(rgb(t.nav))
             .child(crate::pf_plugin::plugin_panel_view(chat, ix, weak))
+            .into_any_element();
+    }
+    // 015 系统消息面板：消息聚合视图（渠道订阅者），互斥于整合面板/插件
+    if chat.layout.dock_panel == DockPanel::SystemMsg {
+        return div()
+            .id("dock")
+            .flex_1()
+            .min_h_0()
+            .relative()
+            .flex()
+            .flex_col()
+            .bg(rgb(t.nav))
+            .child(sysmsgs::sysmsg_view(chat, weak.clone()))
             .into_any_element();
     }
     // 020-1 整合面板：会话列表(上) + 文件树(下)，默认 50/50；分隔线拖拽

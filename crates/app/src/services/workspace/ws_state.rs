@@ -200,6 +200,9 @@ pub struct UiState {
     /// 读侧过滤非法值落 left；Chat.layout.panel_right 是运行期真源，本字段
     /// 只管跨重启还原。
     pub panel_side: String,
+    /// 015 系统消息面板已阅线 = 面板最后关闭时刻（ms epoch；0 = 从未关过
+    /// 全算新）。关闭面板时刷（Chat::set_dock_panel 收口），启动读回。
+    pub sysmsg_close: i64,
 }
 
 impl Default for UiState {
@@ -221,6 +224,7 @@ impl Default for UiState {
             session_status_bar: None,
             ext_status_muted: Vec::new(),
             panel_side: "right".into(),
+            sysmsg_close: 0,
         }
     }
 }
@@ -310,6 +314,8 @@ pub fn ui_state() -> UiState {
             .filter(|s| *s == "left")
             .unwrap_or("right")
             .to_string(),
+        // 015 系统消息面板已阅线（缺键 = 0，从未关过全算新）
+        sysmsg_close: v.get("sysmsg_close").and_then(|x| x.as_i64()).unwrap_or(0),
         ext_status_muted: v
             .get("ext_status_muted")
             .and_then(|c| c.as_array())
@@ -354,6 +360,13 @@ pub fn panel_side_right() -> bool {
     ui_state().panel_side == "right"
 }
 
+/// 015 系统消息面板已阅线落盘（面板关闭时刷，Chat::set_dock_panel 收口）。
+pub fn set_sysmsg_close(ms: i64) {
+    let mut st = ui_state();
+    st.sysmsg_close = ms;
+    save_ui_state(&st);
+}
+
 /// dock 最大化态 ↔ layout 两标志的**唯一映射**（两端共用，防漂移）。
 ///
 /// 语义陷阱：`sess_min` / `files_min` 表示该面板**最小化**（收缩成控制栏），
@@ -393,6 +406,7 @@ pub fn save_ui_state(s: &UiState) {
             "session_status_bar": s.session_status_bar,
             "ext_status_muted": s.ext_status_muted,
             "panel_side": s.panel_side,
+            "sysmsg_close": s.sysmsg_close,
         }),
     );
     set_memory(&map);

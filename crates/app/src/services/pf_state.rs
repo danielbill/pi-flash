@@ -41,6 +41,7 @@ pub(crate) fn dock_key(panel: crate::DockPanel) -> String {
     match panel {
         crate::DockPanel::Default => "sessions".into(),
         crate::DockPanel::Git => "git".into(),
+        crate::DockPanel::SystemMsg => "sysmsg".into(),
         crate::DockPanel::Plugin(ix) => format!("plugin:{ix}"),
     }
 }

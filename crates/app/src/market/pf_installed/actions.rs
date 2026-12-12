@@ -126,8 +126,7 @@ impl Chat {
             self.plugin_evict(ix);
             self.plugins.plugins.remove(ix);
             if matches!(self.layout.dock_panel, crate::DockPanel::Plugin(_)) {
-                self.layout.dock_panel = crate::DockPanel::Default;
-                crate::services::pf_state::publish_dock(self.layout.dock_panel);
+                self.set_dock_panel(crate::DockPanel::Default, cx);
             }
         }
         let pkg_name = name.clone();
@@ -175,8 +174,7 @@ impl Chat {
                     crate::pf_plugin::plugin_forget(&id);
                     // 下标位移：插件面板存的是位置，任何一条被摘都退默认
                     if matches!(c.layout.dock_panel, crate::DockPanel::Plugin(_)) {
-                        c.layout.dock_panel = crate::DockPanel::Default;
-                        crate::services::pf_state::publish_dock(c.layout.dock_panel);
+                        c.apply_dock_panel(crate::DockPanel::Default);
                     }
                 }
                 cx.notify();

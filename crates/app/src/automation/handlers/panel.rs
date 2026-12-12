@@ -41,10 +41,11 @@ pub(super) fn dispatch(
                 }
                 return ok();
             }
-            chat.layout.dock_panel = DockPanel::from_dock_arg(panel, plugin_ix)
-                .ok_or_else(|| bad(format!("未知 dock 面板: {panel:?}")))?;
-            crate::services::pf_state::publish_dock(chat.layout.dock_panel);
-            cx.notify();
+            chat.set_dock_panel(
+                DockPanel::from_dock_arg(panel, plugin_ix)
+                    .ok_or_else(|| bad(format!("未知 dock 面板: {panel:?}")))?,
+                cx,
+            );
             ok()
         }
         method::CONTENT_VIEW => {

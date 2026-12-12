@@ -73,6 +73,9 @@ pub(crate) enum DockPanel {
     Git,
     /// 插件面板（ix = pf_plugin::PluginUi.plugins 下标；不跨重启持久化）
     Plugin(usize),
+    /// 系统消息面板（015）：消息聚合视图，2 号位 tab（「项目」右侧、
+    /// 插件之前）；渠道订阅者（0.9.6 = 定时任务日志 sche_task_log）
+    SystemMsg,
 }
 
 impl DockPanel {
@@ -81,6 +84,7 @@ impl DockPanel {
         match self {
             DockPanel::Default => "sessions", // 旧键名，读回兼容
             DockPanel::Git => "git",
+            DockPanel::SystemMsg => "sysmsg",
             DockPanel::Plugin(_) => "sessions",
         }
     }
@@ -92,6 +96,7 @@ impl DockPanel {
             "sessions" | "files" | "default" => Some(DockPanel::Default),
             "git" => Some(DockPanel::Git),
             "plugin" => Some(DockPanel::Plugin(plugin_ix)),
+            "sysmsg" => Some(DockPanel::SystemMsg),
             _ => None,
         }
     }
