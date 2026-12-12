@@ -130,6 +130,7 @@ async function loadBashOverrideSdk(): Promise<BashOverrideSdk | null> {
 
 export default function pfTaskrunner(pi: ExtensionAPI): void {
 	let notifySettled: ((snap: TaskSnapshot) => void) | null = null;
+	let notifyStarted: ((snap: TaskSnapshot) => void) | null = null;
 	let bashOverrideDone = false;
 	// 空转刻度台账（noop-wait.ts）：tool_call 钩子单点记账，结算清零。
 	// v2 按会话文件键控（2026-12-07 用户拍板隔离）：同进程内主会话与子代理
@@ -141,6 +142,11 @@ export default function pfTaskrunner(pi: ExtensionAPI): void {
 			// 任务结算 = 等待语境变化（唤醒已出发）：旧刻度不再连续，全清。
 			tickTracker.resetAll();
 			notifySettled?.(snap);
+		},
+		// 095-2 决策 #16：变化点主动注入快照（派发 = 0→N 可见变化；session_start
+		// 里赋 notifyStarted，未赋时无操作）
+		onStarted: (snap) => {
+			notifyStarted?.(snap);
 		},
 		defaultTimeoutMs: DEFAULT_TASK_TIMEOUT_MS,
 	});
@@ -257,22 +263,39 @@ export default function pfTaskrunner(pi: ExtensionAPI): void {
 	// 注意力低位），custom 消息落请求尾部紧贴用户消息；教训同源：plan_mode
 	// 提醒此前从未到达模型。纪律不变：数据非教学、静态字段零 churn、渲染
 	// 纯函数（running-section.ts 头注）。**变更驱动**：内容与上次已发一致则
-	// 静默（空转轮零消息），集合变化才注入一条 display:false 消息——频率
-	// = 任务起止次数，与旧节 patch 同频（095-2 §5 辨析同款例外：非过程流、
-	// 非事件订阅面）。轮首求值：轮中转后台的任务本轮不进（派发回执已带全
-	// 信息），下一轮快照变化自然出现。空态：仅在「非空→空」收尾时注一次
-	// 清场；开局即空不注（模型无需知道「没有任务」）。求值失败不阻塞轮启动。
+	// 静默，集合变化才注入一条 display:false 消息。**注入点（同日定稿）**：
+	// 变化点主动（任务派发 onStarted / 结算 onSettled 后，sendMessage steer
+	// 通道——轮首求值看不到轮内变化，短任务全程无求值点、模型零感知的
+	// 真机教训）+ 轮首 before_agent_start 兑底（没变化仍静默）。空集合（含
+	// 「非空→空」清空）永不注入，连 <running_tasks>(none)</running_tasks>
+	// 空壳也不注；任务结束知会由 task-completion 通知承担。求值失败不阻塞。
 	let lastRunningTasksSent: string | null = null; // null = 本会话尚未发过状态
+	/** 变化点主动注入（steer：快照是状态补充，不负责唤醒——唤醒是
+	 * task-completion 的职责）。空集合不发；与上次已发一致不发。 */
+	const pushRunningTasks = (ctx: ExtensionContext): void => {
+		try {
+			const content = evalRunningTasksMessage(
+				runner.registry.running(),
+				sessionFileOf(ctx),
+			);
+			if (content === null) return;
+			if (content === lastRunningTasksSent) return;
+			lastRunningTasksSent = content;
+			pi.sendMessage(
+				{ customType: RUNNING_TASKS_CUSTOM_TYPE, display: false, content },
+				{ deliverAs: "steer" },
+			);
+		} catch {
+			// fail-soft：注入失败不影响任务本体
+		}
+	};
 	pi.on("before_agent_start", (_event, ctx) => {
 		try {
 			const content = evalRunningTasksMessage(
 				runner.registry.running(),
 				sessionFileOf(ctx as ExtensionContext),
 			);
-			// 2026-12-12 用户令：空集合（含「非空→空」清空）永不注入，连
-			// <running_tasks>(none)</running_tasks> 空壳也不注；任务结束
-			// 知会由 task-completion 通知承担。
-			if (content === null) return;
+			if (content === null) return; // 清空不注入
 			if (content === lastRunningTasksSent) return; // 无变化：静默
 			lastRunningTasksSent = content;
 			return {
@@ -335,6 +358,7 @@ export default function pfTaskrunner(pi: ExtensionAPI): void {
 		} catch {
 			// 台账不可写（只读盘/权限）：工具仍可用，只是没有历史与台账
 		}
+		notifyStarted = () => pushRunningTasks(ctx as ExtensionContext);
 		notifySettled = (snap) => {
 			const idle = typeof ctx.isIdle === "function" ? ctx.isIdle() : true;
 			const details = completionDetails(snap);
@@ -360,6 +384,9 @@ export default function pfTaskrunner(pi: ExtensionAPI): void {
 				},
 				idle ? { triggerTurn: true } : { deliverAs: "steer" },
 			);
+			// 结算后集合变化（N→M）：非空变化注入新快照（清空 → null → 不发，
+			// 用户令：清空不注入）。
+			pushRunningTasks(ctx);
 		};
 	});
 

@@ -79,6 +79,7 @@ export class TaskRunner {
 	#hidden = new Set<string>();
 	#waiters = new Map<string, Array<(snap: TaskSnapshot) => void>>();
 	#onSettled?: (snap: TaskSnapshot) => void;
+	#onStarted?: (snap: TaskSnapshot) => void;
 	#defaultTimeoutMs: number | null;
 
 	/** 测试注入（构造期禁副作用：pi 扩展顶层不能写盘）。 */
@@ -86,12 +87,16 @@ export class TaskRunner {
 		options: {
 			ledger?: TaskLedger;
 			onSettled?: (snap: TaskSnapshot) => void;
+			/** 任务派发后回调（095-2 决策 #16：变化点主动注入快照——轮首求值
+			 * 看不到轮内变化，短任务全程无求值点）。 */
+			onStarted?: (snap: TaskSnapshot) => void;
 			/** 未传 timeoutMs 时的默认总时长（生产传 DEFAULT_TASK_TIMEOUT_MS；测试注入小值）。 */
 			defaultTimeoutMs?: number;
 		} = {},
 	) {
 		this.#ledger = options.ledger ?? null;
 		this.#onSettled = options.onSettled;
+		this.#onStarted = options.onStarted;
 		this.#defaultTimeoutMs = options.defaultTimeoutMs ?? null;
 	}
 
@@ -155,6 +160,15 @@ export class TaskRunner {
 		if (options.notifyOnSettle === false) this.#silent.add(taskId);
 		if (options.hidden) this.#hidden.add(taskId);
 		else this.#ledger?.appendStarted(snap);
+		// 变化点注入（0→N）：与 onSettled 对称。hidden（前台接管未转后台）
+		// 不算可见变化——arm() 转后台那刻才入面板/入模型视野。
+		if (!options.hidden) {
+			try {
+				this.#onStarted?.(snap);
+			} catch {
+				// 注入尽力而为：快照下轮轮首兑底
+			}
+		}
 
 		handle.child.on("exit", (code, signal) => this.#onExit(taskId, code, signal));
 		handle.child.on("error", () => this.#finish(taskId, "failed", { exitCode: null, signal: null }));
@@ -276,7 +290,15 @@ export class TaskRunner {
 		const snap = this.registry.get(taskId);
 		if (!snap || isTerminalStatus(snap.status)) return false;
 		// 首次转后台才入账：started 行用原 startedAt，面板里能看到真实开始时间。
-		if (this.#hidden.delete(taskId)) this.#ledger?.appendStarted(snap);
+		if (this.#hidden.delete(taskId)) {
+			this.#ledger?.appendStarted(snap);
+			// 转后台 = 0→1 可见变化点：同 onStarted 注入快照（095-2 决策 #16）
+			try {
+				this.#onStarted?.(snap);
+			} catch {
+				// 注入尽力而为：快照下轮轮首兑底
+			}
+		}
 		return true;
 	}
 

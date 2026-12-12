@@ -297,8 +297,16 @@ test("结算发 task-completion custom message：display:false、appendEntry + t
 		await fake.hooks.get("session_start")?.({ type: "session_start", reason: "startup" }, ctx);
 		const { taskId } = fake.runner.start({ command: nodeEcho("done"), cwd: dir, sessionFile: join(dir, "sess.jsonl") });
 
-		await waitFor(() => fake.messages.length === 1);
-		const sent = fake.messages[0];
+		// 派发点注入快照（0→1 变化点，steer——095-2 决策 #16 定稿）：
+		await waitFor(() => fake.messages.length >= 1);
+		assert.equal(fake.messages[0].message.customType, "pf-running-tasks");
+		assert.equal(fake.messages[0].message.display, false);
+		assert.match(String(fake.messages[0].message.content), new RegExp(taskId));
+		assert.deepEqual(fake.messages[0].options, { deliverAs: "steer" });
+
+		// 结算：completion（triggerTurn）；清空快照不发（用户令：清空不注入）
+		await waitFor(() => fake.messages.length === 2);
+		const sent = fake.messages[1];
 		assert.equal(sent.message.customType, "task-completion");
 		assert.equal(sent.message.display, false);
 		assert.match(String(sent.message.content), new RegExp(taskId));
