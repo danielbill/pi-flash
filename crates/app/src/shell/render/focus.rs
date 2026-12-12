@@ -38,66 +38,6 @@ impl Chat {
             if !handle.is_focused(window) {
                 window.focus(&handle);
             }
-        } else if self.aux.ask.as_ref().is_some_and(|a| a.open) {
-            // 问卷卡焦点保持：卡片持 dialog_focus（Tab/Enter/数字键），
-            // 用户点进自定义答案输入框后不被抢回；两者都不在时回收给卡片
-            let in_input = self
-                .aux
-                .ask_input
-                .read(cx)
-                .focus_handle_in(cx)
-                .is_focused(window);
-            if !in_input && !self.dlg.dialog_focus.is_focused(window) {
-                window.focus(&self.dlg.dialog_focus);
-            }
-        } else if self.aux.ext_dialog.is_some() {
-            let ext_text = matches!(
-                self.aux.ext_dialog.as_ref().map(|r| &r.method),
-                Some(
-                    pi_link::protocol::ExtUiMethod::Input { .. }
-                        | pi_link::protocol::ExtUiMethod::Editor { .. }
-                )
-            );
-            // ext_input 必须用内件真句柄：focus_handle() 是建件前的 fallback，
-            // 不在元素树里，推上焦点位后焦点路径变空（见 text_input.rs has_inner
-            // 注释）；且每帧仲裁会把用户点进内件的焦点抢回——RPC 扩展弹窗
-            // （ask_user_question 的 input/多选填数题）因此打不进字。
-            // 内件未建（弹窗首帧）时本轮不抢，等 has_inner 后下一帧再聚焦。
-            let handle = if ext_text {
-                self.aux
-                    .ext_input
-                    .read(cx)
-                    .has_inner()
-                    .then(|| self.aux.ext_input.read(cx).focus_handle_in(cx))
-            } else {
-                Some(self.dlg.dialog_focus.clone())
-            };
-            if let Some(handle) = handle {
-                if !handle.is_focused(window) {
-                    window.focus(&handle);
-                }
-            }
-        } else if self.dlg.plan.approval.is_some() {
-            // 031-1 计划审批弹窗（2026-11-22 重设计）：默认焦点归意见输入
-            // 框（Enter = 发回重排）。内件建好后恒向真句柄收口（tab 在内件
-            // 建好前循环到 fallback 句柄也能自愈移交）；钮持焦不抢（用户
-            // 点钮后逐帧仲裁不再拽回输入框，Enter 确认焦点组件才成立）。
-            // 首帧内件未建先落 dialog_focus（fallback 句柄不在元素树里，
-            // 推上焦点位是空路径）。ESC：输入框 on_escape 与浮层
-            // dialog_focus 两路同语义 = 否决。
-            if self.dlg.plan.focus_approve.is_focused(window)
-                || self.dlg.plan.focus_reject.is_focused(window)
-            {
-                return;
-            }
-            if self.dlg.plan.feedback.read(cx).has_inner() {
-                let handle = self.dlg.plan.feedback.read(cx).focus_handle_in(cx);
-                if !handle.is_focused(window) {
-                    window.focus(&handle);
-                }
-            } else if !self.dlg.dialog_focus.is_focused(window) {
-                window.focus(&self.dlg.dialog_focus);
-            }
         } else if self.dlg.dialog.is_some()
             // overlay::confirm 两槽（文件树删除/删除失败）不占 Dialog 枚举，
             // 但同样要一打开就持有焦点——Enter 确认 / ESC 取消才能立即生效
@@ -161,15 +101,85 @@ impl Chat {
             // ——用户点进万能搜索框后打字不能被 composer 逐帧抢回。
             // menu_refocus = 确认/切 tab/收起刚发生：放行本分支，末级回家
             // 分支把焦点还 composer
-        } else if !(self.layout.content_view == crate::ContentView::Term
+        } else if self.layout.content_view == crate::ContentView::Term
             && self
                 .shown_terminal_focus()
-                .is_some_and(|h| h.is_focused(window)))
+                .is_some_and(|h| h.is_focused(window))
         {
-            // 终端持焦白名单只在终端视图内生效：切回 chat/文件后终端元素
-            // 已卸载，但 gpui 的 focus handle 不会随卸载自动 blur，残留持焦
-            // 会把每帧的焦点回收永久挡在 composer 之外（打字无处可去）
-            //
+            // 终端持焦让位（原 home 分支守卫提为独立白名单分支）：终端里
+            // 敲命令时后台弹卡/弹窗不抢终端键盘，同 023 编辑器白名单语义。
+            // 只在终端视图内生效：切回 chat/文件后终端元素已卸载，但 gpui
+            // 的 focus handle 不会随卸载自动 blur，残留持焦会把逐帧焦点
+            // 回收永久挡在 composer 之外（打字无处可去）
+        } else if self.aux.ask.as_ref().is_some_and(|a| a.open) {
+            // 问卷卡焦点保持：卡片持 dialog_focus（Tab/Enter/数字键），
+            // 用户点进自定义答案输入框后不被抢回；两者都不在时回收给卡片。
+            // 排在输入白名单**之后**（2026-12-17 用户报告）：后台 agent
+            // 会话弹卡时用户可能正在文件编辑器/终端/搜索框里打字——弹卡
+            // 逐帧抢焦点会触发编辑器 on_blur→blink.stop()，光标消失不再
+            // 出现。异步弹出物只收「中性锚点」上的焦点（composer/锚点/预览
+            // 容器，含残留未知句柄）：用户点卡时焦点自然归卡（行点击 /
+            // ask_other_select），键盘模型随点入恢复；白名单让位分支短路
+            // 后切回会话视图，白名单判据失效（如 file_editor_focus 要求
+            // content_view==File），本分支重新接管 = 卡键盘活。
+            let in_input = self
+                .aux
+                .ask_input
+                .read(cx)
+                .focus_handle_in(cx)
+                .is_focused(window);
+            if !in_input && !self.dlg.dialog_focus.is_focused(window) {
+                window.focus(&self.dlg.dialog_focus);
+            }
+        } else if self.aux.ext_dialog.is_some() {
+            let ext_text = matches!(
+                self.aux.ext_dialog.as_ref().map(|r| &r.method),
+                Some(
+                    pi_link::protocol::ExtUiMethod::Input { .. }
+                        | pi_link::protocol::ExtUiMethod::Editor { .. }
+                )
+            );
+            // ext_input 必须用内件真句柄：focus_handle() 是建件前的 fallback，
+            // 不在元素树里，推上焦点位后焦点路径变空（见 text_input.rs has_inner
+            // 注释）；且每帧仲裁会把用户点进内件的焦点抢回——RPC 扩展弹窗
+            // （ask_user_question 的 input/多选填数题）因此打不进字。
+            // 内件未建（弹窗首帧）时本轮不抢，等 has_inner 后下一帧再聚焦。
+            let handle = if ext_text {
+                self.aux
+                    .ext_input
+                    .read(cx)
+                    .has_inner()
+                    .then(|| self.aux.ext_input.read(cx).focus_handle_in(cx))
+            } else {
+                Some(self.dlg.dialog_focus.clone())
+            };
+            if let Some(handle) = handle {
+                if !handle.is_focused(window) {
+                    window.focus(&handle);
+                }
+            }
+        } else if self.dlg.plan.approval.is_some() {
+            // 031-1 计划审批弹窗（2026-11-22 重设计）：默认焦点归意见输入
+            // 框（Enter = 发回重排）。内件建好后恒向真句柄收口（tab 在内件
+            // 建好前循环到 fallback 句柄也能自愈移交）；钮持焦不抢（用户
+            // 点钮后逐帧仲裁不再拽回输入框，Enter 确认焦点组件才成立）。
+            // 首帧内件未建先落 dialog_focus（fallback 句柄不在元素树里，
+            // 推上焦点位是空路径）。ESC：输入框 on_escape 与浮层
+            // dialog_focus 两路同语义 = 否决。
+            if self.dlg.plan.focus_approve.is_focused(window)
+                || self.dlg.plan.focus_reject.is_focused(window)
+            {
+                return;
+            }
+            if self.dlg.plan.feedback.read(cx).has_inner() {
+                let handle = self.dlg.plan.feedback.read(cx).focus_handle_in(cx);
+                if !handle.is_focused(window) {
+                    window.focus(&handle);
+                }
+            } else if !self.dlg.dialog_focus.is_focused(window) {
+                window.focus(&self.dlg.dialog_focus);
+            }
+        } else {
             // 文件树行内编辑（Zed project_panel `filename_editor`）：编辑
             // 存续期它就是焦点所有者——Zed 里这条由面板列表 `track_focus`
             // 承担（编辑行是面板的一部分，焦点不会跑到别处），pi-flash 的

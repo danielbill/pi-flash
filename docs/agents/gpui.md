@@ -206,7 +206,8 @@
 ## 焦点
 
 - 焦点分两层：`window.focus(&h)` 直接写 `Window.focus`（`is_focused()` 读的就是它，`focus()` 同值提前 return），而**帧焦点路径**（`rendered_frame.focus`）只由这一帧 prepaint 过的 `set_focus_handle` 写出。给一个这一帧**不在元素树里**的句柄聚焦（组件的 fallback 句柄、滚出视口的虚拟列表行里的输入框）= 路径为空：旧持有者收 blur、新持有者收不到 focus，键事件按 root 兜底，而 `Window.focus` 还留着那个悬空 id（下次渲染又「复活」）。改焦点一律先问「这个元素这帧渲染了吗」。
-- `Chat::render` 的焦点级联每帧仲裁「谁持焦」（优先级：对话框/弹层 > 设置 > 文件编辑器 > 终端 > 行内编辑 > composer）。要在**存续期**持焦的行内输入框必须进这条级联；只挂一次性聚焦、靠 blur 收场的写法会被级联末级的 composer 回收逐帧打掉（文件树行内改名「焦点捕捉不到」的根因）。真夺焦（对话框/终端/编辑器/设置）走级联靠前分支，blur 收场照常。
+- `Chat::render` 的焦点级联每帧仲裁「谁持焦」（优先级：改名框/主动弹层 > 设置 > 各输入白名单（任务表单/搜索条/文件编辑器/市场/git 提交框/菜单搜索栏/终端/行内改名） > **异步弹出物（问卷卡/ext 弹窗/计划审批）** > composer 回家）。要在**存续期**持焦的行内输入框必须进这条级联；只挂一次性聚焦、靠 blur 收场的写法会被级联末级的 composer 回收逐帧打掉（文件树行内改名「焦点捕捉不到」的根因）。真夺焦（对话框/终端/编辑器/设置）走级联靠前分支，blur 收场照常。
+- **异步弹出物不得排在输入白名单之前（2026-12-17 后台 agent 弹卡丢光标）**：问卷卡/ext 弹窗/计划审批是 agent·扩展驱动、可能**异步到达**——用户正在文件编辑器/md 里打字时卡弹出，若其抢焦点分支排在白名单前面，逐帧 `window.focus(dialog_focus)` 会把编辑器抢失焦：gpui-component `InputState::on_blur` → `blink.stop()`（epoch=0 循环死，visible 卡 false）+ `unselect`，**光标消失不再出现、打字失效**（用户报「光标闪烁丢失」）。正解 = 三分支沉到白名单之后、回家之前：白名单命中即让位（用户点卡自然归卡，`ask_other_select`/行点击均带焦点归途）；白名单判据都带视图条件（如 `file_editor_focus` 要求 `content_view==File`），用户切回会话视图后判据失效，弹出物分支重新接管 = 卡键盘模型（Enter/数字）照常活。前台弹卡（焦点在 composer 等中性锚点）不受影响——中性锚点不在白名单内，照样收给弹出物。终端白名单原是 home 分支守卫（`!(Term && terminal 持焦)`），异步弹出物前置后须提为独立分支，否则终端敲命令时弹出物先命中照抢。
 - gpui-component `InputState` 内件首帧才建（`TextInput::ensure_state`）→ 首发聚焦走 `TextInput::focus_soon`（want_focus 在输入框自己的 render 里兑现，内件建好即同帧生效，Zed `focus_filename_editor` 请求同位）；此后兜底用 `has_inner()` + `focus_handle_in()`（内件未建时不要碰 fallback 句柄）。
 - **弹层内嵌 TextInput 的持焦白名单（031-2 统一菜单搜索栏，2026-11-11）**：
   composer 弹层（挂在 input_area 的 absolute 槽）里放 `TextInput`（模型菜单
