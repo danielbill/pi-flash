@@ -35,7 +35,6 @@ pub(crate) fn action_bar(
     let w_search = weak.clone();
     let w_term = weak.clone();
     let w_menu = weak.clone();
-    let w_max = weak.clone();
     // 2026-12-02 树根解绑：explorer/终端/根菜单三个出口都随**树根**走
     //（操作的是树上看得见的根），cwd 不参与
     let root_menu = chat.ws.tree_root.clone();
@@ -134,8 +133,8 @@ pub(crate) fn action_bar(
                 .flex_shrink_0()
                 .flex()
                 .items_center()
-                // 020-1 列对齐：钮盒 26、间距 2，与会话控制栏右二同指标——
-                // 两排右缘图标逐列对齐（最大化列/次列同 x）
+                // 钮盒 26、间距 2，与会话控制栏同指标（020-1 列对齐随
+                // 最大化钮移除而作废，右对齐布局自动补位）
                 .gap(px(2.))
                 .child(bar_btn(
                     "ft-pins",
@@ -221,26 +220,6 @@ pub(crate) fn action_bar(
                         };
                         let _ = w_term.update(cx, |c, cx| c.open_terminal_in(root, window, cx));
                     },
-                ))
-                .child(bar_btn(
-                    "ft-panel-max",
-                    "maximize",
-                    tr("file_tree.maximize"),
-                    t,
-                    false,
-                    // 最大化与五颗低频钮同入显影组（自动隐藏，见 action_bar 头注）
-                    true,
-                    Some(&crate::MaximizeFileTree),
-                    move |_, _, cx| {
-                        let _ = w_max.update(cx, |c, cx| {
-                            // 020-1 单最大化钮：本面板填满，会话列表收起到控制栏
-                            c.layout.sess_min = true;
-                            c.layout.files_min = false;
-                            // 最大化态立即落盘（用户报障：最大化后关闭重启丢失）
-                            c.persist_ui();
-                            cx.notify();
-                        });
-                    },
                 )),
         )
         .into_any_element()
@@ -249,7 +228,8 @@ pub(crate) fn action_bar(
 /// 操作栏图标钮：26px 命中槽 + 16px 图标（icon_hover 悬停变亮；激活态
 /// 用 accent 实色不参与 hover 变亮——开关点亮语义）。`tip` = hover
 /// tooltip（ui::tooltip 统一入口 §5.10，显示期过 tr 随语言切换）；
-/// `action` 非空时 tooltip 附键位 chip（键位反查 keymap，082 最大化钮）。
+/// `action` 非空时 tooltip 附键位 chip（键位反查 keymap，082 会话列表
+/// 最大化钮）。
 /// `reveal` = 自动隐藏（常态 opacity 0，操作栏 hover 显影；见 action_bar 头注）。
 fn bar_btn(
     id: &'static str,
