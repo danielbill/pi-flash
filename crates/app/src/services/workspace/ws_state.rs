@@ -149,14 +149,14 @@ pub struct WindowState {
 
 /// psp dock 宽度边界（px，2026-11-30 用户令上限 500→550）：拖拽钳制
 /// （body_shell resizer）、双击复位、读盘钳制（ui_state）三处同源——
-/// 禁再裸写数字，改边界只动这里。最小 350→360→380→390（2026-12-04
-/// 用户令三提，topbar 指示区+窗口钮居右满员的下限）。**封顶不能再提**。
-pub const SLP_W_MIN: f32 = 390.;
+/// 禁再裸写数字，改边界只动这里。最小 350→360→380→390→400（
+/// 2026-12-17 用户令四提，与默认合流）。**封顶不能再提**。
+pub const SLP_W_MIN: f32 = 400.;
 pub const SLP_W_MAX: f32 = 550.;
 
-/// 首次使用（工作区未落盘过 slp_w）的初始宽（2026-12 用户令 400；此前
-/// 默认即最小宽同源——现两者分离：最小/复位仍 390（2026-12-04 用户令
-/// 三度抬升），只抬初始值，已落盘的老工作区不受影响）。读盘缺省也走它。
+/// 首次使用（工作区未落盘过 slp_w）的初始宽（2026-12 用户令 400；
+/// 2026-12-17 用户令：最小宽也抬到 400，与默认重新合流，双击复位
+/// 同值）。读盘缺省也走它。
 pub const SLP_W_DEFAULT: f32 = 400.;
 
 /// v54 shell layout state (psp width/modes/panes + collapsed project groups),
@@ -209,8 +209,8 @@ impl Default for UiState {
     fn default() -> Self {
         Self {
             panel: "sessions".into(),
-            // 初始宽 = SLP_W_DEFAULT（2026-12 用户令 400；最小/双击复位仍
-            // SLP_W_MIN=390，见常量注释）
+            // 初始宽 = SLP_W_DEFAULT（2026-12 用户令 400；最小/双击复位
+            // 同值，见常量注释）
             slp_w: SLP_W_DEFAULT,
             panes_hidden: false,
             list_mode: "grouped".into(),
