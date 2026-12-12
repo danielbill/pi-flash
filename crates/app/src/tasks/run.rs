@@ -41,6 +41,9 @@ const SCRIPT_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 const SCRIPT_POLL: Duration = Duration::from_millis(500);
 /// 输出尾保留字符数（§1.4 hover / 620 弹窗消费）。
 const TAIL_LIMIT: usize = 4000;
+/// 产出行文件清单上限（单次运行改动文件数超过即截断——结果载荷与
+/// UI 行都是有限尺寸，无界清单会擢烂两者）。
+const OUTPUT_FILES_CAP: usize = 20;
 
 // ---------------------------------------------------------------------------
 // 在途上下文（按 runtime key 索引；main 线程独占访问，无锁）
@@ -308,7 +311,7 @@ fn spawn_script_run(
     let kill = Arc::new(AtomicBool::new(false));
 
     std::thread::spawn(move || {
-        let outcome = run_script_block(&program, &args, &cwd, &kill, SCRIPT_TIMEOUT);
+        let outcome = run_script_block(&program, &args, &cwd, &path, &kill, SCRIPT_TIMEOUT);
         let _ = tx.send(outcome);
     });
     Ok(())
@@ -320,9 +323,18 @@ fn run_script_block(
     program: &Path,
     args: &[String],
     cwd: &Path,
+    script: &Path,
     kill: &AtomicBool,
     timeout: Duration,
 ) -> JobOutcome {
+    // 046 产出行（2026-12-12 二次拍板：git 对拍弃用——输出可脱离脚本所在
+    // 目录、脚本没有 cwd 概念，cwd 子树对拍覆盖不了真实输出面）：扫脚本
+    // 源码静态摘「写文件」候选路径，运行结束按「存在 + mtime ≥ 运行开始」
+    // 验证——启发式边界（变量拼接漏报/脚本内日志缓存算进）见
+    // output_scan.rs 模块注释。候选必须在 spawn 前摘（>1MB/非 UTF-8/无
+    // 标记族 → 静默放弃，没摘到就不增产出行）。
+    let window_start = std::time::SystemTime::now();
+    let candidates = script_candidates(script);
     let mut cmd = std::process::Command::new(program);
     cmd.args(args)
         .current_dir(cwd)
@@ -403,23 +415,143 @@ fn run_script_block(
         .into_iter()
         .rev()
         .collect();
+    // 046 产出行：脚本子进程改了什么会话里查不到——源码静态摘候选 +
+    // 运行窗口验证（绝对路径候选不受任何目录限域）。
+    let files = verified_candidate_files(cwd, &candidates, window_start);
     let result = serde_json::json!({
         "exit": exit_status.and_then(|s| s.code()),
         "timeout": timed_out,
         "tail": tail.trim_end(),
-    })
-    .to_string();
+    });
+    let result = with_files(Some(result.to_string()), files);
     if timed_out {
-        JobOutcome::failed("timeout", Some(result))
+        JobOutcome::failed("timeout", result)
     } else if exit_status.and_then(|s| s.code()) == Some(0) {
-        JobOutcome::ok(Some(result))
+        JobOutcome::ok(result)
     } else {
-        JobOutcome::failed("failed", Some(result))
+        JobOutcome::failed("failed", result)
     }
 }
 
 fn error_json(msg: &str) -> String {
     serde_json::json!({ "error": msg }).to_string()
+}
+
+// ---------------------------------------------------------------------------
+// 产出行后处理（046：执行记录摘出改动文件，UI 日志行下增产出行）
+// ---------------------------------------------------------------------------
+
+/// agent 运行产出的文件清单：会话 JSONL 内成功的写文件工具调用（pi-link
+/// 叶链摘取），相对路径已按会话 cwd 解析，分隔符归一 + 去重保序 + 截断。
+fn agent_run_files(session: &Path) -> Vec<String> {
+    let w = pi_link::sessions::session_written_files(session);
+    let mut out = Vec::new();
+    for raw in w.files {
+        let r = crate::services::workspace::normalize_seps(&raw);
+        if !out.contains(&r) {
+            out.push(r);
+        }
+        if out.len() >= OUTPUT_FILES_CAP {
+            break;
+        }
+    }
+    out
+}
+
+/// 无 git 兑底第一步：读脚本源码静态摘「写文件」候选路径。>1MB / 非
+/// UTF-8 / 无扩展名族标记 → 静默放弃（没摘到就不增产出行，同会话摘取容错）。
+fn script_candidates(script: &Path) -> Vec<String> {
+    let Ok(meta) = std::fs::metadata(script) else {
+        return Vec::new();
+    };
+    if meta.len() > 1_000_000 {
+        return Vec::new();
+    }
+    let ext = script
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_lowercase();
+    let Ok(src) = std::fs::read_to_string(script) else {
+        return Vec::new();
+    };
+    super::output_scan::scan_candidate_paths(&ext, &src)
+}
+
+/// 文件系统时间戳粗粒度容差：Windows 的 mtime 取自周期刷新的系统时钟，
+/// 可比真实写入时刻落后 ~10ms 量级——窗口起点向后放宽容差，防同刻竞态
+/// 误杀（运行窗口本身是分钟级，50ms 容差无精度损失）。
+const MTIME_SKEW: Duration = Duration::from_millis(50);
+
+/// 无 git 兑底第二步：候选按 cwd 解析，只留「存在 + mtime ≥ 运行窗口起点」
+/// 的普通文件（脚本删掉的 / 运行前就在的都不算产出），去重保序 + 帽截断。
+fn verified_candidate_files(
+    cwd: &Path,
+    candidates: &[String],
+    window_start: std::time::SystemTime,
+) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for raw in candidates {
+        let p = Path::new(raw);
+        let abs = if p.is_absolute() {
+            p.to_path_buf()
+        } else {
+            cwd.join(p)
+        };
+        let norm = crate::services::workspace::normalize_seps(&abs.to_string_lossy());
+        let pb = Path::new(&norm);
+        let Ok(meta) = std::fs::metadata(pb) else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        let Ok(mtime) = meta.modified() else {
+            continue;
+        };
+        if mtime + MTIME_SKEW < window_start {
+            continue;
+        }
+        if !out.contains(&norm) {
+            out.push(norm);
+        }
+        if out.len() >= OUTPUT_FILES_CAP {
+            break;
+        }
+    }
+    out
+}
+
+/// files 非空时并进结果 JSON（`"files": [...]`）；空清单原样返回。
+/// 已有 detail（失败原因 / 脚本结果）直接打补丁，没有则新铸对象。
+fn with_files(detail: Option<String>, files: Vec<String>) -> Option<String> {
+    if files.is_empty() {
+        return detail;
+    }
+    let mut v = detail
+        .as_deref()
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok())
+        .filter(|v| v.is_object())
+        .unwrap_or_else(|| serde_json::json!({}));
+    if let Some(arr) = v["files"].as_array_mut() {
+        // 截断标记（快照对拍可能超帽；补一次保险）
+        for f in files {
+            if arr.len() >= OUTPUT_FILES_CAP {
+                break;
+            }
+            arr.push(serde_json::Value::String(f));
+        }
+    } else {
+        // 帽截断（两路摘取都可能超帽）
+        v["files"] = serde_json::Value::Array(
+            files
+                .into_iter()
+                .take(OUTPUT_FILES_CAP)
+                .map(serde_json::Value::String)
+                .collect(),
+        );
+    }
+    Some(v.to_string())
 }
 
 // ---------------------------------------------------------------------------
@@ -474,10 +606,25 @@ pub(crate) fn on_turn_settled(
         ctx.def_id,
         ctx.run_id,
         outcome.kind,
-        file.map(|f| f.to_string_lossy().to_string())
+        file.as_ref()
+            .map(|f| f.to_string_lossy().to_string())
             .unwrap_or_default()
     ));
-    let _ = ctx.tx.send(outcome);
+    // 046 产出行后处理：摘出本次运行改动的文件（会话 JSONL 内成功的
+    // 写文件工具调用）并进结果载荷。会话文件可能过 MB 级（read 结果全
+    // 量入会话），禁主线程解析——甩后台线程，结算被摘取时间顺延
+    //（oneshot 迟到几百 ms 无害）；无 session（未绑/未落盘）原样回报。
+    let RunCtx { tx, .. } = ctx;
+    if let Some(f) = file {
+        std::thread::spawn(move || {
+            let files = agent_run_files(&f);
+            let mut outcome = outcome;
+            outcome.detail = with_files(outcome.detail, files);
+            let _ = tx.send(outcome);
+        });
+    } else {
+        let _ = tx.send(outcome);
+    }
 }
 
 /// `Chat::on_file_bound`（draft 晋级）：任务会话绑到真实文件 → 迁移在途
@@ -529,6 +676,7 @@ mod tests {
             &program,
             &args,
             dir.path(),
+            &p,
             &AtomicBool::new(false),
             SCRIPT_TIMEOUT,
         );
@@ -548,6 +696,7 @@ mod tests {
             &program,
             &args,
             dir.path(),
+            &p,
             &AtomicBool::new(false),
             SCRIPT_TIMEOUT,
         );
@@ -570,6 +719,7 @@ mod tests {
             &program,
             &args,
             dir.path(),
+            &p,
             &AtomicBool::new(false),
             Duration::from_millis(700),
         );
@@ -587,7 +737,7 @@ mod tests {
         );
         let (program, args) = services::script_exec::spawn_plan(&p, None).unwrap();
         let kill = AtomicBool::new(true);
-        let outcome = run_script_block(&program, &args, dir.path(), &kill, SCRIPT_TIMEOUT);
+        let outcome = run_script_block(&program, &args, dir.path(), &p, &kill, SCRIPT_TIMEOUT);
         assert_eq!(outcome.kind, "failed");
         assert!(outcome.detail.unwrap().contains("中止"));
     }
@@ -596,6 +746,143 @@ mod tests {
     fn unsupported_ext_has_no_plan() {
         assert!(services::script_exec::spawn_plan(Path::new("readme.txt"), None).is_none());
         assert!(services::script_exec::spawn_plan(Path::new("noext"), None).is_none());
+    }
+
+    /// 046 产出行：脚本任务统一走源码静态摘候选 + 运行窗口验证
+    ///（git 对拍 2026-12-12 二次拍板弃用），脚本写出的文件进 result_json.files。
+    #[test]
+    fn script_outputs_scanned_from_source() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = write_script(
+            dir.path(),
+            "gen.bat",
+            "@echo off\r\necho data > out.csv\r\n",
+        );
+        let (program, args) = services::script_exec::spawn_plan(&p, None).unwrap();
+        let outcome = run_script_block(
+            &program,
+            &args,
+            dir.path(),
+            &p,
+            &AtomicBool::new(false),
+            SCRIPT_TIMEOUT,
+        );
+        assert!(outcome.success, "{outcome:?}");
+        let v: serde_json::Value = serde_json::from_str(&outcome.detail.unwrap()).unwrap();
+        let files = v["files"].as_array().unwrap();
+        let names: Vec<&str> = files
+            .iter()
+            .map(|f| f.as_str().unwrap().rsplit(['\\', '/']).next().unwrap())
+            .collect();
+        assert_eq!(names, vec!["out.csv"], "{files:?}");
+    }
+
+    /// 046 兑底验证段：候选里只留「存在 + mtime ≥ 窗口起点」的普通文件。
+    #[test]
+    fn verified_candidates_filter_by_window() {
+        let dir = tempfile::tempdir().unwrap();
+        let window_start = std::time::SystemTime::now();
+        std::fs::write(dir.path().join("new.txt"), "x").unwrap();
+        let got = verified_candidate_files(
+            dir.path(),
+            &["new.txt".to_string(), "ghost.txt".to_string()],
+            window_start,
+        );
+        assert_eq!(got.len(), 1, "{got:?}");
+        // 未来窗口：mtime 早于起点 → 排除（运行前就存在的文件不算产出）
+        let future = window_start + Duration::from_secs(3600);
+        assert!(verified_candidate_files(dir.path(), &["new.txt".to_string()], future).is_empty());
+    }
+
+    /// 046 产出行：files 并进结果 JSON —— 已有对象（脚本结果/失败原因）
+    /// 打补丁；空清单原样；重复调用不超帽。
+    #[test]
+    fn with_files_merges_into_result_payload() {
+        // 空清单：原样透传（成功行保持干净 = 不增产出行）
+        assert_eq!(with_files(None, Vec::new()), None);
+        assert_eq!(
+            with_files(Some(error_json("boom")), Vec::new()),
+            Some(error_json("boom"))
+        );
+        // 失败原因 + 文件共存（失败行也能看产出了什么）
+        let merged = with_files(Some(error_json("boom")), vec!["a.rs".into()]).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&merged).unwrap();
+        assert_eq!(v["error"], "boom");
+        assert_eq!(v["files"][0], "a.rs");
+        // 无 detail：新铸对象
+        let solo = with_files(None, vec!["b.py".into()]).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&solo).unwrap();
+        assert_eq!(v["files"], serde_json::json!(["b.py"]));
+        // 脚本快照已截断的超帽清单：不再追加
+        let full: Vec<String> = (0..OUTPUT_FILES_CAP)
+            .map(|i| format!("f{i}").to_string())
+            .collect();
+        let capped = with_files(Some("{}".into()), full).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&capped).unwrap();
+        assert_eq!(v["files"].as_array().unwrap().len(), OUTPUT_FILES_CAP);
+    }
+
+    /// 046 产出行：agent 会话文件摘取（pi-link 摘取 + cwd 解析 + 归一去重）
+    #[test]
+    fn agent_run_files_resolves_and_dedupes() {
+        let dir = tempfile::tempdir().unwrap();
+        let cwd = dir.path().join("proj");
+        std::fs::create_dir_all(&cwd).unwrap();
+        let line = |v: serde_json::Value| format!("{}\n", serde_json::to_string(&v).unwrap());
+        let mut s = String::new();
+        s.push_str(&line(serde_json::json!({
+            "type": "session", "id": "s0", "cwd": cwd.to_string_lossy(), "version": 1
+        })));
+        let call = |id: &str, parent: &str, name: &str, path: &str| {
+            serde_json::json!({
+                "type": "message", "id": format!("m{id}"), "parentId": parent,
+                "timestamp": "t", "message": {"role": "assistant", "content": [
+                    {"type": "toolCall", "id": id, "name": name,
+                     "arguments": {"path": path, "content": "x"}}]}
+            })
+        };
+        let ok = |id: &str| {
+            serde_json::json!({
+                "type": "message", "id": format!("r{id}"), "parentId": format!("m{id}"),
+                "timestamp": "t", "message": {"role": "toolResult", "toolCallId": id,
+                    "toolName": "write", "isError": false, "content": "ok"}
+            })
+        };
+        let err = |id: &str| {
+            serde_json::json!({
+                "type": "message", "id": format!("r{id}"), "parentId": format!("m{id}"),
+                "timestamp": "t", "message": {"role": "toolResult", "toolCallId": id,
+                    "toolName": "edit", "isError": true, "content": "boom"}
+            })
+        };
+        // 线性叶链：成功 write（相对）→ 报错 edit → 绝对路径 → 同文件
+        // 重复（归一后应去重）
+        s.push_str(&line(call("c1", "", "write", "a.txt")));
+        s.push_str(&line(ok("c1")));
+        s.push_str(&line(call("c2", "rc1", "edit", "b.txt")));
+        s.push_str(&line(err("c2")));
+        let abs = cwd.join("b.txt");
+        s.push_str(&line(call("c3", "rc2", "write", &abs.to_string_lossy())));
+        s.push_str(&line(ok("c3")));
+        s.push_str(&line(call("c4", "rc3", "write", "a.txt")));
+        s.push_str(&line(ok("c4")));
+        let session = dir.path().join("task-session.jsonl");
+        std::fs::write(&session, s).unwrap();
+
+        let files = agent_run_files(&session);
+        let names: Vec<&str> = files
+            .iter()
+            .map(|f| f.rsplit(['\\', '/']).next().unwrap())
+            .collect();
+        assert_eq!(
+            names,
+            vec!["a.txt", "b.txt"],
+            "报错/重复不进清单: {files:?}"
+        );
+        assert!(
+            files[0].starts_with(&cwd.to_string_lossy().to_string()),
+            "{files:?}"
+        );
     }
 
     /// 派发扩展清单：任务专属配方原样返回 + 落台账 draft 键；None = 沿用

@@ -27,6 +27,7 @@ mod info;
 mod read;
 mod scan;
 mod search;
+mod written;
 
 #[cfg(test)]
 pub(crate) mod testing;
@@ -48,3 +49,4 @@ pub use search::{
     SEARCH_MAX_RESULTS, SearchHit, SearchResponse, search_all_in_root, search_sessions_all,
     search_sessions_for_cwd, search_sessions_in_dir,
 };
+pub use written::{SessionWritten, session_written_files};

@@ -13,6 +13,7 @@
 
 pub(crate) mod agent;
 pub(crate) mod form;
+pub(crate) mod output_scan;
 pub(crate) mod popup;
 pub(crate) mod registry;
 pub(crate) mod run;
@@ -118,6 +119,9 @@ pub(crate) struct TaskPage {
     pub script_err: Option<String>,
     /// 当前展开的锚定菜单槽位（[`popup_slot`]；None = 全关）。
     pub popup: Option<u8>,
+    /// 日志列表滚动句柄（产出行打破了等高行，列表改普通滚动 div——
+    /// 句柄必须跨帧复用，挂在页面状态上，vlist.rs 血案同源）。
+    pub log_scroll: gpui::ScrollHandle,
     /// 触发钮点击时的锚点（槽位 bounds 未就绪退点击坐标；inputpanel 同款）。
     pub anchor: Option<crate::PillAnchor>,
     /// 触发钮 bounds 槽位（锚定菜单定位端；PillBtns 独占同款语义）。

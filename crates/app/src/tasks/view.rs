@@ -10,7 +10,7 @@
 use chrono::TimeZone as _;
 use std::path::PathBuf;
 
-use gpui::{AnyElement, MouseButton, SharedString, div, prelude::*, px, rgb};
+use gpui::{AnyElement, MouseButton, SharedString, div, prelude::*, px, rgb, rgba};
 
 use pf_context::domain::tasks::{Outcome, TaskKind, TaskRun, TaskStatus};
 
@@ -570,23 +570,27 @@ fn tasks_detail(
 }
 
 /// 右列下方任务日志**区域**（恒 50% 高，2026-11-23 二令恢复定高稳定版
-/// 式）：区域内表格卡**向上对齐**，高度随内容条数自动调整（`Capped(360)`
+/// 式）：区域内表格卡**向上对齐**，高度随内容条数自动调整（上限 360
 /// 统一模型列表口径，超上限出滚动）——2026-11-23 一令。模型列表卡样式
-/// （vlist 壳同款：rounded 6 + 1px 边框 + 行间内缩淡分隔线），只呈现选中
+/// （壳：rounded 6 + 1px 边框 + 行间内缩淡分隔线），只呈现选中
 /// 任务的运行记录。行 = 结果点 + 任务名（**恒正常色**——日志是已发生的
 /// 历史，与任务启停态无关，2026-11-22 用户令：dim 只表无效/注释，日志不
 /// 是注释）+ 右缘 mono 时间；Agent 任务行名可点 = 开该次会话只读观察窗。
-/// 未选中任务/无记录出空态。列表 = vlist 组件（uniform_list + 滚动条 +
-/// 壳——滚动条不许再手滚丢）。
+/// 有产出文件的运行行下另起**产出行**（046：结算后处理摘出的改动文件
+/// 清单，chips 复刻轮末写文件块形制，点文件名直接开编辑器页签）。
+/// 未选中任务/无记录出空态。列表 = 普通滚动 div（产出行打破等高行，
+/// uniform_list 装不下；滚动句柄挂页面状态跨帧复用，vlist.rs 血案同源
+/// ——滚动条不许再手滚丢）。
 fn run_log_panel(
     chat: &Chat,
     weak: &gpui::WeakEntity<Chat>,
     t: &'static Theme,
     sel: &Option<String>,
 ) -> AnyElement {
-    // 行数据先行抽出（vlist 行闭包 'static：不借 chat——TaskRun Clone，
-    // 标题/开话路径全部预解析）
-    let rows: Vec<(TaskRun, String, Option<PathBuf>)> = chat
+    // 行数据先行抽出（列表闭包 'static：不借 chat——TaskRun Clone，
+    // 标题/开话路径/产出文件全部预解析；files = result_json.files，
+    // 结算期后处理写入，046 产出行数据源）
+    let rows: Vec<(TaskRun, String, Option<PathBuf>, Vec<String>)> = chat
         .tasks
         .runs
         .iter()
@@ -600,10 +604,23 @@ fn run_log_panel(
                 .find(|d| d.def.id == r.def_id)
                 .map(|d| d.def.title.clone())
                 .unwrap_or_else(|| r.def_id.clone());
+            let files = r
+                .result_json
+                .as_deref()
+                .and_then(|j| serde_json::from_str::<serde_json::Value>(j).ok())
+                .and_then(|v| v.get("files").cloned())
+                .and_then(|f| f.as_array().cloned())
+                .map(|arr| {
+                    arr.into_iter()
+                        .filter_map(|x| x.as_str().map(str::to_string))
+                        .collect::<Vec<String>>()
+                })
+                .unwrap_or_default();
             (
                 r.clone(),
                 title,
                 r.session_path.as_deref().map(PathBuf::from),
+                files,
             )
         })
         .collect();
@@ -623,84 +640,125 @@ fn run_log_panel(
 
     let rows_v = rows.clone();
     let weak_rows = weak.clone();
-    let list = crate::ui::vlist::vlist(
-        "task-log-vlist",
-        rows.len(),
-        crate::ui::tokens::row::TASK,
-        // 高度随内容条数、上限 360（2026-11-23 用户令：统一模型列表行为）
-        crate::ui::vlist::VListHeight::Capped(360.),
-        true,
-        true,
-        empty_key,
-        None,
-        move |ix, _window, _cx| {
-            let (r, title, open_path) = &rows_v[ix];
+    let list: AnyElement = if rows.is_empty() {
+        // 空态（vlist Capped 空壳同款：44px + 壳样式）
+        div()
+            .h(px(44.))
+            .rounded(px(6.))
+            .border_1()
+            .border_color(rgb(t.border))
+            .overflow_hidden()
+            .flex()
+            .items_center()
+            .px(px(12.))
+            .text_size(ui_size(11.))
+            .text_color(rgb(t.text_dim))
+            .child(crate::i18n::tr(empty_key))
+            .into_any_element()
+    } else {
+        let mut children: Vec<AnyElement> = Vec::with_capacity(rows.len());
+        for (gi, (r, title, open_path, files)) in rows_v.iter().enumerate() {
             let id = SharedString::from(format!("task-log-{}-{}", r.def_id, r.started_at));
             let dot_id = SharedString::from(format!("{id}-dot"));
             let weak_open = weak_rows.clone();
             let open_path = open_path.clone();
-            div()
-                .id(id)
-                .w_full()
-                .h(px(crate::ui::tokens::row::TASK))
-                .pl(px(crate::ui::tokens::space::SP6))
-                .pr(px(crate::ui::tokens::space::SP6))
-                .relative()
-                .flex()
-                .items_center()
-                .gap(px(crate::ui::tokens::space::SP4))
-                // 行分隔线内缩对齐内容留白（2026-11-23 用户令：不满铺顶两头）
-                .when(ix > 0, |d| {
-                    d.child(list_row_divider(
-                        crate::ui::tokens::space::SP6,
-                        crate::ui::tokens::space::SP6,
-                    ))
-                })
-                // 结果点（hover 摘要同前）
-                .child(
-                    div()
-                        .id(dot_id)
-                        .w(px(crate::ui::tokens::icon::MD))
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .when_some(run_slot(r, t), |d, s| d.child(s))
-                        .with_tip_text(run_tip(r)),
-                )
-                // 一行：名恒正常色（日志=历史，不随任务启停变灰，2026-11-22
-                // 用户令）+ 右对齐 mono 时间
-                .child({
-                    let mut name_el = div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_size(ui_size(12.))
-                        .cursor_pointer()
-                        .text_color(rgb(t.text))
-                        .when(open_path.is_some(), |d| {
-                            d.hover(|h| h.text_color(rgb(t.accent)))
-                        })
-                        .child(SharedString::from(title.clone()));
-                    if let Some(sp) = open_path {
-                        name_el = name_el.on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                            let _ = weak_open.update(cx, |c, cx| {
-                                c.open_task_session(sp.clone(), cx);
-                            });
-                        });
-                    }
-                    name_el
-                })
-                .child(
-                    div()
-                        .flex_none()
-                        .font_family(MONO_FAMILY)
-                        .text_size(ui_size(11.))
-                        .text_color(rgb(t.text_faint))
-                        .child(SharedString::from(fmt_stamp(r.started_at))),
-                )
-                .into_any_element()
-        },
-    );
+            children.push(
+                div()
+                    .w_full()
+                    .relative()
+                    // 组间分隔线内缩对齐内容留白（2026-11-23 用户令：不满铺顶两头）
+                    .when(gi > 0, |d| {
+                        d.child(list_row_divider(
+                            crate::ui::tokens::space::SP6,
+                            crate::ui::tokens::space::SP6,
+                        ))
+                    })
+                    // 主行（结果点 + 任务名 + mono 时间，形制同前）
+                    .child(
+                        div()
+                            .id(id)
+                            .w_full()
+                            .h(px(crate::ui::tokens::row::TASK))
+                            .pl(px(crate::ui::tokens::space::SP6))
+                            .pr(px(crate::ui::tokens::space::SP6))
+                            .flex()
+                            .items_center()
+                            .gap(px(crate::ui::tokens::space::SP4))
+                            // 结果点（hover 摘要同前）
+                            .child(
+                                div()
+                                    .id(dot_id)
+                                    .w(px(crate::ui::tokens::icon::MD))
+                                    .flex_none()
+                                    .flex()
+                                    .items_center()
+                                    .when_some(run_slot(r, t), |d, s| d.child(s))
+                                    .with_tip_text(run_tip(r)),
+                            )
+                            // 一行：名恒正常色（日志=历史，不随任务启停变灰，
+                            // 2026-11-22 用户令）+ 右对齐 mono 时间
+                            .child({
+                                let mut name_el = div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(ui_size(12.))
+                                    .cursor_pointer()
+                                    .text_color(rgb(t.text))
+                                    .when(open_path.is_some(), |d| {
+                                        d.hover(|h| h.text_color(rgb(t.accent)))
+                                    })
+                                    .child(SharedString::from(title.clone()));
+                                if let Some(sp) = open_path {
+                                    name_el = name_el.on_mouse_down(
+                                        MouseButton::Left,
+                                        move |_, _, cx| {
+                                            let _ = weak_open.update(cx, |c, cx| {
+                                                c.open_task_session(sp.clone(), cx);
+                                            });
+                                        },
+                                    );
+                                }
+                                name_el
+                            })
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .font_family(MONO_FAMILY)
+                                    .text_size(ui_size(11.))
+                                    .text_color(rgb(t.text_faint))
+                                    .child(SharedString::from(fmt_stamp(r.started_at))),
+                            ),
+                    )
+                    // 产出行（046）：有产出文件才画，chips 复刻轮末写文件块
+                    .when(!files.is_empty(), |d| {
+                        d.child(log_output_row(gi, files, &weak_rows, t))
+                    })
+                    .into_any_element(),
+            );
+        }
+        // 壳同款（rounded 6 + 1px 边框，画边不画底）+ 上限 360 出滚动 +
+        // 右缘常显滚动条（psp-scroll-wrap 镜像：relative 包裹 + 兄弟节点）
+        div()
+            .relative()
+            .rounded(px(6.))
+            .border_1()
+            .border_color(rgb(t.border))
+            .overflow_hidden()
+            .child(
+                div()
+                    .id("task-log-scroll")
+                    .w_full()
+                    .max_h(px(360.))
+                    .overflow_y_scroll()
+                    .track_scroll(&chat.tasks.page.log_scroll)
+                    .children(children),
+            )
+            .child(crate::ui::psp_scrollbar::menu_scrollbar(
+                &chat.tasks.page.log_scroll,
+            ))
+            .into_any_element()
+    };
 
     div()
         .id("task-log-panel")
@@ -748,6 +806,64 @@ fn run_log_panel(
                 .child(list),
         )
         .into_any_element()
+}
+
+/// 产出行（046）：运行行下另一行的文件产出 chips（形制照抄轮末写文件
+/// 块 written_files_chips：mono 小字 + file 图标 + bg_subtle 描边胶囊，
+/// 点文件名直接开编辑器页签）。pl 对齐主行名字列（留白 + 结果点槽 + 间隙）。
+fn log_output_row(
+    gi: usize,
+    files: &[String],
+    weak: &gpui::WeakEntity<Chat>,
+    t: &'static Theme,
+) -> AnyElement {
+    let mut row = div()
+        .flex()
+        .flex_wrap()
+        .pl(px(crate::ui::tokens::space::SP6
+            + crate::ui::tokens::icon::MD
+            + crate::ui::tokens::space::SP4))
+        .pr(px(crate::ui::tokens::space::SP6))
+        .pt(px(2.))
+        .pb(px(6.))
+        .gap(px(6.));
+    for (fi, path) in files.iter().enumerate() {
+        let p = path.clone();
+        let weak_open = weak.clone();
+        let name = std::path::Path::new(path)
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| path.clone());
+        row = row.child(
+            div()
+                // ui-raw: ok 复刻轮末写文件块形制（2026-12-12 拍板；px8/py2/rounded6/gap4 与
+                // turn/render.rs written_files_chips 逐值同款，产出行点开文件，§10 登记）
+                .id(SharedString::from(format!("task-of-{gi}-{fi}")))
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .px(px(8.))
+                .py(px(2.))
+                .rounded(px(6.))
+                .bg(rgba(t.bg_subtle))
+                .border_1()
+                .border_color(rgb(t.border))
+                .font_family(MONO_FAMILY)
+                .text_size(ui_size(11.))
+                .text_color(rgb(t.text))
+                .cursor_pointer()
+                .hover(|s| s.text_color(rgb(t.text)))
+                .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                    let p = p.clone();
+                    let _ = weak_open.update(cx, |c, cx| {
+                        c.open_file_tab(std::path::PathBuf::from(&p), cx)
+                    });
+                })
+                .child(icon("file", 12., t.text_dim))
+                .child(SharedString::from(name)),
+        );
+    }
+    row.into_any_element()
 }
 
 /// 移除确认浮层（overlay_stack 挂载；040 卸载确认同款机制）。
