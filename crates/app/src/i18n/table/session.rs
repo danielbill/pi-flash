@@ -56,7 +56,7 @@ pub(super) const TABLE: &[(&str, &str, &str, &str)] = &[
     ("psp.confirm_delete", "确认删除", "", ""),
     ("psp.delete_project", "删除所有会话移除项目", "删除所有会话移除项目", "delete all sessions and remove project"),
     ("psp.list_mode", "列表方式", "", ""),
-    ("psp.maximize_session_list", "最大化会话列表", "最大化會話列表", "Maximize session list"),
+    ("psp.maximize_session_list", "最大最小化会话列表", "最大最小化會話列表", "Maximize session list"),
     ("psp.messages_count", "{n} 条消息", "", ""),
     ("psp.new_session", "新建会话", "新建會話", "New session"),
     ("psp.new_session_in_project", "在此项目新建会话", "在此專案新建會話", "New session in project"),
