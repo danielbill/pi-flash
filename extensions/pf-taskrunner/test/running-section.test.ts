@@ -3,8 +3,9 @@
  * 1. 渲染纯函数：空态 / 组结构 / 排序 / 截断 / 兜底 / 同输入恒同输出（零 churn）；
  * 2. 台账折叠：started/settled/resume 语义，shell 行与 updated 行忽略；
  * 3. stat 门控投影：未变化走缓存（同对象）、台账变化后重读；
- * 4. before_agent_start 接线（消息频道，变更驱动）：首见/集合变化注入、
- *    同快照静默、非空→空清场一次、开局即空不注入、求值抛错 fail-soft。
+ * 4. before_agent_start 接线（消息频道，变更驱动 + plan mode 同款 keep-latest）：
+ *    首见/集合变化注入、同快照静默、**空集合（含清空）永不注入（连 xml
+ *    空壳也不注）**、求值抛错 fail-soft；context 钩子只留最后一条快照。
  */
 
 import assert from "node:assert/strict";
@@ -24,7 +25,6 @@ import {
 	readSubagentRunningRows,
 	renderRunningTasks,
 	RUNNING_TASKS_CUSTOM_TYPE,
-	RUNNING_TASKS_EMPTY_MESSAGE,
 } from "../src/running-section.ts";
 import type { TaskSnapshot } from "../src/types.ts";
 import { makeTmpDir } from "./helpers.ts";
@@ -53,7 +53,7 @@ function startAtOf(y: number, mo: number, d: number, h: number, mi: number): num
 // 渲染纯函数
 // ---------------------------------------------------------------------------
 
-test("renderRunningTasks: 空态恒 (none)", () => {
+test("renderRunningTasks: 空态恒 (none)（注入侧永不为空——外层返回 null，见下）", () => {
 	assert.equal(renderRunningTasks([], []), "(none)");
 });
 
@@ -254,7 +254,7 @@ interface InjectedMessage {
 	message: { customType: string; display: boolean; content: string };
 }
 
-test("before_agent_start: 变更驱动消息——开局空不注入、首见注入、同快照静默、非空→空清场一次", async () => {
+test("before_agent_start: 变更驱动消息——开局空不注入、首见注入、同快照静默、清空静默", async () => {
 	const tmp = makeTmpDir();
 	try {
 		const hooks = mountHooks();
@@ -311,7 +311,8 @@ test("before_agent_start: 变更驱动消息——开局空不注入、首见注
 		);
 		assert.equal(call(), undefined);
 
-		// 非空 → 空（两任务都收尾）→ 清场消息恰好一次；再静默
+		// 非空 → 空（两任务都收尾）→ 永不注入（2026-12-12 用户令：清空
+		// 不注入，连 xml 空壳也不注；结束知会由 task-completion 承担）
 		taskrunnerDiagnostics.runner.stop("task_wire1-aaaa");
 		new TaskLedger(ledgerPathForSession(sessionFile)).appendRaw({
 			type: "settled",
@@ -320,13 +321,48 @@ test("before_agent_start: 变更驱动消息——开局空不注入、首见注
 			status: "completed",
 			outputBytes: 0,
 		});
-		const clear = call();
-		assert.ok(clear?.message, "非空→空必须注入一次清场");
-		assert.equal(clear.message.content, RUNNING_TASKS_EMPTY_MESSAGE);
+		assert.equal(call(), undefined, "清空后必须静默");
 		assert.equal(call(), undefined);
 	} finally {
 		tmp.cleanup();
 	}
+});
+
+test("context 钩子: keep-latest——多条 pf-running-tasks 只留最后一条，无则原样透传", async () => {
+	const hooks = mountHooks();
+	const handler = hooks.get("context");
+	assert.ok(handler, "context 钩子必须注册（keep-latest）");
+	const rt = RUNNING_TASKS_CUSTOM_TYPE;
+	const mk = (i: number, role: string, ct?: string) => ({
+		role,
+		...(ct ? { customType: ct } : {}),
+		content: `m${i}`,
+	});
+	const msgs = [
+		mk(0, "system"),
+		mk(1, "custom", rt),
+		mk(2, "user"),
+		mk(3, "custom", rt),
+		mk(4, "custom", "pf-plan-context"),
+		mk(5, "custom", rt),
+	];
+	const out = (await (
+		handler as (e: unknown) => Promise<{ messages: unknown[] } | undefined>
+	)({ messages: msgs }))!;
+	assert.deepEqual(
+		out.messages.filter((m: { customType?: string }) => m.customType === rt).length,
+		1,
+		"只剩最后一条 pf-running-tasks",
+	);
+	assert.deepEqual(out.messages[3], msgs[5], "留下的是最后一条");
+	assert.equal(out.messages.length, 4);
+	// 无 pf-running-tasks：原样透传（undefined = 不改）
+	assert.equal(
+		await (handler as (e: unknown) => Promise<unknown>)({
+			messages: [mk(0, "user"), mk(1, "assistant")],
+		}),
+		undefined,
+	);
 });
 
 test("before_agent_start: 无会话文件开局空态不注入；求值抛错不阻塞轮启动", () => {

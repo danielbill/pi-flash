@@ -33,7 +33,6 @@ import { evaluateForegroundSleep } from "./sleep-guard.ts";
 import {
 	evalRunningTasksMessage,
 	RUNNING_TASKS_CUSTOM_TYPE,
-	RUNNING_TASKS_EMPTY_MESSAGE,
 } from "./running-section.ts";
 import { buildToolDefs } from "./tools.ts";
 import type { TaskSnapshot, TaskStatus } from "./types.ts";
@@ -270,8 +269,11 @@ export default function pfTaskrunner(pi: ExtensionAPI): void {
 				runner.registry.running(),
 				sessionFileOf(ctx as ExtensionContext),
 			);
+			// 2026-12-12 用户令：空集合（含「非空→空」清空）永不注入，连
+			// <running_tasks>(none)</running_tasks> 空壳也不注；任务结束
+			// 知会由 task-completion 通知承担。
+			if (content === null) return;
 			if (content === lastRunningTasksSent) return; // 无变化：静默
-			if (lastRunningTasksSent === null && content === RUNNING_TASKS_EMPTY_MESSAGE) return;
 			lastRunningTasksSent = content;
 			return {
 				message: {
@@ -283,6 +285,27 @@ export default function pfTaskrunner(pi: ExtensionAPI): void {
 		} catch {
 			// fail-soft：求值失败本轮无消息，下轮重试
 		}
+	});
+
+	// ---- 模型视角只留最新一份（keep-latest，plan_mode 同款）----
+	// 变更驱动注入快照，但旧快照仍留在 transcript——不在 context 相滤除的话
+	// 模型会看到多版运行中列表（历史垃圾）。本钩子只留最后一条
+	// pf-running-tasks：上下文恒一条最新快照，与 plan_mode 的
+	// pf-plan-context keep-latest 同一手法。
+	pi.on("context", async (event) => {
+		const msgs = event.messages as Array<{ role?: string; customType?: string }>;
+		let lastIdx = -1;
+		for (let i = 0; i < msgs.length; i++) {
+			if (msgs[i]?.role === "custom" && msgs[i].customType === RUNNING_TASKS_CUSTOM_TYPE) {
+				lastIdx = i;
+			}
+		}
+		if (lastIdx < 0) return undefined;
+		return {
+			messages: msgs.filter(
+				(m, i) => !(m?.role === "custom" && m.customType === RUNNING_TASKS_CUSTOM_TYPE) || i === lastIdx,
+			),
+		};
 	});
 
 	pi.on("session_start", async (_event, ctx) => {

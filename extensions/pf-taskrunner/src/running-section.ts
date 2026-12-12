@@ -216,33 +216,33 @@ export function evalRunningTasksSection(
 }
 
 // ---------------------------------------------------------------------------
-// 消息频道（2026-12-12：节 → custom 消息）
+// 消息频道（2026-12-12：节 → custom 消息；同日定稿：plan mode 同款策略）
 // ---------------------------------------------------------------------------
-
-/** 空态消息内容（恒定形状：清场消息与面板空桶同构）。 */
-export const RUNNING_TASKS_EMPTY_MESSAGE = `<running_tasks>\n${EMPTY_STATE}\n</running_tasks>`;
 
 /**
  * 渲染**完整消息内容**：自己包 `<running_tasks>` 外壳（custom 消息没有 pi
- * 的自动外壳；标签名沿用节 key，PF 面板桶解析同构）。空态 = 恒定清场形状。
- * 纯函数：同输入恒同输出，是变更驱动「内容不变即静默」的前提。
+ * 的自动外壳；标签名沿用节 key，PF 面板桶解析同构）。**空集合返回 null
+ * （2026-12-12 用户令：清空不注入，连 xml tag 也不注入）**——调用方据此
+ * 跳过；非空纯函数同输入恒同输出，是变更驱动「内容不变即静默」的前提。
  */
 export function renderRunningTasksMessage(
 	shellRows: Array<Pick<TaskSnapshot, "taskId" | "command" | "startedAt">>,
 	subRows: SubagentRunningRow[],
-): string {
-	const inner = renderRunningTasks(shellRows, subRows);
-	return `<running_tasks>\n${inner}\n</running_tasks>`;
+): string | null {
+	if (shellRows.length === 0 && subRows.length === 0) return null;
+	return `<running_tasks>\n${renderRunningTasks(shellRows, subRows)}\n</running_tasks>`;
 }
 
 /**
  * 轮首求值（消息频道）：`evalRunningTasksSection` 同款数据面 + 外壳包装。
  * 调用方（index.ts before_agent_start）拿内容与上次已发快照比对，变化才
- * 注入 `{customType: RUNNING_TASKS_CUSTOM_TYPE, display: false, content}`。
+ * 注入 `{customType: RUNNING_TASKS_CUSTOM_TYPE, display: false, content}`；
+ * null = 空集合，永不注入。历史不积累由 context 钩子 keep-latest 承担
+ * （plan_mode 同款，index.ts）。
  */
 export function evalRunningTasksMessage(
 	runningShellRows: Array<Pick<TaskSnapshot, "taskId" | "command" | "startedAt">>,
 	sessionFile: string | undefined,
-): string {
+): string | null {
 	return renderRunningTasksMessage(runningShellRows, readSubagentRunningRows(sessionFile));
 }
