@@ -9,10 +9,9 @@
  *   （与 PF 面板停止钮同一实现）。
  *
  * 【实验 2026-12-11】list action 暂时注释，工具只剩 stop：防 agent 无意义
- * 反复调 list 烧 token。运行中任务的活性感知由事件链承担（095-1：派发回执
- * 带 taskId + 终态通知必达；095-2 决策 #16：状态快照消息整体下线——用户
- * 裁决「任务完成通知已给到 agent，不要添油加醋」），输出按需 read 文件。
- * 回退：全文件搜「【实验 2026-12-11】」。
+ * 反复调 list 烧 token。运行中任务的活性感知已由 `<running_tasks>` 状态消息
+ * 承担（095-2，集合变化即注入，2026-12-12 从系统提示词节迁移），
+ * 终态通知必达，输出按需 read 文件。回退：全文件搜「【实验 2026-12-11】」。
  *
  * 为何删 run_async（2026-12-06 对齐 zcode）：它是「手动后台化」，接管后同一件
  * 事自动发生；两个都能跑命令的出口只会诱发误选（模型曾把它当等待器用，
@@ -103,10 +102,10 @@ export function buildToolDefs(runner: TaskRunner): ToolDef[] {
 		label: "Bash BG Task",
 		// 【实验 2026-12-11】description 收成 stop-only，原文见下方注释
 		description:
-			"Stop one task that bash moved to the background (taskId required) and its whole process tree — the task is marked stopped before the kill (so a natural exit cannot win the race); finished tasks are a no-op. There is no list action: every task exit is pushed to you automatically as a notification, and finished output is read from the output file — do not call this for status checks.",
+			"Stop one task that bash moved to the background (taskId required) and its whole process tree — the task is marked stopped before the kill (so a natural exit cannot win the race); finished tasks are a no-op. There is no list action: every task exit is pushed to you automatically, running tasks arrive as `<running_tasks>` messages whenever the running set changes, and finished output is read from the output file — do not call this for status checks.",
 		/* —— 【实验 2026-12-11】原双 action 描述，回退时还原 ——
 		description:
-			"Two actions on tasks that bash moved to the background. action=list: status, elapsed, exit code, output size — the 20 most recent tasks; pass running_only=1 to list only still-running tasks. action=stop: stop one task (taskId required) and its whole process tree — the task is marked stopped before the kill (so a natural exit cannot win the race); finished tasks are a no-op. The list is an in-memory snapshot, microsecond-cheap, but it is still polling if you call it in a loop; wait for the exit notification instead — every task exit is pushed to you automatically, so you never need list for liveness; use list for terminal states and history only.",
+			"Two actions on tasks that bash moved to the background. action=list: status, elapsed, exit code, output size — the 20 most recent tasks; pass running_only=1 to list only still-running tasks. action=stop: stop one task (taskId required) and its whole process tree — the task is marked stopped before the kill (so a natural exit cannot win the race); finished tasks are a no-op. The list is an in-memory snapshot, microsecond-cheap, but it is still polling if you call it in a loop; wait for the notification instead. The latest running set arrives as a `<running_tasks>` message whenever it changes — rely on that message for liveness instead of calling list; use list for terminal states and history only.",
 		—— 实验注释结束 —— */
 		promptSnippet: "Stop one background task",
 		parameters: {
@@ -114,7 +113,7 @@ export function buildToolDefs(runner: TaskRunner): ToolDef[] {
 			properties: {
 				// 【实验 2026-12-11】action 只剩 stop；list 专属参数见下方注释
 				action: { type: "string", enum: ["stop"], description: "stop = kill one task's whole process tree (the only action; there is no list)." },
-				taskId: { type: "string", description: "action=stop: task id from a backgrounded bash receipt or an exit notification." },
+				taskId: { type: "string", description: "action=stop: task id from a backgrounded bash receipt or a `<running_tasks>` message." },
 				/* —— 【实验 2026-12-11】list 专属参数，回退时还原 ——
 				status: {
 					type: "string",

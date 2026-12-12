@@ -201,6 +201,16 @@ pub fn plugin_settings_dir() -> Option<PathBuf> {
     Some(d)
 }
 
+/// `<PF数据目录>/context-view/` — 模型上下文 dump 目录（095-2 决策 #17）：
+/// pf-taskrunner 的 `context_with_system` 钩子每次请求把模型真正收到的
+/// custom 条目原子覆盖写到 `<会话stem>.json`（env `PI_FLASH_CONTEXT_DIR`
+/// 指过来）；面板「定制消息」tab 直读。写前建目录（扩展侧 mkdirSync 同样兜底）。
+pub fn context_view_dir() -> Option<PathBuf> {
+    let d = ensure_dir()?.join("context-view");
+    let _ = std::fs::create_dir_all(&d);
+    Some(d)
+}
+
 /// `~/.pi-flash/registry-dump.mjs` — 注册表 dump 一次性脚本（每次 dump 重写）。
 pub fn registry_dump_script_file() -> Option<PathBuf> {
     file("registry-dump.mjs")

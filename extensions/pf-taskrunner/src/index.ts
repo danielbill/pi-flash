@@ -30,6 +30,12 @@ import { classifyNoopTick,
 	runningTasksSummary,
 } from "./noop-wait.ts";
 import { evaluateForegroundSleep } from "./sleep-guard.ts";
+import { extractContextView, writeContextView } from "./context-dump.ts";
+import {
+	evalRunningTasksMessage,
+	RUNNING_TASKS_CUSTOM_TYPE,
+	RUNNING_TASKS_EMPTY_MESSAGE,
+} from "./running-section.ts";
 import { buildToolDefs } from "./tools.ts";
 import type { TaskSnapshot, TaskStatus } from "./types.ts";
 
@@ -245,6 +251,56 @@ export default function pfTaskrunner(pi: ExtensionAPI): void {
 			return { block: true, reason: noopBlockReason(tick, verdict, runningDesc) };
 		}
 		// 第 1–2 次：放行执行，教学注由 bash-override 预算内完成时追加（annotateNoopTick）。
+	});
+
+	// 095-2【<running_tasks> 状态消息】——运行中任务的模型侧任务感知上下文。
+	// 2026-12-12 用户令：系统提示词节 → role:"custom" 消息（变更驱动）。依据：
+	// 探针实测节 patch 折进系统提示词区被模型当环境背景（与 <cwd> 同权重，
+	// 注意力低位），custom 消息落请求尾部紧贴用户消息；教训同源：plan_mode
+	// 提醒此前从未到达模型。纪律不变：数据非教学、静态字段零 churn、渲染
+	// 纯函数（running-section.ts 头注）。**变更驱动**：内容与上次已发一致则
+	// 静默（空转轮零消息），集合变化才注入一条 display:false 消息——频率
+	// = 任务起止次数，与旧节 patch 同频（095-2 §5 辨析同款例外：非过程流、
+	// 非事件订阅面）。轮首求值：轮中转后台的任务本轮不进（派发回执已带全
+	// 信息），下一轮快照变化自然出现。空态：仅在「非空→空」收尾时注一次
+	// 清场；开局即空不注（模型无需知道「没有任务」）。求值失败不阻塞轮启动。
+	let lastRunningTasksSent: string | null = null; // null = 本会话尚未发过状态
+	pi.on("before_agent_start", (_event, ctx) => {
+		try {
+			const content = evalRunningTasksMessage(
+				runner.registry.running(),
+				sessionFileOf(ctx as ExtensionContext),
+			);
+			if (content === lastRunningTasksSent) return; // 无变化：静默
+			if (lastRunningTasksSent === null && content === RUNNING_TASKS_EMPTY_MESSAGE) return;
+			lastRunningTasksSent = content;
+			return {
+				message: {
+					customType: RUNNING_TASKS_CUSTOM_TYPE,
+					display: false,
+					content,
+				},
+			};
+		} catch {
+			// fail-soft：求值失败本轮无消息，下轮重试
+		}
+	});
+
+	// 095-2 决策 #17【模型上下文 dump】（2026-12-12 用户令：「面板上不是 agent
+	// 看到的信息都去掉」）：数据面 = `context_with_system`——runner.js 请求期
+	// 变换的最后一步（`context` 处理器 keep-latest 滤旧已跑完），这里的
+	// messages 就是发给 provider 的最终集合，且 role:"custom"/customType 原样
+	// 保留（wire 层 convertToLlm 才把 custom 折成 user——before_provider_request
+	// 太晚，分不出哪条是定制消息）。每次请求把 custom 条目全量原子覆盖写一份
+	// JSON（永远只有最新一份 = 零历史堆积；落盘流水口径的脏根因）。env 未设
+	// 不写（独立跑 pi 零影响）；只读不改 messages（返回 undefined = 原样透传）。
+	pi.on("context_with_system", (event, ctx) => {
+		const dir = process.env.PI_FLASH_CONTEXT_DIR;
+		if (!dir) return undefined;
+		const view = extractContextView(event.messages);
+		if (!view) return undefined;
+		writeContextView(dir, sessionFileOf(ctx as ExtensionContext), view);
+		return undefined;
 	});
 
 	pi.on("session_start", async (_event, ctx) => {

@@ -1,17 +1,16 @@
 //! 定制消息面板（095-2，2026-12-12 用户令）：系统提示词面板的第二页 tab。
 //!
-//! 「定制消息」= transcript 里所有 `role:"custom"` 条目（pi.sendMessage /
-//! before_agent_start message 落盘形态 + compaction 信封），含被 transcript
-//! 三路径滤出不渲染的 agent-only 消息（task-completion / pf-plan-context…）
-//! ——本面板是它们唯一的人的可见面。
+//! **只显示 agent 看到的信息**（决策 #17，2026-12-12 用户令「面板上不是 agent
+//! 看到的信息都去掉」）：数据面 = pf-taskrunner `context_with_system` 钩子
+//! dump 的模型上下文（`pi_link::sessions::ContextView`）——runner.js 请求期
+//! 变换的最后一步，`context` 处理器 keep-latest 滤旧已跑完，这里的消息集合
+//! 就是发给 provider 的最终集合。面板列出其中全部 `role:"custom"` 条目
+//! （pf-running-tasks / task-completion / pf-plan-context…），每条带在最终
+//! 集合里的下标；模型没收到的旧快照不会出现（会话落盘流水口径已废除——
+//! 那是「曾经存在过什么」，不是「模型收到什么」）。
 //!
-//! **pf-running-tasks 不入列（2026-12-12 用户裁决「这是状态区，不是消息区，
-//! 不要添油加醋」）**：任务状态快照消息已整体下线（095-2 决策 #16），历史
-//! 会话残留的条目在此同样滤除；任务生命周期由事件链承载（派发回执 +
-//! task-completion 终态必达通知），面板只收真消息。
-//!
-//! 数据面 = `pi_link::sessions::read_custom_messages` 后台扫盘（打开 tab /
-//! 会话文件变化时），120ms 泵 mtime 门控重扫（tasks/agent/index.rs）。
+//! dump 每次请求原子覆盖（永远只有最新一份），文件几 KB，面板打开即读；
+//! 120ms 泵 mtime 门控重读（tasks/agent/index.rs）。
 
 use gpui::{SharedString, div, prelude::*, px, relative, rgb};
 
@@ -22,30 +21,26 @@ use crate::i18n::tr;
 
 pub(super) fn custom_msgs_panel(chat: &Chat, t: &Theme) -> gpui::AnyElement {
     let scanning = chat.aux.custom_msgs_scanning;
-    // pf-running-tasks 状态快照不入列（决策 #16：状态区内容不混消息区；
-    // 历史会话残留同样滤除）
-    let msgs: Vec<_> = chat
-        .aux
-        .custom_msgs
-        .iter()
-        .filter(|m| m.custom_type != crate::session::messages::RUNNING_TASKS_CUSTOM)
-        .collect();
-    let empty = msgs.is_empty();
-    // psp 同款外层：flex_1 + min_w_0 撑满 body 弹性区（缺 flex_1 = 收缩到
-    // 内容宽，2026-12-12 用户指出「消息面板不是全宽」的根因）
-    let mut col = div().flex_1().min_w_0().min_h_0().flex().flex_col();
+    let view = chat.aux.custom_msgs.as_ref();
+    let empty = view.map(|v| v.entries.is_empty()).unwrap_or(true);
+    // psp 同款外层：flex_1 + min_w_0 撑满 body 弹性区（缺 flex_1 = 收缩到内容宽）
+    let col = div().flex_1().min_w_0().min_h_0().flex().flex_col();
 
-    // —— 定制消息倒序列表（最新在最上）——
     let mut list = div().flex().flex_col();
     if empty {
         let empty_text = if scanning {
             "…".to_string()
+        } else if view.is_none() {
+            tr("session.custom_msgs_no_request").to_string()
         } else {
             tr("session.custom_msgs_empty").to_string()
         };
         list = list.child(empty_state(&empty_text, t, true));
     } else {
-        for rec in msgs.iter().rev() {
+        let v = view.unwrap_or_else(|| unreachable!("empty=false 蕴含 view=Some"));
+        // 帧头：最近请求时刻 + 模型消息总数（定位用：下面每条的下标以它为分母）
+        list = list.child(frame_head(&v.ts, v.total, v.entries.len(), t));
+        for rec in v.entries.iter().rev() {
             list = list.child(msg_row(rec, t));
         }
     }
@@ -87,10 +82,9 @@ pub(super) fn custom_msgs_panel(chat: &Chat, t: &Theme) -> gpui::AnyElement {
     .into_any_element()
 }
 
-/// 单条消息：头行（时间 + customType + 仅模型徽标）+ 正文全文。
-fn msg_row(rec: &pi_link::sessions::CustomMsgEntry, t: &Theme) -> gpui::AnyElement {
-    let stamp = rec
-        .timestamp
+/// 帧头：`最近请求 HH:MM:SS · 模型消息 N 条 · 定制 M 条`（小字一行）。
+fn frame_head(ts: &Option<String>, total: usize, custom: usize, t: &Theme) -> gpui::AnyElement {
+    let stamp = ts
         .as_deref()
         // ISO 8601 前 19 位 = "YYYY-MM-DDTHH:MM:SS"，T 换空格；其余原样
         .map(|s| {
@@ -101,6 +95,31 @@ fn msg_row(rec: &pi_link::sessions::CustomMsgEntry, t: &Theme) -> gpui::AnyEleme
             }
         })
         .unwrap_or_else(|| "—".to_string());
+    div()
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .mb(px(8.))
+        .child(
+            div()
+                .text_size(crate::appearance::ui_size(11.))
+                .text_color(rgb(t.text_muted))
+                .child(SharedString::from(
+                    tr("session.custom_msgs_head").to_string(),
+                )),
+        )
+        .child(
+            div()
+                .text_size(crate::appearance::ui_size(11.))
+                .font_family(crate::editor::markdown::MONO_FAMILY)
+                .text_color(rgb(t.text_muted))
+                .child(SharedString::from(format!("{stamp} · {total} / {custom}"))),
+        )
+        .into_any_element()
+}
+
+/// 单条消息：头行（最终集合下标 + customType + 仅模型徽标）+ 正文全文。
+fn msg_row(rec: &pi_link::sessions::ContextViewEntry, t: &Theme) -> gpui::AnyElement {
     let color = crate::appearance::theme::bucket_color(pi_link::transcript::SystemBucket::Plugins);
     let mut head = div()
         .flex()
@@ -109,8 +128,9 @@ fn msg_row(rec: &pi_link::sessions::CustomMsgEntry, t: &Theme) -> gpui::AnyEleme
         .child(
             div()
                 .text_size(crate::appearance::ui_size(11.))
+                .font_family(crate::editor::markdown::MONO_FAMILY)
                 .text_color(rgb(t.text_muted))
-                .child(SharedString::from(stamp)),
+                .child(SharedString::from(format!("#{}", rec.idx))),
         )
         .child(
             div()

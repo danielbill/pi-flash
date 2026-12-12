@@ -427,7 +427,8 @@ impl Chat {
             Some(Dialog::SessionInfo { kind })
         };
         // 打开即最新（系统提示词/工具声明走 transcript 重放）；定制消息页
-        // 数据面是扫盘，打开且停在 tab 1（重开面板记住 tab）时补一次扫
+        // 数据面是模型上下文 dump，打开且停在 tab 1（重开面板记住 tab）时
+        // 补一次读
         if !was_open && kind == crate::TopPanel::System && self.aux.sysprompt_tab == 1 {
             self.scan_custom_msgs(cx);
         }
@@ -440,7 +441,7 @@ impl Chat {
     }
 
     /// 系统提示词面板切 tab（2026-12-12）：0 = 系统提示词，1 = 定制消息。
-    /// 切到 1 时触发一次后台扫盘（打开面板时记住的 tab 也由重开入口补扫）。
+    /// 切到 1 时触发一次后台读（打开面板时记住的 tab 也由重开入口补读）。
     pub(crate) fn sysprompt_set_tab(&mut self, tab: u8, cx: &mut Context<Self>) {
         self.aux.sysprompt_tab = tab;
         if tab == 1 {
@@ -449,11 +450,11 @@ impl Chat {
         cx.notify();
     }
 
-    /// 定制消息后台扫盘（token_probe 同款 cx.spawn + background_executor）：
-    /// 读会话文件提取全部 custom 条目（`read_custom_messages`），整体替换
-    /// `aux.custom_msgs`。防重入：`custom_msgs_scanning` 期间跳过；跨会话
-    /// 防污染：记录扫盘时会话文件，泵侧 mtime 门控同会话才重扫。面板关着
-    /// / tab≠1 时零开销。
+    /// 定制消息后台读（token_probe 同款 cx.spawn + background_executor）：
+    /// 读模型上下文 dump（pf-taskrunner `context_with_system` 钩子写的几 KB
+    /// JSON，`read_context_view`），整体替换 `aux.custom_msgs`。防重入：
+    /// `custom_msgs_scanning` 期间跳过；跨会话防污染：记录读时会话文件，泵侧
+    /// mtime 门控同会话才重读。面板关着 / tab≠1 时零开销。
     pub(crate) fn scan_custom_msgs(&mut self, cx: &mut Context<Self>) {
         if self.aux.custom_msgs_scanning {
             return;
@@ -461,12 +462,16 @@ impl Chat {
         let Some(session_file) = self.rt().read(cx).file.clone() else {
             return;
         };
+        let Some(dir) = pi_link::paths::context_view_dir() else {
+            return;
+        };
+        let path = pi_link::sessions::context_view_path(&dir, &session_file);
         self.aux.custom_msgs_scanning = true;
-        self.aux.custom_msgs_session = Some(session_file.clone());
+        self.aux.custom_msgs_session = Some(session_file);
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move { pi_link::sessions::read_custom_messages(&session_file, 500) })
+                .spawn(async move { pi_link::sessions::read_context_view(&path) })
                 .await;
             let _ = this.update(cx, |c, cx| {
                 c.aux.custom_msgs = result;
