@@ -444,11 +444,36 @@ impl Chat {
             let owner = self.agent_tasks.owner.clone();
             self.agent_tasks.index.set_deep(owner.as_deref());
         }
-        // 系统提示词面板开着也深读属主 + 行变化重绘（实况桶，2026-12-10）
+        // 系统提示词面板开着也深读属主 + 行变化重绘（实况块，2026-12-10；
+        // 095-2 2026-12-12：实况块迁到面板第二页 tab「定制消息」，
+        // sysinfo_open 口径不变）。tab=1 时另带定制消息列表：mtime 门控
+        // 后台重扫（节流 2s，扫盘中不重入）——live 新 custom 消息 2s 内
+        // 进列表，面板关着/tab≠1 零开销。
         let sysinfo_open = self.session_info_open(crate::TopPanel::System);
         if sysinfo_open && !self.agent_tasks.open {
             let owner = self.agent_tasks.owner.clone();
             self.agent_tasks.index.set_deep(owner.as_deref());
+        }
+        if sysinfo_open
+            && self.aux.sysprompt_tab == 1
+            && !self.aux.custom_msgs_scanning
+            && now_ms - self.aux.custom_msgs_scan_ms >= 2000
+        {
+            self.aux.custom_msgs_scan_ms = now_ms;
+            if let Some(f) = self.rt().read(cx).file.clone() {
+                if self.aux.custom_msgs_session.as_deref() == Some(f.as_path()) {
+                    let mtime = std::fs::metadata(&f)
+                        .and_then(|m| m.modified())
+                        .ok()
+                        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                        .map(|d| d.as_millis() as i64)
+                        .unwrap_or(0);
+                    if mtime != self.aux.custom_msgs_mtime {
+                        self.aux.custom_msgs_mtime = mtime;
+                        self.scan_custom_msgs(cx);
+                    }
+                }
+            }
         }
         let sessions = self.agent_tasks_probe_set();
         let out = self.agent_tasks.index.tick(&sessions, now_ms, false, &live);

@@ -42,9 +42,10 @@ pub(crate) fn session_info_dialog(
         TopPanel::System => tr("session.system_prompt"),
         TopPanel::Tools => tr("system_prompt.tool_definitions"),
     };
-    // 左导航位：工具面板放工具名列表（设置弹窗左导航同款），系统提示词没有
+    // 左导航位：工具面板放工具名列表；系统提示词面板放两页 tab（2026-12-12
+    // 用户令：定制消息从系统提示词视图分离——两类消息不混一页）
     let nav = match kind {
-        TopPanel::System => None,
+        TopPanel::System => Some(sysprompt_nav(chat, weak, t)),
         TopPanel::Tools => Some(tool_list(
             chat,
             weak,
@@ -53,9 +54,10 @@ pub(crate) fn session_info_dialog(
         )),
     };
     let body = match kind {
-        TopPanel::System => {
-            system_prompt_panel(sys.as_ref(), chat, weak, &chat.aux.sysprompt_scroll, t, cx)
-        }
+        TopPanel::System => match chat.aux.sysprompt_tab {
+            1 => custom_msgs_panel(chat, t, cx),
+            _ => system_prompt_panel(sys.as_ref(), chat, weak, &chat.aux.sysprompt_scroll, t),
+        },
         TopPanel::Tools => tool_detail(
             selected_tool(chat, sys.as_ref().map(|s| s.tools.as_slice())),
             sys.as_ref().map(|s| s.tools.as_slice()),
@@ -76,6 +78,61 @@ pub(crate) fn session_info_dialog(
         .justify_center()
         .child(crate::ui::overlay::big_card(&title, nav, body, t, dismiss))
         .into_any_element()
+}
+
+/// 系统提示词面板左导航 = 两页 tab（工具面板左列表同款行样式：
+/// border_l_2 accent 高亮 + bg_selected；点击切 aux.sysprompt_tab，
+/// 切到「定制消息」页触发一次后台扫盘）。
+fn sysprompt_nav(chat: &Chat, weak: &gpui::WeakEntity<Chat>, t: &Theme) -> gpui::AnyElement {
+    let active_tab = chat.aux.sysprompt_tab;
+    let mut col = div()
+        .w(px(200.))
+        .flex_shrink_0()
+        .bg(rgb(t.nav))
+        .rounded_bl(px(10.))
+        .border_r_1()
+        .border_color(gpui::rgba(crate::appearance::theme::border_alpha(t, 0x66)))
+        .flex()
+        .flex_col()
+        .p(px(8.));
+    for (ix, label) in [
+        (0u8, tr("session.system_prompt")),
+        (1, tr("session.tab_custom_msgs")),
+    ] {
+        let active = active_tab == ix;
+        let weak = weak.clone();
+        col = col.child(
+            div()
+                .id(SharedString::from(format!("sysprompt-tab-{ix}")))
+                .flex()
+                .items_center()
+                .px(px(10.))
+                .mb(px(1.))
+                .py(px(7.5))
+                .border_l_2()
+                .border_color(if active {
+                    rgb(t.accent)
+                } else {
+                    gpui::rgba(0x00000000)
+                })
+                .rounded(px(8.))
+                .text_size(crate::appearance::ui_size(12.))
+                .text_color(rgb(if active { t.text } else { t.text_muted }))
+                .when(active, |d| {
+                    d.bg(rgb(t.bg_selected))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                })
+                .cursor_pointer()
+                .hover(|s| s.bg(rgb(t.bg_hover)).text_color(rgb(t.text)))
+                .on_mouse_down(gpui::MouseButton::Left, move |_, _, cx| {
+                    let _ = weak.update(cx, |c, cx| {
+                        c.sysprompt_set_tab(ix, cx);
+                    });
+                })
+                .child(SharedString::from(label.to_string())),
+        );
+    }
+    col.into_any_element()
 }
 
 /// 当前选中的工具：`tool_sel` 命中就用它，否则回落分组排序后的全局首项
@@ -108,9 +165,11 @@ fn empty_state(text: &str, t: &Theme, padded: bool) -> gpui::AnyElement {
     el.into_any_element()
 }
 
+mod custom_msgs;
 mod system_prompt;
 mod tools;
 
+use self::custom_msgs::custom_msgs_panel;
 use self::system_prompt::system_prompt_panel;
 use self::tools::{tool_detail, tool_list};
 

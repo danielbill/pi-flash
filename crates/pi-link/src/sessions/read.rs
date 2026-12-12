@@ -260,6 +260,97 @@ fn read_tail_window(path: &Path, tail_bytes: u64, max: usize) -> Vec<Value> {
     messages
 }
 
+/// 面板消费的定制消息条目（文件序 = 时间正序；095-2 面板「定制消息」tab）。
+#[derive(Debug, Clone, PartialEq)]
+pub struct CustomMsgEntry {
+    /// 原样时间串（ISO 8601 / RFC3339 常见；展示层截断，不在此解析时区）
+    pub timestamp: Option<String>,
+    pub custom_type: String,
+    pub display: bool,
+    pub content: String,
+}
+
+/// 定制消息全量提取（095-2 面板 tab「定制消息」数据面，2026-12-12）：
+/// 流式逐行扫全会话文件（128KB BufReader，同 [`count_message_entries`] 口径），
+/// 收集两类 custom 条目——
+/// - `{"type":"message","message":{"role":"custom",...}}`（replay 信封形态，
+///   compaction 摘要等）
+/// - `{"type":"custom_message",...}`（pi.sendMessage / before_agent_start
+///   message 落盘形态：pf-plan-context / pf-running-tasks / task-completion…）
+/// 坏行跳过；`max` 封顶时丢最旧（保最新）。custom 消息低频（任务起止/计划
+/// 切换），全文件扫描只在面板打开/会话文件变化时发生（后台线程，铁律：
+/// 热路径禁同步重活）。
+pub fn read_custom_messages(path: &Path, max: usize) -> Vec<CustomMsgEntry> {
+    use std::io::BufRead;
+    let Ok(file) = std::fs::File::open(path) else {
+        return Vec::new();
+    };
+    let mut out: Vec<CustomMsgEntry> = Vec::new();
+    let mut line = Vec::new();
+    let mut reader = std::io::BufReader::with_capacity(128 * 1024, file);
+    loop {
+        line.clear();
+        match reader.read_until(b'\n', &mut line) {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {
+                let Ok(v) = crate::json::parse_value(&String::from_utf8_lossy(&line)) else {
+                    continue;
+                };
+                if let Some(e) = custom_msg_entry(&v) {
+                    out.push(e);
+                }
+            }
+        }
+    }
+    if out.len() > max {
+        out.drain(..out.len() - max);
+    }
+    out
+}
+
+/// 单行识别：两种形态取字段；其余行返回 None。
+fn custom_msg_entry(v: &serde_json::Value) -> Option<CustomMsgEntry> {
+    let ty = v.get("type")?.as_str()?;
+    // 信封形态看内层 message；custom_message 条目本身就是 payload
+    let m = if ty == "message" {
+        let m = v.get("message")?;
+        if m.get("role").and_then(|r| r.as_str()) != Some("custom") {
+            return None;
+        }
+        m
+    } else if ty == "custom_message" {
+        v
+    } else {
+        return None;
+    };
+    let content = match m.get("content") {
+        Some(serde_json::Value::String(s)) => s.clone(),
+        Some(serde_json::Value::Array(blocks)) => blocks
+            .iter()
+            .filter_map(|b| b.get("text").and_then(|t| t.as_str()))
+            .collect::<Vec<_>>()
+            .join(""),
+        _ => String::new(),
+    };
+    let timestamp = m
+        .get("timestamp")
+        .and_then(|t| match t {
+            serde_json::Value::String(s) => Some(s.clone()),
+            serde_json::Value::Number(n) => Some(n.to_string()),
+            _ => None,
+        });
+    Some(CustomMsgEntry {
+        timestamp,
+        custom_type: m
+            .get("customType")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string(),
+        display: m.get("display").and_then(|x| x.as_bool()).unwrap_or(true),
+        content,
+    })
+}
+
 /// Byte-level probe: occurrences of the compact `"type":"message"` marker.
 /// Message *text* can contain the literal (false positives), so this is only
 /// a cheap upper bound for the leaf-chain integrity check — a false positive

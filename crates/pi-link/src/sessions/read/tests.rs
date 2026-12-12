@@ -351,3 +351,51 @@ fn leaf_two_pass_cycle_guard_terminates() {
 
     std::fs::remove_file(&path).ok();
 }
+
+#[test]
+fn read_custom_messages_two_shapes_and_bad_lines() {
+    // 095-2 面板「定制消息」tab：两种 custom 条目形态 + 坏行跳过 + max 丢最旧
+    let root = temp_root("custom-msgs");
+    let body = concat!(
+        r#"{"type":"session","version":3,"id":"cm1","cwd":"/w"}"#,
+        "\n",
+        // 形态一：custom_message 落盘条目（pi.sendMessage / before_agent_start）
+        r#"{"type":"custom_message","customType":"pf-running-tasks","content":"<running_tasks>\n(none)\n</running_tasks>","display":false,"id":"a1","timestamp":"2026-12-12T04:15:31.656Z"}"#,
+        "\n",
+        // 半行坏 JSON（崩溃残留）——跳过不炸
+        r#"{"type":"custom_message","customType":"broken""#,
+        "\n",
+        // 形态二：message 信封内 role=custom（compaction 摘要等）
+        r#"{"type":"message","id":"m1","parentId":"a1","timestamp":"2026-12-12T05:00:00.000Z","message":{"role":"custom","customType":"compaction","content":"summary text"}}"#,
+        "\n",
+        // 非 custom 的 message 信封不收
+        r#"{"type":"message","id":"m2","parentId":"m1","message":{"role":"user","content":"hi"}}"#,
+        "\n",
+        // 未知 type 不收
+        r#"{"type":"plan-mode-state","data":{}}"#,
+        "\n",
+    );
+    let path = write_session(&root, "D:\\proj-a", "cm1", body);
+
+    let all = read_custom_messages(&path, 100);
+    assert_eq!(all.len(), 2, "两种形态各收一条，其余跳过");
+    assert_eq!(all[0].custom_type, "pf-running-tasks");
+    assert!(!all[0].display);
+    assert!(all[0].content.contains("<running_tasks>"));
+    assert_eq!(
+        all[0].timestamp.as_deref(),
+        Some("2026-12-12T04:15:31.656Z")
+    );
+    assert_eq!(all[1].custom_type, "compaction");
+    assert_eq!(all[1].content, "summary text");
+
+    // max 封顶：丢最旧保最新
+    let newest = read_custom_messages(&path, 1);
+    assert_eq!(newest.len(), 1);
+    assert_eq!(newest[0].custom_type, "compaction");
+
+    // 缺失文件 → 空
+    assert!(read_custom_messages(&root.join("nope.jsonl"), 10).is_empty());
+
+    std::fs::remove_file(&path).ok();
+}
