@@ -327,11 +327,15 @@ impl std::ops::Deref for WrapSnapshot {
 }
 
 impl WrapSnapshot {
-    /// zed WrapSnapshot::new：直通快照（单 isomorphic 或空）。摘要直取
-    /// fold 树输出摘要（O(1)——tab 不改行数，longest_row 随 fold 摘要）。
+    /// zed WrapSnapshot::new：直通快照（单 isomorphic 或空）。zed 的 extent =
+    /// tab_snapshot.text_summary()（**tab 域**）；整文 lines = (行数, 末行
+    /// 展开列) = max_point().0（tab 不增行，O(1)）——fold 树摘要的 fold 域
+    /// 列少计 tab 展开差，直接入树会让光标/渲染换算偏移（crash
+    /// 1797071382 同族根因）。其余字段随 fold 摘要（树换算只消费 lines）。
     fn new(tab_snapshot: TabSnapshot) -> Self {
         let mut transforms = SumTree::default();
-        let extent = tab_snapshot.fold_snapshot.text_summary();
+        let mut extent = tab_snapshot.fold_snapshot.text_summary();
+        extent.lines = tab_snapshot.max_point().0;
         if extent.lines != FoldSpacePoint::default() {
             transforms.push(WTransform::isomorphic(extent), ());
         }
@@ -860,7 +864,20 @@ fn tab_text_summary_points(tab: &TabSnapshot, range: Range<TabPoint>) -> TextSum
     }
     let input_start = tab.tab_point_to_fold_point(range.start, Bias::Left).0;
     let input_end = tab.tab_point_to_fold_point(range.end, Bias::Right).0;
-    tab.fold_snapshot.text_summary_for_range(input_start..input_end)
+    let input_summary = tab.fold_snapshot.text_summary_for_range(input_start..input_end);
+    // zed text_summary_for_range 对齐（tab_map.rs:238）：lines = **tab 空间
+    // Point 差**，fold 域 lines 必须丢弃——tab 展开列差（tab→多空格）不能
+    // 从 fold 字节列反推，fold 域列会让树 input 累计少计展开差，row_info
+    // 按污染列切 expand_row 展开文本 → 切进多字节字符中间（crash
+    // 1797071382：tools.ts tab 缩进 + em-dash 行，byte 617 非边界）。
+    // longest_row 沿 fold 摘要（zed 同款）。
+    TextSummary {
+        lines: range.end.0 - range.start.0,
+        first_line_chars: input_summary.first_line_chars,
+        last_line_chars: input_summary.last_line_chars,
+        longest_row: input_summary.longest_row,
+        len: input_summary.len,
+    }
 }
 
 // ---------- 测试（构树直测 + 假 wrap_line 闭包，无文本系统依赖） ----------
@@ -907,6 +924,26 @@ mod tests {
             }
         }
         ws.transforms = tree;
+    }
+
+    /// 假 wrap_line：每 20 字节一个切点（对齐字符边界），续行缩进 12。
+    fn fake_wrapper(line: &str, _w: gpui::Pixels) -> Vec<gpui::Boundary> {
+        let mut bounds = Vec::new();
+        let mut ix = 20;
+        while ix < line.len() {
+            while ix < line.len() && !line.is_char_boundary(ix) {
+                ix += 1;
+            }
+            if ix >= line.len() {
+                break;
+            }
+            bounds.push(gpui::Boundary {
+                ix,
+                next_indent: 12,
+            });
+            ix += 20;
+        }
+        bounds
     }
 
     /// 单行 "hello world"（11 字节），col 5 折、缩进 2：
@@ -1023,6 +1060,125 @@ mod tests {
         assert_eq!(wp, WrapPoint::new(3, 1));
         let off = ws.to_point(WrapPoint::new(3, 1), Bias::Right);
         assert_eq!(off, FoldSpacePoint::new(1, 3));
+    }
+
+    /// 复现 crash-1797071382 回归：update 的 gap 段 lines 必须 **tab 域**
+    /// （zed text_summary_for_range 对齐）。tab 缩进行 + em-dash：先全量
+    /// rewrap，再部分编辑中段行（gap = 字头 tab 缩进行）→ 遍历 row_info
+    /// 模拟 element.rs:930 切片，断言 seg 落字符边界。未对齐时 gap 段
+    /// lines 用 fold 域列（tab 按 1 字节计），树累计少计展开差，后续行
+    /// 的 seg_end 切进 em-dash 中间 → panic。
+    #[test]
+    fn test_update_gap_lines_tab_domain() {
+        // 8 行 tab 缩进（tab_width 4，展开 12 空格）+ 末行长行含 em-dash
+        let mut text = String::new();
+        for i in 0..8 {
+            text.push_str(&format!("\t\t\tfn filler_line_{}() {{}}\n", i));
+        }
+        text.push_str(
+            "\t\t\t\"long tail with em dash — here — and plenty more content to keep wrapping across several segments\"\n",
+        );
+        let mut ws = WrapSnapshot::new(tab_snap(&text));
+
+        // 先全量 rewrap（等价 set_wrap_width 的全量重建）
+        let tab = ws.tab_snapshot.clone();
+        let range = TabPoint::new(0, 0)..tab.max_point();
+        ws.update(tab, &vec![TabEdit { old: range.clone(), new: range }], px(300.), &mut fake_wrapper);
+
+        // 双 edit：行 4 与行 6 各改一行，中间行 5 未编辑 → update 的 gap
+        // 段 = 行 4..6（真实崩溃形状：多段 fold_edits → 多 TabEdit）。
+        // 单 edit 时 gap 条件恒 false，踩不到这条路径。
+        let mut new_text = String::new();
+        for i in 0..8 {
+            if i == 4 {
+                new_text.push_str("\t\t\tfn filler_line_4_now_much_longer_edited() {}\n");
+            } else if i == 6 {
+                new_text.push_str("\t\t\tfn filler_line_6_also_edited_longer() {}\n");
+            } else {
+                new_text.push_str(&format!("\t\t\tfn filler_line_{}() {{}}\n", i));
+            }
+        }
+        new_text.push_str(
+            "\t\t\t\"long tail with em dash — here — and plenty more content to keep wrapping across several segments\"\n",
+        );
+        let new_tab = tab_snap(&new_text);
+        let tab_edits = vec![
+            TabEdit {
+                old: TabPoint::new(4, 0)..TabPoint::new(5, 0),
+                new: TabPoint::new(4, 0)..TabPoint::new(5, 0),
+            },
+            TabEdit {
+                old: TabPoint::new(6, 0)..TabPoint::new(7, 0),
+                new: TabPoint::new(6, 0)..TabPoint::new(7, 0),
+            },
+        ];
+        ws.update(new_tab, &tab_edits, px(300.), &mut fake_wrapper);
+
+        // 模拟 element.rs:930：每个显示行按 row_info 段切 expand_row 文本
+        let max_row = ws.max_point().row();
+        assert!(max_row > 8, "应有 wrap 段产生（max_row={max_row}）");
+        for row in 0..max_row {
+            let info = ws.row_info(row);
+            let row_text = ws.tab_snapshot.expand_row(info.tab_row).text;
+            let seg_start = info.seg_start as usize;
+            let seg_end = info.seg_end as usize;
+            assert!(
+                seg_start <= seg_end && seg_end <= row_text.len(),
+                "row {row}: seg {seg_start}..{seg_end} 越界（len={}）",
+                row_text.len()
+            );
+            assert!(
+                row_text.is_char_boundary(seg_start),
+                "row {row}: seg_start {seg_start} 非字符边界"
+            );
+            assert!(
+                row_text.is_char_boundary(seg_end),
+                "row {row}: seg_end {seg_end} 非字符边界（len={}）",
+                row_text.len()
+            );
+        }
+
+        // 完备不变量：树中每个 wrap 变换的 input 起点（TabPoint）必须等于
+        // fake_wrapper 对展开行文本的重放真切点。gap 段 lines 若是 fold 域
+        // （tab 按 1 字节计），树行界列被毒成 (6,19) 非行首（0）——后续全部
+        // 切点列漂移 +19，本断言确定性红。
+        let mut expected: std::collections::BTreeMap<u32, Vec<u32>> = Default::default();
+        let tab_max = ws.tab_snapshot.max_point().row();
+        for row in 0..tab_max {
+            let text = ws.tab_snapshot.expand_row(row).text;
+            let line = format!("{}\n", text);
+            for b in fake_wrapper(&line, px(300.)) {
+                expected.entry(row).or_default().push(b.ix as u32);
+            }
+        }
+        let mut got: std::collections::BTreeMap<u32, Vec<u32>> = Default::default();
+        let mut cur = ws
+            .transforms
+            .cursor::<Dimensions<WrapPoint, TabPoint>>(());
+        cur.seek(&WrapPoint::new(0, 0), Bias::Right);
+        while let Some(t) = cur.item() {
+            if !t.is_isomorphic() {
+                let tp = cur.start().1;
+                got.entry(tp.row()).or_default().push(tp.column());
+            }
+            cur.next();
+        }
+        assert_eq!(got, expected, "树切点列必须与 wrap 重放一致（tab 域）");
+    }
+
+    /// WrapSnapshot::new 的 extent 必须 tab 域（zed：tab_snapshot.text_summary()）
+    /// ——tab 文本的直通树 iso 末行列 = 展开长；fold 域则少计 tab 展开差。
+    #[test]
+    fn test_new_extent_tab_domain() {
+        // "\t\t\taxy"：fold 行 8 字节（3 tab + 3 字符），tab 展开 15（12 空格 + axy）；
+        // 单行文本 lines.row = 0，末行列 = 15 即 tab 域（fold 域会是 8）
+        let ws = WrapSnapshot::new(tab_snap("\t\t\taxy"));
+        let sum = ws.transforms.summary();
+        assert_eq!(sum.input.lines, FoldSpacePoint::new(0, 15));
+        assert_eq!(sum.output.lines, FoldSpacePoint::new(0, 15));
+        // 直通树 row_info 首段 seg_end = 展开行长（兜底独立算，双保险）
+        let info = ws.row_info(0);
+        assert_eq!(info.seg_end, 15);
     }
 
     /// dqjd S2 回归：完整 sync 管线（fold writer → tab sync → wrap update）

@@ -1264,3 +1264,33 @@
   直调成功、`tmp/mcp` 里 draft-N.json 原地保留（不再出现会话路径名的新 json）。
 - 附带教训：子代理拿不到工具时会自行「修配置」（改全局文件）——任务 prompt 应明示
   「禁改 `~/.pi/agent/mcp.json`」；根治方向是任务工具面守卫（另案）。
+
+## editor：wrap map 树被 fold 域行摘要毒化 → 渲染切段落在多字节字符中间 panic（2026-12-12 修，待真机验收）
+
+- 现象：dev 实例打开全局搜索框（083）状态下编辑 `extensions/pf-taskrunner/src/tools.ts`，
+  删除工具 description 长行（含两个全角破折号 —）时整 app 崩溃 ×2。panic 原文
+  `panicked at vendor\gpui-component\src\input\element.rs:930:52: byte index 617 is not a
+  char boundary; it is inside '—'`，CrashDumps 留有两份 dmp。同族 4 例历史崩溃
+  （11-19 两例 + Nov 22 两例，签名 `input/element.rs:936` char boundary，见上文 426 行备注）
+  一并收口——都是同一根因的不同落点。
+- 根因：`WrapMap::sync`/`WrapSnapshot::new` 的行摘要域**没对齐 zed**。zed 全管线以
+  tab 空间为域（`WrapChunks` 流式按字符累计、`text_summary_for_range` 的 lines =
+  tab 域差）；PF 搬运时 `tab_text_summary_points` 把 `lines` 写成 `fold_snapshot 的
+  Point 差`（tab 按 1 字节计）——多段编辑的 gap 段（未编辑行）行界列被毒化，树中
+  后续所有 wrap 切点列累计漂移「tab 展开差」；`WrapSnapshot::new` 的 extent 同病
+  （直取 fold 树摘要，zed 用 `tab_snapshot.text_summary()`）。渲染侧 element.rs:930
+  按 `row_info` 的 seg_end 切展开行文本，漂移后的切点落在 '—' 字节中间 panic。
+  渲染切段本身与 zed 等价，锅在上游树。
+- 修法：wrap_map.rs 两处对齐——① `tab_text_summary_points` 的 lines 改为
+  `range.end.0 - range.start.0`（tab 域差，first/last line chars 仍沿 fold 树摘要，
+  维度换算只消费 lines）；② `WrapSnapshot::new` 的 extent.lines = tab
+  `max_point().0`（O(1) 取 tab 域末行列，行数 tab/fold 同）。测试
+  `test_update_gap_lines_tab_domain`（双 edit gap + 树切点 vs wrap 重放完备不变量）
+  与 `test_new_extent_tab_domain`；red 验证：还原修复后树切点 = 真值 − 9（行 5
+  tab 展开差），确定性红。
+- 备注：zed `WrapSnapshot.interpolated` 标记属异步 rewrap 排程，PF 同步 rewrap
+  无需对齐。测试依赖 `vendor/gpui-component/Cargo.toml` 尾部 `[patch.crates-io]
+  gpui = { path = "../gpui" }`（主仓构建走 workspace patch 不受影响，独立
+  cargo test 对齐 vendored gpui）。
+- 验收：cargo test wrap_map 10 例全绿 / cargo check -p app 绿；真机：搜索框
+  打开状态下编辑 tools.ts 长行（含全角标点）不再崩（待用户复验）。

@@ -307,3 +307,7 @@ type_complexity = "allow"
 [lints.clippy.style]
 level = "allow"
 priority = -1
+
+# 独立跑测试时对齐 vendored gpui（主仓 workspace 构建时此段被忽略）
+[patch.crates-io]
+gpui = { path = "../gpui" }
