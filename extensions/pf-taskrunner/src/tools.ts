@@ -102,7 +102,7 @@ export function buildToolDefs(runner: TaskRunner): ToolDef[] {
 		label: "Bash BG Task",
 		// 【实验 2026-12-11】description 收成 stop-only，原文见下方注释
 		description:
-			"Stop one task that bash moved to the background (taskId required) and its whole process tree — the task is marked stopped before the kill (so a natural exit cannot win the race); finished tasks are a no-op. There is no list action: every task exit is pushed to you automatically, running tasks arrive as `<running_tasks>` messages whenever the running set changes, and finished output is read from the output file — do not call this for status checks.",
+			"Stop one task that bash moved to the background (taskId required) and its whole process tree — the task is marked stopped before the kill. Every task exit is pushed to you automatically and finished output is read from the output file.",
 		/* —— 【实验 2026-12-11】原双 action 描述，回退时还原 ——
 		description:
 			"Two actions on tasks that bash moved to the background. action=list: status, elapsed, exit code, output size — the 20 most recent tasks; pass running_only=1 to list only still-running tasks. action=stop: stop one task (taskId required) and its whole process tree — the task is marked stopped before the kill (so a natural exit cannot win the race); finished tasks are a no-op. The list is an in-memory snapshot, microsecond-cheap, but it is still polling if you call it in a loop; wait for the notification instead. The latest running set arrives as a `<running_tasks>` message whenever it changes — rely on that message for liveness instead of calling list; use list for terminal states and history only.",
@@ -212,7 +212,7 @@ export function backgroundReceipt(
 		// 2026-12-06 用户定版：「结束回合等唤醒」提到第二段
 		// 【实验 2026-12-11】「Use bash_bg_task or」摘掉：工具已无 list，留着只会诱导
 		// 模型来查状态吃错误。原句：`Use bash_bg_task or read the output file on demand, never in a poll loop.`
-		"The system wake cannot be missed: so end your turn now and do real work, or just wait for further user instruction. There is nothing you can call to pass the time; no-op calls (echo, true, short sleeps) wait for nothing and only burn turns. Read the output file on demand, never in a poll loop.",
+		"The system wake cannot be missed: so end your turn now and do real work, or just wait for further user instruction. Running tasks arrive as `<running_tasks>` messages whenever the running set changes. There is nothing you can call to pass the time; no-op calls (echo, true, short sleeps) wait for nothing and only burn turns. Read the output file on demand, never in a poll loop.",
 		`command: ${shortCommand(snap.command, 200)}`,
 		`output: ${snap.outputPath}`,
 		`timeout: ${opts.timeoutMs === undefined ? `${DEFAULT_TASK_TIMEOUT_MS / 60_000} min (default)` : fmtDuration(opts.timeoutMs)} — auto-stopped and notified on expiry.`,

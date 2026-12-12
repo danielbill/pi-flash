@@ -425,9 +425,11 @@ fn psp_ctrl_bar(chat: &Chat, weak: &gpui::WeakEntity<Chat>, t: &'static Theme) -
                 )),
         )
         .child(
-            // 最大化（单钮语义）：本面板填满，文件树收起到操作栏；拖分隔线
-            // 即退出最大态。Alt+1 = 同一键（082 全局绑定，chip 反查 keymap）。
-            // 与搜索/列表切换同入显影组（自动隐藏，见 autohide 头注）
+            // 最大化（单钮 max↔min 两态切换）：min 态（只剩控制栏）或
+            // 常态点击 → 本面板填满、文件树收起到控制栏（max）；max 态
+            // 再点 → 本面板收到只剩控制栏（min）。回平分态拖分隔线。
+            // Alt+1 = 同一键（082 全局绑定，chip 反查 keymap）。与搜索/
+            // 列表切换同入显影组（自动隐藏，见 autohide 头注）
             autohide(
                 btn("psp-panel-max", t.text_dim, t.text)
                     .w(px(26.))
@@ -437,9 +439,11 @@ fn psp_ctrl_bar(chat: &Chat, weak: &gpui::WeakEntity<Chat>, t: &'static Theme) -
             .with_tip_action("psp.maximize_session_list", &crate::MaximizeSessionList)
             .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                 let _ = w_max.update(cx, |c, cx| {
-                    c.layout.files_min = true;
-                    c.layout.sess_min = false;
-                    // 最大化态立即落盘（不必等关窗，防异常退出丢失）
+                    // max↔min 两态直切，不落平分态：max → min，min/常态 → max
+                    let was_max = c.layout.files_min;
+                    c.layout.files_min = !was_max;
+                    c.layout.sess_min = was_max;
+                    // 状态立即落盘（不必等关窗，防异常退出丢失）
                     c.persist_ui();
                     cx.notify();
                 });
