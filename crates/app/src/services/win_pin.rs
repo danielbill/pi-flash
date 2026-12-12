@@ -19,6 +19,11 @@
 //! 3. 自愈：扫任务栏固定区（`User Pinned\TaskBar`），凡指向版本化载荷
 //!    目录的 pi-flash lnk（已死或行将就死）都把目标改写到稳定入口——
 //!    老用户的坏 pin 升级后**原地复活**，无需重新固定。
+//! 4. 死链形态二（2026-12 实录）：npm 安装根整体搬迁（node 目录改名
+//!    `node-v24.21.0-win-x64` → `node`），旧 pin/开始菜单 lnk 目标全灭，
+//!    而 lnk 自身不指向版本化目录——自愈谓词多认一种「目标文件已不存在」
+//!    的死链；开始菜单入口存在但目标死了也原地改写（ explorer 固定认领
+//!    同 AUMID 现成 lnk，入口死链会让认领永远领到死）。
 //!
 //! 纪律：debug 构建与非安装布局一概不碰文件系统快捷方式（开发跑多少遍都
 //! 不许动用户的开始菜单/任务栏）；失败只打 stderr 日志，绝不影响启动。
@@ -115,14 +120,21 @@ fn set_process_aumid() {
 }
 
 /// 确保开始菜单有稳定入口 lnk（缺了才建；npm 更新只换 `payload\` 内容
-/// 不换路径，已建的恒有效，不必每次重写）。
+/// 不换路径，已建的恒有效，不必每次重写）。已有但目标死了（安装根搬迁，
+/// 见 `dead_pi_flash_target`）则原地改写—— explorer 固定认领同 AUMID 的
+/// 现成 lnk，入口是死链时认领永远领到死。
 fn ensure_start_menu_shortcut() {
     let Some(target) = crate::services::updater::stable_entry_exe() else {
         return;
     };
     let Some(lnk) = start_menu_lnk() else { return };
     if lnk.exists() {
-        return;
+        match read_shortcut_target(&lnk) {
+            // 能读到且文件还活着：好的，不重写
+            Some(t) if Path::new(t.trim()).is_file() => return,
+            // 读不到（损坏）或目标已死：落到下面的改写路径
+            _ => {}
+        }
     }
     if let Some(parent) = lnk.parent() {
         let _ = std::fs::create_dir_all(parent);
@@ -133,9 +145,13 @@ fn ensure_start_menu_shortcut() {
     }
 }
 
-/// 自愈历史坏 pin：任务栏固定区里凡指向**版本化载荷目录**的 pi-flash lnk
-/// （目录已被 cleanup 删掉 = 死链；还在 = 下次更新必死）都把目标改写到
-/// 稳定入口。其余快捷方式（含指向稳定入口/开发 exe 的）一律不碰。
+/// 自愈历史坏 pin：任务栏固定区里凡满足以下之一的 pi-flash lnk 都把目标
+/// 改写到稳定入口——
+/// - 指向**版本化载荷目录**（目录已被 cleanup 删掉 = 死链；还在 = 下次更新
+///   必死）；
+/// - 目标文件已不存在的死链（安装根整体搬迁/卸载残留，
+///   见 `dead_pi_flash_target`）。
+/// 其余快捷方式（含指向稳定入口/开发 exe 的活链）一律不碰。
 fn repair_taskbar_pins() {
     let Some(dir) = taskbar_pin_dir() else { return };
     let Some(stable) = crate::services::updater::stable_entry_exe() else {
@@ -149,10 +165,10 @@ fn repair_taskbar_pins() {
         if !matches!(p.extension(), Some(ext) if ext.eq_ignore_ascii_case("lnk")) {
             continue;
         }
-        if read_shortcut_target(&p)
-            .filter(|t| pin_points_at_versioned_payload(t, &stable))
-            .is_some()
-        {
+        let needs_repair = read_shortcut_target(&p).is_some_and(|t| {
+            pin_points_at_versioned_payload(&t, &stable) || dead_pi_flash_target(&t, &stable)
+        });
+        if needs_repair {
             match write_shortcut(&p, &stable) {
                 Ok(()) => notify_shell(&p),
                 Err(err) => eprintln!("[win-pin] {} 修复失败：{err}", p.display()),
@@ -194,6 +210,24 @@ fn read_shortcut_target(lnk: &Path) -> Option<String> {
         let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
         (len > 0).then(|| String::from_utf16_lossy(&buf[..len]))
     })
+}
+
+/// 死链形态二：exe 名是 pi-flash.exe、目标文件已不存在（npm 安装根整体
+/// 搬迁/重装后的残留，如 `node-v24.21.0-win-x64\` → `node\`）、又不是稳定
+/// 入口本身。目标还活着的 lnk 不归本谓词管（活链若行将就死由
+/// `pin_points_at_versioned_payload` 管；开发 exe 一律不碰）。
+fn dead_pi_flash_target(target: &str, stable: &Path) -> bool {
+    let t = Path::new(target.trim());
+    if !t
+        .file_name()
+        .is_some_and(|n| n.eq_ignore_ascii_case("pi-flash.exe"))
+    {
+        return false;
+    }
+    if crate::services::workspace::same_path(t, stable) {
+        return false;
+    }
+    !t.is_file()
 }
 
 /// 写/改写一个 .lnk：目标与图标 = exe，附 AUMID 属性（explorer 认领固定
@@ -346,5 +380,34 @@ mod tests {
             !pin_points_at_versioned_payload(r"D:\pkg\update.tmp-del-1234\pi-flash.exe", stable),
             "清理中转目录不是版本段"
         );
+    }
+
+    /// 死链形态二回归锁：目标文件已不存在的 pi-flash lnk 要修；稳定入口
+    /// 自身、别的名字、目标还活着的一律不碰。
+    #[test]
+    fn pin_dead_target_scope() {
+        let dir = std::env::temp_dir().join(format!("pf-winpin-dead-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let stable = dir.join("payload").join("pi-flash.exe");
+        std::fs::create_dir_all(stable.parent().unwrap()).unwrap();
+        std::fs::write(&stable, b"x").unwrap();
+
+        // 安装根整体搬迁：目标不存在 → 修
+        assert!(dead_pi_flash_target(
+            r"D:\softwares\node-v24.21.0-win-x64\pi-flash\payload\pi-flash.exe",
+            &stable
+        ));
+        // 稳定入口自身恒不碰（死活都不碰）
+        assert!(!dead_pi_flash_target(stable.to_str().unwrap(), &stable));
+        // 别的 exe 名不碰
+        assert!(!dead_pi_flash_target(r"D:\gone\other.exe", &stable));
+        // 目标还活着的不归本谓词管（活链行将就死由版本化目录谓词管）
+        let alive = dir.join("payload-old").join("pi-flash.exe");
+        std::fs::create_dir_all(alive.parent().unwrap()).unwrap();
+        std::fs::write(&alive, b"x").unwrap();
+        assert!(!dead_pi_flash_target(alive.to_str().unwrap(), &stable));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
