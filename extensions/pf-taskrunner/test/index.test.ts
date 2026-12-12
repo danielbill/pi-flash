@@ -304,14 +304,20 @@ test("结算发 task-completion custom message：display:false、appendEntry + t
 		assert.match(String(fake.messages[0].message.content), new RegExp(taskId));
 		assert.deepEqual(fake.messages[0].options, { deliverAs: "steer" });
 
-		// 结算：completion（triggerTurn）；清空快照不发（用户令：清空不注入）
-		await waitFor(() => fake.messages.length === 2);
+		// 结算：completion（triggerTurn）；随后 N→0 发空壳清除信号（实况
+		// 口径：content="" 的 pf-running-tasks，面板收到即撤下旧快照；
+		// 模型侧由 context 钩子滤空壳）
+		await waitFor(() => fake.messages.length === 3);
 		const sent = fake.messages[1];
 		assert.equal(sent.message.customType, "task-completion");
 		assert.equal(sent.message.display, false);
 		assert.match(String(sent.message.content), new RegExp(taskId));
 		assert.equal((sent.message.details as { taskId: string }).taskId, taskId);
 		assert.deepEqual(sent.options, { triggerTurn: true });
+		const hollow = fake.messages[2];
+		assert.equal(hollow.message.customType, "pf-running-tasks", "结算后发空壳清除信号");
+		assert.equal(String(hollow.message.content), "");
+		assert.deepEqual(hollow.options, { deliverAs: "steer" });
 		assert.equal(fake.entries[0]?.type, "task-settled");
 		assert.equal((fake.entries[0]?.data as { taskId: string }).taskId, taskId);
 		assert.equal(fake.notices.length, 1);

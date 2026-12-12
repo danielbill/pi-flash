@@ -311,8 +311,9 @@ test("before_agent_start: 变更驱动消息——开局空不注入、首见注
 		);
 		assert.equal(call(), undefined);
 
-		// 非空 → 空（两任务都收尾）→ 永不注入（2026-12-12 用户令：清空
-		// 不注入，连 xml 空壳也不注；结束知会由 task-completion 承担）
+		// 非空 → 空（两任务都收尾）→ 轮首兑底臂静默（2026-12-12 实况口径：
+		// 清空信号 = 变化点 pushRunningTasks 发 content 空壳，面板收到即撤
+		// 下旧快照；模型侧由 context 钩子滤空壳；轮首兑底不重复发）
 		taskrunnerDiagnostics.runner.stop("task_wire1-aaaa");
 		new TaskLedger(ledgerPathForSession(sessionFile)).appendRaw({
 			type: "settled",
@@ -321,7 +322,7 @@ test("before_agent_start: 变更驱动消息——开局空不注入、首见注
 			status: "completed",
 			outputBytes: 0,
 		});
-		assert.equal(call(), undefined, "清空后必须静默");
+		assert.equal(call(), undefined, "清空后轮首兑底静默");
 		assert.equal(call(), undefined);
 	} finally {
 		tmp.cleanup();
@@ -356,6 +357,28 @@ test("context 钩子: keep-latest——多条 pf-running-tasks 只留最后一�
 	);
 	assert.deepEqual(out.messages[3], msgs[5], "留下的是最后一条");
 	assert.equal(out.messages.length, 4);
+	// 空壳（content 空串）= 面板清除信号，不进模型上下文：滤除后
+	// keep-latest 只留最后一条非空。
+	const hollow = await (
+		handler as (e: unknown) => Promise<{ messages: unknown[] } | undefined>
+	)({
+		messages: [
+			mk(0, "user"),
+			{ role: "custom", customType: rt, content: "<tasks>a</tasks>" },
+			{ role: "custom", customType: rt, content: "" },
+		],
+	});
+	assert.deepEqual(
+		hollow!.messages.filter((m: { customType?: string }) => m.customType === rt).length,
+		1,
+		"空壳滤除，只留最后一条非空",
+	);
+	assert.deepEqual(hollow!.messages[1], { role: "custom", customType: rt, content: "<tasks>a</tasks>" });
+	// 只剩空壳（无非空快照）：全部滤除，返回空壳后的表（无 running 条目）
+	const onlyHollow = await (
+		handler as (e: unknown) => Promise<{ messages: unknown[] } | undefined>
+	)({ messages: [mk(0, "user"), { role: "custom", customType: rt, content: "" }] });
+	assert.deepEqual(onlyHollow!.messages.length, 1, "空壳全滤，仅剩非 running 条目");
 	// 无 pf-running-tasks：原样透传（undefined = 不改）
 	assert.equal(
 		await (handler as (e: unknown) => Promise<unknown>)({

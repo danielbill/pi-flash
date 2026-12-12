@@ -129,6 +129,23 @@ export default function planModeExtension(pi: ExtensionAPI): void {
 		ctx.sessionManager.appendCustomEntry(ENTRY_TYPE, { enabled: planEnabled });
 	}
 
+	/** OFF 锚点即时注入（2026-12-12 用户令「计划模式取消要能看见」）：
+	 * 原机制 pendingOffNotice 只在下轮 before_agent_start 兑现——取消发生
+	 * 时模型在跑（steer 排队）或用户看面板（PF 实况），都要等到下一轮。
+	 * 改为 OFF 瞬间 sendMessage steer：流式中注入当轮，空闲时落盘下轮
+	 * 可见；成功即清 pendingOffNotice（失败保留，下轮兑底）。 */
+	function pushOffNotice(): void {
+		try {
+			pi.sendMessage(
+				{ customType: CONTEXT_TYPE, display: false, content: "Plan mode is off now." },
+				{ deliverAs: "steer" },
+			);
+			pendingOffNotice = false;
+		} catch {
+			// 注入失败不阻断：pendingOffNotice 保留，下轮 before_agent_start 兑底
+		}
+	}
+
 	/** present_plan 声明态跟随计划态（2026-11-09 用户裁决）。工具以
 	 * exposure:"deferred" 恒注册（--tools 点名）但注册/刷新**永不**自动激活
 	 * ——本函数是声明态唯一开关（deferred 对 setActiveTools 仍可声明）。
@@ -290,6 +307,7 @@ When the plan is complete (and only then), call the '${PLAN_TOOL}' tool with the
 					pendingOffNotice = true;
 					persist(ctx);
 					syncToolExposure(pi); // 批准即退出计划态 → 声明随收
+					pushOffNotice();
 					broadcast(ctx);
 					return {
 						content: [{
@@ -340,9 +358,12 @@ When the plan is complete (and only then), call the '${PLAN_TOOL}' tool with the
 			const arg = (args ?? "").trim().toLowerCase();
 			const next = arg === "on" ? true : arg === "off" ? false : !planEnabled;
 			if (next !== planEnabled) {
-				if (!next) pendingOffNotice = true;
+				if (!next) {
+					pendingOffNotice = true;
+					settle("rejected"); // 关闭时若有挂起等待，先放行
+					pushOffNotice();
+				}
 				planEnabled = next;
-				if (!planEnabled) settle("rejected"); // 关闭时若有挂起等待，先放行
 				persist(ctx);
 			}
 			syncToolExposure(pi); // no-op 翻转也同步（自愈漂移）

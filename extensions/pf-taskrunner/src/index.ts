@@ -266,23 +266,28 @@ export default function pfTaskrunner(pi: ExtensionAPI): void {
 	// 静默，集合变化才注入一条 display:false 消息。**注入点（同日定稿）**：
 	// 变化点主动（任务派发 onStarted / 结算 onSettled 后，sendMessage steer
 	// 通道——轮首求值看不到轮内变化，短任务全程无求值点、模型零感知的
-	// 真机教训）+ 轮首 before_agent_start 兑底（没变化仍静默）。空集合（含
-	// 「非空→空」清空）永不注入，连 <running_tasks>(none)</running_tasks>
-	// 空壳也不注；任务结束知会由 task-completion 通知承担。求值失败不阻塞。
+	// 真机教训）+ 轮首 before_agent_start 兑底（没变化仍静默）。**集合
+	// N→0 清空时发一条空壳（content=""）作为清除信号**：PF 面板收到
+	// 即撤下旧快照（2026-12-12 用户令：面板=实况，不残留历史注入）；
+	// 模型侧由 context 钩子滤空壳，不增加噪音。任务结束知会仍由
+	// task-completion 通知承担。求值失败不阻塞。
 	let lastRunningTasksSent: string | null = null; // null = 本会话尚未发过状态
 	/** 变化点主动注入（steer：快照是状态补充，不负责唤醒——唤醒是
-	 * task-completion 的职责）。空集合不发；与上次已发一致不发。 */
+	 * task-completion 的职责）。空集合：曾发过非空 → 发空壳清除信号；
+	 * 与上次已发一致不发。 */
 	const pushRunningTasks = (ctx: ExtensionContext): void => {
 		try {
 			const content = evalRunningTasksMessage(
 				runner.registry.running(),
 				sessionFileOf(ctx),
 			);
-			if (content === null) return;
 			if (content === lastRunningTasksSent) return;
 			lastRunningTasksSent = content;
+			// 空集合（eval → null）：曾发过非空快照 → 发空壳撤下面板旧快照
+			// （模型侧 context 钩子滤空壳，不进上下文）。
+			const body = content ?? "";
 			pi.sendMessage(
-				{ customType: RUNNING_TASKS_CUSTOM_TYPE, display: false, content },
+				{ customType: RUNNING_TASKS_CUSTOM_TYPE, display: false, content: body },
 				{ deliverAs: "steer" },
 			);
 		} catch {
@@ -316,21 +321,33 @@ export default function pfTaskrunner(pi: ExtensionAPI): void {
 	// pf-running-tasks：上下文恒一条最新快照，与 plan_mode 的
 	// pf-plan-context keep-latest 同一手法。
 	pi.on("context", async (event) => {
-		const msgs = event.messages as Array<{ role?: string; customType?: string }>;
+		const msgs = event.messages as Array<{
+			role?: string;
+			customType?: string;
+			content?: unknown;
+		}>;
+		// 空壳（content 为空）= 面板清除信号，不进模型上下文；余下仍只留
+		// 最后一条非空快照（keep-latest）。
+		const isEmptyBody = (m: { content?: unknown }): boolean => {
+			const c = m.content;
+			if (typeof c === "string") return c.length === 0;
+			if (!Array.isArray(c)) return true;
+			return !c.some(
+				(b) => b && typeof b === "object" && typeof (b as { text?: unknown }).text === "string" && (b as { text: string }).text.length > 0,
+			);
+		};
+		const isRunning = (m: { role?: string; customType?: string }): boolean =>
+			m.role === "custom" && m.customType === RUNNING_TASKS_CUSTOM_TYPE;
+		const keep = msgs.filter((m) => !(isRunning(m) && isEmptyBody(m)));
 		let lastIdx = -1;
-		for (let i = 0; i < msgs.length; i++) {
-			if (msgs[i]?.role === "custom" && msgs[i].customType === RUNNING_TASKS_CUSTOM_TYPE) {
-				lastIdx = i;
-			}
+		for (let i = 0; i < keep.length; i++) {
+			if (isRunning(keep[i])) lastIdx = i;
 		}
-		if (lastIdx < 0) return undefined;
+		if (keep.length === msgs.length && lastIdx < 0) return undefined;
 		return {
-			messages: msgs.filter(
-				(m, i) => !(m?.role === "custom" && m.customType === RUNNING_TASKS_CUSTOM_TYPE) || i === lastIdx,
-			),
+			messages: keep.filter((m, i) => !isRunning(m) || i === lastIdx),
 		};
 	});
-
 	pi.on("session_start", async (_event, ctx) => {
 		// bash 接管（zcode auto_on_timeout 等价物）：与模型写法无关地释放 turn。
 		// 注册只需一次；`PI_FLASH_BASH_BUDGET=0` 为紧急回落开关（不注册 = 内置行为）。

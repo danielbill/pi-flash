@@ -97,11 +97,12 @@ fn task_completion_msg_is_hidden_from_transcript(cx: &mut TestAppContext) {
     });
 }
 
-// ---- 095-2 定制消息面板拦截器（2026-12-12）：滤除只管 transcript，面板
-// ---- 必须含 agent 实际收到的全部定制消息（含 internal/agent-only）。
+// ---- 095-2 定制消息面板拦截器（2026-12-12）：滤除只管 transcript，
+// ---- 拦截臂照收全部定制消息；面板 = 活跃状态镜像（同日用户定调），
+// ---- 事件型（completion/compaction/branch）收到即滤出，不显示。
 
 /// live 臂：internal（pf-plan-context）/agent-only（task-completion）被
-/// transcript 滤除，但拦截器照收——面板 = agent 实际上下文。
+/// transcript 滤除，但拦截器照收；面板只留状态类（plan），事件型滤出。
 #[gpui::test]
 fn interceptor_captures_filtered_out_custom(cx: &mut TestAppContext) {
     let rt = cx.new(|_| {
@@ -120,18 +121,19 @@ fn interceptor_captures_filtered_out_custom(cx: &mut TestAppContext) {
     feed_custom(&rt, cx, Some("normal-ext"), true, None);
     rt.read_with(cx, |r, _| {
         assert_eq!(r.messages.len(), 1, "只有 normal-ext 进 transcript");
-        assert_eq!(r.custom_msgs.len(), 3, "拦截器三条全收（滤除点之前）");
+        assert_eq!(
+            r.custom_msgs.len(),
+            1,
+            "拦截臂照收三类，面板实况口径只留状态注入"
+        );
         assert_eq!(r.custom_msgs[0].custom_type, "pf-plan-context");
-        assert_eq!(r.custom_msgs[1].custom_type, "task-completion");
-        assert!(!r.custom_msgs[1].display);
-        assert_eq!(r.custom_msgs[2].custom_type, "normal-ext");
-        assert!(r.custom_msgs[2].display);
+        assert!(!r.custom_msgs[0].display);
     });
 }
 
-/// 快照臂：compactionSummary / branchSummary（convertToLlm 送 LLM、此前
-/// 落兜底丢弃的两类）照铸面板条目；整表重建（project_rpc_messages）
-/// 同步清空重铸，不与 live 残留叠加。
+/// 快照臂：compactionSummary / branchSummary 照铸拦截臂收到，但实况
+/// 口径下面板只留状态注入；整表重建（project_rpc_messages）同步清空
+/// 重铸，不与 live 残留叠加。
 #[gpui::test]
 fn snapshot_rebuild_captures_compaction_and_branch_summary(cx: &mut TestAppContext) {
     let rt = cx.new(|_| {
@@ -151,19 +153,11 @@ fn snapshot_rebuild_captures_compaction_and_branch_summary(cx: &mut TestAppConte
     rt.read_with(cx, |r, _| {
         assert_eq!(
             r.custom_msgs.len(),
-            3,
-            "compaction/custom/branch 三条；live 残留被重建清空"
+            1,
+            "compaction/branch 事件型不进面板；custom 状态注入留单条；live 残留被重建清空"
         );
-        assert_eq!(r.custom_msgs[0].custom_type, "compaction");
-        assert_eq!(r.custom_msgs[0].content, "kept a..b");
-        assert!(
-            r.custom_msgs[0].display,
-            "非 custom role 无 display 字段，默认 true"
-        );
-        assert_eq!(r.custom_msgs[1].custom_type, "pf-running-tasks");
-        assert_eq!(r.custom_msgs[2].custom_type, "branch_summary");
-        assert_eq!(r.custom_msgs[2].content, "forked at c");
-        assert_eq!(r.custom_msgs[2].ts, Some(4000));
+        assert_eq!(r.custom_msgs[0].custom_type, "pf-running-tasks");
+        assert_eq!(r.custom_msgs[0].content, "<tasks/>");
     });
 }
 
@@ -177,6 +171,7 @@ fn keep_latest_types_dedup_to_snapshot(cx: &mut TestAppContext) {
         r.sound_on = false;
         r
     });
+    // 实况口径：面板 = 活跃状态镜像；completion 是一次性事件，不进面板。
     for (ty, text) in [
         ("pf-plan-context", "plan v1"),
         ("pf-running-tasks", "<tasks>a</tasks>"),
@@ -195,21 +190,30 @@ fn keep_latest_types_dedup_to_snapshot(cx: &mut TestAppContext) {
             .collect();
         assert_eq!(
             tys,
-            vec![
-                "pf-plan-context",
-                "task-completion",
-                "pf-running-tasks",
-                "task-completion"
-            ],
-            "plan/run 保持最新一份，completion 不去重"
+            vec!["pf-plan-context", "pf-running-tasks"],
+            "状态注入恒单条最新；completion 事件型不进面板"
         );
         assert_eq!(r.custom_msgs[0].content, "plan v2");
-        assert_eq!(r.custom_msgs[2].content, "<tasks>b</tasks>");
+        assert_eq!(r.custom_msgs[1].content, "<tasks>b</tasks>");
     });
-    // 快照重建同口径：整表铸后 keep-latest
+    // 空壳 = 清除信号：任务集合 N→0，扩展发 content 空的 pf-running-tasks，
+    // 面板收到即撤下旧快照（不残留历史注入）。
+    feed_custom_text(&rt, cx, "pf-running-tasks", "");
+    rt.read_with(cx, |r, _| {
+        let tys: Vec<&str> = r
+            .custom_msgs
+            .iter()
+            .map(|m| m.custom_type.as_str())
+            .collect();
+        assert_eq!(tys, vec!["pf-plan-context"], "空壳撤下旧快照");
+    });
+    // 快照重建同口径：磁盘重放含历史 completion + 空壳 + plan×2，
+    // 铸后只留最后一次非空状态。
     let msgs = vec![
         serde_json::json!({"role":"custom","customType":"pf-plan-context","content":"plan old","timestamp":1}),
-        serde_json::json!({"role":"custom","customType":"pf-plan-context","content":"plan new","timestamp":2}),
+        serde_json::json!({"role":"custom","customType":"task-completion","content":"task 0 done","timestamp":2}),
+        serde_json::json!({"role":"custom","customType":"pf-running-tasks","content":"","timestamp":3}),
+        serde_json::json!({"role":"custom","customType":"pf-plan-context","content":"plan new","timestamp":4}),
     ];
     rt.update(cx, |r, cx| r.project_rpc_messages(msgs, cx));
     rt.read_with(cx, |r, _| {

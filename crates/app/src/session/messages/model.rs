@@ -682,36 +682,33 @@ pub(crate) fn custom_msg_rec_from_parts(
     }
 }
 
-/// 模型上下文恒只留最新一份的定制消息类型（keep-latest，与扩展侧
-/// context 钩子对齐）：pf-plan-context（031-1 plan_mode.ts）、
-/// pf-running-tasks（095-2 taskrunner index.ts）——扩展在 convertToLlm
-/// 组装时滤旧留新，面板必须同口径，否则面板显示落盘历史 ≠ agent
-/// 实际看到的单条快照（2026-12-12 用户否决「面板=历史」）。
-pub(crate) const KEEP_LATEST_CUSTOM_TYPES: &[&str] = &["pf-plan-context", "pf-running-tasks"];
+/// 面板口径 = **活跃状态注入的实时镜像**（2026-12-12 用户定调，否决
+/// 「面板=历史」）：只有两类状态注入进面板，各自恒单条最新；**content
+/// 为空的空壳 = 清除信号**（扩展在状态消失时发：任务集合 N→0、计划
+/// 模式关闭），收到即从面板撤下——面板不残留已失效的历史快照。
+/// 其余定制消息（task-completion 完成通知、compaction/branch_summary
+/// 结构事件、旧注入流水）一律不进面板：它们是一次性事件，不是状态。
+pub(crate) const SNAPSHOT_CUSTOM_TYPES: &[&str] = &["pf-plan-context", "pf-running-tasks"];
 
-/// keep-latest 去重：同类型只留最后一条（保序，其余原样）。整表铸臂
-/// （nav/pool/restore）铸完后调一次；逐条收臂（live/快照入口）由
-/// `SessionRuntime::record_custom_msg` 在 push 后调。
-pub(crate) fn dedup_keep_latest(recs: &mut Vec<CustomMsgRec>) {
-    for ty in KEEP_LATEST_CUSTOM_TYPES {
-        let Some(last) = recs.iter().rposition(|r| r.custom_type == *ty) else {
-            continue;
-        };
-        let mut out = Vec::with_capacity(recs.len());
-        for (i, r) in recs.iter().enumerate() {
-            if r.custom_type == *ty && i != last {
-                continue;
-            }
-            out.push(r.clone());
+/// 面板快照铸形（record 逐条收臂与整表铸臂共用）：对 SNAPSHOT 类型
+/// 「空壳=清除、非空=恒单条最新」；其余类型全滤（不进面板）。
+pub(crate) fn snapshot_filter(recs: Vec<CustomMsgRec>) -> Vec<CustomMsgRec> {
+    let mut out: Vec<CustomMsgRec> = Vec::new();
+    for r in recs {
+        if !SNAPSHOT_CUSTOM_TYPES.contains(&r.custom_type.as_str()) {
+            continue; // 事件型消息不进面板
         }
-        *recs = out;
+        out.retain(|x| x.custom_type != r.custom_type); // 恒单条：先撤旧
+        if !r.content.is_empty() {
+            out.push(r); // 空壳 = 清除信号：只撤不补
+        }
     }
+    out
 }
 
-/// 整表铸臂（nav/pool/restore）统一收口：collect 后 keep-latest 去重。
-pub(crate) fn deduped(mut recs: Vec<CustomMsgRec>) -> Vec<CustomMsgRec> {
-    dedup_keep_latest(&mut recs);
-    recs
+/// 兼容旧名：整表铸臂收口（nav/pool/restore）。
+pub(crate) fn deduped(recs: Vec<CustomMsgRec>) -> Vec<CustomMsgRec> {
+    snapshot_filter(recs)
 }
 
 /// custom 消息 content 字段提取：string 直取；块数组取全部 text 块拼接

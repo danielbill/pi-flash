@@ -201,10 +201,14 @@ mod tests {
             "pf-plan",
             "present_plan",
             "session_start",
-            // 2026-12-07 关闭告知：/plan off 与批准都置 notice，关闭后首轮注入 OFF
+            // 2026-12-07 关闭告知：/plan off 与批准都置 notice；
+            // 2026-12-12 升级：OFF 瞬间即时 steer 注入 OFF 锚点（流式
+            // 当轮可见，非流式落盘下轮可见），成功即清 notice，
+            // 失败保留由下轮 before_agent_start 兑底
             "let pendingOffNotice = false;",
-            "if (!next) pendingOffNotice = true;",
-            "pendingOffNotice = false;",
+            "pendingOffNotice = true;",
+            "pushOffNotice();",
+            "function pushOffNotice(): void {",
             "Plan mode is off now.",
         ] {
             assert!(PLAN_MODE_TS.contains(needle), "missing {needle}");
