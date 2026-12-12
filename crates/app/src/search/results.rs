@@ -213,9 +213,12 @@ pub(crate) fn view(
     // 083-B：段输入件懒建要 window；宿主每帧随 item 闭包传入
     // （weak 必须克隆为 owned —— item 闭包 'static，借 param 会被拒）
     let weak_host = weak.clone();
-    results_shell(t, weak, &list, &scrollbar, gpui::list(
-        list.clone(),
-        move |ix, window, cx| match blocks.get(ix) {
+    results_shell(
+        t,
+        weak,
+        &list,
+        &scrollbar,
+        gpui::list(list.clone(), move |ix, window, cx| match blocks.get(ix) {
             Some(block) => {
                 let mut frame = EditFrame {
                     weak: &weak_host,
@@ -235,8 +238,8 @@ pub(crate) fn view(
                 )
             }
             None => div().into_any_element(),
-        },
-    ))
+        }),
+    )
     // list 自身要 flex_1 从父列拿高度（Auto 尺寸下会被布局成 0 高）
     .flex_1()
     .min_h_0()
@@ -265,12 +268,18 @@ fn results_shell(
         // 083-B 面板 action（键位见 main.rs）：alt-enter = 跳转活跃命中
         // （Zed OpenExcerpts）；Esc（段输入件 vendor escape() propagate 到
         // 这里）= 聚焦查询框（Zed ToggleFocus 结果→查询方向）
-        .on_action(move |_: &crate::SearchOpenExcerpt, _window: &mut gpui::Window, cx: &mut gpui::App| {
-            let _ = weak_open.update(cx, |chat, cx| chat.search_open_excerpt(cx));
-        })
-        .on_action(move |_: &gpui_component::input::Escape, _window: &mut gpui::Window, cx: &mut gpui::App| {
-            let _ = weak_esc.update(cx, |chat, cx| focus_query_from_results(chat, cx));
-        })
+        .on_action(
+            move |_: &crate::SearchOpenExcerpt, _window: &mut gpui::Window, cx: &mut gpui::App| {
+                let _ = weak_open.update(cx, |chat, cx| chat.search_open_excerpt(cx));
+            },
+        )
+        .on_action(
+            move |_: &gpui_component::input::Escape,
+                  _window: &mut gpui::Window,
+                  cx: &mut gpui::App| {
+                let _ = weak_esc.update(cx, |chat, cx| focus_query_from_results(chat, cx));
+            },
+        )
 }
 
 /// 外壳本体（无面板 action）：布局回归测试直接调这层（无 Chat 句柄可借）。
@@ -352,7 +361,13 @@ fn render_block(
             // 表达同一件事，不占高度、不刷底色）
             card = card.child(div().w_full().h(px(1.)).bg(rgb(t.border)));
         }
-        card = card.child(render_segment(block, segment, active, gutter, edits.as_deref_mut()));
+        card = card.child(render_segment(
+            block,
+            segment,
+            active,
+            gutter,
+            edits.as_deref_mut(),
+        ));
     }
     card.into_any_element()
 }
@@ -397,10 +412,12 @@ fn render_segment(
                 .font_family(font.family.clone())
                 .text_size(px(font.size))
                 .line_height(relative(LINE_HEIGHT))
-                .child(gpui_component::input::TextInput::new(&ed)
-                    .appearance(false)
-                    .bordered(false)
-                    .focus_bordered(false))
+                .child(
+                    gpui_component::input::TextInput::new(&ed)
+                        .appearance(false)
+                        .bordered(false)
+                        .focus_bordered(false),
+                )
                 .into_any_element();
         }
     }
