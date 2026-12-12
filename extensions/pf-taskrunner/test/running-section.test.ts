@@ -21,7 +21,6 @@ import {
 	clipSummary,
 	evalRunningTasksSection,
 	foldSubagentRows,
-	formatStartAt,
 	readSubagentRunningRows,
 	renderRunningTasks,
 	RUNNING_TASKS_CUSTOM_TYPE,
@@ -64,8 +63,8 @@ test("renderRunningTasks: bash 组升序、全 taskId、单空格分隔", () => 
 	const lines = out.split("\n");
 	assert.deepEqual(lines, [
 		"  <bash>",
-		`    task_aaaabbbb-1111-2222-3333-444455556666 12-08 08:57 cargo build --release`,
-		`    task_eeeeffff-1111-2222-3333-444455556666 12-08 09:03 python capture.py`,
+		`    task_aaaabbbb-1111-2222-3333-444455556666 cargo build --release`,
+		`    task_eeeeffff-1111-2222-3333-444455556666 python capture.py`,
 		"  </bash>",
 	]);
 });
@@ -79,7 +78,7 @@ test("renderRunningTasks: subagent 组 [label] profile；混合时 bash 在前",
 	assert.equal(lines[0], "  <bash>");
 	assert.equal(lines[2], "  </bash>");
 	assert.equal(lines[3], "  <subagent>");
-	assert.equal(lines[4], "    sub-2 12-08 08:59 [调研] report.rs 变更影响面");
+	assert.equal(lines[4], "    sub-2 [调研] report.rs 变更影响面");
 	assert.equal(lines[5], "  </subagent>");
 	assert.equal(lines.length, 6);
 });
@@ -95,10 +94,10 @@ test("renderRunningTasks: subagent 兜底链——label 空则 profile，再空�
 	const lines = out.split("\n");
 	assert.equal(lines[0], "  <subagent>");
 	// 四条 fallback 各自成行（同 startedAt 稳定排序保输入序），按成员断言
-	assert.ok(lines.includes("    sub-9 12-08 10:00 subagent"));
-	assert.ok(lines.includes("    sub:a.jsonl 12-08 10:00 [L1] P1"));
-	assert.ok(lines.includes("    sub:b.jsonl 12-08 10:00 P2"));
-	assert.ok(lines.includes("    sub:c.jsonl 12-08 10:00 subagent"));
+	assert.ok(lines.includes("    sub-9 subagent"));
+	assert.ok(lines.includes("    sub:a.jsonl [L1] P1"));
+	assert.ok(lines.includes("    sub:b.jsonl P2"));
+	assert.ok(lines.includes("    sub:c.jsonl subagent"));
 	assert.equal(lines.length, 6);
 });
 
@@ -114,13 +113,6 @@ test("renderRunningTasks: 摘要截 50 字（超长取前 47 + …）与单行�
 	assert.equal(clipSummary("a\n\tb   c"), "a b c");
 	const out = renderRunningTasks([shellRow("task_t", 1, long)], []);
 	assert.ok(out.includes(`${"x".repeat(47)}…`));
-});
-
-test("formatStartAt: 本地往返 MM-DD HH:MM；非法回退", () => {
-	assert.equal(formatStartAt(startAtOf(2026, 12, 8, 8, 57)), "12-08 08:57");
-	assert.ok(/^\d{2}-\d{2} \d{2}:\d{2}$/.test(formatStartAt(Date.now())));
-	assert.equal(formatStartAt(Number.NaN), "??-?? ??:??");
-	assert.equal(formatStartAt(0), "??-?? ??:??");
 });
 
 test("renderRunningTasks: 同输入恒同输出（零 patch 幂等的前提）", () => {
@@ -288,7 +280,7 @@ test("before_agent_start: 变更驱动消息——开局空不注入、首见注
 		assert.equal(first.message.customType, RUNNING_TASKS_CUSTOM_TYPE);
 		assert.equal(first.message.display, false);
 		assert.ok(first.message.content.startsWith("<running_tasks>\n  <subagent>"));
-		assert.ok(first.message.content.includes("sub-2 12-08 08:59 [调研] report.rs 变更影响面"));
+		assert.ok(first.message.content.includes("sub-2 [调研] report.rs 变更影响面"));
 
 		// 同快照重复 → 静默（零消息零持久化）
 		assert.equal(call(), undefined);
@@ -304,7 +296,7 @@ test("before_agent_start: 变更驱动消息——开局空不注入、首见注
 			outputPath: "",
 		});
 		const second = call();
-		assert.ok(second?.message.content.includes("task_wire1-aaaa 12-08 08:57 cargo build --release"));
+		assert.ok(second?.message.content.includes("task_wire1-aaaa cargo build --release"));
 		assert.ok(
 			second!.message.content.indexOf("  <bash>") < second!.message.content.indexOf("  <subagent>"),
 			"bash 组在前（组间固定 bash→subagent）",
@@ -424,8 +416,8 @@ test("evalRunningTasksSection: bash + 台账 subagent 混合投影", () => {
 			[shellRow("task_eval-1", startAtOf(2026, 12, 8, 9, 0), "python capture.py --pages 200")],
 			sessionFile,
 		);
-		assert.ok(out.includes("task_eval-1 12-08 09:00 python capture.py --pages 200"));
-		assert.ok(out.includes("sub-5 12-08 09:10 subagent"));
+		assert.ok(out.includes("task_eval-1 python capture.py --pages 200"));
+		assert.ok(out.includes("sub-5 subagent"));
 	} finally {
 		tmp.cleanup();
 	}

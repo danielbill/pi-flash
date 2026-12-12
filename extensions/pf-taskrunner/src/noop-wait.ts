@@ -134,8 +134,8 @@ export function runningTasksSummary(
 }
 
 function shortId(taskId: string): string {
-	// 新格式 task-<rand6>-<秒级时间戳>：短 id 只留随机段；旧 UUID 格式（存量台账
-	// 重放）仍截前 8 位十六进制。
+	// 现行格式 task-<rand6> 本身即短 id，原样返回；历史两段式（task-<rand6>-<12 位
+	// 时间戳>，存量台账重放）剥掉时间戳段；更旧 UUID 格式仍截前 8 位十六进制。
 	const m = /^task-([0-9a-z]{6})-[0-9]{12}$/.exec(taskId);
 	if (m) return `task-${m[1]}`;
 	const legacy = /^task_([0-9a-f]{8})/.exec(taskId);

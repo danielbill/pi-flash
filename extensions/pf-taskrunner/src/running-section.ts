@@ -55,15 +55,6 @@ export interface SubagentRunningRow {
 // 渲染（纯函数）
 // ---------------------------------------------------------------------------
 
-/** `MM-DD HH:MM`（本地时区）；epoch 非法回退 `??-?? ??:??`。确定性：固定
- * epoch + 固定时区 → 恒同输出，是零 patch 幂等的前提（不读 now）。 */
-export function formatStartAt(epochMs: number): string {
-	if (!Number.isFinite(epochMs) || epochMs <= 0) return "??-?? ??:??";
-	const d = new Date(epochMs);
-	const p = (n: number) => String(n).padStart(2, "0");
-	return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
-}
-
 /** 单行化（连续空白折一个空格）+ 截断（超长取前 47 + `…`）。 */
 export function clipSummary(text: string): string {
 	const oneLine = text.replace(/\s+/g, " ").trim();
@@ -103,7 +94,7 @@ export function renderRunningTasks(
 		lines.push("  <bash>");
 		for (const row of bash) {
 			// 全 taskId：`bash_bg_task stop` 是精确匹配，节里的 id 必须可直接用
-			lines.push(`    ${row.taskId} ${formatStartAt(row.startedAt)} ${clipSummary(row.command)}`);
+			lines.push(`    ${row.taskId} ${clipSummary(row.command)}`);
 		}
 		lines.push("  </bash>");
 	}
@@ -114,7 +105,7 @@ export function renderRunningTasks(
 			// childId 可直接 `subagent({action:"interrupt"})`；childId 缺失回退
 			// 台账 taskId（`sub:<文件名>`，跨重启稳定但不可直接操作）
 			const id = row.childId?.trim() || row.taskId;
-			lines.push(`    ${id} ${formatStartAt(row.startedAt)} ${subagentSummary(row)}`);
+			lines.push(`    ${id} ${subagentSummary(row)}`);
 		}
 		lines.push("  </subagent>");
 	}
