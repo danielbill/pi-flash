@@ -86,7 +86,7 @@ pub(super) fn custom_msgs_panel(chat: &Chat, t: &Theme, cx: &App) -> gpui::AnyEl
 fn msg_row(rec: &crate::session::messages::CustomMsgRec, t: &Theme) -> gpui::AnyElement {
     let stamp = rec.ts.map(fmt_stamp).unwrap_or_else(|| "—".to_string());
     let color = crate::appearance::theme::bucket_color(pi_link::transcript::SystemBucket::Plugins);
-    let mut head = div()
+    let head = div()
         .flex()
         .items_center()
         .gap(px(8.))
