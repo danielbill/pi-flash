@@ -292,6 +292,62 @@ pub(crate) fn render_assistant_turn(
     if let Some(chips) = written_files_chips(start_ix, weak, &written, t) {
         col = col.child(chips);
     }
+    // pi-web 尾随兜底（ChatWindow `for renderIdx = finalAssistantIdx + 1;
+    // renderIdx < endIdx; rendered.push(renderMessage(renderIdx))` parity）:
+    // 最终回答定位条之后的消息逐条平铺。最终回答之后仍可能有工具步与
+    // 终局错误消息——provider 402（余额耗尽）的错误 assistant 内容为空、
+    // stopReason=error，pi-web 靠逐条 MessageView 的 providerError 红框
+    // 露出；缺了这段，「答案之后」的一切整体不可见，表现为会话静默终止、
+    // 界面永远停在最后一次文本回答（2026-12-13 现场复现）。
+    for (m, &gix) in turn[final_pos + 1..].iter().zip(&turn_ixs[final_pos + 1..]) {
+        if m.role != Role::Assistant {
+            continue;
+        }
+        let m_err = m.stop_reason.as_deref() == Some("error") && !m.is_abort_error();
+        let m_truncated = m.stop_reason.as_deref() == Some("length");
+        let disp: Vec<&Block> = m.blocks.iter().filter(|b| block_displayable(b)).collect();
+        if disp.is_empty() && !m_err && !m_truncated {
+            continue;
+        }
+        let mut item = div().mb(px(16.)).flex().flex_col().gap(px(8.));
+        item = item.child(model_label_div(
+            m.model.as_deref().unwrap_or(model_label),
+            None,
+            None,
+            t,
+        ));
+        let msg_think_dur = m.end_ts.zip(m.ts).map(|(e, s)| (e - s).max(0) / 1000);
+        for b in disp {
+            item = item.child(render_block(
+                b,
+                gix,
+                weak,
+                collapsed,
+                t,
+                false,
+                msg_think_dur,
+                m.ts,
+            ));
+        }
+        if m_err {
+            let msg = m
+                .error_message
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("Unknown provider error");
+            item = item.child(alert_box(format!("Error: {msg}"), 0xef4444, 0xef4444, t));
+        }
+        if m_truncated {
+            item = item.child(alert_box(
+                tr("messages.truncated").to_string(),
+                0xca8a04,
+                0xeab308,
+                t,
+            ));
+        }
+        col = col.child(item);
+    }
     if read_only {
         // 观察窗：无复制/新分支/用时栏（变异操作随输入面板一并隐藏）
         return col.into_any_element();
