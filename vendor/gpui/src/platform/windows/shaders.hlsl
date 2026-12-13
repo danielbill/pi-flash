@@ -45,7 +45,6 @@ struct Background {
     // 0u is Solid
     // 1u is LinearGradient
     // 2u is PatternSlash
-    // 3u is Checkerboard
     uint tag;
     // 0u is sRGB linear color
     // 1u is Oklab color
@@ -396,19 +395,6 @@ float4 gradient_color(Background background,
             float distance = min(pattern, pattern_period - pattern) - pattern_period * (pattern_width / pattern_height) /  2.0f;
             color = solid_color;
             color.a *= saturate(0.5 - distance);
-            break;
-        }
-        case 3: {
-            // checkerboard（zed HEAD 同款：alpha 按 (floor(x/size)+floor(y/size)) % 2 网格掩码）
-            float size = background.gradient_angle_or_pattern_height;
-            float2 relative_position = position - bounds.origin;
-
-            float x_index = floor(relative_position.x / size);
-            float y_index = floor(relative_position.y / size);
-            float should_be_colored = fmod(x_index + y_index, 2.0f);
-
-            color = solid_color;
-            color.a *= saturate(should_be_colored);
             break;
         }
     }

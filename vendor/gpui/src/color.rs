@@ -658,10 +658,6 @@ pub(crate) enum BackgroundTag {
     Solid = 0,
     LinearGradient = 1,
     PatternSlash = 2,
-    /// zed HEAD 同款（crates/gpui/src/color.rs BackgroundTag::Checkerboard = 3）：
-    /// alpha 按 (floor(x/size)+floor(y/size)) % 2 网格掩码的棋盘格图案，
-    /// solid 色在奇偶交替格上透出。image viewer 占位/透明底用（PF 2026-12-13）。
-    Checkerboard = 3,
 }
 
 /// A color space for color interpolation.
@@ -719,13 +715,6 @@ impl std::fmt::Debug for Background {
                     self.solid, self.gradient_angle_or_pattern_height
                 )
             }
-            BackgroundTag::Checkerboard => {
-                write!(
-                    f,
-                    "Checkerboard({:?}, {})",
-                    self.solid, self.gradient_angle_or_pattern_height
-                )
-            }
         }
     }
 }
@@ -741,16 +730,6 @@ impl Default for Background {
             colors: [LinearColorStop::default(), LinearColorStop::default()],
             pad: 0,
         }
-    }
-}
-
-/// Creates a checkerboard pattern background（zed HEAD 同款移植，PF 2026-12-13）
-pub fn checkerboard(color: impl Into<Hsla>, size: f32) -> Background {
-    Background {
-        tag: BackgroundTag::Checkerboard,
-        solid: color.into(),
-        gradient_angle_or_pattern_height: size,
-        ..Default::default()
     }
 }
 
@@ -854,7 +833,6 @@ impl Background {
             BackgroundTag::Solid => self.solid.is_transparent(),
             BackgroundTag::LinearGradient => self.colors.iter().all(|c| c.color.is_transparent()),
             BackgroundTag::PatternSlash => self.solid.is_transparent(),
-            BackgroundTag::Checkerboard => self.solid.is_transparent(),
         }
     }
 }
