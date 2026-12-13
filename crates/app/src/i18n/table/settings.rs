@@ -82,7 +82,7 @@ pub(super) const TABLE: &[(&str, &str, &str, &str)] = &[
     ("settings.terminal_shell_cmd", "cmd", "cmd", "cmd"),
     ("settings.session_count_hint", "各项目默认显示的会话数量", "各項目預設顯示的會話數量", "Sessions shown per project by default"),
     ("settings.auto_clean_title", "自动清理会话", "自動清理會話", "Auto-clean sessions"),
-    ("settings.auto_clean_hint", "设置会话停止活动N天后自动删除，移入回收站，置顶会话除外", "設置會話停止活動N天後自動刪除，移入資源回收筒，置頂會話除外", "Delete sessions after N days of inactivity,moves to the recycle bin, pinned excluded"),
+    ("settings.auto_clean_hint", "设置会话停止活动N天后自动删除，移入回收站，置顶和收藏会话除外", "設置會話停止活動N天後自動刪除，移入資源回收筒，置頂和收藏會話除外", "Delete sessions after N days of inactivity,moves to the recycle bin, pinned and marked excluded"),
     ("settings.show_more", "显示更多", "顯示更多", "Show more"),
     // 界面页显示开关（自「其他」页挪入，无小节标题——用户定夺）
     // 界面页：会话内容宽度（消息列 + composer 胶囊同源；pi-web chatContentWidth）
