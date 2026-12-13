@@ -20,7 +20,7 @@ import pfTaskrunner, { taskrunnerDiagnostics } from "../src/index.ts";
 import { TaskLedger } from "../src/ledger.ts";
 import { ledgerPathForSession } from "../src/paths.ts";
 import {
-	ageBucket,
+	fmtElapsed,
 	clipSummary,
 	evalRunningTasksSection,
 	foldSubagentRows,
@@ -63,46 +63,49 @@ test("renderRunningTasks: 空态恒 (none)（注入侧永不为空——外层�
 	assert.equal(renderRunningTasks([], [], NOW), "(none)");
 });
 
-test("renderRunningTasks: bash 组升序、全 taskId、单空格分隔、已跑桶前缀", () => {
+test("renderRunningTasks: bash 组升序、全 taskId、单空格分隔、已跑时钟前缀", () => {
 	const late = shellRow("task_eeeeffff-1111-2222-3333-444455556666", startAtOf(2026, 12, 8, 9, 3), "python capture.py");
 	const early = shellRow("task_aaaabbbb-1111-2222-3333-444455556666", startAtOf(2026, 12, 8, 8, 57), "cargo build --release");
 	const out = renderRunningTasks([late, early], [], NOW);
 	const lines = out.split("\n");
 	assert.deepEqual(lines, [
 		"  <bash>",
-		`    task_aaaabbbb-1111-2222-3333-444455556666 (>10m) cargo build --release`,
-		`    task_eeeeffff-1111-2222-3333-444455556666 (3-10m) python capture.py`,
+		`    task_aaaabbbb-1111-2222-3333-444455556666 [13m] cargo build --release`,
+		`    task_eeeeffff-1111-2222-3333-444455556666 [7m] python capture.py`,
 		"  </bash>",
 	]);
 });
 
-test("已跑时长分桶：<1m / 1-3m / 3-10m / >10m（粗档 = 零 churn 的前提）", () => {
-	const t0 = 1_000_000;
-	assert.equal(ageBucket(t0, t0), "<1m");
-	assert.equal(ageBucket(t0, t0 + 59_000), "<1m");
-	assert.equal(ageBucket(t0, t0 + 60_000), "1-3m");
-	assert.equal(ageBucket(t0, t0 + 179_000), "1-3m");
-	assert.equal(ageBucket(t0, t0 + 180_000), "3-10m");
-	assert.equal(ageBucket(t0, t0 + 599_000), "3-10m");
-	assert.equal(ageBucket(t0, t0 + 600_000), ">10m");
-	// 时钟回拨 / 起始值在未来：不让负数泄漏给模型
-	assert.equal(ageBucket(t0 + 5_000, t0), "<1m");
+test("fmtElapsed: 19s / 1m59s / 2m（整分不带 0s）/ 1h05m；负数归 0", () => {
+	assert.equal(fmtElapsed(0), "0s");
+	assert.equal(fmtElapsed(19_000), "19s");
+	assert.equal(fmtElapsed(59_999), "59s");
+	assert.equal(fmtElapsed(60_000), "1m");
+	assert.equal(fmtElapsed(119_000), "1m59s");
+	assert.equal(fmtElapsed(120_000), "2m");
+	assert.equal(fmtElapsed(445_000), "7m25s");
+	assert.equal(fmtElapsed(3_930_000), "1h05m");
+	assert.equal(fmtElapsed(-5_000), "0s");
 });
 
-test("cap 只写模型显式声明的 timeout；缺省（走默认锅盖）不报", () => {
+test("行首时钟：`[已跑/cap]`；未声明 timeout 时只有 `[已跑]`", () => {
 	// 会话 01a26f10 原景：19s 前刚派，cap 2m —— 这对数字直接告诉模型“才刚开始，别重派”
 	const base = NOW - 19_000;
 	const explicit = { ...shellRow("task_cap", base, "bash scripts/check_arch.sh"), timeoutMs: 120_000 };
-	const line = renderRunningTasks([explicit], [], NOW).split("\n")[1];
-	assert.equal(line, "    task_cap (<1m, cap 2m) bash scripts/check_arch.sh");
+	assert.equal(renderRunningTasks([explicit], [], NOW).split("\n")[1], "    task_cap [19s/2m] bash scripts/check_arch.sh");
+	// 接近撞 cap：一眼看出快被杀（不需要模型自己做除法）
+	const near = { ...shellRow("task_near", NOW - 105_000, "cargo build"), timeoutMs: 120_000 };
+	assert.equal(renderRunningTasks([near], [], NOW).split("\n")[1], "    task_near [1m45s/2m] cargo build");
+	// 走默认锅盖（未报 timeout）：不写 /cap
 	const noCap = renderRunningTasks([shellRow("task_nocap", base, "cargo build")], [], NOW).split("\n")[1];
-	assert.equal(noCap, "    task_nocap (<1m) cargo build");
+	assert.equal(noCap, "    task_nocap [19s] cargo build");
 });
 
-test("同桶内不同时刻 → 输出逐字节相同（变更驱动不 churn）", () => {
-	const row = { ...shellRow("task_same", 1_000_000, "cargo build --release"), timeoutMs: 600_000 };
-	// 1-3m 桶内取两个时刻
-	assert.equal(renderRunningTasks([row], [], 1_000_000 + 61_000), renderRunningTasks([row], [], 1_000_000 + 178_000));
+test("同一时刻多次渲染 → 逐字节相同（时钟由调用方传入，纯函数）", () => {
+	const row = { ...shellRow("task_same", NOW - 61_000, "cargo build --release"), timeoutMs: 600_000 };
+	assert.equal(renderRunningTasks([row], [], NOW), renderRunningTasks([row], [], NOW));
+	// 时钡走一秒就变（这是“精确已跑”的本来目的，不是回归）
+	assert.notEqual(renderRunningTasks([row], [], NOW), renderRunningTasks([row], [], NOW + 1_000));
 });
 
 test("renderRunningTasks: subagent 组 [label] profile；混合时 bash 在前", () => {
@@ -462,7 +465,7 @@ test("evalRunningTasksSection: bash + 台账 subagent 混合投影", () => {
 			sessionFile,
 			NOW,
 		);
-		assert.ok(out.includes("task_eval-1 (>10m) python capture.py --pages 200"));
+		assert.ok(out.includes("task_eval-1 [10m] python capture.py --pages 200"));
 		assert.ok(out.includes("sub-5 subagent"));
 	} finally {
 		tmp.cleanup();
