@@ -1,16 +1,17 @@
 //! psp 会话列表切换下拉（2026-12-13 用户令）：右三的列表切换钮改下拉菜单，
-//! 三项 = 项目分组 / 最近会话 / 标记会话（bookmark 图标）。↑/↓ 高亮 +
-//! Enter 切换、鼠标点击直切。锚点 = 控制栏列表切换钮 paint 期 bounds
-//!（chat.layout.psp_toggle_bounds）：贴钮下缘左对齐，下方放不下向上弹。
-//! 结构 = psp_tree_proj_menu 同款（menu_layer + canvas 锚点 + 键盘导航）。
+//! 三项 = 项目分组 / 最近会话 / 标记会话（bookmark 图标，当前项 check）。
+//! ↑/↓ 高亮 + Enter 切换、鼠标点击直切。定位走统一 [`PopupEdges`] 算法
+//!（锚点 = 控制栏列表切换钮 paint 期 bounds 右下角）；卡座/行样式 =
+//! ui::menu 原语（menu_card + menu_item，与文件树右键菜单同形制，§4）。
 
-use gpui::{MouseButton, SharedString, div, prelude::*, px, rgb};
+use gpui::{prelude::*, rgba};
 
 use crate::Chat;
 use crate::appearance::theme::Theme;
 use crate::i18n::tr;
 use crate::shell::types::ListMode;
-use crate::ui::icon;
+use crate::ui::menu::{menu_card, menu_item, menu_layer};
+use crate::ui::popup::PopupEdges;
 
 /// 列表切换下拉浮层（psp_overlays 根分发器挂载；`checked by caller` =
 /// dlg.psp_list_menu 非空才进来）。
@@ -33,10 +34,10 @@ pub(crate) fn psp_list_menu_layer(
         )
     }) else {
         chat.dlg.psp_list_menu = None;
-        return div().into_any_element();
+        return gpui::div().into_any_element();
     };
-    // (图标, 文案)：当前态渲染期判定一次，行闭包只吃快照。三项与 ListMode
-    // 三态一一对应（0 = Grouped 项目分组 = 菜单默认第一项）
+    // (图标, 文案)：三项与 ListMode 三态一一对应（0 = Grouped 项目分组 =
+    // 菜单默认第一项）；当前模式行尾 check（menu_item 内置）
     let items: Vec<(&'static str, String)> = vec![
         ("icon-folder-list", tr("psp.project_groups").to_string()),
         ("icon-flat", tr("psp.recent_sessions").to_string()),
@@ -48,7 +49,7 @@ pub(crate) fn psp_list_menu_layer(
         ListMode::Marked => 2,
     };
     let weak_nav = weak.clone();
-    let layer = crate::ui::menu::menu_layer(Some(&chat.dlg.dialog_focus), &weak, |c, _cx| {
+    let layer = menu_layer(Some(&chat.dlg.dialog_focus), &weak, |c, _cx| {
         c.dlg.psp_list_menu = None;
     })
     // ↑/↓ 移高亮、Enter 切换（裸修饰键才接管；ESC 落到 layer 自己的
@@ -70,71 +71,22 @@ pub(crate) fn psp_list_menu_layer(
             let _ = weak_nav.update(cx, |c, cx| c.psp_list_menu_apply(cx));
         }
     });
-    let row_h = 28.;
-    let max_h = 320.;
-    // 估算高度（行数 × 行高 + 上下 p4）判下方放不放得下；超高滚动兜底
-    let est_h = ((items.len() as f32) * row_h + 8.).min(max_h);
-    let below = tb.1 + tb.3 + 4.;
-    let fits_below = below + est_h <= vp.1 - 8.;
-    let sel_bg = gpui::rgba((t.text << 8) | 0x1a);
-    let mut card = div()
-        .id("plm-card")
-        .absolute()
-        .left(px(tb.0))
-        .w(px(200.))
-        .max_h(px(max_h))
-        .overflow_y_scroll()
-        .p(px(4.))
-        .bg(rgb(t.bg))
-        .border_1()
-        .border_color(gpui::rgba(crate::appearance::theme::border_alpha(t, 0x8c)))
-        .rounded(px(8.))
-        .shadow_lg()
-        .flex()
-        .flex_col()
-        .on_mouse_down(MouseButton::Left, |_, _, cx| {
-            cx.stop_propagation();
-        });
-    card = if fits_below {
-        card.top(px(below))
-    } else {
-        card.bottom(px(vp.1 - tb.1 + 4.))
-    };
+    // 锚点 = 钮盒右下角；统一算法：上半 → 向下弹、否则向上弹（gap 4 贴钮）
+    let edges = PopupEdges::around((tb.0 + tb.2, tb.1 + tb.3), vp, 0., 4.);
+    let sel_bg = rgba((t.text << 8) | 0x1a);
+    let mut card = menu_card(edges, t);
     for (ix, (icon_name, label)) in items.into_iter().enumerate() {
         let row_weak = weak.clone();
         let selected = menu.sel == ix;
         let is_cur = cur == ix;
         card = card.child(
-            div()
-                .id(SharedString::from(format!("plm-{ix}")))
-                .h(px(row_h))
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .px(px(8.))
-                .rounded(px(6.))
-                .overflow_hidden()
-                .text_size(crate::appearance::ui_size(11.5))
-                // 键盘高亮 = 10% 前景薄纱常驻（tree_proj_menu 同色系）
-                .when(selected, |d| d.bg(sel_bg).hover(move |s| s.bg(sel_bg)))
-                .when(!selected, |d| d.hover(|s| s.bg(rgb(t.bg_hover))))
-                .child(icon(icon_name, 14., t.text_dim))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
-                        .text_color(rgb(if is_cur { t.accent } else { t.text }))
-                        .child(SharedString::from(label)),
-                )
-                .children(is_cur.then(|| icon("check", 12., t.accent)))
-                .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+            menu_item(format!("plm-{ix}"), icon_name, &label, false, is_cur)
+                // 键盘高亮 = 10% 前景薄纱常驻（tree_proj_menu 同色系）：
+                // 静态底色叠加，menu_item 自带 hover 仍在
+                .when(selected, |d| d.bg(sel_bg))
+                .on_mouse_down(gpui::MouseButton::Left, move |_, _, cx| {
                     cx.stop_propagation();
-                    let _ = row_weak.update(cx, |c, cx| {
-                        c.psp_list_menu_pick(ix, cx);
-                    });
+                    let _ = row_weak.update(cx, |c, cx| c.psp_list_menu_pick(ix, cx));
                 }),
         );
     }
