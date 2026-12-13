@@ -116,7 +116,11 @@ pub(crate) fn render_image_surface(
                 .id("fv-img")
                 .flex_1()
                 .min_h_0()
-                .bg(rgb(t.bg))
+                // zed image_viewer 同构：容器背景常驻棋盘格（格边 32 =
+                // BASE_SQUARE_SIZE，亮格 = bg_panel，透明格透出编辑区底色）：
+                // img asset 后台解码未就绪时它就是加载占位屏（gif 打开观感
+                // 秒开的关键），加载完成图片叠在上面；透明像素永久透出格子
+                .bg(gpui::checkerboard(rgb(t.bg_panel), 32.0))
                 .p(px(20.))
                 .flex()
                 .justify_center()

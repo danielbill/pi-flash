@@ -4,7 +4,32 @@
 > 与 `docs/agents/*.md`。`待复验` 条目 = 当前待跑的手工清单。2026-11-11 全文压缩：过程
 > 叙事与返工史删去，需要时查 git 历史。
 
-## editor：图片/GIF 打开慢且无预占位——渲染帧每帧 fs::read+全量 hash，未对齐 zed（2026-12-13 修，待真机验收）
+## editor：gif 加载观感仍慢于 zed——无占位屏（zed 秒开观感 = 容器常驻棋盘格）（2026-12-13 修，待真机验收）
+
+- 现象：二期去掉衬底后，图片已双向居中 ✓，但 gif 打开瞬间纯空白且无
+  占位屏，观感仍比 zed 慢。
+- 破案：解码耗时两边同为 vendored gpui 全帧解码后台 Task（对齐），差距在
+  **观感**——zed image_viewer 容器背景**常驻棋盘格**（image_viewer.rs:59
+  `div().bg(checkerboard(panel_background, BASE_SQUARE_SIZE))`），打开瞬间
+  整个区域就是格子，图片后台解码完叠上；PF 无衬底 → img pending 期间纯
+  空白 → 观感「卡了」。
+- 修法：棋盘格重做（对照 zed HEAD `gpui_wgpu/shaders.wgsl` 原文），本次
+  **顶点端补全**：
+  ① `color.rs`：`BackgroundTag::Checkerboard = 3` 枚举 + Debug/is_transparent
+  臂 + `pub fn checkerboard(color: impl Into<Hsla>, size: f32)`（zed 同构）；
+  ② `style.rs`：border_color 取样 match 加 Checkerboard 臂；
+  ③ `shaders.wgsl` + `shaders.hlsl`：fragment 端 `gradient_color` case 3
+  （`a *= saturate((floor((x-origin)/size) + floor((y-origin)/size)) % 2)`）
+  + **顶点端 `prepare_gradient_color` 补 `tag == 3` 分支**（`output.solid =
+  hsla_to_rgba(solid)`——上轮红色的根因即此处缺失，varying 未赋值残留
+  垃圾色）；
+  ④ `surfaces.rs`：容器 `.bg(checkerboard(bg_panel, 32.0))`——解码前全区域
+  格子占位屏，加载完图片双向居中叠上，透明像素永久透格子（zed 同语义）。
+- 验收：gif/png 打开瞬间即见全区域棋盘格（不再空白），图片加载完双向居
+  中叠上；格子颜色 = bg_panel/编辑区底双色（不再是红色）；大图缩小全可
+  见；状态栏四段。
+
+## editor：图片/GIF 打开慢且无预占位——渲染帧每帧 fs::read+全量 hash，未对齐 zed（2026-12-13 修）
 
 - 现象：打开 gif 明显比 zed 慢；图片非双向居中（贴顶）。
 - 根因：`render_image_surface` 在**渲染帧内** `fs::read` + `Image::from_bytes`
@@ -18,16 +43,13 @@
   （img max_w_full + max_h(relative(1.0))：小图居中、大图缩到窗口内全可见）。
   底部状态栏 `statusbar::image_statusbar`（zed ImageInfo 状态项同构：WxH •
   大小 • 色型 • 格式）随图挂载；i18n 新键 `editor_statusbar.image_channels`。
-- **棋盘格衬底方案试错撤回（用户拍板 2026-12-13）**：曾移植 zed HEAD
-  `BackgroundTag::Checkerboard=3` 全套（color.rs/style.rs/双 shader）做预占
-  位屏，真机渲染出**红色棋盘格**——fragment 端 `gradient_color` 的 case 3
-  已移植，但**顶点端 `prepare_gradient_color` 的 `if (tag == 0 || tag == 2)`
-  无 tag 3 分支**，`output.solid` 未赋值，varying 寄存器残留垃圾色。若未来
-  重做棋盘格，必须同步补顶点端分支（wgsl 同名函数）。用户裁定加载够快无
-  需衬底，vendor 补丁已全量撤回（vendor 零差异）。
-- 验收：打开 gif/png 首屏即显（棋盘格不再存在），图片上下左右居中；大图
-  缩小到窗口内全可见；gif 播帧 CPU/流畅度对齐 zed（无每帧重读）；底部
-  状态栏显示宽高 • 大小 • 色型（解码完补齐）• 格式。
+- **棋盘格衬底方案试错撤回（2026-12-13，同日已重启）**：首版移植只补了
+  fragment 端 case 3，**顶点端 `prepare_gradient_color` 无 tag 3 分支**，
+  `output.solid` 未赋值，varying 寄存器残留垃圾色 → 真机渲染出红色棋盘格，
+  当日全量撤回；后经破案（见上条）重做并补全顶点端，条目保留作教训：
+  **shader case 新增时顶点端/fragment 端必须同步**。
+- 验收：打开 gif/png 首屏即显，图片上下左右居中；大图缩小到窗口内全可
+  见；gif 播帧 CPU/流畅度对齐 zed（无每帧重读）；底部状态栏四段。
 
 ## editor：先开 gif 再开 png 必崩——图片查看器静态元素 id 串帧游标（2026-12-13 修，待真机验收）
 
