@@ -45,6 +45,10 @@ fn script_carries_envelope_entrypoints() {
         // 空白”靠这两个数字定性是装载面慢还是主循环被挤占。
         "create-phases",
         "loop-lag",
+        // 慢 IO 捕获：createAgentSessionServices 里 21.5s 的异步等待无名无姓，
+        // 超 5s 的 fetch/dns 打 `slow-io`（带调用栈）指名元凶。
+        "slow-io",
+        "prewarm-phases",
     ] {
         assert!(
             MULTIPLEX_SCRIPT.contains(needle),

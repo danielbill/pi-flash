@@ -104,7 +104,7 @@ const { DefaultResourceLoader } = await imp("core/resource-loader.js");
 const innerTimings = [];
 const rememberInner = (k, ms) => {
   innerTimings.push(`${k}=${Math.round(ms)}`);
-  if (innerTimings.length > 8) innerTimings.splice(0, innerTimings.length - 8);
+  if (innerTimings.length > 200) innerTimings.splice(0, innerTimings.length - 200);
 };
 {
   const origReload = DefaultResourceLoader.prototype.reload;
@@ -124,6 +124,74 @@ const rememberInner = (k, ms) => {
     } finally {
       rememberInner(`ModelRuntime.create`, performance.now() - t);
     }
+  };
+}
+// 慢 IO 捕获（2026-12-13 定位用）：真机 `loader.reload` 单次吃到 21.5s（≈ Windows
+// 连接超时 TCP SYN 上限），但不抛错、不打日志。裹 fetch / dns.lookup，超过阈值
+// 就打一条 `slow-io` diag（带调用栈前几帧）指名元凶；常态零额外开销。
+const SLOW_IO_MS = 5000;
+const slowIo = (kind, what, t, stack) => {
+  const ms = Math.round(performance.now() - t);
+  if (ms < SLOW_IO_MS) return;
+  emitDiag("-", "slow-io", { kind, what: String(what).slice(0, 160), ms, at: stack });
+};
+const stackOf = () =>
+  String(new Error().stack ?? "")
+    .split("\n")
+    .slice(2, 5)
+    .map((s) => s.trim().replace(/^at /, ""))
+    .join(" < ") || "-";
+{
+  const origFetch = globalThis.fetch;
+  if (typeof origFetch === "function") {
+    globalThis.fetch = async function (...args) {
+      const t = performance.now();
+      const stack = stackOf();
+      const url = String(args[0]?.url ?? args[0] ?? "");
+      try {
+        const r = await origFetch.apply(this, args);
+        slowIo("fetch", `${url} -> ${r?.status}`, t, stack);
+        return r;
+      } catch (e) {
+        slowIo("fetch", `${url} ERR ${e?.code ?? e?.name ?? e}`, t, stack);
+        throw e;
+      }
+    };
+  }
+  // CJS 对象赋值才生效（ESM 命名空间只读）。
+  const { createRequire } = await import("node:module");
+  const req = createRequire(import.meta.url);
+  const dns = req("node:dns");
+  const origLookup = dns.lookup;
+  dns.lookup = function (hostname, ...rest) {
+    const t = performance.now();
+    const stack = stackOf();
+    const cb = rest[rest.length - 1];
+    if (typeof cb === "function") {
+      rest[rest.length - 1] = (err, ...res) => {
+        slowIo("dns", `${hostname}${err ? ` ERR ${err.code ?? err.message}` : ""}`, t, stack);
+        cb(err, ...res);
+      };
+    }
+    return origLookup.call(this, hostname, ...rest);
+  };
+  // 裸 socket（不走 fetch 的 http/https / net 客户端）也要能被抓：从
+  // `connect` 到 `connect`/`error` 超阈值就报，host:port 直接点名。
+  const net = req("node:net");
+  const origConnect = net.Socket.prototype.connect;
+  net.Socket.prototype.connect = function (...args) {
+    const t = performance.now();
+    const stack = stackOf();
+    const opt = args[0];
+    const target =
+      typeof opt === "object" && opt !== null
+        ? `${opt.host ?? opt.path ?? "?"}:${opt.port ?? ""}`
+        : `${args[1] ?? "?"}:${opt ?? ""}`;
+    const done = (how) =>
+      slowIo("socket", `${target} ${how}`, t, stack);
+    this.once("connect", () => done("ok"));
+    this.once("error", (e) => done(`ERR ${e?.code ?? e?.message}`));
+    return origConnect.apply(this, args);
   };
 }
 import * as crypto from "node:crypto";
@@ -233,6 +301,7 @@ class Controller {
     // 分段计时（2026-12-13：「会话打开后历史/导航/底栏一起不出」定位用）。
     // 只发一条 diag，够判断瓶颈落在装载面还是模型面；不改变任何行为。
     const tBuild = performance.now();
+    const innerFrom = innerTimings.length;
     const phases = [];
     const lap = (k) => phases.push(`${k}=${Math.round(performance.now() - tBuild)}`);
     // per-session env（PF_SESSION_KEY 等会话级标识）：进程级注入，同车
@@ -407,7 +476,7 @@ class Controller {
     emitDiag(this.sid, "create-phases", {
       total: Math.round(performance.now() - tBuild),
       phases: phases.join(" "),
-      inner: innerTimings.join(" ") || "-",
+      inner: innerTimings.slice(innerFrom).join(" ") || "-",
     });
   }
 
