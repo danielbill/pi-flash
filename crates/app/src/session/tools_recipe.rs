@@ -164,8 +164,9 @@ pub(crate) fn preset_args(ext_sources: &[String], cwd: &Path) -> Vec<String> {
     args_from(&resolved, &builtins, script.as_deref())
 }
 
-/// `-e` 源消重：`npm:x` 换成 managed 安装路径（pi 对本地目录全套挂载、
-/// 不再触发 tmp 临时安装）；未安装的源原样保留（pi 临时安装兼做兑底）。
+/// `-e` 源消重：`npm:x`/`git:host/path` 换成 managed 安装路径（pi 对本地
+/// 目录全套挂载、不再触发 tmp 临时安装与每次 create 的 git 联网刷新）；
+/// 未安装的源原样保留（pi 临时安装兼做兑底）。
 pub(crate) fn resolve_ext_sources(ext_sources: &[String], cwd: &Path) -> Vec<String> {
     resolve_ext_sources_at(ext_sources, &pi_link::config::agent_dir(), cwd)
 }
@@ -180,6 +181,7 @@ pub(crate) fn resolve_ext_sources_at(
         .iter()
         .map(|src| {
             pi_link::extensions::managed_npm_source_path(src, agent_dir, cwd)
+                .or_else(|| pi_link::extensions::managed_git_source_path(src, agent_dir, cwd))
                 .map(|p| p.to_string_lossy().into_owned())
                 .unwrap_or_else(|| src.clone())
         })

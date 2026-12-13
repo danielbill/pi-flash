@@ -109,6 +109,11 @@ const rememberInner = (k, ms) => {
   innerTimings.push(`${k}=${Math.round(ms)}`);
   if (innerTimings.length > 200) innerTimings.splice(0, innerTimings.length - 200);
 };
+// 有些诊断值不是毫秒（清单、逐源拆分），得原样落字符串，不能走 Math.round。
+const rememberRaw = (k, v) => {
+  innerTimings.push(`${k}=${v}`);
+  if (innerTimings.length > 200) innerTimings.splice(0, innerTimings.length - 200);
+};
 const shortPath = (p) =>
   String(p ?? "")
     .replace(/\\/g, "/")
@@ -194,18 +199,19 @@ const shortPath = (p) =>
 // 返回（调用方只读遍历）。带 onMissing 回调（缺包交互语义）或带安装失败的
 // 结果不缓存，宁慢勿误；settings 一改指纹就变，自然失效。
 const pkgResolveCache = new Map();
+const fsx = await import("node:fs");
+// 文件指纹（mtime:size），失败记 "-"（= 缓存永不命中，宁慢勿误）。
+const stamp = (p) => {
+  try {
+    const s = fsx.statSync(p);
+    return `${s.mtimeMs}:${s.size}`;
+  } catch {
+    return "-";
+  }
+};
 {
   const origPkgResolve = DefaultPackageManager?.prototype?.resolve;
   if (typeof origPkgResolve === "function") {
-    const fsx = await import("node:fs");
-    const stamp = (p) => {
-      try {
-        const s = fsx.statSync(p);
-        return `${s.mtimeMs}:${s.size}`;
-      } catch {
-        return "-";
-      }
-    };
     DefaultPackageManager.prototype.resolve = async function (onMissing) {
       const sm = this.settingsManager;
       const key = [
@@ -232,10 +238,12 @@ const pkgResolveCache = new Map();
       return res;
     };
   }
-  // `-e` 临时源解析同样每 create 一遍。PF 传的全是本地路径（17 项），但
-  // temporary 作用域下目录型源会进 collectPackageResources 递归扫（真机
-  // `pkg.srcs=1469~2634ms` 就是它）。同样按「源清单 + 指纹」缓存；只缓存
-  // 全本地路径的清单（npm:/git: 临时源要现查更新/现装，不碰）。
+  // `-e` 临时源解析同样每 create 一遍。真机 `pkg.srcs=1469~3544ms` 就是它：
+  // 清单里夹着 git:/npm: 临时源（如 `git:github.com/...`），temporary 作用域下
+  // 每次都要 `refreshTemporaryGitSource`/版本核对（联网）；本地目录源还会走
+  // collectPackageResources 递归扫。故按「cwd + agentDir + 信任态 + 源清单 +
+  // 临时源目录指纹」缓存整份结果。临时装目录一变指纹就变（PF 更新插件后），
+  // 安装失败的结果不缓存。
   const extSrcCache = new Map();
   // 每个本地源的解析耗时（排查「17 个本地路径为何能吃 1.5~3.3s」用）。
   const extSrcParts = [];
@@ -259,33 +267,45 @@ const pkgResolveCache = new Map();
   if (typeof origExtSrc === "function") {
     DefaultPackageManager.prototype.resolveExtensionSources = async function (sources, options) {
       const list = Array.isArray(sources) ? sources.map(String) : [];
-      const allLocal = list.every((s) => !/^(npm|git|file):/i.test(s));
       const sm = this.settingsManager;
+      const scheme = (s) => (/^([a-z]+):/i.exec(s)?.[1] ?? "local").toLowerCase();
       // 键用**排序后**的清单：PF 侧清单来自哈希集合，顺序可变，顺序不影响结果。
-      const key = allLocal
-        ? [this.cwd ?? "", this.agentDir ?? "", sm?.projectTrusted ? "t" : "f", [...list].sort().join("\0")].join("\u0001")
+      // 临时源（git:/npm:）装到 agentDir/tmp/extensions，其指纹一并计入。
+      const key = list.length
+        ? [
+            this.cwd ?? "",
+            this.agentDir ?? "",
+            sm?.projectTrusted ? "t" : "f",
+            [...list].sort().join("\0"),
+            stamp(join(this.agentDir ?? "", "tmp", "extensions")),
+          ].join("\u0001")
         : "";
       if (key && extSrcCache.has(key)) {
         rememberInner("extsrc.hit", 0);
         return structuredClone(extSrcCache.get(key));
       }
+      rememberRaw(
+        "extsrc.scheme",
+        [...new Set(list.map(scheme))].join("+") || "-",
+      );
       const t = performance.now();
       extSrcParts.length = 0;
       const res = await origExtSrc.call(this, sources, options);
       const ms = performance.now() - t;
       rememberInner("extsrc", ms);
       if (ms >= 200 && extSrcParts.length) {
-        const top = extSrcParts
-          .map((s) => s.split("="))
-          .sort((a, b) => Number(b[1]) - Number(a[1]))
+        const rows = extSrcParts.map((s) => s.split("=")).sort((a, b) => Number(b[1]) - Number(a[1]));
+        const sum = rows.reduce((n, [, v]) => n + Number(v), 0);
+        const top = rows
           .slice(0, 6)
           .map(([n, v]) => `${n}:${v}`)
           .join(",");
-        rememberInner("extsrc.parts", top);
+        rememberRaw("extsrc.parts", top);
+        rememberRaw("extsrc.sum", `${sum}/${extSrcParts.length}`);
       }
       if (!key) rememberInner("extsrc.nokey", 0);
       else if ((res?.installFailures?.length ?? 0) === 0) {
-        rememberInner("extsrc.k", hash8([...list].sort().join("\0")));
+        rememberRaw("extsrc.k", hash8([...list].sort().join("\0")));
         extSrcCache.set(key, structuredClone(res));
         if (extSrcCache.size > 4) extSrcCache.delete(extSrcCache.keys().next().value);
       } else rememberInner("extsrc.fails", res.installFailures.length);

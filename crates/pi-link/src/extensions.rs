@@ -179,6 +179,77 @@ pub fn managed_npm_source_path(source: &str, agent_dir: &Path, cwd: &Path) -> Op
     None
 }
 
+/// `git:` 源 → managed 安装路径（`<agent dir>/git/<host>/<path>` 优先，项目
+/// `<cwd>/.pi/git` 兜底；对齐 pi `getGitInstallPath` 的 user/project 两档）。
+///
+/// 为什么：`-e git:github.com/x/y` 在 pi 里按 temporary scope 解析 —— 每次
+/// create 都要 `refreshTemporaryGitSource`（联网 clone/fetch）并在
+/// `~/.pi/agent/tmp/extensions/git-<host>/<hash>` 另装一份，真机实测每次
+/// create 白吃 1.5~3.5s（`extsrc:nN` 段）。settings 声明的 git 包已由 pi
+/// 装到 managed 根，把它换成目录路径后走 `resolveLocalExtensionSource`：
+/// 零联网、零临时 checkout。
+///
+/// 规则：
+/// - 只改写 `git:<host>/<path>[@ref]` 与 `git:<协议URL>` 两种写法；
+/// - 路径已存在才改写，否则 None（调用方原样回退 `git:`，pi 自己装）；
+/// - `@ref` 不参与路径计算（user 根只一份 checkout，rev 由 pi 更新时切）——
+///   带 ref 的源若 managed 路径已存在，同样按目录直接挂（PF 面板宇宙里的
+///   git 包都来自 settings，语义等价）。
+pub fn managed_git_source_path(source: &str, agent_dir: &Path, cwd: &Path) -> Option<PathBuf> {
+    let rest = source.trim().strip_prefix("git:")?.trim();
+    let (host, path) = split_git_host_path(rest)?;
+    fn clean(p: &str, allow_slash: bool) -> bool {
+        if p.is_empty() || p.contains('\\') || p.contains('\0') || p.starts_with('/') {
+            return false;
+        }
+        if !allow_slash && p.contains('/') {
+            return false;
+        }
+        !p.split('/')
+            .any(|seg| seg.is_empty() || seg == "." || seg == "..")
+    }
+    if !clean(&host, false) || !clean(&path, true) || !path.contains('/') {
+        return None;
+    }
+    for root in [agent_dir.join("git"), cwd.join(".pi").join("git")] {
+        let candidate = root.join(&host).join(&path);
+        if candidate.is_dir() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+/// `git:` 剩余部分 → (host, 仓库路径)；剥 ref/`.git`/协议前缀。
+fn split_git_host_path(rest: &str) -> Option<(String, String)> {
+    let rest = rest.trim();
+    // 协议 URL：https://host/a/b[@ref] / ssh://git@host/a/b / git@host:a/b
+    let after_scheme = if let Some((_, tail)) = rest.split_once("://") {
+        tail
+    } else if let Some(tail) = rest.strip_prefix("git@") {
+        tail
+    } else {
+        rest
+    };
+    let after_scheme = after_scheme.split(['#', '?']).next().unwrap_or_default();
+    // host[/path]（scp 写法 `host:path` 也接受）
+    let (host, path) = after_scheme
+        .split_once(['/', ':'])
+        .or_else(|| after_scheme.split_once('/'))?;
+    let host = host.rsplit_once('@').map_or(host, |(_, h)| h).trim();
+    // `path@ref` → path
+    let path = match path.rsplit_once('@') {
+        Some((p, _)) if !p.is_empty() => p,
+        _ => path,
+    };
+    let path = path.trim().trim_end_matches('/');
+    let path = path.strip_suffix(".git").unwrap_or(path);
+    if host.is_empty() || path.is_empty() {
+        return None;
+    }
+    Some((host.to_string(), path.to_string()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -306,6 +377,60 @@ mod tests {
         // 路径穿越拒绝
         assert!(managed_npm_source_path("npm:../..", &agent, &project).is_none());
         assert!(managed_npm_source_path("npm:@scope/..", &agent, &project).is_none());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn git_source_resolves_to_managed_install_path() {
+        let base = std::env::temp_dir().join(format!("pi-flash-gitroot-{}", std::process::id()));
+        let agent = base.join("agent");
+        let project = base.join("proj");
+        let _ = std::fs::remove_dir_all(&base);
+        let user_pkg = agent
+            .join("git")
+            .join("github.com")
+            .join("microsoft")
+            .join("TokenEconomizer");
+        std::fs::create_dir_all(&user_pkg).unwrap();
+        let proj_pkg = project
+            .join(".pi")
+            .join("git")
+            .join("gitlab.com")
+            .join("a")
+            .join("b");
+        std::fs::create_dir_all(&proj_pkg).unwrap();
+
+        // 各种 git: 写法解同一个 managed 路径
+        for src in [
+            "git:github.com/microsoft/TokenEconomizer",
+            "git:github.com/microsoft/TokenEconomizer@v1.2.3",
+            "git:github.com/microsoft/TokenEconomizer.git",
+            "git:https://github.com/microsoft/TokenEconomizer",
+            "git:git@github.com:microsoft/TokenEconomizer",
+            "git:https://github.com/microsoft/TokenEconomizer#main",
+        ] {
+            assert_eq!(
+                managed_git_source_path(src, &agent, &project).as_deref(),
+                Some(user_pkg.as_path()),
+                "{src}"
+            );
+        }
+        // 项目根兜底
+        assert_eq!(
+            managed_git_source_path("git:gitlab.com/a/b", &agent, &project).as_deref(),
+            Some(proj_pkg.as_path())
+        );
+        // 没装过 → None（调用方原样回退 git:）
+        assert!(managed_git_source_path("git:github.com/x/y", &agent, &project).is_none());
+        // 非 git: 源一律不改写
+        assert!(managed_git_source_path("npm:pi-freeflow", &agent, &project).is_none());
+        assert!(managed_git_source_path("C:/u/ext/notify.ts", &agent, &project).is_none());
+        assert!(managed_git_source_path("builtin:mcp", &agent, &project).is_none());
+        assert!(managed_git_source_path("git:", &agent, &project).is_none());
+        // 路径穿越/不完整拒绝
+        assert!(managed_git_source_path("git:github.com/../..", &agent, &project).is_none());
+        assert!(managed_git_source_path("git:github.com/only", &agent, &project).is_none());
+        assert!(managed_git_source_path("git:/etc/passwd", &agent, &project).is_none());
         let _ = std::fs::remove_dir_all(&base);
     }
 }

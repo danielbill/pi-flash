@@ -89,6 +89,21 @@
     extsrc=3 ext.load=621 loader.reload=694"`；第二个 `total=135 inner="pkg.resolve.hit=0
     extsrc.hit=0 ext.load=21 loader.reload=49"` ⇒ 包源解析一次付清，建会话
     1.16s → 135ms。
+  - 2026-12-13 四次实测修正：**真正的慢源不是 9 个 npm 包（`pkg.resolve=19~33ms`
+    早已缓存），而是 17 个 `-e` 临时源里的 `git:` 项**：`extsrc:n17=1522~3544ms`。
+    settings 里 `git:github.com/microsoft/TokenEconomizer` 这类源在 pi 里按
+    temporary scope 解析，每次 create 都要 `refreshTemporaryGitSource`（联网）+
+    往 `~/.pi/agent/tmp/extensions/git-<host>/<hash>` 另 checkout 一份。
+  - 修法（第四轮，结构性）：照 npm 源同款思路把 git 源也换成本地目录——
+    `pi_link::extensions::managed_git_source_path`（`<agent dir>/git/<host>/<path>`
+    优先、`<cwd>/.pi/git` 兜底，含 `git:` 简写 / 协议 URL / `@ref` / `.git`
+    后缀解析，未安装则 None 回退原样），接进
+    `session::tools_recipe::resolve_ext_sources_at`；`extsrc` 缓存键改为
+    「cwd + agentDir + 信任态 + 排序后清单 + `agentDir/tmp/extensions` 指纹」，
+    不再限制「全本地清单」（git/npm 项现已极少，装目录一变指纹即失效）。
+  - 测试：`cargo test -p pi-link --lib extensions::` 3 passed（含新
+    `git_source_resolves_to_managed_install_path` 覆盖 6 种写法 + 穿越拒绝）；
+    `cargo test -p app --bin pi-flash tools_recipe` 7 passed；`cargo check -p app` 干净。
 
 ## 待复验（2026-12-13 修复）——定时任务产出行漏摘：后台子代理场景首轮轮终即结算（pi-flash-63mk，046）
 
