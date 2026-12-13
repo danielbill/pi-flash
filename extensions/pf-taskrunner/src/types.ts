@@ -38,6 +38,10 @@ export interface TaskSnapshot {
 	durationMs?: number;
 	exitCode?: number | null;
 	signal?: string | null;
+	/** 模型显式声明的总时长上限（`timeout` 参数 clamp 后）。缺省不记：走默认锅盖
+	 *  的 killed 无需解释，只有「撞上自己设的上限」才在结算文案里点明（会话
+	 *  01a26f10：killed 只说 120.0s，模型拿同一个 120s 又试一遍）。 */
+	timeoutMs?: number;
 	outputPath: string;
 	outputBytes: number;
 	/** 通知已认领（CAS）；结算后由 index.ts 发 pi 原生 custom message，v1 仅内存位。 */

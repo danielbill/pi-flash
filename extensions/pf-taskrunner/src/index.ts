@@ -36,7 +36,7 @@ import {
 	RUNNING_TASKS_CHANGE_EVENT,
 	RUNNING_TASKS_CUSTOM_TYPE,
 } from "./running-section.ts";
-import { buildToolDefs } from "./tools.ts";
+import { buildToolDefs, fmtDuration } from "./tools.ts";
 import type { TaskSnapshot, TaskStatus } from "./types.ts";
 
 const TASK_COMPLETION_TYPE = "task-completion";
@@ -96,9 +96,16 @@ function completionContent(snap: TaskSnapshot): string {
 	const exit = snap.exitCode === undefined || snap.exitCode === null ? "" : ` exit=${snap.exitCode}`;
 	const dur = snap.durationMs === undefined ? "" : ` ${(snap.durationMs / 1000).toFixed(1)}s`;
 	const out = snap.outputPath ? `\nOutput: ${snap.outputPath}` : "";
+	// 撞上自己设的 timeout 上限必须点明：只说 killed 的话模型不知道改什么，会拿
+	// 同一个 timeout 再试一遍（会话 01a26f10：check_arch.sh 同一 120s 连试两次，
+	// 白烧 4 分钟）。缺省锅盖（未声明 timeout）不解释——那不是模型算错了。
+	const cap =
+		snap.status === "killed" && snap.signal === "SIGKILL" && snap.timeoutMs !== undefined
+			? ` It hit its ${fmtDuration(snap.timeoutMs)} timeout cap; rerun with a larger timeout if it needs more time.`
+			: "";
 	// 【实验 2026-12-11】「bash_bg_task for status」摘掉：工具已无 list。原句：
 	// `Read the output file above for the tail; bash_bg_task for status.`
-	return `Background task ${snap.taskId} ${snap.status}${exit}${dur}.${out}\nRead the output file above for the tail.`;
+	return `Background task ${snap.taskId} ${snap.status}${exit}${dur}.${cap}${out}\nRead the output file above for the tail.`;
 }
 
 function sessionFileOf(ctx: ExtensionContext): string | undefined {

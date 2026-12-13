@@ -21,6 +21,8 @@ export interface CreateTaskInput {
 	pid?: number;
 	startedAt?: number;
 	outputPath: string;
+	/** 显式声明的总时长上限（见 TaskSnapshot.timeoutMs：缺省不记）。 */
+	timeoutMs?: number;
 }
 
 export interface SettlePatch {
@@ -49,6 +51,7 @@ export class TaskRegistry {
 			description: input.description,
 			cwd: input.cwd,
 			shell: input.shell,
+			timeoutMs: input.timeoutMs,
 			pid: input.pid,
 			startedAt: input.startedAt ?? Date.now(),
 			outputPath: input.outputPath,

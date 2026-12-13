@@ -367,6 +367,34 @@ test("结算发 task-completion custom message：display:false、appendEntry + t
 	}
 });
 
+test("结算文案：撞上自己声明的 timeout 上限要点明（会话 01a26f10：同一 120s 连试两次）", async () => {
+	const { dir, cleanup } = makeTmpDir();
+	try {
+		const fake = mountFakePi();
+		const ctx = ctxOf(dir, true, fake);
+		await fake.hooks.get("session_start")?.({ type: "session_start", reason: "startup" }, ctx);
+		const sessionFile = join(dir, "sess.jsonl");
+		const completionOf = (id: string) =>
+			fake.messages.find((m) => m.message.customType === "task-completion" && String(m.message.content).includes(id));
+
+		// 慢任务 + 小上限 → killed；文案必须点明撞的是**自己设的**上限，否则模型
+		// 只知道「killed」，拿同一个 timeout 再试一遍。
+		const slow = fake.runner.start({ command: nodeDelayedEcho("late", 3000), cwd: dir, sessionFile, timeoutMs: 150 });
+		await waitFor(() => completionOf(slow.taskId) !== undefined, 5000);
+		const killedText = String(completionOf(slow.taskId)?.message.content);
+		assert.match(killedText, new RegExp(slow.taskId));
+		assert.match(killedText, /killed/);
+		assert.match(killedText, /It hit its 150ms timeout cap; rerun with a larger timeout/);
+
+		// 正常完成（即便声明了 timeout）不该出现上限提示
+		const ok = fake.runner.start({ command: nodeEcho("ok"), cwd: dir, sessionFile, timeoutMs: 5000 });
+		await waitFor(() => completionOf(ok.taskId) !== undefined, 5000);
+		assert.doesNotMatch(String(completionOf(ok.taskId)?.message.content), /timeout cap/);
+	} finally {
+		cleanup();
+	}
+});
+
 test("toast 主标签 = description（任务列表同款），级别跟终态走：完成 info / 失败 error", async () => {
 	const { dir, cleanup } = makeTmpDir();
 	try {

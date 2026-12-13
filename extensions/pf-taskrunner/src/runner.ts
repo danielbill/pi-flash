@@ -154,6 +154,8 @@ export class TaskRunner {
 			shell,
 			pid: handle.pid,
 			outputPath,
+			// 只记显式声明（缺省走默认锅盖）：结算文案只对「撞上自己设的上限」点明。
+			timeoutMs: options.timeoutMs,
 		});
 		this.#children.set(taskId, handle.child);
 		this.#startedMono.set(taskId, monotonicMs());
