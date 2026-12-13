@@ -39,6 +39,34 @@
 - 另案（不是加载慢）：22 条会话插件台账里 **20 条没有 `pi-usage`**，这些
   会话 footer 恒无 usage 行（实测 loaded=15 只到 antiloop/mcp/pf-tools-preset/
   pf-plan 四条 setStatus）；与打开速度无关，是台账选择面问题。
+- 2026-12-13 二次实测（本机 dev，`01a26a02` vs `01a269f8` 同一轮打开）：
+  - 导航条空的真因**不是** create 慢：该会话 1.75MB/723 行/694 条
+    renderable，但**只有 3 条 user 消息**，最后一条 user 距文件尾 1.52MB。
+    打开时只预载 256KB 尾窗（最多 100 条）→ 窗口里 0 条 user → 导航条
+    按 user 锚点建 turns 整条空着，直到 RPC 全量投影（= create 完成）。
+    扩尾窗路线试过后撤销：`read_tail_window` 出口按 max=100 条 drain，
+    694 ≫ 100，扩窗永远带不回锚点。
+  - create 慢的放大器是**预热与首开撞车**：日志 `pool prewarm deep
+    incomplete pid=29796: prewarm ack timeout (took=30.8s)` 与同一
+    create 里两条 5.5s `loader.reload` 同窗；pool 侧 `prewarm_ack` 是
+    `Option`（后到覆盖 → 先发的等待方永远等不到假超时），mux 侧每次
+    prewarm 请求都真跑一轮完整 reload。
+  - 修法（本轮）：① mux 预热**单飞**（同清单重复 prewarm 不开第二车，
+    回一条 `coalesced` 回执；不同清单串行）；② create 见同清单预热在飞
+    先等它（上限 8s）——模块图暖了再建；③ pool `prewarm_ack` 改
+    `Vec<Sender>`（同时喂多位等待方，消除假超时）。顺带补埋点：
+    `create-phases.inner` 新增 `pkg.resolve/pkg.srcs/settings.reload/ext.load/
+    skills.scan` 五段（旧只有 loader.reload 一个总数）。
+  - standalone 实测（`node tmp/prewarm-race.mjs`，同 17 项扩展清单）：两份
+    prewarm 并发 → 只付一轮冷装 `ms=1136 (model=389 loader=747)`，两条
+    回执都兑现（第二条 coalesced=true）；随后 create
+    `total=177 inner="ModelRuntime.create=33 ext.load=22 loader.reload=69"`
+    （同一清单冷建基线 `total=1209 loader.reload=741`）⇒ 合流后建会话
+    快 6.8 倍。
+  - 待复验：重启 dev 实例后，`ext-ui.log` 里同一轮的 `prewarm_done`
+    应只出现一次真装载（其余 `coalesced`），`create-phases.total` 应落在
+    亚秒量级；`[page]` 行新增 `users=<n>`（导航锚点数）可判断某会话导航
+    条空是「无 user 锚点」还是「数据未到」。
 
 ## 待复验（2026-12-13 修复）——定时任务产出行漏摘：后台子代理场景首轮轮终即结算（pi-flash-63mk，046）
 

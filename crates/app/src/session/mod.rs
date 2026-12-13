@@ -153,13 +153,19 @@ pub(crate) fn main_column(
     //    （文件刚建 / 老洪泛会话尾段全是 custom 条目）等 get_messages 投影；
     //    投影/失败响应落定即放行（真空会话落正常会话页空列表）。
     // 两条都不拿新会话欢迎页冒充加载态——草稿（file=None）才落新会话页。
-    let (messages_empty, file_bound, messages_loaded, open_loading) = {
+    let (messages_empty, file_bound, messages_loaded, open_loading, users) = {
         let r = rt.read(cx);
         (
             r.messages.is_empty(),
             r.file.is_some(),
             r.messages_loaded,
             r.open_loading(),
+            // 导航条锚点数（每轮 = user 消息）：尾窗全是工具流时为 0 → 导航条
+            // 整条空着，这是 2026-12-13「导航条没就位」的真因。
+            r.messages
+                .iter()
+                .filter(|m| m.role == crate::session::messages::Role::User)
+                .count(),
         )
     };
     let new_session_page = messages_empty && !streaming && !page_skin.keep_on_empty && !file_bound;
@@ -173,7 +179,7 @@ pub(crate) fn main_column(
     {
         use std::cell::Cell;
         thread_local! {
-            static LAST: Cell<Option<(usize, usize, bool, bool, bool)>> = const { Cell::new(None) };
+            static LAST: Cell<Option<(usize, usize, bool, bool, bool, usize)>> = const { Cell::new(None) };
         }
         let status_len = rt.read(cx).ext_status.len();
         let cur = (
@@ -182,12 +188,13 @@ pub(crate) fn main_column(
             messages_loaded,
             open_loading,
             loading_page,
+            users,
         );
         if LAST.with(|c| c.get()) != Some(cur) {
             LAST.with(|c| c.set(Some(cur)));
             let key = rt.read(cx).key.clone();
             pi_link::client::ext_trace(&format!(
-                "[page] key={key} msgs_empty={messages_empty} status_n={status_len} loaded={messages_loaded} open_loading={open_loading} loading_page={loading_page}"
+                "[page] key={key} msgs_empty={messages_empty} users={users} status_n={status_len} loaded={messages_loaded} open_loading={open_loading} loading_page={loading_page}"
             ));
         }
     }

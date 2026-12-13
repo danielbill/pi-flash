@@ -124,27 +124,31 @@ struct PoolInner {
     /// 无主事件丢弃计数（sid 不在表；zed 口径 warn 丢弃的 PF 版）
     dropped: AtomicU64,
     /// 深度预热回执通道（[`PoolHandle::prewarm_deep`] 安装，demux 收
-    /// `prewarm_done` 时投递；后到的 prewarm 覆盖前一个 = 前者等不到）
-    prewarm_ack: Mutex<Option<oneshot::Sender<Result<u64, String>>>>,
+    /// `prewarm_done` 时投递给每个在册等待方）。2026-12-13 改多等待方：
+    /// 旧版 `Option` 后到者覆盖前一个 → 启动预热与首开会话各发一次时，
+    /// 先发的那个永远等不到（真机 30.8s ack timeout），而 mux 侧已按
+    /// 单飞合流（同清单不重复装载），回执必须能同时喂给多位等待方。
+    prewarm_ack: Mutex<Vec<oneshot::Sender<Result<u64, String>>>>,
 }
 
 impl PoolInner {
-    /// 安装深度预热回执通道（更晚的预热覆盖前一个 = 前者等不到）。
+    /// 安装深度预热回执通道（多位等待方各自一条，同时收同一回执）。
     fn install_prewarm_ack(&self) -> oneshot::Receiver<Result<u64, String>> {
         let (tx, rx) = oneshot::channel();
-        *self.prewarm_ack.lock().unwrap() = Some(tx);
+        self.prewarm_ack.lock().unwrap().push(tx);
         rx
     }
 
-    /// demux 收到 `prewarm_done`：`[perf]` 留痕 + 投递给等待方（无等待方
+    /// demux 收到 `prewarm_done`：`[perf]` 留痕 + 投递给所有等待方（无等待方
     /// = 只留痕；发送端已被丢 = no-op）。
     fn on_prewarm_done(&self, result: Result<u64, String>) {
         match &result {
             Ok(ms) => crate::client::ext_trace(&format!("[perf] pool prewarm deep ok mux_ms={ms}")),
             Err(e) => crate::client::ext_trace(&format!("[perf] pool prewarm deep failed: {e}")),
         }
-        if let Some(tx) = self.prewarm_ack.lock().unwrap().take() {
-            let _ = tx.send(result);
+        let waiters: Vec<_> = std::mem::take(&mut *self.prewarm_ack.lock().unwrap());
+        for tx in waiters {
+            let _ = tx.send(result.clone());
         }
     }
 
@@ -396,7 +400,7 @@ pub fn pool_for(extensions: &[String], envs: &[(String, String)]) -> Result<Pool
                 closing: Mutex::new(HashMap::new()),
                 next_generation: AtomicU64::new(1),
                 dropped: AtomicU64::new(0),
-                prewarm_ack: Mutex::new(None),
+                prewarm_ack: Mutex::new(Vec::new()),
             })
         })
         .clone();

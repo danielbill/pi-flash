@@ -97,6 +97,9 @@ const { resolveCliModel, resolveModelScopeWithDiagnostics } = await imp(
 // 这里只是取引用，零额外装载。
 const { ModelRuntime } = await imp("core/model-runtime.js");
 const { DefaultResourceLoader } = await imp("core/resource-loader.js");
+// 包解析（npm:/git: 源，真机 reload 吃 6~41s 的嫌疑之一：git fetch 不走
+// fetch/dns，慢 IO 看门狗抓不到）
+const { DefaultPackageManager } = await imp("core/package-manager.js");
 // 分段仪（2026-12-13 定位用）：`createAgentSessionServices` 内部只做两件慢活
 // （ModelRuntime.create + DefaultResourceLoader.reload），但它在 pi 里，拿不到
 // 分段数。此处裹一层 prototype，把两半各自耗时记进环形缓冲，建会话时随
@@ -125,6 +128,26 @@ const rememberInner = (k, ms) => {
       rememberInner(`ModelRuntime.create`, performance.now() - t);
     }
   };
+  // reload 内部细分（2026-12-13）：真机 create 的 services 阶段 6.0s / 21.7s /
+  // 41.5s 全在 reload 里，得知道是 npm/git 包解析、扩展 TS 装载还是技能扫描。
+  // 只计时，不改语义——方法不存在就跳过（升级后静态兜底）。
+  const wrapAsync = (proto, method, key) => {
+    const orig = proto?.[method];
+    if (typeof orig !== "function") return;
+    proto[method] = async function (...args) {
+      const t = performance.now();
+      try {
+        return await orig.apply(this, args);
+      } finally {
+        rememberInner(key, performance.now() - t);
+      }
+    };
+  };
+  wrapAsync(DefaultPackageManager?.prototype, "resolve", "pkg.resolve");
+  wrapAsync(DefaultPackageManager?.prototype, "resolvePackageSources", "pkg.srcs");
+  wrapAsync(SettingsManager?.prototype, "reload", "settings.reload");
+  wrapAsync(DefaultResourceLoader?.prototype, "loadFinalExtensionSet", "ext.load");
+  wrapAsync(DefaultResourceLoader?.prototype, "updateSkillsFromPaths", "skills.scan");
 }
 // 慢 IO 捕获（2026-12-13 定位用）：真机 `loader.reload` 单次吃到 21.5s（≈ Windows
 // 连接超时 TCP SYN 上限），但不抛错、不打日志。裹 fetch / dns.lookup，超过阈值
@@ -1050,7 +1073,7 @@ class Controller {
  *  所以此前「node 起来 45s 后首个 session_new 仍要 3.3s」贵在这里，
  *  不在 node 启动。params 同 session_new 的 cwd/extensions/noExtensions
  *  （同清单才暖到同一批模块）。 */
-async function handlePrewarm(params) {
+async function runPrewarm(params) {
   const t0 = performance.now();
   try {
     const cwd =
@@ -1084,29 +1107,79 @@ async function handlePrewarm(params) {
       loaderMs: total - modelMs,
       loaded: (extRes.extensions ?? []).length,
     });
-    emitCtrl({
-      ctrl: "prewarm_done",
+    return {
       ok: true,
       ms: total,
       modelMs,
       loaderMs: total - modelMs,
       loaded: (extRes.extensions ?? []).length,
       errors: (extRes.errors ?? []).length,
-    });
+    };
   } catch (e) {
-    emitCtrl({
-      ctrl: "prewarm_done",
+    return {
       ok: false,
       ms: Math.round(performance.now() - t0),
       error: e instanceof Error ? e.message : String(e),
-    });
+    };
   }
+}
+
+// 预热单飞（2026-12-13 真机实录）：启动期 boot prewarm 与用户首开会话的
+// create 会撑车——两轮冷装载并行，各自 5~6s（create-phases 里两条 5.5s
+// reload）；且后到的 prewarm 会盖掉前一个等待方的回执（30.8s ack timeout）。
+// 这里三件事：
+//  ① 同清单重复 prewarm 不开第二辆车（等首批完事，回一条 coalesced 回执）；
+//  ② 不同清单的 prewarm 串行等前一个（禁止两轮冷装载抢 CPU）；
+//  ③ 同清单预热在飞时 create 先等它——模块图暖了再建，量级 0.5s（冷装 3~6s）。
+let prewarmTask = null;
+let prewarmKey = null;
+const PREWARM_JOIN_CAP_MS = 8000;
+const extKeyOf = (params) =>
+  JSON.stringify(Array.isArray(params?.extensions) ? params.extensions : []);
+/** 等 p 完成，超时返回哨兵（不抛，不抢断 p）。 */
+const withCap = (p, ms) =>
+  Promise.race([p, new Promise((r) => setTimeout(() => r("__cap__"), ms))]);
+
+/** 深度预热入口（带单飞）。params 同 session_new 的
+ * cwd/extensions/noExtensions（同清单才暖到同一批模块）。 */
+async function handlePrewarm(params) {
+  const key = extKeyOf(params);
+  if (prewarmTask && key !== prewarmKey) {
+    await withCap(prewarmTask, PREWARM_JOIN_CAP_MS);
+  }
+  if (prewarmTask && key === prewarmKey) {
+    // 同清单在飞：不重复装载，等它出结果后回同一条回执
+    const tJoin = performance.now();
+    const joined = await prewarmTask;
+    emitCtrl({
+      ...joined,
+      ctrl: "prewarm_done",
+      coalesced: true,
+      ms: joined?.ms ?? Math.round(performance.now() - tJoin),
+    });
+    return;
+  }
+  prewarmKey = key;
+  prewarmTask = runPrewarm(params);
+  let res;
+  try {
+    res = await prewarmTask;
+  } finally {
+    prewarmTask = null;
+    prewarmKey = null;
+  }
+  emitCtrl({ ...res, ctrl: "prewarm_done" });
 }
 
 async function handleSessionNew(sid, params) {
   // 048-P2c：占位（pendingNew.add）已由分发器同步完成，这里不再重查——
   // 查了会在链式微任务里把自己拒掉（creation in flight）。
   try {
+    // 预热在飞且同清单：先等它（模块图/转译缓存暖了，create 只需 0.5s 量级；
+    // 并行跑则是两轮冷装载互抢，实测 5~6s）。超时兑现不抢断预热。
+    if (prewarmTask && extKeyOf(params) === prewarmKey) {
+      await withCap(prewarmTask, PREWARM_JOIN_CAP_MS);
+    }
     const tCreate = performance.now();
     const controller = await Controller.create(sid, params ?? {});
     const createMs = Math.round(performance.now() - tCreate);

@@ -32,7 +32,7 @@ fn register_rejects_duplicate_sid() {
         closing: Mutex::new(HashMap::new()),
         next_generation: AtomicU64::new(1),
         dropped: AtomicU64::new(0),
-        prewarm_ack: Mutex::new(None),
+        prewarm_ack: Mutex::new(Vec::new()),
     };
     pool.register("s1").unwrap();
     assert!(pool.register("s1").is_err(), "同 sid 二次注册必须拒绝");
@@ -58,7 +58,7 @@ fn unregister_removes_target_only() {
         closing: Mutex::new(HashMap::new()),
         next_generation: AtomicU64::new(1),
         dropped: AtomicU64::new(0),
-        prewarm_ack: Mutex::new(None),
+        prewarm_ack: Mutex::new(Vec::new()),
     };
     pool.register("s1").unwrap();
     pool.register("s2").unwrap();
@@ -85,7 +85,7 @@ fn demux_routes_by_sid_and_broadcasts_controlplane() {
         closing: Mutex::new(HashMap::new()),
         next_generation: AtomicU64::new(1),
         dropped: AtomicU64::new(0),
-        prewarm_ack: Mutex::new(None),
+        prewarm_ack: Mutex::new(Vec::new()),
     });
     let mut rx1 = pool.register("a").unwrap();
     let mut rx2 = pool.register("b").unwrap();
@@ -134,7 +134,7 @@ fn demux_routes_by_sid_and_broadcasts_controlplane() {
 // ---- 深度预热回执通道（2026-12-10）：安装 → demux 投递 → 等待方取到 ----
 
 #[test]
-fn prewarm_ack_is_delivered_once_and_later_prewarm_supersedes() {
+fn prewarm_ack_fans_out_to_every_waiter() {
     let pool = Arc::new(PoolInner {
         state: Mutex::new(PoolState::Idle),
         cv: Condvar::new(),
@@ -142,7 +142,7 @@ fn prewarm_ack_is_delivered_once_and_later_prewarm_supersedes() {
         closing: Mutex::new(HashMap::new()),
         next_generation: AtomicU64::new(1),
         dropped: AtomicU64::new(0),
-        prewarm_ack: Mutex::new(None),
+        prewarm_ack: Mutex::new(Vec::new()),
     });
     // 第一位等待方：装通道 → mux 回执 → 取到 Ok(ms)，且通道已摘（幂等）
     let mut rx1 = pool.install_prewarm_ack();
@@ -150,15 +150,17 @@ fn prewarm_ack_is_delivered_once_and_later_prewarm_supersedes() {
     assert_eq!(rx1.try_recv(), Ok(Some(Ok(2718))));
     pool.on_prewarm_done(Ok(99)); // 无等待方：只留痕，不 panic
 
-    // 更晚的预热覆盖前一个：前者被取消（等不到），后者照常取到
-    let mut rx_old = pool.install_prewarm_ack();
-    let mut rx_new = pool.install_prewarm_ack();
+    // 2026-12-13：多位等待方并装 → 同一回执全部兑现（旧语义「后到覆盖
+    // 前者」造成启动预热 30.8s ack timeout）；回执只发一轮（幂等）。
+    let mut rx_a = pool.install_prewarm_ack();
+    let mut rx_b = pool.install_prewarm_ack();
     pool.on_prewarm_done(Ok(5));
+    assert_eq!(rx_a.try_recv(), Ok(Some(Ok(5))));
+    assert_eq!(rx_b.try_recv(), Ok(Some(Ok(5))));
     assert!(
-        matches!(rx_old.try_recv(), Err(_)),
-        "前者被取消（发送端已被替换）"
+        matches!(rx_a.try_recv(), Err(_)),
+        "回执不重复发（通道已摘）"
     );
-    assert_eq!(rx_new.try_recv(), Ok(Some(Ok(5))));
 
     // mux 报错原样传回（调用方打日志，不当成功）
     let mut rx_err = pool.install_prewarm_ack();
@@ -180,7 +182,7 @@ fn failed_state_is_retryable() {
         closing: Mutex::new(HashMap::new()),
         next_generation: AtomicU64::new(1),
         dropped: AtomicU64::new(0),
-        prewarm_ack: Mutex::new(None),
+        prewarm_ack: Mutex::new(Vec::new()),
     };
     assert!(!pool.is_ready_state());
     // ensure_ready 在 Failed 态重新占位 spawn——真 spawn 行为 live probe 覆盖，
