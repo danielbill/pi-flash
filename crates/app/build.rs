@@ -58,15 +58,19 @@ fn embed_windows_icon() {
 #[cfg(not(windows))]
 fn embed_windows_icon() {}
 
-/// 开发构建自签宿主证明（**仅 debug**）：调用内部签发脚本，用本机开发签名材料现签。
+/// 开发构建自签宿主证明：调用内部签发脚本，用本机开发签名材料现签。
 /// 路径与变量名见内部发布文档（不入库）；材料或脚本缺失 → None（回退占位符）。
 ///
 /// 意义：日常 `cargo run -p app` 就能装内层插件，不必每次手拼环境变量。
-/// release 构建不自动签（`PROFILE != "debug"`），发布包仍由流水线显式注入。
+/// 本机 release 验证：设 `PF_DEV_RELEASE=1` 也自动自签（防手动重构建忘带
+/// `PF_BUILD_PROOF` 把证明冲掉）；流水线不设此 env → 行为不变，fail-closed。
 fn dev_sign_proof() -> Option<(String, String)> {
     println!("cargo:rerun-if-env-changed=PF_DEV_KEY");
     println!("cargo:rerun-if-env-changed=PF_DEV_KID");
-    if std::env::var("PROFILE").ok().as_deref() != Some("debug") {
+    println!("cargo:rerun-if-env-changed=PF_DEV_RELEASE");
+    let debug_ok = std::env::var("PROFILE").ok().as_deref() == Some("debug");
+    let release_ok = std::env::var("PF_DEV_RELEASE").ok().as_deref() == Some("1");
+    if !debug_ok && !release_ok {
         return None;
     }
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
