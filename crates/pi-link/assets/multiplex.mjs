@@ -143,11 +143,123 @@ const rememberInner = (k, ms) => {
       }
     };
   };
-  wrapAsync(DefaultPackageManager?.prototype, "resolve", "pkg.resolve");
   wrapAsync(DefaultPackageManager?.prototype, "resolvePackageSources", "pkg.srcs");
   wrapAsync(SettingsManager?.prototype, "reload", "settings.reload");
   wrapAsync(DefaultResourceLoader?.prototype, "loadFinalExtensionSet", "ext.load");
   wrapAsync(DefaultResourceLoader?.prototype, "updateSkillsFromPaths", "skills.scan");
+  // 慢步骤点名（2026-12-13）：包源解析里到底是目录递归扫（collectPackageResources）
+  // 还是逐包版本核对/现装现升。只记 ≥80ms 的，键如 `walk:modern-web-guidance=840`。
+  const shortPath = (p) =>
+    String(p ?? "")
+      .replace(/\\/g, "/")
+      .split("/")
+      .filter(Boolean)
+      .pop() ?? "-";
+  const wrapSlow = (proto, method, key, label, limit = 80) => {
+    const orig = proto?.[method];
+    if (typeof orig !== "function") return;
+    proto[method] = function (...args) {
+      const t = performance.now();
+      const done = () => {
+        const ms = performance.now() - t;
+        if (ms >= limit) rememberInner(`${key}:${label(args)}`, ms);
+      };
+      let res;
+      try {
+        res = orig.apply(this, args);
+      } catch (e) {
+        done();
+        throw e;
+      }
+      if (res && typeof res.then === "function") return res.finally(done);
+      done();
+      return res;
+    };
+  };
+  wrapSlow(DefaultPackageManager?.prototype, "collectPackageResources", "walk", (a) => shortPath(a[0]));
+  wrapSlow(
+    DefaultPackageManager?.prototype,
+    "installedNpmMatchesConfiguredVersion",
+    "npmver",
+    (a) => a[0]?.name ?? shortPath(a[1]),
+  );
+  wrapSlow(DefaultPackageManager?.prototype, "resolveExtensionSources", "extsrc", (a) => `n${a[0]?.length ?? 0}`);
+}
+// 包源解析缓存（2026-12-13）：`packageManager.resolve()` 每次 create 都把 9 个
+// npm:/git: 包源重走一遍——`installedNpmMatchesConfiguredVersion` 逐包读
+// package.json，`collectPackageResources` 递归扫各包的 extensions/skills/
+// prompts/themes 目录（真机 `pkg.srcs=1469~2634ms`，占预热合流之后 create
+// 总时长的 85~90%，是剩下的大头）。结果对「同一 cwd/agentDir + 信任态 +
+// settings.json 未变」恒定，故按该指纹缓存整份解析产物；命中直接 deep clone
+// 返回（调用方只读遍历）。带 onMissing 回调（缺包交互语义）或带安装失败的
+// 结果不缓存，宁慢勿误；settings 一改指纹就变，自然失效。
+const pkgResolveCache = new Map();
+{
+  const origPkgResolve = DefaultPackageManager?.prototype?.resolve;
+  if (typeof origPkgResolve === "function") {
+    const fsx = await import("node:fs");
+    const stamp = (p) => {
+      try {
+        const s = fsx.statSync(p);
+        return `${s.mtimeMs}:${s.size}`;
+      } catch {
+        return "-";
+      }
+    };
+    DefaultPackageManager.prototype.resolve = async function (onMissing) {
+      const sm = this.settingsManager;
+      const key = [
+        this.cwd ?? "",
+        this.agentDir ?? "",
+        sm?.projectTrusted ? "t" : "f",
+        stamp(join(this.agentDir ?? "", "settings.json")),
+        stamp(join(this.cwd ?? "", ".pi", "settings.json")),
+        // 装上/卸掉/升级包会重写 npm 清单（不改 settings.json）→ 单靠 settings
+        // 指纹会让缓存留旧扩展清单，这里把 manifest 一并计入指纹。
+        stamp(join(this.agentDir ?? "", "npm", "package.json")),
+      ].join("\0");
+      if (!onMissing && pkgResolveCache.has(key)) {
+        rememberInner("pkg.resolve.hit", 0);
+        return structuredClone(pkgResolveCache.get(key));
+      }
+      const t = performance.now();
+      const res = await origPkgResolve.call(this, onMissing);
+      rememberInner("pkg.resolve", performance.now() - t);
+      if (!onMissing && (res?.installFailures?.length ?? 0) === 0) {
+        pkgResolveCache.set(key, structuredClone(res));
+        if (pkgResolveCache.size > 4) pkgResolveCache.delete(pkgResolveCache.keys().next().value);
+      }
+      return res;
+    };
+  }
+  // `-e` 临时源解析同样每 create 一遍。PF 传的全是本地路径（17 项），但
+  // temporary 作用域下目录型源会进 collectPackageResources 递归扫（真机
+  // `pkg.srcs=1469~2634ms` 就是它）。同样按「源清单 + 指纹」缓存；只缓存
+  // 全本地路径的清单（npm:/git: 临时源要现查更新/现装，不碰）。
+  const extSrcCache = new Map();
+  const origExtSrc = DefaultPackageManager?.prototype?.resolveExtensionSources;
+  if (typeof origExtSrc === "function") {
+    DefaultPackageManager.prototype.resolveExtensionSources = async function (sources, options) {
+      const list = Array.isArray(sources) ? sources.map(String) : [];
+      const allLocal = list.every((s) => !/^(npm|git|file):/i.test(s));
+      const sm = this.settingsManager;
+      const key = allLocal
+        ? [this.cwd ?? "", this.agentDir ?? "", sm?.projectTrusted ? "t" : "f", list.join("\0")].join("\u0001")
+        : "";
+      if (key && extSrcCache.has(key)) {
+        rememberInner("extsrc.hit", 0);
+        return structuredClone(extSrcCache.get(key));
+      }
+      const t = performance.now();
+      const res = await origExtSrc.call(this, sources, options);
+      rememberInner("extsrc", performance.now() - t);
+      if (key && (res?.installFailures?.length ?? 0) === 0) {
+        extSrcCache.set(key, structuredClone(res));
+        if (extSrcCache.size > 4) extSrcCache.delete(extSrcCache.keys().next().value);
+      }
+      return res;
+    };
+  }
 }
 // 慢 IO 捕获（2026-12-13 定位用）：真机 `loader.reload` 单次吃到 21.5s（≈ Windows
 // 连接超时 TCP SYN 上限），但不抛错、不打日志。裹 fetch / dns.lookup，超过阈值

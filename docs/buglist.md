@@ -67,6 +67,28 @@
     应只出现一次真装载（其余 `coalesced`），`create-phases.total` 应落在
     亚秒量级；`[page]` 行新增 `users=<n>`（导航锚点数）可判断某会话导航
     条空是「无 user 锚点」还是「数据未到」。
+  - 2026-12-13 三次实测（用户复验「全部修复了」）：`prewarm deep ok pid=32740
+    exts=17 mux_ms=3707`，**再无 ack timeout**；`01a26a02` open → +1.9s
+    `status_n=3`（footer 就位）→ +2.4s `users=3`（导航锚点全量投影）→ +2.5s
+    usage 真值，全程 ≈2.5s（修前 11.5s+ 仍未就位）。四轮 create-phases
+    `total=1705/1634/3005/1618`（旧 6055/3776/21701/41570）。
+  - 新暴露的大头：`create-phases.inner` 里 **`pkg.srcs=1469~2634ms`** 占 create
+    总时长 85~90%——`DefaultPackageManager.resolvePackageSources` 每次 create
+    都把 9 个 `npm:`/`git:` 包源重走一遍（`installedNpmMatchesConfiguredVersion`
+    逐包读 package.json，`collectPackageResources` 递归扫各包
+    extensions/skills/prompts/themes 目录）。
+  - 修法（第三轮）：`crates/pi-link/assets/multiplex.mjs` 加两个进程级缓存——
+    ① `DefaultPackageManager.prototype.resolve` 按「cwd + agentDir + 信任态 +
+    settings.json + npm/package.json 指纹」缓存整份解析产物，命中 deep clone
+    返回（调用方只读遍历）；② `resolveExtensionSources` 同法缓存（仅全本地
+    路径清单；npm:/git: 临时源要现查更新）。带 `onMissing` 回调或带
+    `installFailures` 的结果不缓存（宁慢勿误），settings 一改指纹即失效。
+    另补慢步骤点名：`walk:<包名>` / `npmver:<包名>` / `extsrc:n<N>`（≥80ms 才记）。
+  - standalone 实测（`node tmp/pkg-cache-probe.mjs`，同 17 项扩展清单，同进程
+    连开两会话）：首个 `create-phases total=1159 inner="pkg.srcs=16 pkg.resolve=33
+    extsrc=3 ext.load=621 loader.reload=694"`；第二个 `total=135 inner="pkg.resolve.hit=0
+    extsrc.hit=0 ext.load=21 loader.reload=49"` ⇒ 包源解析一次付清，建会话
+    1.16s → 135ms。
 
 ## 待复验（2026-12-13 修复）——定时任务产出行漏摘：后台子代理场景首轮轮终即结算（pi-flash-63mk，046）
 
