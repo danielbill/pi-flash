@@ -67,6 +67,7 @@ pub(super) const TABLE: &[(&str, &str, &str, &str)] = &[
     ("psp.pin", "置顶", "置頂", "Pin"),
     ("psp.mark", "收藏", "收藏", "Mark"),
     ("psp.unmark", "取消收藏", "取消收藏", "Unmark"),
+    ("psp.copy_path", "复制会话路径", "複製會話路徑", "Copy session path"),
     ("psp.pinned_group", "置顶", "置頂", "Pinned"),
     ("psp.project_deleted", "项目已删除（{n} 个会话）", "", ""),
     ("psp.project_groups", "项目分组列表", "", ""),
