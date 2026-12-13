@@ -44,13 +44,19 @@ export function completionContent(snap: TaskSnapshot): string {
 }
 
 /**
- * 预估到点自动延长的唤醒文案（095-2 决策 #21）。
+ * 预估到点自动延长的唤醒文案（095-2 决策 #21，2026-12-13 二改）。
  *
  * 四条护栏全在这一段里：
  * 1. 「结束回合」是最省力选项——明写「Nothing to answer here」；
- * 2. 明禁 stop + 重派（原始会话的行为正是杀→重派，白烧已跑的几分钟）；
- * 3. 带硬顶与已跑时长——模型能自己算出还剩多少，不用去翻旧回执；
- * 4. 只陈述已发生的事 + 唯一出口，不上课（教学在结算文案里，那里才是复盘点）。
+ * 2. 只禁「因为估算过期就 stop+重派」（原始会话的行为正是杀→重派，白烧已跑的
+ *    几分钟）——**不再绝对禁止**：真卡死时 stop 是正确动作。用户 2026-12-13
+ *    追问「那如果是卡住了呢」，绝对禁令会把“慢”与“死”一起锁死；
+ * 3. 给出卡死的**判据**（网络等待 / 文件锁 / 死循环）与封顶重跑写法
+ *    （`timeout 60 <cmd>`）——让它有地方下手，而不是只剩 echo；
+ * 4. 带硬顶与已跑时长——模型能自己算出还剩多少，不用去翻旧回执。
+ *
+ * 为何不报「已产出 N 字节」：管道缓冲下它恒定（会话 01a26f10 从头到尾 38 B），
+ * 不是活性信号（决策 #20）——卡死判据只能靠“这条命令在等什么”。
  */
 export function extensionContent(snap: TaskSnapshot, now: number = Date.now()): string {
 	const declared = snap.timeoutMs ?? snap.capMs;
@@ -59,7 +65,7 @@ export function extensionContent(snap: TaskSnapshot, now: number = Date.now()): 
 	const out = snap.outputPath ? `\nOutput: ${snap.outputPath}` : "";
 	return (
 		`Background task ${snap.taskId} is still running: your ${fmtDuration(declared)} timeout estimate expired, so it was auto-extended once to a ${fmtDuration(cap)} hard cap (${fmtDuration(elapsed)} elapsed).` +
-		` Do not stop it and rerun (the work would be lost) — it will very likely finish before the cap.` +
-		` Nothing to answer here: end your turn and you will be woken when it settles.${out}`
+		` That expiry only means the estimate was low — do not stop it just for that; it will very likely finish before the cap.` +
+		` If you think it is genuinely stuck (a network wait, a file lock, an endless loop), stop it with bash_bg_task stop and rerun it bounded (e.g. \`timeout 60 <cmd>\`); otherwise end your turn — nothing to answer here, you will be woken when it settles.${out}`
 	);
 }

@@ -743,9 +743,10 @@ test("软预估：预估到点自动延长一次，发 task-extended 唤醒（�
 		const text = String(wake?.message.content);
 		assert.match(text, /is still running: your 200ms timeout estimate expired/);
 		assert.match(text, /auto-extended once to a 800ms hard cap/);
-		// 护栏 1/2：结束回合是最省力选项 + 明禁 stop 重派
-		assert.match(text, /Do not stop it and rerun/);
-		assert.match(text, /Nothing to answer here: end your turn/);
+		// 护栏 1/2：结束回合是最省力选项 + 只禁「因过期就 stop 重派」（真卡死有出口）
+		assert.match(text, /do not stop it just for that/);
+		assert.match(text, /stop it with bash_bg_task stop/);
+		assert.match(text, /nothing to answer here, you will be woken/);
 		assert.equal((wake?.options as { triggerTurn?: boolean } | undefined)?.triggerTurn, true, "空闲时延长通知必须唤醒");
 		assert.equal(fake.notices.length, 1, "人也该看到一次 toast");
 		// 快照行首分母换成硬顶（延长后不能还显示 200ms）

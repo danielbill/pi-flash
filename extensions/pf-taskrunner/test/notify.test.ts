@@ -65,9 +65,11 @@ test("延长时间唤醒文案：说清已自动延长 + 明禁 stop 重派 + �
 	assert.match(text, /your 2m00s timeout estimate expired/);
 	assert.match(text, /auto-extended once to a 10m00s hard cap/);
 	assert.match(text, /2m00s elapsed/);
-	// 护栏 2：原始会话的行为正是杀→重派
-	assert.match(text, /Do not stop it and rerun/);
+	// 护栏 2：只禁「因估算过期就 stop 重派」，真卡死时 stop 是正确动作（2026-12-13 二改）
+	assert.match(text, /do not stop it just for that/);
+	assert.match(text, /If you think it is genuinely stuck \(a network wait, a file lock, an endless loop\), stop it with bash_bg_task stop/);
+	assert.match(text, /rerun it bounded \(e\.g\. `timeout 60 <cmd>`\)/);
 	// 护栏 1：结束回合是最省力选项
-	assert.match(text, /Nothing to answer here: end your turn/);
+	assert.match(text, /nothing to answer here, you will be woken when it settles/);
 	assert.match(text, /\/tmp\/out\.txt/);
 });
