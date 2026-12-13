@@ -303,6 +303,7 @@ impl Chat {
         st.list_mode = match self.psp.list_mode {
             crate::ListMode::Flat => "flat".to_string(),
             crate::ListMode::Grouped => "grouped".to_string(),
+            crate::ListMode::Marked => "marked".to_string(),
         };
         st.sort_mode = match self.psp.sort_mode {
             crate::SortMode::Manual => "manual".to_string(),

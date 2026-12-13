@@ -137,6 +137,9 @@ pub(crate) enum ContentView {
 pub(crate) enum ListMode {
     Grouped,
     Flat,
+    /// 030-1/2026-12-13 用户定夺：标记会话列表——只显示收藏（mark）的
+    /// 会话，按收藏序（后收藏的在前）；列表切换入口改为下拉菜单后的第三项
+    Marked,
 }
 
 /// psp 排序方式（手动=初始序 / 时间=最近活动；⋯ 菜单已撤，切换走列表直切钮。

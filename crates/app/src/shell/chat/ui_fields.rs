@@ -301,6 +301,10 @@ pub(crate) struct DlgUi {
     /// 文件树标题项目下拉（树根跨项目快切）：Some = 开着，sel = 键盘高亮
     /// 行（psp.projects 下标，默认落当前项目）。渲染挂 psp_overlays。
     pub(crate) tree_proj_menu: Option<crate::function_panel::TreeProjMenu>,
+    /// 会话列表切换下拉（2026-12-13 用户令：右三的列表切换钮改下拉，三项
+    /// = 项目分组/最近会话/标记会话）：Some = 开着，sel = 键盘高亮行
+    /// （ListMode 三态下标）。渲染挂 psp_overlays。
+    pub(crate) psp_list_menu: Option<crate::function_panel::PspListMenu>,
     /// 021 行内新建/改名（Zed EditState 移植）：非空 = 树里有一行编辑器
     /// （渲染挂 file_tree；焦点走主 render 焦点保持链）
     pub(crate) tree_edit: Option<TreeEdit>,
@@ -484,6 +488,10 @@ pub(crate) struct LayoutUi {
     /// 文件树操作栏项目名（ft-project）paint 期 bounds：项目下拉的锚点
     /// （贴标题下缘左对齐；dock_bounds 同款 canvas 捕获）
     pub(crate) ft_title_bounds: std::rc::Rc<std::cell::RefCell<Option<gpui::Bounds<gpui::Pixels>>>>,
+    /// psp 控制栏列表切换钮（psp-list-toggle）paint 期 bounds：列表切换
+    /// 下拉的锚点（ft_title_bounds 同款 canvas 捕获）
+    pub(crate) psp_toggle_bounds:
+        std::rc::Rc<std::cell::RefCell<Option<gpui::Bounds<gpui::Pixels>>>>,
     pub(crate) content_view: ContentView,
     /// 浏览操作区的最后视图（Term/File）：文件树标签点击时恢复
     pub(crate) browse_last: ContentView,

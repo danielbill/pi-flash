@@ -248,7 +248,8 @@ pub(crate) fn psp_view(
 /// LG18）= 项目（打开项目）/ 会话（新建会话）/ 任务（046 入口，dev-flag）
 /// ——三颗常驻 text_soft（2026-11-30 用户令：与栏首项目名、文件树操作栏
 /// 项目名三处统一 psp dock title 色，同日复审弃 accent）；右三纯 icon（小图标 MD16）
-/// = 搜索 + 列表切换（项目分组 ↔ 最近会话，图标随模式换）+ 最大化（本面板
+/// = 搜索 + 列表切换（下拉菜单：项目分组/最近会话/标记会话，图标随模式
+/// 换，锚点=钮 paint 期 bounds）+ 最大化（本面板
 /// 填满、文件树收起到操作栏）。搜索已降级为小 icon 并入右侧组（去掉文字，
 /// 与右侧钮同宽 26 同档 MD16）。左缘 = ICON_LINE 12（容器 pl4 + 钮 px8）、
 /// 右缘 = LIST_PX 10，与文件树操作栏同线。
@@ -259,7 +260,6 @@ pub(crate) fn psp_view(
 /// 对齐不抖）。受设置-界面「部分操作隐藏」总开关（`autohide_icons`，默认
 /// on）控制。
 fn psp_ctrl_bar(chat: &Chat, weak: &gpui::WeakEntity<Chat>, t: &'static Theme) -> gpui::AnyElement {
-    let grouped = chat.psp.list_mode == ListMode::Grouped;
     let w_open = weak.clone();
     let w_new = weak.clone();
     let w_tasks = weak.clone();
@@ -395,34 +395,36 @@ fn psp_ctrl_bar(chat: &Chat, weak: &gpui::WeakEntity<Chat>, t: &'static Theme) -
                 )),
         )
         .child(
-            // 列表切换：图标随当前模式换（分组 = folder-list，扁平 =
-            // icon-flat），点击直切，不再走 ⋯ 菜单（020-1 定稿）
+            // 列表切换：下拉菜单（2026-12-13 用户令，替代原两态直切）——
+            // 项目分组 / 最近会话 / 标记会话三选一（psp_list_menu 层）；
+            // 图标随当前模式换（分组 = folder-list、最近 = icon-flat、
+            // 标记 = bookmark）。锚点 = 钮盒 paint 期 bounds（canvas 捕获
+            // 到 psp_toggle_bounds，ft_title_bounds 同款；autohide opacity
+            // 是绘制态不影响 bounds 捕获）
             list_toggle
-                .with_tip(if grouped {
-                    "psp.switch_to_flat"
-                } else {
-                    "psp.switch_to_grouped"
-                })
+                .with_tip("psp.list_mode")
                 .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                    let _ = w_toggle.update(cx, |c, cx| {
-                        c.psp.list_mode = match c.psp.list_mode {
-                            ListMode::Grouped => ListMode::Flat,
-                            ListMode::Flat => ListMode::Grouped,
-                        };
-                        c.persist_ui();
-                        cx.notify();
-                    });
+                    let _ = w_toggle.update(cx, |c, cx| c.toggle_psp_list_menu(cx));
                 })
                 .child(icon(
-                    if grouped {
-                        "icon-folder-list"
-                    } else {
-                        "icon-flat"
+                    match chat.psp.list_mode {
+                        ListMode::Grouped => "icon-folder-list",
+                        ListMode::Flat => "icon-flat",
+                        ListMode::Marked => "bookmark",
                     },
                     crate::ui::tokens::icon::MD,
                     t.text_dim,
                     t.text,
-                )),
+                ))
+                .child({
+                    let toggle_bounds = chat.layout.psp_toggle_bounds.clone();
+                    gpui::canvas(
+                        move |bounds, _, _| *toggle_bounds.borrow_mut() = Some(bounds),
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .inset_0()
+                }),
         )
         .child(
             // 最大化（单钮 max↔min 两态切换）：min 态（只剩控制栏）或
@@ -474,5 +476,58 @@ fn row_badges(
     match path {
         Some(path) => chat.plugin_badge(&path, cx),
         None => Vec::new(),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 会话列表切换下拉（2026-12-13 用户令：右三列表切换钮改下拉菜单，三选一）
+// ---------------------------------------------------------------------------
+
+impl Chat {
+    /// 列表切换钮左键：开/收下拉。打开时键盘高亮默认落当前模式
+    ///（tree_proj_menu 同款；Enter 空转、↓ 即下一项）。
+    pub(crate) fn toggle_psp_list_menu(&mut self, cx: &mut gpui::Context<Self>) {
+        if self.dlg.psp_list_menu.take().is_some() {
+            cx.notify();
+            return;
+        }
+        let sel = match self.psp.list_mode {
+            ListMode::Grouped => 0,
+            ListMode::Flat => 1,
+            ListMode::Marked => 2,
+        };
+        self.dlg.psp_list_menu = Some(crate::function_panel::PspListMenu { sel });
+        cx.notify();
+    }
+
+    /// ↑/↓ 移动键盘高亮（钳位不回绕，tree_proj_menu_move 同款）。
+    pub(crate) fn psp_list_menu_move(&mut self, delta: i32, cx: &mut gpui::Context<Self>) {
+        let Some(m) = self.dlg.psp_list_menu.as_mut() else {
+            return;
+        };
+        m.sel = ((m.sel as i32) + delta).clamp(0, 2) as usize;
+        cx.notify();
+    }
+
+    /// Enter：应用当前高亮行。
+    pub(crate) fn psp_list_menu_apply(&mut self, cx: &mut gpui::Context<Self>) {
+        let sel = match self.dlg.psp_list_menu.as_ref() {
+            Some(m) => m.sel,
+            None => return,
+        };
+        self.psp_list_menu_pick(sel, cx);
+    }
+
+    /// 点击行 / Enter 共用：切列表模式并收下拉。切换立即落盘（原两态直
+    /// 切钮语义，persist_ui 同款）。
+    pub(crate) fn psp_list_menu_pick(&mut self, ix: usize, cx: &mut gpui::Context<Self>) {
+        self.dlg.psp_list_menu = None;
+        self.psp.list_mode = match ix {
+            0 => ListMode::Grouped,
+            1 => ListMode::Flat,
+            _ => ListMode::Marked,
+        };
+        self.persist_ui();
+        cx.notify();
     }
 }

@@ -74,6 +74,10 @@ pub(crate) fn psp_overlays(
         // 项目行右键详情卡：同 hover_card 语义（点卡外/再右键别行收换）
         el = el.child(project_card(chat, vp, t, cx));
     }
+    // 会话列表切换下拉（2026-12-13 用户令：右三列表切换钮改下拉菜单）
+    if chat.dlg.psp_list_menu.is_some() {
+        el = el.child(super::psp_list_menu::psp_list_menu_layer(chat, vp, t, cx));
+    }
     // 插件格子右键菜单：同一浮层挂载点，样式与文件树菜单同源
     if chat.plugins.plugins.iter().any(|p| p.cell_menu.is_some()) {
         el = el.child(crate::pf_plugin::cell_menu_layer(chat, vp, t, cx));

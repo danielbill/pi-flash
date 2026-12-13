@@ -21,6 +21,7 @@ pub(crate) mod psp_card_btns;
 pub(crate) mod psp_del_confirm;
 pub(crate) mod psp_drag;
 pub(crate) mod psp_hover_card;
+pub(crate) mod psp_list_menu;
 pub(crate) mod psp_menus;
 pub(crate) mod psp_overlays;
 pub(crate) mod psp_proj_tip;
@@ -238,6 +239,13 @@ pub(crate) enum TreeMenu {
 /// 保留，不落新草稿）。内容视图保持不动。
 #[derive(Debug, Clone)]
 pub(crate) struct TreeProjMenu {
+    pub(crate) sel: usize,
+}
+
+/// 会话列表切换下拉（2026-12-13 用户令）：三项 = 项目分组 / 最近会话 /
+/// 标记会话，sel = 键盘高亮行（ListMode 三态下标）。
+#[derive(Debug, Clone)]
+pub(crate) struct PspListMenu {
     pub(crate) sel: usize,
 }
 

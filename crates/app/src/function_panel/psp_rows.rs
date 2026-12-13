@@ -161,6 +161,48 @@ pub(crate) fn psp_rows(chat: &Chat) -> Vec<PspRow> {
                 rows.push(PspRow::More { key });
             }
         }
+        ListMode::Marked => {
+            // 标记会话（030-1 + 2026-12-13 列表切换下拉第三项）：只显示
+            // 收藏会话的扁平列表，按收藏序（后收藏的在前）；不显示 pending
+            // 伪标签（未落盘会话无路径收不了藏），置顶/收藏正交不重排——
+            // 被 pin 的会话若也收藏则照常出现。键比较零归一化（session_keys
+            // 预算好，同 Flat pin_rank 口径）
+            let mut all: Vec<(usize, usize)> = Vec::new();
+            for (pi, g) in chat.psp.projects.iter().enumerate() {
+                for si in 0..g.sessions.len() {
+                    if chat.psp.mark_keys.iter().any(|q| q == &g.session_keys[si]) {
+                        all.push((pi, si));
+                    }
+                }
+            }
+            let __t_mark = std::time::Instant::now();
+            let mark_rank = |p: usize, s: usize| -> usize {
+                chat.psp
+                    .mark_keys
+                    .iter()
+                    .position(|q| q == &chat.psp.projects[p].session_keys[s])
+                    .unwrap_or(usize::MAX)
+            };
+            // mark_keys index 0 = 最早收藏；后收藏的在前 = rank 反转。
+            // usize 反转溢出防护：先排序再 reverse（不用减法键）
+            all.sort_by_key(|&(p, s)| mark_rank(p, s));
+            all.reverse();
+            crate::perf_span("frame.psp.markrank", __t_mark);
+            let key = "__marked__".to_string();
+            let shown = chat
+                .psp
+                .psp_shown
+                .get(&key)
+                .copied()
+                .unwrap_or_else(psp_page);
+            let total = all.len();
+            all.truncate(shown);
+            all.into_iter()
+                .for_each(|(p, s)| rows.push(PspRow::Session { p, s }));
+            if total > shown {
+                rows.push(PspRow::More { key });
+            }
+        }
     }
     // 无组可归的伪标签（该项目组还没被 rebuild_projects 建出来）：插在置顶
     // 组（若有）之后、项目区之前——用户刚发的消息必须是第一眼能看到的东西，

@@ -39,16 +39,10 @@ mod audit {
         "messages.too_large",
         "messages.truncated",
         "psp.confirm_delete",
-        "psp.list_mode",
         "psp.messages_count",
         "psp.no_sessions",
         "psp.open_in_file_browser",
         "psp.project_deleted",
-        "psp.project_groups",
-        "psp.recent_sessions",
-        "psp.sort_by_time",
-        "psp.sort_manual",
-        "psp.sort_mode",
     ];
 
     fn src_root() -> PathBuf {

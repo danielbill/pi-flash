@@ -261,7 +261,7 @@ pub fn ui_state() -> UiState {
         list_mode: v
             .get("list_mode")
             .and_then(|s| s.as_str())
-            .filter(|s| *s == "flat")
+            .filter(|s| *s == "flat" || *s == "marked")
             .unwrap_or(&d.list_mode)
             .to_string(),
         sort_mode: v

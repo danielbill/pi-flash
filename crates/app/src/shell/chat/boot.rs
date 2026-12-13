@@ -128,6 +128,7 @@ impl Chat {
                 split_drag: false,
                 dock_bounds: std::rc::Rc::new(std::cell::RefCell::new(None)),
                 ft_title_bounds: std::rc::Rc::new(std::cell::RefCell::new(None)),
+                psp_toggle_bounds: std::rc::Rc::new(std::cell::RefCell::new(None)),
                 content_view: ContentView::Chat,
                 browse_last: ContentView::Term,
                 nav_open: false,
@@ -202,6 +203,7 @@ impl Chat {
                 proj_card: None,
                 tree_menu: None,
                 tree_proj_menu: None,
+                psp_list_menu: None,
                 tree_edit: None,
                 editor_menu: None,
                 term_menu: None,
@@ -228,7 +230,11 @@ impl Chat {
                 active_file: None,
                 list_mode: if ui.list_mode == "flat" {
                     ListMode::Flat
+                } else if ui.list_mode == "marked" {
+                    ListMode::Marked
                 } else {
+                    // 默认 = 项目分组（列表切换下拉第一项，2026-12-13 用户
+                    // 定夺「该菜单默认选 1」）
                     ListMode::Grouped
                 },
                 sort_mode: if ui.sort_mode == "manual" {
