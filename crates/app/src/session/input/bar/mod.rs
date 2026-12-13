@@ -11,10 +11,10 @@ use crate::ui::{WithTip, icon, icon_hover};
 
 /// 操作栏字体大小（工具预设/模型/思考统一；单点改这里）。
 /// inputpanel 操作栏 = 面板字体槽位（字体大小设置.md §1）：字号 = 面板
-/// 字体字号（BAR_FONT ≡ UI_BASE，`ui_size` 零点即设置值）、字体**族**由
+/// 字体字号 −1（`UI_BASE - 1`，fn_bar::FN_BAR 同款）、字体**族**由
 /// composer_bar 栏根 + [`bar_trigger`] 显式 `.font_family(panel_font)`
 /// 钉住（栏基座也复用于设置·子代理页，故基座自钉，不依赖祖先）。
-const BAR_FONT: f32 = crate::appearance::UI_BASE;
+const BAR_FONT: f32 = crate::appearance::UI_BASE - 1.;
 
 /// 悬停标志更新 + 淡出状态机（乱序免疫）：只按 (was_open, open) 转移，
 
