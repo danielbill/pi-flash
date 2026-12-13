@@ -100,24 +100,74 @@ mod audit {
                 continue; // mod.rs 只聚合不落数据，无锚点
             };
             assert!(after.contains("&["), "{} 的分表声明格式变了", f.display());
-            for line in after.lines() {
-                let t = line.trim();
-                if !(t.starts_with('(')) {
-                    continue;
+            // 去注释行后按字符扫配对括号，把整条目（rustfmt 单行/多行均可）
+            // 切出来再拆四个字面量——逐行认 `(` 会漏掉 rustfmt 折行的长条目
+            let code: String = after
+                .lines()
+                .filter(|l| {
+                    let t = l.trim_start();
+                    !(t.starts_with("//") || t.starts_with("/*") || t.starts_with('*'))
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            let bytes = code.as_bytes();
+            let mut i = 0usize;
+            while i < bytes.len() {
+                match bytes[i] {
+                    b'"' => {
+                        // 跳过字符串字面量（含转义），文内括号不参与配对
+                        i += 1;
+                        while i < bytes.len() && bytes[i] != b'"' {
+                            if bytes[i] == b'\\' {
+                                i += 1;
+                            }
+                            i += 1;
+                        }
+                    }
+                    b'(' => {
+                        let start = i;
+                        let mut depth = 1usize;
+                        i += 1;
+                        while i < bytes.len() {
+                            match bytes[i] {
+                                b'"' => {
+                                    i += 1;
+                                    while i < bytes.len() && bytes[i] != b'"' {
+                                        if bytes[i] == b'\\' {
+                                            i += 1;
+                                        }
+                                        i += 1;
+                                    }
+                                }
+                                b'(' => depth += 1,
+                                b')' => {
+                                    depth -= 1;
+                                    if depth == 0 {
+                                        break; // i 停在配对右括号上
+                                    }
+                                }
+                                _ => {}
+                            }
+                            i += 1;
+                        }
+                        let seg = &code[start + 1..i.min(code.len())];
+                        // 真条目以键字符串字面量开头；类型声明元组
+                        // `(&str, &str, &str, &str)` 以 `&` 开头，剔除
+                        if seg.trim_start().starts_with('"') {
+                            let parts = split_args(seg);
+                            if parts.len() == 4 {
+                                rows.push((
+                                    parts[0].clone(),
+                                    parts[1].clone(),
+                                    parts[2].clone(),
+                                    parts[3].clone(),
+                                ));
+                            }
+                        }
+                    }
+                    _ => {}
                 }
-                let inner = t
-                    .trim_start_matches('(')
-                    .trim_end_matches("),")
-                    .trim_end_matches(')');
-                let parts: Vec<String> = split_args(inner);
-                if parts.len() == 4 {
-                    rows.push((
-                        parts[0].clone(),
-                        parts[1].clone(),
-                        parts[2].clone(),
-                        parts[3].clone(),
-                    ));
-                }
+                i += 1;
             }
         }
         rows
