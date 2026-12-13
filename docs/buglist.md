@@ -27,6 +27,15 @@
 - 待复验：打开老大会话（如 2.9MB `01a26a6c`）：加载页散去后历史/导航立即可
   见；`ext-ui.log` 里该 sid 的 `create-phases` 各段耗时与 `loop-lag` 是否
   出现（>500ms）。
+- 2026-12-13 追加实测（dev 实例，`pi-flash-dev/logs/ext-ui.log`）：三个会话
+  `createMs` 全是 **21.7s**（`01a268c9`=21669、`01a26a02`=21701、
+  `01a26a6c`=21935），`create-phases` 的 `inner=` 把慢处钉在**一次
+  `DefaultResourceLoader.reload()`=21.5s**（`ModelRuntime.create` 只 346ms、
+  settings/session/modelScope 个位数）；`loop-lag` 一次没报 ⇒ 是异步等待
+  （网络类）非同步计算。同机 standalone 同清单只需 `loader.reload=0.67~1.0s`。
+  故“有的会话就位有的不就位”不是 create 快慢差异（都一样 21.7s），而是
+  内容能否先由磁盘直出。下一步：`slow-io` 看门狗（fetch/dns/net.connect
+  >5s 打调用栈）冷启一次即能点名等着的那条连接。
 - 另案（不是加载慢）：22 条会话插件台账里 **20 条没有 `pi-usage`**，这些
   会话 footer 恒无 usage 行（实测 loaded=15 只到 antiloop/mcp/pf-tools-preset/
   pf-plan 四条 setStatus）；与打开速度无关，是台账选择面问题。
