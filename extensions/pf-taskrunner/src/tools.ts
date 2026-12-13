@@ -112,7 +112,7 @@ export function buildToolDefs(runner: TaskRunner): ToolDef[] {
 			type: "object",
 			properties: {
 				// 【实验 2026-12-11】action 只剩 stop；list 专属参数见下方注释
-				action: { type: "string", enum: ["stop"], description: "stop = kill one task's whole process tree (the only action; there is no list)." },
+				action: { type: "string", enum: ["stop"], description: "kill one task's whole process tree, taskId is needed" },
 				taskId: { type: "string", description: "action=stop: task id from a backgrounded bash receipt or a `<running_tasks>` message." },
 				/* —— 【实验 2026-12-11】list 专属参数，回退时还原 ——
 				status: {
