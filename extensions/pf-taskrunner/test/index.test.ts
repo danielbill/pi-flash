@@ -724,8 +724,11 @@ test("bash_bg_task list：running_only=1 只回 running；默认上限 20 行（
 
 test("软预估：预估到点自动延长一次，发 task-extended 唤醒（空闲 triggerTurn / 流式 steer）", async () => {
 	const prevEnv = process.env.PI_FLASH_TASK_TIMEOUT_MS;
-	// QA 旋钮：真机硬顶 10 分钟，缩短到 800ms 才能验延长路径
+	const prevGrace = process.env.PI_FLASH_EXTENSION_GRACE_MS;
+	// QA 旋钮：真机硬顶 10 分钟，缩短到 800ms 才能验延长路径；防抖宽限关掉
+	// （延长发生在预估到点当时，快照 elapsed 才能是 0）
 	process.env.PI_FLASH_TASK_TIMEOUT_MS = "800";
+	process.env.PI_FLASH_EXTENSION_GRACE_MS = "0";
 	const { dir, cleanup } = makeTmpDir();
 	try {
 		const fake = mountFakePi();
@@ -772,6 +775,8 @@ test("软预估：预估到点自动延长一次，发 task-extended 唤醒（�
 	} finally {
 		if (prevEnv === undefined) delete process.env.PI_FLASH_TASK_TIMEOUT_MS;
 		else process.env.PI_FLASH_TASK_TIMEOUT_MS = prevEnv;
+		if (prevGrace === undefined) delete process.env.PI_FLASH_EXTENSION_GRACE_MS;
+		else process.env.PI_FLASH_EXTENSION_GRACE_MS = prevGrace;
 		cleanup();
 	}
 });

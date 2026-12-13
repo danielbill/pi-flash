@@ -19,7 +19,7 @@
 
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
-import { DEFAULT_TASK_TIMEOUT_MS } from "./constants.ts";
+import { DEFAULT_TASK_TIMEOUT_MS, EXTENSION_GRACE_MS } from "./constants.ts";
 import { registerBashOverride, type BashOverrideSdk } from "./bash-override.ts";
 import { TaskRunner } from "./runner.ts";
 import { isPosixShell, resolveShell } from "./shell.ts";
@@ -132,6 +132,18 @@ function defaultTaskTimeoutMs(): number {
 	return Math.round(ms);
 }
 
+/** 防抖宽限（ms）：`PI_FLASH_EXTENSION_GRACE_MS` 可覆盖——**仅供 QA/测试**缩短
+ *  软预估到点的防抖窗口（生产 EXTENSION_GRACE_MS = 3s），与
+ *  `PI_FLASH_TASK_TIMEOUT_MS` 同类：未设就是生产值，设错（负数/非数字）回落。
+ *  显式 `0` 是合法值（关掉防抖），与「设错回落」区分。 */
+function extensionGraceMs(): number {
+	const raw = process.env.PI_FLASH_EXTENSION_GRACE_MS;
+	if (raw === undefined || raw.trim() === "") return EXTENSION_GRACE_MS;
+	const ms = Number(raw);
+	if (!Number.isFinite(ms) || ms < 0) return EXTENSION_GRACE_MS;
+	return Math.round(ms);
+}
+
 /** 运行时取 pi SDK（`createBashToolDefinition`）——失败就回落到内置 bash。 */
 async function loadBashOverrideSdk(): Promise<BashOverrideSdk | null> {
 	try {
@@ -168,6 +180,7 @@ export default function pfTaskrunner(pi: ExtensionAPI): void {
 			notifyExtended?.(snap);
 		},
 		defaultTimeoutMs: defaultTaskTimeoutMs(),
+		extensionGraceMs: extensionGraceMs(),
 	});
 	taskrunnerDiagnostics.runner = runner;
 

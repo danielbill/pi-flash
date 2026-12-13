@@ -208,6 +208,7 @@ test("软预估：声明 200ms、锅盖 600ms → 到点只延长一次并唤醒
 		const extended: Array<{ taskId: string; capMs?: number }> = [];
 		const runner = new TaskRunner({
 			defaultTimeoutMs: 600,
+			extensionGraceMs: 0,
 			onExtended: (snap) => extended.push({ taskId: snap.taskId, capMs: snap.capMs }),
 		});
 		runner.ensureSession(join(dir, "sess.jsonl"));
@@ -233,7 +234,11 @@ test("软预估：延长后仍超硬顶 → 到点被杀，capMs 记硬顶（不
 	const { dir, cleanup } = makeTmpDir();
 	try {
 		let extendedCount = 0;
-		const runner = new TaskRunner({ defaultTimeoutMs: 600, onExtended: () => (extendedCount += 1) });
+		const runner = new TaskRunner({
+			defaultTimeoutMs: 600,
+			extensionGraceMs: 0,
+			onExtended: () => (extendedCount += 1),
+		});
 		runner.ensureSession(join(dir, "sess.jsonl"));
 		const snap = runner.start({ command: nodeDelayedEcho("never", 5_000), cwd: dir, timeoutMs: 200 });
 		await waitFor(() => {
@@ -254,7 +259,11 @@ test("软预估：声明值不低于锅盖 → 只延不缩，自己就是硬顶
 	const { dir, cleanup } = makeTmpDir();
 	try {
 		let extendedCount = 0;
-		const runner = new TaskRunner({ defaultTimeoutMs: 200, onExtended: () => (extendedCount += 1) });
+		const runner = new TaskRunner({
+			defaultTimeoutMs: 200,
+			extensionGraceMs: 0,
+			onExtended: () => (extendedCount += 1),
+		});
 		runner.ensureSession(join(dir, "sess.jsonl"));
 		const snap = runner.start({ command: nodeDelayedEcho("never", 5_000), cwd: dir, timeoutMs: 800 });
 		await waitFor(() => {
@@ -265,6 +274,68 @@ test("软预估：声明值不低于锅盖 → 只延不缩，自己就是硬顶
 		assert.equal(done?.status, "killed");
 		assert.equal(done?.capMs, undefined, "没延长就不该盖 cap 戳");
 		assert.equal(extendedCount, 0, "声明 800ms 不能被‘延’成 200ms");
+	} finally {
+		cleanup();
+	}
+});
+
+test("防抖：宽限内 exit → 按正常完成结算，不发延长唤醒（2026-12-13 拍板）", async () => {
+	const { dir, cleanup } = makeTmpDir();
+	try {
+		let extendedCount = 0;
+		const runner = new TaskRunner({
+			defaultTimeoutMs: 600,
+			extensionGraceMs: 300,
+			onExtended: () => (extendedCount += 1),
+		});
+		runner.ensureSession(join(dir, "sess.jsonl"));
+		// 命令 250ms 退出，预估 150ms、宽限 300ms：实跑落在宽限窗口 [150, 450)
+		// 内——旧逻辑必发延长唤醒，新逻辑防抖吃掉这条纯噪音。
+		const snap = runner.start({
+			command: nodeDelayedEcho("grace", 250),
+			cwd: dir,
+			timeoutMs: 150,
+		});
+		await waitFor(() => {
+			const now = runner.get(snap.taskId);
+			return !!now && isTerminalStatus(now.status);
+		}, 10_000);
+		const done = runner.get(snap.taskId);
+		assert.equal(done?.status, "completed", "宽限内退出 = 正常完成，不是 killed");
+		assert.equal(done?.capMs, undefined, "没真延长就不该盖 cap 戳");
+		assert.equal(extendedCount, 0, "防抖吃掉了纯噪音延长唤醒");
+	} finally {
+		cleanup();
+	}
+});
+
+test("防抖：宽限结束仍活着 → 真延长且恰一次，硬顶预算扣除宽限", async () => {
+	const { dir, cleanup } = makeTmpDir();
+	try {
+		const extended: Array<{ taskId: string; capMs?: number }> = [];
+		const runner = new TaskRunner({
+			defaultTimeoutMs: 1_000,
+			extensionGraceMs: 300,
+			onExtended: (s) => extended.push({ taskId: s.taskId, capMs: s.capMs }),
+		});
+		runner.ensureSession(join(dir, "sess.jsonl"));
+		// 预估 200ms，命令跑 700ms：200ms 到点 → 宽限 300ms 后仍活着 → 延长到
+		// 硬顶 1s（剩余 1s − 200ms − 300ms = 500ms），700ms 处自然完成。
+		const snap = runner.start({
+			command: nodeDelayedEcho("survivor", 700),
+			cwd: dir,
+			timeoutMs: 200,
+		});
+		await waitFor(() => {
+			const now = runner.get(snap.taskId);
+			return !!now && isTerminalStatus(now.status);
+		}, 10_000);
+		const done = runner.get(snap.taskId);
+		assert.equal(done?.status, "completed", "宽限后延长，任务活到自然结束");
+		assert.equal(done?.capMs, 1_000);
+		assert.equal(extended.length, 1, "宽限后只延一次");
+		assert.equal(extended[0]?.taskId, snap.taskId);
+		assert.equal(extended[0]?.capMs, 1_000);
 	} finally {
 		cleanup();
 	}

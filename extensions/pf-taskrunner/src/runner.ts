@@ -15,7 +15,7 @@ import { randomInt } from "node:crypto";
 import type { ChildProcess } from "node:child_process";
 
 import { monotonicMs, spawnShell, terminateTree } from "./bash.ts";
-import { UPDATED_MIN_INTERVAL_MS } from "./constants.ts";
+import { EXTENSION_GRACE_MS, UPDATED_MIN_INTERVAL_MS } from "./constants.ts";
 import { TaskLedger } from "./ledger.ts";
 import { outputBytes, readTail } from "./output.ts";
 import { ledgerPathForSession, outputPathForTask } from "./paths.ts";
@@ -83,6 +83,8 @@ export class TaskRunner {
 	/** 预估到点、已自动延长一次时回调（唤醒一次；095-2 决策 #21）。 */
 	#onExtended?: (snap: TaskSnapshot) => void;
 	#defaultTimeoutMs: number | null;
+	/** 软预估到点的防抖宽限（生产 EXTENSION_GRACE_MS，测试注入 0）。 */
+	#extensionGraceMs: number;
 
 	/** 测试注入（构造期禁副作用：pi 扩展顶层不能写盘）。 */
 	constructor(
@@ -96,6 +98,9 @@ export class TaskRunner {
 			onExtended?: (snap: TaskSnapshot) => void;
 			/** 未传 timeoutMs 时的默认总时长（生产传 DEFAULT_TASK_TIMEOUT_MS；测试注入小值）。 */
 			defaultTimeoutMs?: number;
+			/** 软预估到点的防抖宽限 ms（缺省 EXTENSION_GRACE_MS = 3s；测试注入 0）。
+			 *  宽限内 exit → 正常完成结算，不发延长唤醒；宽限结束仍活着才延长。 */
+			extensionGraceMs?: number;
 		} = {},
 	) {
 		this.#ledger = options.ledger ?? null;
@@ -103,6 +108,7 @@ export class TaskRunner {
 		this.#onStarted = options.onStarted;
 		this.#onExtended = options.onExtended;
 		this.#defaultTimeoutMs = options.defaultTimeoutMs ?? null;
+		this.#extensionGraceMs = options.extensionGraceMs ?? EXTENSION_GRACE_MS;
 	}
 
 	get sessionFile(): string | null {
@@ -202,21 +208,42 @@ export class TaskRunner {
 		this.#timeouts.set(taskId, timer);
 	}
 
-	/** 预估到点：一次性延长到硬顶 + 唤醒一次（095-2 决策 #21）。
+	/** 预估到点：先过防抖宽限（EXTENSION_GRACE_MS），仍活着才一次性延长到硬顶
+	 *  + 唤醒一次（095-2 决策 #21）。
+	 *  宽限的理由（2026-12-13 拍板）：退出开销（定时器精度 + 进程退出 + 事件
+	 *  传递）是常数级 ~1s，任务几乎总在预估过期后零点几秒才结算——不加宽限的
+	 *  话延长唤醒几乎每条短任务都是纯噪音。宽限 timer 放 `#timeouts`：宽限内
+	 *  exit → `#finish` → `#clearTimers` 自动清掉，走正常完成结算，无延长唤醒。
 	 *  延长点正是唯一的决策点——不叫醒的话，“挂死发现”要待到硬顶才发生，
 	 *  而这段时间模型自己没有回合去 stop。 */
 	#onSoftExpiry(taskId: string, softMs: number, hardMs: number): void {
 		const snap = this.registry.get(taskId);
 		if (!snap || isTerminalStatus(snap.status)) return;
 		if (!(hardMs > softMs)) {
+			// 硬杀路径不宽限：「到点必须死」语义不变（防抖只属于延长路径）。
 			this.#killOnTimeout(taskId);
 			return;
 		}
-		const extended = this.registry.extendTimeout(taskId, hardMs);
-		const timer = setTimeout(() => this.#killOnTimeout(taskId), hardMs - softMs);
+		const graceMs = Math.max(0, this.#extensionGraceMs);
+		const timer = setTimeout(() => this.#extendAfterGrace(taskId, softMs, hardMs), graceMs);
 		timer.unref?.();
 		this.#timeouts.set(taskId, timer);
-		// 延长通知只发一次（本函数只可能进一次）：不循环延长，否则等于没上限。
+	}
+
+	/** 宽限到点仍活着：真延长。防抖已过，这里的延长/唤醒是不可撤的。 */
+	#extendAfterGrace(taskId: string, softMs: number, hardMs: number): void {
+		const snap = this.registry.get(taskId);
+		if (!snap || isTerminalStatus(snap.status)) return;
+		const extended = this.registry.extendTimeout(taskId, hardMs);
+		// 宽限也消耗预算：剩余 = 硬顶 − 软预估 − 宽限。为 0 时立即杀（预估烂到
+		// 连宽限都不够），与旧行为「第二次到点直接杀」衔接。
+		const timer = setTimeout(
+			() => this.#killOnTimeout(taskId),
+			Math.max(0, hardMs - softMs - this.#extensionGraceMs),
+		);
+		timer.unref?.();
+		this.#timeouts.set(taskId, timer);
+		// 延长通知只发一次（#onSoftExpiry 只可能进一次）：不循环延长，否则等于没上限。
 		try {
 			this.#onExtended?.((extended ?? snap) as TaskSnapshot);
 		} catch {
