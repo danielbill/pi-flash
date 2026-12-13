@@ -237,6 +237,9 @@ fn action_bar(
             .gap(px(7.))
             .rounded(px(8.))
             .cursor_pointer()
+            // 字体族 = 面板字体槽位（用户定稿：项目名条脱离会话字体轨，
+            // 版本号小字不在红框内保持会话字体不动）
+            .font_family(crate::appearance::panel_font().family)
             .text_size(crate::appearance::ui_size(12.))
             .text_color(rgb(t.text_muted))
             .hover(|s| s.bg(rgb(t.bg_hover)).text_color(rgb(t.text)))
@@ -494,6 +497,10 @@ fn plugin_update_notice(
                             .border_color(rgb(t.border))
                             .bg(rgb(t.bg))
                             .p(px(10.))
+                            // 字体族 = 面板字体槽位（用户定稿）：标题/行名/
+                            // 【更新全部】按钮全卡继承，gpui-component 按钮无
+                            // 自设字体族，随祖先生效
+                            .font_family(crate::appearance::panel_font().family)
                             .child(
                                 div()
                                     .flex()
