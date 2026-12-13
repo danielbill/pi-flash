@@ -65,6 +65,20 @@ pub(super) fn dispatch(
             }
             Ok(json!({"pinned": want}))
         }
+        method::SESSION_MARK => {
+            let path = params_path(params, "path")?;
+            // **幂等**：缺省 = 收藏（marked: true），显式 false 才取消
+            //（对齐 SESSION_PIN 的写法，可重复调用不互相撤销）。
+            let want = params
+                .get("marked")
+                .and_then(Value::as_bool)
+                .unwrap_or(true);
+            let now = chat.session_marked(&path);
+            if want != now {
+                chat.session_mark_toggle(path, cx);
+            }
+            Ok(json!({"marked": want}))
+        }
         method::SESSION_SEND => {
             if let Some(t) = params.get("text").and_then(Value::as_str) {
                 chat.set_input(t.to_string(), cx);

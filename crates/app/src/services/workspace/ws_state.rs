@@ -189,6 +189,11 @@ pub struct UiState {
     /// （index 0 = 最近置顶）。置顶会话哪怕跌出加载时间窗口也要可见，
     /// 所以这份清单还参与启动装载并集（startup::spawn_boot_restore）。
     pub session_pins: Vec<String>,
+    /// 030-1 会话收藏（mark）：绝对路径有序表，与 session_pins 平行。
+    /// 收藏会话同样不被自动清理，但不置顶（不进置顶组、不参与启动/刷新
+    /// 的置顶排序）；为了收藏的老会话在列表里始终可见可取消，与 pin 同款
+    /// 并入启动装载与刷新兑底。
+    pub session_marks: Vec<String>,
     /// 034 会话区底部状态栏显示开关（composer 功能栏 MCP 右侧 switch）。
     /// None = 旧档案缺字段，按默认**开**处理。
     pub session_status_bar: Option<bool>,
@@ -221,6 +226,7 @@ impl Default for UiState {
             dock_split: None,
             proj_order: Vec::new(),
             session_pins: Vec::new(),
+            session_marks: Vec::new(),
             session_status_bar: None,
             ext_status_muted: Vec::new(),
             panel_side: "right".into(),
@@ -298,6 +304,15 @@ pub fn ui_state() -> UiState {
             .to_string(),
         session_pins: v
             .get("session_pins")
+            .and_then(|c| c.as_array())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|x| x.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default(),
+        session_marks: v
+            .get("session_marks")
             .and_then(|c| c.as_array())
             .map(|a| {
                 a.iter()
@@ -403,6 +418,7 @@ pub fn save_ui_state(s: &UiState) {
             "proj_order": s.proj_order,
             "dock_max": s.dock_max,
             "session_pins": s.session_pins,
+            "session_marks": s.session_marks,
             "session_status_bar": s.session_status_bar,
             "ext_status_muted": s.ext_status_muted,
             "panel_side": s.panel_side,

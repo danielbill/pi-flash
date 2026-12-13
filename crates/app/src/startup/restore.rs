@@ -231,6 +231,21 @@ pub(crate) fn spawn_boot_restore(cx: &mut gpui::Context<Chat>) {
                 paths.push(pin);
             }
         }
+        // 收藏会话并入装载清单（030-1 会话收藏）：与 pin 同款兑底——收藏的
+        // 意义就是老会话不被清理，跌出加载时间窗口也要可见可取消；追加在
+        // 尾部不挤占近期会话的预载名额。收藏不置顶：列表按原时序显示
+        let marks = this
+            .update(cx, |chat, _| chat.psp.session_marks.clone())
+            .unwrap_or_default();
+        for mark in marks {
+            if mark.is_file()
+                && !paths
+                    .iter()
+                    .any(|p| crate::services::workspace::same_path(p, &mark))
+            {
+                paths.push(mark);
+            }
+        }
         // 清单刚种子/保活，此处必命中索引：纯 stat + 内存查，不碰文件
         let all = pi_link::sessions::sessions_for_paths(&paths);
         let _ = this.update(cx, |chat, cx| {

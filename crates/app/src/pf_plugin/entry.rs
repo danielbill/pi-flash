@@ -354,16 +354,26 @@ pub(crate) fn badges_for(
 }
 
 /// 行徽标上限（用户定夺 2026-12，替代 2026-10-28 的"不裁不并"）：PF 主体
-/// 1 条（pin）+ 插件至多 4 条。
+/// 至多 2 条（pin + mark）+ 插件至多 3 条。
 pub(crate) const ROW_BADGE_MAX: usize = 5;
 
 /// 单行徽标终装配（纯函数，测试锚点）：PF 主体 pin 优先插最前（绘制
-/// 从右到左 = 序列首条最右，用户定夺：置顶了谁还在乎时间），插件徽标按
-/// 注册序排其后；超上限保右弃左。
+/// 从右到左 = 序列首条最右，用户定夺：置顶了谁还在乎时间），收藏徽标
+/// 次位（030-1：pin 靠最右，收藏向左自动排列），插件徽标按注册序排其后；
+/// 超上限保右弃左。
 pub(crate) fn assemble_row_badges(
     pinned: bool,
+    marked: bool,
     mut badges: Vec<(SharedString, String)>,
 ) -> Vec<(SharedString, String)> {
+    // 收藏先插，pin 后插压到最前（首条最右）：两者同有 = pin 最右、收藏
+    // 紧随其左（030-1 会话收藏）
+    if marked {
+        badges.insert(
+            0,
+            (SharedString::from("icons/bookmark.svg"), "dim".to_string()),
+        );
+    }
     if pinned {
         badges.insert(0, (SharedString::from("icons/pin.svg"), "dim".to_string()));
     }

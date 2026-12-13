@@ -179,6 +179,10 @@ assets! {
     // 020 会话置顶：置顶组头行 icon（lucide folder-bookmark，用户供图
     // 2026-10-18——组头是「文件夹+书签」语义，与行上的 pin 区分）
     "icons/folder-bookmark.svg",
+    // 030-1 会话收藏：行徽标 + 右键卡 mark/unmark 钮（lucide bookmark /
+    // bookmark-off，设计文档 030-1 供图）
+    "icons/bookmark.svg",
+    "icons/bookmark-off.svg",
     "icons/clock.svg",
     // 044-0 子代理面板行二：时长（lucide clock-4）+ token（lucide coins）
     "icons/clock-4.svg",

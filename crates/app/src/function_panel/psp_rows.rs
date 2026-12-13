@@ -409,6 +409,38 @@ impl Chat {
         self.persist_ui();
         cx.notify();
     }
+
+    /// 会话是否已收藏（030-1 会话收藏；路径判等）：本路径归一化一次后与
+    /// mark_keys 键比较（与 session_pinned 同款热路径）。
+    pub(crate) fn session_marked(&self, path: &std::path::Path) -> bool {
+        let k = crate::services::workspace::path_key(path);
+        self.psp.mark_keys.iter().any(|q| q == &k)
+    }
+
+    /// 会话收藏开关（mark/unmark 唯一写路）：收藏只改清单，**不重排列表**
+    /// （与 pin 的区别就在这——pin 插最前，mark 只保证不被自动清理）。落盘
+    /// 时机即点击时刻（不等关窗），实时修改不延迟。
+    pub(crate) fn session_mark_toggle(&mut self, path: PathBuf, cx: &mut gpui::Context<Self>) {
+        match self
+            .psp
+            .session_marks
+            .iter()
+            .position(|p| same_path(p, &path))
+        {
+            Some(ix) => {
+                self.psp.session_marks.remove(ix);
+                self.psp.mark_keys.remove(ix);
+            }
+            None => {
+                self.psp
+                    .mark_keys
+                    .insert(0, crate::services::workspace::path_key(&path));
+                self.psp.session_marks.insert(0, path);
+            }
+        }
+        self.persist_ui();
+        cx.notify();
+    }
 }
 
 pub(crate) fn newest(g: &crate::ProjectGroup) -> std::time::SystemTime {

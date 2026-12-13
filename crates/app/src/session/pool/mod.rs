@@ -156,6 +156,16 @@ impl Chat {
                 sessions.push(info.clone());
             }
         }
+        // 收藏兑底（030-1 会话收藏）：当前项目的收藏会话哪怕跌出加载时间
+        // 窗口也要在列表里（不置顶，只保证可见可取消）；其他项目的收藏
+        // 会话沿用各组启动时装入的缓存
+        for mark in &self.psp.session_marks {
+            if !sessions.iter().any(|s| same_path(&s.path, mark))
+                && let Some(info) = full.iter().find(|s| same_path(&s.path, mark))
+            {
+                sessions.push(info.clone());
+            }
+        }
         self.pool.sessions = sessions;
         // sync the current project's group, then re-pin project order
         // 组缺失兜底（2026-12-19 m00001）：扫描项目不在项目集（新项目从无组 /

@@ -52,6 +52,14 @@ impl Chat {
             .iter()
             .map(|p| crate::services::workspace::path_key(p))
             .collect();
+        // 030-1 收藏清册同步摘除；mark_keys 与 session_marks 平行
+        self.psp.session_marks.retain(|p| !same_path(p, path));
+        self.psp.mark_keys = self
+            .psp
+            .session_marks
+            .iter()
+            .map(|p| crate::services::workspace::path_key(p))
+            .collect();
         self.pool.sessions.retain(|s| &s.path != path);
         self.pool.session_tail_cache.remove(path);
         // 非当前项目的会话也要从各组缓存摘掉，否则列表一直显示
@@ -94,8 +102,10 @@ impl Chat {
         if days == 0 {
             return;
         }
-        // 保护名单快照（pin + 全部 runtime 持有的会话文件）
+        // 保护名单快照（pin + 收藏 + 全部 runtime 持有的会话文件）：pin 和
+        // mark 的意义都是老会话常驻（030-1：自动清理跳过 marked session）
         let mut protect: Vec<PathBuf> = self.psp.session_pins.clone();
+        protect.extend(self.psp.session_marks.iter().cloned());
         for rt in self.pool.runtimes.values() {
             if let Some(f) = rt.read(cx).file.clone() {
                 protect.push(f);

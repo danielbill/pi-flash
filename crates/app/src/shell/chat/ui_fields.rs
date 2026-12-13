@@ -243,6 +243,16 @@ pub(crate) struct PspUi {
     /// session_keys 比较，每帧零归一化。只在 session_pin_toggle 与启动
     /// 装载两处随 session_pins 一起写。
     pub(crate) pin_keys: Vec<String>,
+    /// 030-1 会话收藏（mark）：绝对路径有序表，与 session_pins 平行。
+    /// 持久化在 UiState.session_marks；mark/unmark 都走
+    /// [`Chat::session_mark_toggle`] 单一写路。收藏不置顶：不进置顶组、
+    /// 不参与排序，只保证不被自动清理且列表可见。
+    pub(crate) session_marks: Vec<PathBuf>,
+    /// 与 session_marks 平行的归一化键（`workspace::path_key`）：psp 热路径
+    /// （徽标/收藏判定）拿它和 ProjectGroup 的 session_keys 比较，每帧零
+    /// 归一化。只在 session_mark_toggle 与启动装载两处随 session_marks
+    /// 一起写。
+    pub(crate) mark_keys: Vec<String>,
     /// 悬停中的会话行（pin 槽位显隐/可点的依据；path 判等——置顶组与原组
     /// 两份行同 path，悬停其一两处同亮，无害）。与 hovered_project 同款：
     /// 只在翻转时 notify。

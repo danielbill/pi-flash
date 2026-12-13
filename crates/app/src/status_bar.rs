@@ -319,6 +319,13 @@ impl Chat {
             .iter()
             .map(|p| p.to_string_lossy().to_string())
             .collect();
+        // 030-1 会话收藏（mark）：同上，跨重启保留
+        st.session_marks = self
+            .psp
+            .session_marks
+            .iter()
+            .map(|p| p.to_string_lossy().to_string())
+            .collect();
         // 020-1 dock 最大化态（映射见 services::workspace::dock_max_from_min）
         st.dock_max = dock_max_from_min(self.layout.sess_min, self.layout.files_min).to_string();
         save_ui_state(&st);

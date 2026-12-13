@@ -96,7 +96,12 @@ impl Chat {
                 at: std::time::Instant::now(),
             });
         }
-        // 终装配：PF 主体 pin（置顶态）优先最右 + 上限 5 保右弃左
-        assemble_row_badges(self.session_pinned(session), out)
+        // 终装配：PF 主体 pin（置顶态）优先最右 + 收藏（030-1）次位
+        // + 上限 5 保右弃左
+        assemble_row_badges(
+            self.session_pinned(session),
+            self.session_marked(session),
+            out,
+        )
     }
 }

@@ -30,6 +30,11 @@ pub(super) fn sessions_surface(chat: &Chat, cx: &Context<Chat>) -> Value {
                     .session_pins
                     .iter()
                     .any(|p| crate::services::workspace::same_path(p, &s.path)),
+                "marked": chat
+                    .psp
+                    .session_marks
+                    .iter()
+                    .any(|p| crate::services::workspace::same_path(p, &s.path)),
                 "loaded": chat.pool.runtimes.contains_key(&s.path.display().to_string()),
             })
         })
@@ -50,6 +55,13 @@ pub(super) fn sessions_surface(chat: &Chat, cx: &Context<Chat>) -> Value {
     let session_pins: Vec<String> = chat
         .psp
         .session_pins
+        .iter()
+        .map(|p| p.display().to_string())
+        .collect();
+    // 会话收藏（030-1）：有序表，mark/unmark 事务断言用
+    let session_marks: Vec<String> = chat
+        .psp
+        .session_marks
         .iter()
         .map(|p| p.display().to_string())
         .collect();
@@ -90,6 +102,7 @@ pub(super) fn sessions_surface(chat: &Chat, cx: &Context<Chat>) -> Value {
         "projects": projects,
         "pending_tabs": pending_tabs,
         "session_pins": session_pins,
+        "session_marks": session_marks,
         "mem": mem,
     })
 }

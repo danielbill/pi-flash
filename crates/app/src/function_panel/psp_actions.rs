@@ -250,6 +250,16 @@ impl Chat {
             .iter()
             .map(|p| crate::services::workspace::path_key(p))
             .collect();
+        // 收藏记录同步清册（030-1 会话收藏）；mark_keys 与 session_marks 平行
+        self.psp
+            .session_marks
+            .retain(|p| !sessions.iter().any(|s| same_path(s, p)));
+        self.psp.mark_keys = self
+            .psp
+            .session_marks
+            .iter()
+            .map(|p| crate::services::workspace::path_key(p))
+            .collect();
         self.set_status(
             crate::i18n::tf("psp.project_deleted", &[("n", sessions.len().to_string())]),
             cx,

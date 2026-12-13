@@ -37,6 +37,11 @@ pub mod method {
     /// **幂等**：pinned 缺省 = true（置顶），显式 false 才取消；回
     /// {"pinned": bool} 即目标态。UI 按钮仍是 toggle（点击语义）。
     pub const SESSION_PIN: &str = "session.pin";
+    /// 030-1 会话收藏（自动化验证入口：与右键卡 mark 钮同一条写路
+    /// session_mark_toggle）。参 {"path": "…", "marked": bool?}——
+    /// **幂等**：marked 缺省 = true（收藏），显式 false 才取消；回
+    /// {"marked": bool} 即目标态。UI 按钮仍是 toggle（点击语义）。
+    pub const SESSION_MARK: &str = "session.mark";
     pub const SESSION_SEND: &str = "session.send";
     pub const SESSION_STEER: &str = "session.steer";
     pub const SESSION_FOLLOWUP: &str = "session.followup";

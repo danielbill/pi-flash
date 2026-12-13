@@ -269,6 +269,12 @@ impl Chat {
                     .iter()
                     .map(|p| crate::services::workspace::path_key(std::path::Path::new(p)))
                     .collect(),
+                session_marks: ui.session_marks.iter().map(|p| PathBuf::from(p)).collect(),
+                mark_keys: ui
+                    .session_marks
+                    .iter()
+                    .map(|p| crate::services::workspace::path_key(std::path::Path::new(p)))
+                    .collect(),
                 hovered_session: None,
             },
             cfg: CfgUi {

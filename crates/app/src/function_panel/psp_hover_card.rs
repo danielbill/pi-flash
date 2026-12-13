@@ -60,6 +60,8 @@ pub(crate) fn hover_card(
     // 置顶态（020 会话置顶 ②）：渲染期判定一次，pin 钮的图标文案随它翻转；
     // 点击只 toggle 不收卡——用户能直接看到置顶态变化
     let pinned = chat.session_pinned(&card.path);
+    // 收藏态（030-1 会话收藏）：同上，mark 钮的图标文案随它翻转
+    let marked = chat.session_marked(&card.path);
     let weak_hc = cx.entity().downgrade();
     // 统一算法四象限：左缘对齐鼠标 x、上/下方让 12px（光标不压卡，防误点）
     let dir = PopupEdges::around((card.x, card.y), vp, 0., 12.);
@@ -180,9 +182,10 @@ pub(crate) fn hover_card(
                 .mb(px(7.)),
         )
         .child(
-            // 操作栏：pin 钮在最左（贴卡内左缘），@ 紧随其后（跨项目不能走
-            // 文件 @，直插会话全路径，见 Chat::hover_card_at_insert），删除/
-            // 确认组仍右对齐（020 会话置顶 ②）
+            // 操作栏：pin 钮在最左（贴卡内左缘），mark 钮第二位（030-1：
+            // pin 在左 @ 在右），@ 紧随其后（跨项目不能走文件 @，直插会话
+            // 全路径，见 Chat::hover_card_at_insert），删除/确认组仍右对齐
+            // （020 会话置顶 ②）
             div()
                 .flex()
                 .items_center()
@@ -200,6 +203,22 @@ pub(crate) fn hover_card(
                     {
                         let path = path.clone();
                         move |c, cx| c.session_pin_toggle(path.clone(), cx)
+                    },
+                ))
+                .child(card_icon_btn(
+                    &weak_hc,
+                    "hc-mark",
+                    // 已收藏 → bookmark-off（与 tooltip「取消收藏」同频翻转）
+                    if marked { "bookmark-off" } else { "bookmark" },
+                    if marked {
+                        tr("psp.unmark")
+                    } else {
+                        tr("psp.mark")
+                    },
+                    t.text,
+                    {
+                        let path = path.clone();
+                        move |c, cx| c.session_mark_toggle(path.clone(), cx)
                     },
                 ))
                 .child(card_icon_btn(

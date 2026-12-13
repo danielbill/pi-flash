@@ -316,7 +316,7 @@ fn row_badge_assembly_pin_first_cap_five() {
         tone: "accent".into(),
     };
     let plugins = vec![mk("sample-ext", "ext.svg"), mk("other", "o.svg")];
-    let hit = assemble_row_badges(true, badges_for(&plugins, std::path::Path::new(ses)));
+    let hit = assemble_row_badges(true, false, badges_for(&plugins, std::path::Path::new(ses)));
     assert_eq!(
         hit,
         vec![
@@ -327,18 +327,56 @@ fn row_badge_assembly_pin_first_cap_five() {
     );
     // 未置顶 → 无 pin
     assert_eq!(
-        assemble_row_badges(false, badges_for(&plugins, std::path::Path::new(ses))).len(),
+        assemble_row_badges(
+            false,
+            false,
+            badges_for(&plugins, std::path::Path::new(ses))
+        )
+        .len(),
         2
     );
     // 上限 5 保右弃左：置顶 + 6 插件 → pin + 前 4 个插件（越靠后越靠左，弃）
     let many: Vec<PluginBadge> = (0..6)
         .map(|i| mk(&format!("p{i}"), &format!("i{i}.svg")))
         .collect();
-    let hit = assemble_row_badges(true, badges_for(&many, std::path::Path::new(ses)));
+    let hit = assemble_row_badges(true, false, badges_for(&many, std::path::Path::new(ses)));
     assert_eq!(hit.len(), crate::pf_plugin::ROW_BADGE_MAX);
     assert_eq!(hit[0], ("icons/pin.svg".into(), "dim".into()));
     assert_eq!(hit[1], ("plugins/p0/assets/i0.svg".into(), "accent".into()));
     assert!(hit.last().unwrap().0.contains("i3.svg"));
+}
+
+#[test]
+fn row_badge_assembly_mark_second() {
+    // 030-1 会话收藏：pin 靠最右，收藏徽标次位（向左自动排列）；只收藏
+    // 时收藏在最右（首条）
+    let mk = |owner: &str, icon: &str| PluginBadge {
+        owner: owner.into(),
+        session: "C:/x/a.jsonl".into(),
+        icon: format!("assets:{icon}").into(),
+        tone: "accent".into(),
+    };
+    let plugins = vec![mk("sample-ext", "ext.svg")];
+    let badges = badges_for(&plugins, std::path::Path::new("C:/x/a.jsonl"));
+    // pin + mark + 插件：pin 最右（首条）、收藏次位、插件在后
+    let hit = assemble_row_badges(true, true, badges.clone());
+    assert_eq!(
+        hit,
+        vec![
+            ("icons/pin.svg".into(), "dim".into()),
+            ("icons/bookmark.svg".into(), "dim".into()),
+            ("plugins/sample-ext/assets/ext.svg".into(), "accent".into()),
+        ]
+    );
+    // 只收藏：收藏最右
+    let hit = assemble_row_badges(false, true, badges);
+    assert_eq!(
+        hit,
+        vec![
+            ("icons/bookmark.svg".into(), "dim".into()),
+            ("plugins/sample-ext/assets/ext.svg".into(), "accent".into()),
+        ]
+    );
 }
 
 #[allow(dead_code)]

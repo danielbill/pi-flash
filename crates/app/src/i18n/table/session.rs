@@ -65,6 +65,8 @@ pub(super) const TABLE: &[(&str, &str, &str, &str)] = &[
     ("psp.open_project", "打开项目", "開啟專案", "Open project"),
     ("psp.open_session_dir", "在资源管理器中打开会话目录", "在檔案總管中開啟會話目錄", "Open sessions folder in Explorer"),
     ("psp.pin", "置顶", "置頂", "Pin"),
+    ("psp.mark", "收藏", "收藏", "Mark"),
+    ("psp.unmark", "取消收藏", "取消收藏", "Unmark"),
     ("psp.pinned_group", "置顶", "置頂", "Pinned"),
     ("psp.project_deleted", "项目已删除（{n} 个会话）", "", ""),
     ("psp.project_groups", "项目分组列表", "", ""),
