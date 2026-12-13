@@ -345,6 +345,8 @@ fn action_bar(
                 .flex()
                 .items_center()
                 .gap(px(5.))
+                // 字体族 = 面板字体槽位（用户追认：版本号小字同条改轨）
+                .font_family(crate::appearance::panel_font().family)
                 .text_size(crate::appearance::ui_size(11.))
                 .text_color(rgb(version_color))
                 .child(version_el),
