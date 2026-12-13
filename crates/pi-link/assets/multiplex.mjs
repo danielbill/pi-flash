@@ -97,6 +97,35 @@ const { resolveCliModel, resolveModelScopeWithDiagnostics } = await imp(
 // 这里只是取引用，零额外装载。
 const { ModelRuntime } = await imp("core/model-runtime.js");
 const { DefaultResourceLoader } = await imp("core/resource-loader.js");
+// 分段仪（2026-12-13 定位用）：`createAgentSessionServices` 内部只做两件慢活
+// （ModelRuntime.create + DefaultResourceLoader.reload），但它在 pi 里，拿不到
+// 分段数。此处裹一层 prototype，把两半各自耗时记进环形缓冲，建会话时随
+// `create-phases` 一并吐出。只计时，不改语义。
+const innerTimings = [];
+const rememberInner = (k, ms) => {
+  innerTimings.push(`${k}=${Math.round(ms)}`);
+  if (innerTimings.length > 8) innerTimings.splice(0, innerTimings.length - 8);
+};
+{
+  const origReload = DefaultResourceLoader.prototype.reload;
+  DefaultResourceLoader.prototype.reload = async function (...args) {
+    const t = performance.now();
+    try {
+      return await origReload.apply(this, args);
+    } finally {
+      rememberInner(`loader.reload`, performance.now() - t);
+    }
+  };
+  const origCreate = ModelRuntime.create;
+  ModelRuntime.create = async function (...args) {
+    const t = performance.now();
+    try {
+      return await origCreate.apply(this, args);
+    } finally {
+      rememberInner(`ModelRuntime.create`, performance.now() - t);
+    }
+  };
+}
 import * as crypto from "node:crypto";
 
 // stdout 归 pi 协议独占（RPC 同款）：console.log 等全部改道 stderr。
@@ -378,6 +407,7 @@ class Controller {
     emitDiag(this.sid, "create-phases", {
       total: Math.round(performance.now() - tBuild),
       phases: phases.join(" "),
+      inner: innerTimings.join(" ") || "-",
     });
   }
 
@@ -978,6 +1008,13 @@ async function handlePrewarm(params) {
     await loader.reload();
     const extRes = loader.getExtensions();
     const total = Math.round(performance.now() - t0);
+    // 2026-12-13：冷/热两半分开可查（真机实测同一进程首轮 20s、后续 3.6s，
+    // 要分清是 ModelRuntime 还是 loader）。
+    emitDiag("-", "prewarm-phases", {
+      modelMs,
+      loaderMs: total - modelMs,
+      loaded: (extRes.extensions ?? []).length,
+    });
     emitCtrl({
       ctrl: "prewarm_done",
       ok: true,
