@@ -18,7 +18,7 @@ use crate::Chat;
 use crate::appearance::theme::{Theme, theme};
 use crate::appearance::ui_size;
 use crate::editor::markdown::MONO_FAMILY;
-use crate::function_panel::psp_row_slot::session_status_mark;
+use crate::function_panel::psp_row_slot::{session_live_flags, session_status_mark};
 use crate::i18n::{tf, tr};
 use crate::services::format::fmt_msg_time;
 use crate::tasks::DefRow;
@@ -48,7 +48,7 @@ pub(crate) fn page(
 
     let list = tasks_list(chat, weak, t);
     let detail = tasks_detail(chat, weak, t, window, cx);
-    let log = run_log_panel(chat, weak, t, &sel);
+    let log = run_log_panel(chat, weak, t, &sel, cx);
 
     div()
         .id("task-page")
@@ -696,6 +696,7 @@ fn run_log_panel(
     weak: &gpui::WeakEntity<Chat>,
     t: &'static Theme,
     sel: &Option<String>,
+    cx: &gpui::Context<Chat>,
 ) -> AnyElement {
     // 行数据先行抽出（列表闭包 'static：不借 chat——TaskRun Clone，
     // 标题/开话路径/产出文件全部预解析；files = result_json.files，
@@ -777,8 +778,10 @@ fn run_log_panel(
                 open_path.as_ref(),
                 files,
                 false,
-                // 任务页日志区 = 历史日志，不查会话活态（结果点）
-                None,
+                // agent 任务行同款活态四旗（与系统消息面板/会话列表一致）
+                r.session_path
+                    .as_deref()
+                    .map(|sp| session_live_flags(chat, std::path::Path::new(sp), cx)),
                 &weak_rows,
                 t,
             ));
