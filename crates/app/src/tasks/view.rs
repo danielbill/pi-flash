@@ -117,13 +117,13 @@ pub(crate) fn run_slot(r: &TaskRun, t: &'static Theme) -> Option<AnyElement> {
     }
 }
 
-/// mono 时间戳 `MM-DD HH:MM:SS`（截图拍板格式）。
+/// mono 时间戳 `MM-DD HH:MM`（截图拍板格式；2026-12-18 用户令：去掉秒，精确到分）。
 /// 时间列占位串（与 fmt_stamp 同格式同长，定时间列宽）
-const STAMP_PLACEHOLDER: &str = "00-00 00:00:00";
+const STAMP_PLACEHOLDER: &str = "00-00 00:00";
 
 pub(crate) fn fmt_stamp(ms: i64) -> String {
     match chrono::Local.timestamp_millis_opt(ms) {
-        chrono::LocalResult::Single(t) => t.format("%m-%d %H:%M:%S").to_string(),
+        chrono::LocalResult::Single(t) => t.format("%m-%d %H:%M").to_string(),
         _ => String::new(),
     }
 }
