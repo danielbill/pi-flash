@@ -3,7 +3,7 @@
 //!
 //! pi-web surface: right-panel terminal tabs (TabBar), 38px header with status
 //! dot + cwd + Restart, exit banner, fixed dark xterm surface (#111318) in
-//! every theme, Consolas 13px / lineHeight 1.25, scrollback 8000, cursor #60a5fa.
+//! every theme, Consolas 13px / lineHeight 1.4, scrollback 8000, cursor #60a5fa.
 //! pi-web spawns node-pty (ComSpec on Windows); here `tty::new` provides
 //! ConPTY directly. Reconnect (SSE resume) has no in-process equivalent and is
 //! intentionally dropped; mouse-reporting apps get wheel-as-arrows only.
@@ -71,9 +71,9 @@ pub fn font_size() -> f32 {
     crate::appearance::panel_font().size
 }
 
-/// xterm `lineHeight: 1.25` 比例不变，随字号走。
+/// xterm `lineHeight` 基础上放宽：1.25 偏紧凑，2026-11-27 用户反馈改 1.4。
 fn line_height() -> f32 {
-    font_size() * 1.25
+    font_size() * 1.4
 }
 /// `.terminal-xterm` padding: 10px 8px 22px 12px
 pub const PAD_L: f32 = 12.;
