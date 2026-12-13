@@ -167,6 +167,30 @@ pub(crate) fn main_column(
         && !streaming
         && !page_skin.keep_on_empty
         && (open_loading || (messages_empty && !messages_loaded));
+    // 判定留痕（2026-12-13 定位「加载页散去后历史/导航/footer 三面空白」）：
+    // 渲染热路径只做整数比较，**状态一变才写一条**——能直接读出用户看到空白
+    // 那段时间里 messages/ext_status 到底是不是空的。
+    {
+        use std::cell::Cell;
+        thread_local! {
+            static LAST: Cell<Option<(usize, usize, bool, bool, bool)>> = const { Cell::new(None) };
+        }
+        let status_len = rt.read(cx).ext_status.len();
+        let cur = (
+            messages_empty as usize,
+            status_len,
+            messages_loaded,
+            open_loading,
+            loading_page,
+        );
+        if LAST.with(|c| c.get()) != Some(cur) {
+            LAST.with(|c| c.set(Some(cur)));
+            let key = rt.read(cx).key.clone();
+            pi_link::client::ext_trace(&format!(
+                "[page] key={key} msgs_empty={messages_empty} status_n={status_len} loaded={messages_loaded} open_loading={open_loading} loading_page={loading_page}"
+            ));
+        }
+    }
     // composer 焦点态来自输入组件（chat.layout.focus 仅是组件创建前的回退）
     let input_focused = chat
         .composer
