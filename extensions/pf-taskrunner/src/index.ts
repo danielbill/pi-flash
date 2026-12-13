@@ -302,7 +302,11 @@ export default function pfTaskrunner(pi: ExtensionAPI): void {
 	/** 实况求值 + 比对：与在册一致 → null（静默）；否则返回要落盘的正文
 	 * （空集合 = ""）。不改在册值——落盘成功后由调用方 commit。 */
 	const planRunningTasks = (ctx: ExtensionContext): string | null => {
-		const content = evalRunningTasksMessage(runner.registry.running(), sessionFileOf(ctx));
+		const content = evalRunningTasksMessage(
+			runner.registry.running(),
+			sessionFileOf(ctx),
+			Date.now(),
+		);
 		if (content === onRecord) return null;
 		return content ?? "";
 	};

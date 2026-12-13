@@ -7,23 +7,40 @@
  * ——请求尾部紧贴用户消息，注意力高位；教训同源：plan_mode.ts 的提醒文本
  * 此前从未到达模型（见该文件 context 钩子注）。
  *
- * **变更驱动**：集合变化（任务起/止）才注入一条 display:false 消息，内容与
- * 转录在册快照一致则静默。求值点两类，bash 任务与子代理行**同频**：
+ * **变更驱动**：集合变化（任务起/止）或已跑时长跨桶才注入一条 display:false
+ * 消息，内容与转录在册快照一致则静默。求值点两类，bash 任务与子代理行
+ * **同频**：
  * - 变化点主动：bash 派发/转后台/结算（TaskRunner 钩子）；子代理行落台账
- *   （pf-subagents 经 `RUNNING_TASKS_CHANGE_EVENT` 戳一下）——sendMessage steer；
+ *   （pf-subagents 经 `RUNNING_TASKS_CHANGE_EVENT` 戳一下）——**非唤醒**通道；
  * - 轮首 / 开机兜底：before_agent_start、session_start 对账。
- * 频率 = 任务起止次数，transcript 堆积有界（095-2 §5 辨析同款例外）。
+ * 频率 = 任务起止次数 + 每任务跨档次数（≤3），transcript 堆积有界
+ * （095-2 §5 辨析同款例外）。
  * 集合 N→0 时发 content 空壳：PF 面板收到即撤下旧快照，模型侧由 context
  * 钩子滤掉（清空不注入模型）。
  *
  * 三条纪律（095-2 §2，改代码前先读）：
- * 1. **数据非教学**：只写事实行（id / 起始时刻 / 摘要），零指令性文案——
+ * 1. **数据非教学**：只写事实行（id / 已跑多久 / 上限 / 摘要），零指令性文案——
  *    消息让模型“看见状态”，不是命令它做任何事（095-1 删 background_wait 节
  *    的教训划界：那次删的是教学，本模块是数据）；
- * 2. **静态字段零 churn**：禁 elapsed、不读 Date.now()——变更驱动下内容
- *    只在集合变化时变，elapsed 会让每轮都“变化”；同快照恒同输出 = 空转轮
- *    零消息（决策 #3/#5）；
- * 3. **渲染为纯函数**：`renderRunningTasks` 无 IO 无时钟，同输入恒同输出。
+ * 2. **静态字段零 churn（2026-12-13 修订）**：既成事实字段（id / 命令 / cap）
+ *    恒不变；唯一允许随时间变的只有**分桶后的已跑时长**（`<1m / 1-3m /
+ *    3-10m / >10m`）——档位变了才变，同桶恒同输出。禁裸 elapsed、禁毫秒级
+ *    字节数：决策 #3/#5 的放宽范围**仅此一项**，理由见下；
+ * 3. **渲染为纯函数**：`renderRunningTasks(shellRows, subRows, now)` 无 IO、
+ *    不读时钟（`now` 由调用方取 `Date.now()` 传入），同输入恒同输出。
+ *
+ * **为什么 2026-12-13 放宽 elapsed 禁令**（会话 01a26f10 真机）：模型把
+ * `… check_arch.sh 2>&1 | tail -8` 丢后台，19 秒后 read 它的 .out 文件只看
+ * 到 2 行（脚本输出被它自己写的 `tail` 缓冲住），判定“没动静”，于是把同一个
+ * 脚本**又派了一遍**——两个 120s 任务并行撞 cap 被杀，白烧 125s 墙钟。
+ * 旧快照只有 id + 命令，「在动」与「死了」对模型不可区分；而它能用来判断的
+ * 静态可比量只有「跑了多久 vs 上限多久」。
+ * **不渲染 outputBytes**：管道缓冲下它恒定（本次会话从头到尾 38 B），
+ * 既不是活性信号又每轮都变。
+ *
+ * 禁令的代价（内容每轮都变 → 每轮多落一条快照）本就只在「连续多轮对话」
+ * 时兑现：空闲等任务期间根本没有回合，而回合是唯一求值点。桶化再把可 churn
+ * 面压到「每跨一档一条」（每任务 ≤3 次，与 cap 同量级）。
  *
  * 落地形状与旧节机制的差异：custom 消息**没有 pi 自动外壳**，本模块自己包
  * `<running_tasks>` 标签（标签名沿用旧节 key，PF 面板桶解析同构）；空集合
@@ -137,9 +154,36 @@ function sortedByStart<T extends { startedAt: number }>(rows: T[]): T[] {
  * 空态恒 `(none)`；组 tag 按 carrier 分行包裹、空组整体省略（组级无空态，
  * 095-2 决策 #11）；行内单空格分隔、不做列宽对齐。
  */
+/** shell 行的渲染投影：id / 命令 / 起始时刻 + 模型显式声明的 timeout（可缺）。
+ * `timeoutMs` 缺省 = 走默认锅盖，不在快照里报 cap（同 095-1 结算文案口径）。 */
+export type RunningShellRow = Pick<TaskSnapshot, "taskId" | "command" | "startedAt"> & {
+	timeoutMs?: number;
+};
+
+/** 已跑时长分桶（2026-12-13）：粗档而非毫秒精度——桶不变则快照不变（零 churn），
+ * 跨档才重落一条。档位与实测 cap 同量级（120s / 600s / 10m 默认锅盖）。
+ * `now < startedAt`（时钟回拨/尚未开始的起始值）按 `<1m` 处理，不让负数
+ * 泄漏给模型。 */
+export function ageBucket(startedAt: number, now: number): string {
+	const minutes = (now - startedAt) / 60_000;
+	if (!(minutes >= 1)) return "<1m";
+	if (minutes < 3) return "1-3m";
+	if (minutes < 10) return "3-10m";
+	return ">10m";
+}
+
+/** cap 人读：600000 → 10m，45000 → 45s。与 `fmtDuration` 不同，这里只要粗档
+ * （精确到秒的 cap 对判断“还早不早”没意义，还多占字）。 */
+function fmtCap(ms: number): string {
+	if (ms >= 3_600_000) return `${Math.round(ms / 3_600_000)}h`;
+	if (ms >= 60_000) return `${Math.round(ms / 60_000)}m`;
+	return `${Math.round(ms / 1000)}s`;
+}
+
 export function renderRunningTasks(
-	shellRows: Array<Pick<TaskSnapshot, "taskId" | "command" | "startedAt">>,
+	shellRows: RunningShellRow[],
 	subRows: SubagentRunningRow[],
+	now: number,
 ): string {
 	if (shellRows.length === 0 && subRows.length === 0) return EMPTY_STATE;
 	const lines: string[] = [];
@@ -147,8 +191,13 @@ export function renderRunningTasks(
 	if (bash.length > 0) {
 		lines.push("  <bash>");
 		for (const row of bash) {
-			// 全 taskId：`bash_bg_task stop` 是精确匹配，节里的 id 必须可直接用
-			lines.push(`    ${row.taskId} ${clipSummary(row.command)}`);
+			// 全 taskId：`bash_bg_task stop` 是精确匹配，节里的 id 必须可直接用。
+			// `(已跑, cap)` = 活性判据（会话 01a26f10：只有 id+命令时模型把"在动"
+			// 误判成"死了"，重派同一脚本）
+			const cap = row.timeoutMs === undefined ? "" : `, cap ${fmtCap(row.timeoutMs)}`;
+			lines.push(
+				`    ${row.taskId} (${ageBucket(row.startedAt, now)}${cap}) ${clipSummary(row.command)}`,
+			);
 		}
 		lines.push("  </bash>");
 	}
@@ -254,10 +303,11 @@ export function readSubagentRunningRows(sessionFile: string | undefined): Subage
  * before_agent_start 集合快照变化自然出现（095-2 决策 #4）。
  */
 export function evalRunningTasksSection(
-	runningShellRows: Array<Pick<TaskSnapshot, "taskId" | "command" | "startedAt">>,
+	runningShellRows: RunningShellRow[],
 	sessionFile: string | undefined,
+	now: number,
 ): string {
-	return renderRunningTasks(runningShellRows, readSubagentRunningRows(sessionFile));
+	return renderRunningTasks(runningShellRows, readSubagentRunningRows(sessionFile), now);
 }
 
 // ---------------------------------------------------------------------------
@@ -271,11 +321,12 @@ export function evalRunningTasksSection(
  * 跳过；非空纯函数同输入恒同输出，是变更驱动「内容不变即静默」的前提。
  */
 export function renderRunningTasksMessage(
-	shellRows: Array<Pick<TaskSnapshot, "taskId" | "command" | "startedAt">>,
+	shellRows: RunningShellRow[],
 	subRows: SubagentRunningRow[],
+	now: number,
 ): string | null {
 	if (shellRows.length === 0 && subRows.length === 0) return null;
-	return `<running_tasks>\n${renderRunningTasks(shellRows, subRows)}\n</running_tasks>`;
+	return `<running_tasks>\n${renderRunningTasks(shellRows, subRows, now)}\n</running_tasks>`;
 }
 
 /**
@@ -287,8 +338,13 @@ export function renderRunningTasksMessage(
  * 积累由 context 钩子 keep-latest 承担（plan_mode 同款，index.ts）。
  */
 export function evalRunningTasksMessage(
-	runningShellRows: Array<Pick<TaskSnapshot, "taskId" | "command" | "startedAt">>,
+	runningShellRows: RunningShellRow[],
 	sessionFile: string | undefined,
+	now: number,
 ): string | null {
-	return renderRunningTasksMessage(runningShellRows, readSubagentRunningRows(sessionFile));
+	return renderRunningTasksMessage(
+		runningShellRows,
+		readSubagentRunningRows(sessionFile),
+		now,
+	);
 }
