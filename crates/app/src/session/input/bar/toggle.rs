@@ -37,7 +37,11 @@ pub(crate) fn composer_bar(
     // 整表重读：运行中换会把当前这一轮掐掉、并让「等待模型响应」掉回屏底。
     // 所以 agent 跑动期间置灰禁止（思考强度/模型都是实时 RPC，不动消息表，照旧可用）。
     let tools_locked = locked || streaming;
+    // 操作栏字体 = 面板字体槽位（字体大小设置.md §1，用户定夺 2026-12）：
+    // 族钉在栏根，环悬浮详情/提示文案等全部子层继承；五颗触发钮另在
+    // bar_trigger 基座自钉（设置·子代理页复用无本祖先）
     let mut bar = div()
+        .font_family(crate::appearance::panel_font().family.clone())
         .flex()
         .items_center()
         .px(px(10.))

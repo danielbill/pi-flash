@@ -10,8 +10,11 @@ use crate::i18n::tr;
 use crate::ui::{WithTip, icon, icon_hover};
 
 /// 操作栏字体大小（工具预设/模型/思考统一；单点改这里）。
-/// inputpanel 操作栏文字 = 面板设置值（字体大小设置.md §1）
-const BAR_FONT: f32 = 12.;
+/// inputpanel 操作栏 = 面板字体槽位（字体大小设置.md §1）：字号 = 面板
+/// 字体字号（BAR_FONT ≡ UI_BASE，`ui_size` 零点即设置值）、字体**族**由
+/// composer_bar 栏根 + [`bar_trigger`] 显式 `.font_family(panel_font)`
+/// 钉住（栏基座也复用于设置·子代理页，故基座自钉，不依赖祖先）。
+const BAR_FONT: f32 = crate::appearance::UI_BASE;
 
 /// 悬停标志更新 + 淡出状态机（乱序免疫）：只按 (was_open, open) 转移，
 
@@ -185,6 +188,7 @@ pub(crate) fn bar_trigger(
         .gap(px(5.))
         .px(px(4.))
         .rounded(px(4.))
+        .font_family(crate::appearance::panel_font().family.clone())
         .text_size(ui(BAR_FONT))
         .text_color(rgb(color))
         .children(icon_name.map(|name| {
@@ -248,6 +252,7 @@ fn bar_left_group(
             ))
             .child(
                 div()
+                    .font_family(crate::appearance::panel_font().family.clone())
                     .text_size(crate::appearance::ui_size(BAR_FONT))
                     .text_color(rgb(t.text_dim))
                     .child(SharedString::from(if bash_excluded {
