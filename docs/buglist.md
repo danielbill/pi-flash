@@ -13,6 +13,12 @@
   `div().bg(checkerboard(panel_background, BASE_SQUARE_SIZE))`），打开瞬间
   整个区域就是格子，图片后台解码完叠上；PF 无衬底 → img pending 期间纯
   空白 → 观感「卡了」。
+- **附：加载时长差异终破案（同日 bench 实测，用户确认解决）**：同一
+  4.5MB/312 帧 gif，全帧解码 release **1.25s** vs debug **21.8s**（17 倍，
+  bench 工具 tmp/bench_gif/，不入库）。PF `cargo run` = debug → 用户实测
+  十多秒即此性质；zed = release。解码代码与 zed 同源同构零额外开销，
+  **纯构建配置差异，非代码问题**；用户 release 验证通过后拍板无须再优化
+  （首帧即显方案未做：需改 vendored fetch 管线，性价比不足）。
 - 修法：棋盘格重做（对照 zed HEAD `gpui_wgpu/shaders.wgsl` 原文），本次
   **顶点端补全**：
   ① `color.rs`：`BackgroundTag::Checkerboard = 3` 枚举 + Debug/is_transparent
