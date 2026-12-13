@@ -80,12 +80,21 @@ pub(super) fn banner_btn(
 }
 
 /// 图片查看面板（open_file_tab 图片认领 / ImageKind 主体共用）：gpui img()
-/// 真渲染（最佳查看方式），无编辑器、只读。
-pub(crate) fn render_image_surface(path: &Path, format: gpui::ImageFormat) -> gpui::AnyElement {
+/// 真渲染（最佳查看方式），无编辑器、只读。数据走 FileTab.image_data
+/// （open 期一次性构建的 Arc<gpui::Image>，zed ImageItem.image 同构），
+/// 渲染帧零 IO——旧实现在这里每帧 fs::read + 全量内容 hash，gif 播帧
+/// 期间每帧重读重散列，是打开慢的首因。
+pub(crate) fn render_image_surface(
+    chat: &Chat,
+    path: &Path,
+    _format: gpui::ImageFormat,
+) -> gpui::AnyElement {
     let t = T();
-    match std::fs::read(path)
-        .ok()
-        .map(|bytes| std::sync::Arc::new(gpui::Image::from_bytes(format, bytes)))
+    match chat
+        .ws
+        .file_cache
+        .get(path)
+        .and_then(|f| f.image_data.clone())
     {
         Some(image) => {
             use std::hash::Hasher;
@@ -99,24 +108,63 @@ pub(crate) fn render_image_surface(path: &Path, format: gpui::ImageFormat) -> gp
             let mut hasher = std::collections::hash_map::DefaultHasher::new();
             hasher.write(path.to_string_lossy().as_bytes());
             let path_hash = hasher.finish() as usize;
+            // 棋盘格底座（zed image_viewer 同构：img 常驻棋盘格上层，透明像
+            // 素透出格子；解码未完成时它就是预占位屏）。格色随主题：亮格 =
+            // bg_panel，底 = 编辑区 bg；边长 32 对齐 zed BASE_SQUARE_SIZE。
+            let frame = match chat.ws.file_cache.get(path).and_then(|f| f.image_meta) {
+                // 有元信息（open 期同步头解析，几乎恒有）：按真实宽高定形，
+                // img absolute 铺满帧；尺寸=原始像素（zed 100% 同语义），
+                // 超出视口靠外层双向滚动
+                Some(m) if m.width > 0 && m.height > 0 => div()
+                    .id(("fv-img-frame", path_hash))
+                    .relative()
+                    .w(px(m.width as f32))
+                    .h(px(m.height as f32))
+                    .child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .size_full()
+                            .bg(gpui::checkerboard(rgb(t.bg_panel), 32.0)),
+                    )
+                    .child(
+                        img(image)
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .size_full()
+                            // GIF 播帧前提：img 自身带 .id()（外层 div 的 id 不算，
+                            // gpui 的 global_id 只看元素自身 id()），否则恒静止第 0 帧；
+                            // id 还须按文件判别（见上），不能是静态字面量
+                            .id(("fv-img-view", path_hash)),
+                    ),
+                // 无元信息（头解析失败/未启用 feature 的格式）：旧自动尺寸
+                // 渲染兜底，棋盘格仍垫底
+                _ => div()
+                    .id(("fv-img-frame", path_hash))
+                    .relative()
+                    .max_w_full()
+                    .bg(gpui::checkerboard(rgb(t.bg_panel), 32.0))
+                    .child(
+                        img(image)
+                            .relative()
+                            .max_w_full()
+                            .id(("fv-img-view", path_hash)),
+                    ),
+            };
             div()
                 .id("fv-img")
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
+                .overflow_x_scroll()
                 .bg(rgb(t.bg))
                 .p(px(20.))
                 .flex()
                 .justify_center()
                 .items_start()
-                .child(
-                    img(image)
-                        // GIF 播帧前提：img 自身带 .id()（外层 div 的 id 不算，
-                        // gpui 的 global_id 只看元素自身 id()），否则恒静止第 0 帧；
-                        // id 还须按文件判别（见上），不能是静态字面量
-                        .id(("fv-img-view", path_hash))
-                        .max_w_full(),
-                )
+                .child(frame)
                 .into_any_element()
         }
         None => empty_hint(tr("file_view.image_read_failed"), t),

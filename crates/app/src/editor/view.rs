@@ -299,7 +299,19 @@ pub(crate) fn file_view(
     // 行/字/字符统计对它无意义（用户令 2026-12-24），源码态照旧
     let body: gpui::AnyElement = if binary {
         match tab_image {
-            Some(format) => render_image_surface(&path, format),
+            Some(format) => {
+                // 图片 tab 同挂状态栏浮层（zed ImageInfo 状态项同构：
+                // WxH • 大小 • 色型 • 格式）；relative 包裹层同文本 tab
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .child(render_image_surface(chat, &path, format))
+                    .child(statusbar::image_statusbar(chat, &path))
+                    .into_any_element()
+            }
             None => unsupported_body(&path),
         }
     } else {

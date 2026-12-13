@@ -4,6 +4,39 @@
 > 与 `docs/agents/*.md`。`待复验` 条目 = 当前待跑的手工清单。2026-11-11 全文压缩：过程
 > 叙事与返工史删去，需要时查 git 历史。
 
+## editor：图片/GIF 打开慢且无预占位——渲染帧每帧 fs::read+全量 hash，未对齐 zed 棋盘格/状态栏（2026-12-13 修，待真机验收）
+
+- 现象：打开 gif 明显比 zed 慢，且打开瞬间无预占位（空白一块，解码完才出图）；
+  zed 同场景秒开且有棋盘格占位 + 底部元信息条（`832x444 • 4.3MiB • 4 channels,
+  32 bits per pixel • GIF`）。
+- 根因：
+  ① `render_image_surface` 在**渲染帧内** `fs::read` + `Image::from_bytes`（内容
+  hash 全量字节）——gif 播帧期间每帧重读重散列 4MB+，违反热路径铁律；zed 是
+  ImageItem 一次持有 `Arc<gpui::Image>`，渲染复用零 IO。
+  ② 解码期间无任何占位（img pending 布局为 0），zed 用棋盘格按真实宽高先
+  铺底（`checkerboard()` 背景 + img 叠上层，透明像素透出格子）。
+  ③ binary tab 不挂状态栏，无 zed ImageInfo 元信息行。
+- 修法：
+  ① `FileTab` 增 `image_data: Option<Arc<gpui::Image>>`（open 认领时一次构建）
+  + `image_meta: Option<ImageMeta>`（新模块 `editor/image_meta.rs`，zed
+  ImageMetadata 同构：header 同步头解析给占位宽高，colors 后台单帧解码回填）；
+  渲染帧只克隆 Arc。
+  ② vendored gpui 移植 zed HEAD `BackgroundTag::Checkerboard = 3` 全套
+  （color.rs 枚举+`checkerboard()` fn、style.rs 匹配臂、blade shaders.wgsl
+  与 windows shaders.hlsl 各 case 3）；`render_image_surface` 按元信息真实
+  宽高定形帧，棋盘格垫底 + img absolute 铺上层，尺寸=原始像素，双向滚动。
+  ③ `statusbar::image_statusbar`（zed ImageInfo 状态项同构：WxH • 大小 •
+  色型 • 格式，竖点相连），view.rs 图片 tab 挂载；i18n 新键
+  `editor_statusbar.image_channels`。
+- vendor 改动清单（升级必须重套）：`gpui/src/color.rs`（Checkerboard 枚举值
+  + Debug/is_transparent 臂 + `pub fn checkerboard`）、`gpui/src/style.rs`
+  （边框色匹配臂）、`gpui/src/platform/blade/shaders.wgsl` +
+  `gpui/src/platform/windows/shaders.hlsl`（Background struct 注释 +
+  `case 3` 棋盘格 alpha 掩码）。
+- 验收：打开大 gif 首屏立即出现按真实宽高的棋盘格占位，解码完图片浮现；
+  gif 播帧期间 CPU/流畅度对齐 zed（无每帧重读）；底部状态栏显示
+  宽高 • 大小 • 色型（解码完补齐）• 格式；透明 PNG 棋盘格透底。
+
 ## editor：先开 gif 再开 png 必崩——图片查看器静态元素 id 串帧游标（2026-12-13 修，待真机验收）
 
 - 现象：先打开 gif 再打开 png，PF 整 app 崩溃。panic 点为 vendored gpui

@@ -254,7 +254,7 @@ impl FileKind for ImageKind {
         }
     }
     fn render_body(&self, _cx: &mut Context<Chat>, body: BodyCtx<'_>) -> AnyElement {
-        super::view::render_image_surface(body.path, self.format)
+        super::view::render_image_surface(body.chat, body.path, self.format)
     }
 }
 

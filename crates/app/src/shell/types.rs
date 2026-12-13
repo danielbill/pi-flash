@@ -509,6 +509,14 @@ pub(crate) struct FileTab {
     /// 图片 tab 的渲染格式（open_file_tab 认领时 magic 嗅探所得；灰屏为
     /// None）。渲染帧 view.rs 按它分流 render_image_surface/unsupported_body
     pub(crate) image: Option<gpui::ImageFormat>,
+    /// 图片数据（zed ImageItem.image 同构：每文件一次性 Arc<gpui::Image>，
+    /// open 认领时构建）。渲染帧直接克隆此 Arc——旧实现在渲染帧里
+    /// fs::read + 4MB 内容 hash，gif 播帧期间每帧重读重散列，是打开
+    /// 慢的首因（铁律：渲染热路径禁同步重活）
+    pub(crate) image_data: Option<std::sync::Arc<gpui::Image>>,
+    /// 图片元信息（zed ImageItem.image_metadata 同构，editor::image_meta）；
+    /// header 打开期同步可得，colors 后台解码后回填
+    pub(crate) image_meta: Option<crate::editor::image_meta::ImageMeta>,
     /// 磁盘文件编码（zed Buffer.encoding 同语义，file_content::decode_text
     /// 所得）：保存按它编码回盘，BOM 往返保持
     pub(crate) encoding: &'static encoding_rs::Encoding,
@@ -541,6 +549,8 @@ impl FileTab {
             last_edit: None,
             binary: false,
             image: None,
+            image_data: None,
+            image_meta: None,
             // 打开/重载路径由 decode_text 覆写；UTF_8 是磁盘缺省（zed 同）
             encoding: encoding_rs::UTF_8,
             has_bom: false,

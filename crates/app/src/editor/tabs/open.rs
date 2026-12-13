@@ -174,6 +174,35 @@ impl Chat {
             // 图片查看 tab（zed ImageView）：无缓冲，保存/冲突检测按 binary 位跳过
             ft.binary = true;
             ft.image = Some(format);
+            // 数据一次持有（zed ImageItem.image 同构）：渲染帧克隆 Arc 零 IO；
+            // 旧实现每帧 fs::read + 全量内容 hash，gif 播帧期间每帧重读重散列
+            let image = std::sync::Arc::new(gpui::Image::from_bytes(format, bytes));
+            // 同步头解析（µs 级）：占位棋盘格即刻有真实宽高
+            ft.image_meta = crate::editor::image_meta::ImageMeta::header(&image.bytes);
+            // 后台单帧解码补色型（zed load_image_metadata 异步同构）——大图
+            // 不拦开屏；完成后回填 file_cache，状态栏补「N channels」段
+            let image_for_meta = image.clone();
+            let meta_path = path.clone();
+            cx.spawn(async move |this, cx| {
+                let colors = cx
+                    .background_executor()
+                    .spawn(async move {
+                        crate::editor::image_meta::ImageMeta::colors_of(&image_for_meta.bytes)
+                    })
+                    .await;
+                this.update(cx, |c, cx| {
+                    if let Some(ft) = c.ws.file_cache.get_mut(&meta_path) {
+                        ft.image_meta = ft.image_meta.map(|mut m| {
+                            m.colors = colors;
+                            m
+                        });
+                    }
+                    cx.notify();
+                })
+                .ok();
+            })
+            .detach();
+            ft.image_data = Some(image);
         } else {
             // 文本管线：zed decode_text 同款——BOM/UTF-16/chardetng 嗅探；
             // 二进制判败 → 灰屏 tab 照开让用户看见是哪个文件，主体渲染

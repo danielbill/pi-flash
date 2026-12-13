@@ -105,4 +105,11 @@ pub(super) const TABLE: &[(&str, &str, &str, &str)] = &[
     ("editor_statusbar.line_count", "{n} 行", "{n} 行", "{n} lines"),
     ("editor_statusbar.word_count", "{n} 个字", "{n} 個字", "{n} words"),
     ("editor_statusbar.char_count", "{n} 个字符", "{n} 個字元", "{n} characters"),
+    // 图片 tab 状态栏（zed ImageInfo 同构色型段，如 “4 channels, 32 bits per pixel”）
+    (
+        "editor_statusbar.image_channels",
+        "{n} 通道，{bits} 位/像素",
+        "{n} 通道，{bits} 位/像素",
+        "{n} channels, {bits} bits per pixel",
+    ),
 ];

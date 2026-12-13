@@ -18,6 +18,7 @@
 //! （rope/光标/undo/IME），本域不碰内核。
 
 pub(crate) mod file_content;
+pub(crate) mod image_meta;
 pub(crate) mod kind;
 pub mod markdown;
 pub(crate) mod stats;
