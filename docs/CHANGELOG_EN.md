@@ -2,6 +2,39 @@
 
 All notable changes to released versions live here; see `docs/CHANGELOG规范.md` for the format.
 
+## [0.10.1] - 2026-12-13
+
+Highlights of this update:
+Eliminated meaningless agent idle churn + session favorites + faster image/GIF viewing + automatic background-task timeout extension
+
+0. Meaningless sleep/echo behavior by the agent while running async tasks is gone
+1. Session favorites (030-1): you can now right-click to favorite sessions you don't want deleted; the session-list switcher becomes a dropdown menu — three views (project groups / recent sessions / marked sessions), with pins first and favorites in favorite order inside the marked view;
+2. Image/GIF viewer improvements: images centered, faster gif opening, small images centered and large images scaled to fit, a checkerboard placeholder during decoding, a metadata status bar, and a fix for the crash when opening a png after a gif;
+3. Background tasks (095-1) self-healing: timeout is reworked from a hard cap into an estimate — on expiry it auto-extends and wakes once instead of "kill and redispatch, burning the work"; the running-tasks snapshot carries an elapsed `[152/600s]` clock; fixed the snapshot-injection idle loop and the `cd … && …` loophole past the noop/sleep guards.
+
+### Install & Update
+
+```bash
+npm install -g pi-flash@latest   # same command for first install and updates
+pi-flash
+```
+
+Requires Node.js ≥ 22.19. Alternatively, download the zip portable build, unzip and double-click `pi-flash.exe`. Windows x64 only.
+
+### New
+- Session favorites (030-1): a bookmark button in the session details card's action bar, a second list parallel to pinning — mark/unmark persists immediately; row badges light up with state (pin rightmost, favorites lined up leftward, capped at 5); favorite sessions join the auto-clean protection list and are skipped by purge/project deletion; a new idempotent SESSION_MARK automation op, and the sessions snapshot carries a marked field. (4712fba1)
+- Session-list switcher becomes a dropdown (020): the top-right list switcher is now a three-state dropdown — project groups / recent sessions / marked sessions, with icons, a check on the current item, and ↑/↓/Enter keyboard navigation; the "Marked sessions" view shows favorite sessions only: pins first (same order as the recent-sessions pin area), followed by pure favorites in favorite order (most recent favorite first); sessions that are both pinned and marked are ordered as pinned. (62b6712f, 43640b1e)
+- Image/GIF viewer aligned with Zed (023): ① faster opening — image data is claimed once when the tab opens and render frames no longer re-read/re-hash the file (the old implementation re-read and re-hashed on every gif frame, the main cause of slow opens); ② small images centered both ways, large images scaled to fit fully in the window; ③ the image container keeps a permanent checkerboard background — a checker placeholder screen is visible before decoding finishes and transparent pixels show the checkers through (same semantics as Zed; the vendored gpui gains the Checkerboard shader); ④ a new image metadata bar in the status bar (dimensions · size · color type · format); ⑤ fixed the crash when opening a png after viewing a gif (a static element id leaked the gif frame cursor into the png, panicking on an out-of-range index). (e4c9d7a7, 79139a3d, 4df7eda3, 36289cef)
+
+### Bug fixes
+- Background-task idle loop (095-1): the running-tasks snapshot was injected via the steer channel, so right after dispatching work to the background the model was yanked into an extra turn by this pure status message with nothing to do (measured: 10 echo calls in a row, self-locked for 42s); the snapshot now travels a non-waking channel — appended to the transcript at turn end while streaming, delivered immediately while idle — with task-completion notifications remaining the only waker; also fixed the noop/sleep guards not recognizing `cd … && …` prefixes (`cd x && echo .` previously slipped through both). (c0e0a4b1)
+- Killed background tasks settled without a reason (095-1): a task killed by its timeout only reported "killed 120.0s", so the model didn't know what to change and redispatched with the same timeout, burning the work (measured: two kills, 240s wasted); the settlement now says it hit the self-set 2m cap and suggests rerunning with a larger timeout. (ed3e0ecb)
+
+### Improvements
+- Background-task timeout reworked into an "estimate" (095-1): an expired declared timeout no longer kills the task — it auto-extends to the hard cap and wakes the model once (with a "the estimate was just low" note); only the hard cap kills; the killed message gives criteria for "genuinely stuck" and a bounded-rerun recipe (don't lock away "slow" together with "dead"), and the settlement notice includes an estimate-vs-actual comparison so the model calibrates over time. (5893d723, 82135959)
+- Elapsed clock in the running-tasks snapshot (095-1): rows now start with `[152/600s]` in one uniform unit of seconds (just `[152s]` when no timeout was declared), making "is it moving or dead" readable at a glance and plugging "couldn't see progress, so I dispatched the same script again". (9d1abb87, 3fa2c531, 5c61bf9d)
+- Session details card polish: width 338→360px, wider left icon-group spacing (15px), and a new "copy session path" button — the full session file path goes to the clipboard without closing the card. (c9f5f4ae)
+- Terminal line spacing 1.25 → 1.4 (user feedback: too cramped). (d7827b30)
 ## [0.10.0] - 2026-12-13
 
 Highlights of this update:
