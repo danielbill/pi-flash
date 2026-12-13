@@ -1,0 +1,65 @@
+/**
+ * 结算 / 自动延长两类**唤醒**消息的正文（纯函数，2026-12-13 从 index.ts 提出）。
+ *
+ * 提出来的理由：这两段是全模块最需要逐字审的地方（模型读的是它们，不是代码），
+ * 但原来只能靠「真等 10 分钟被杀」才能验——提成纯函数后可以逐条钉死。
+ *
+ * 判据统一（095-2 决策 #19/#21）：**有可执行的下一步才唤醒**。
+ * - 结算：读输出文件 / 改 timeout 重跑；
+ * - 延长：唯一出口是「结束回合继续等」或「stop」——所以文案必须把 stop 的
+ *   反面（不要 stop 后重跑）与最省力选项（结束回合）都写出来。
+ */
+
+import { fmtDuration } from "./tools.ts";
+import type { TaskSnapshot } from "./types.ts";
+
+/** 结算正文：终态 + 耗时 + （撞上限时的）硬顶点明 + （估低时的）预估对照。 */
+export function completionContent(snap: TaskSnapshot): string {
+	const exit = snap.exitCode === undefined || snap.exitCode === null ? "" : ` exit=${snap.exitCode}`;
+	const dur = snap.durationMs === undefined ? "" : ` ${(snap.durationMs / 1000).toFixed(1)}s`;
+	const out = snap.outputPath ? `\nOutput: ${snap.outputPath}` : "";
+	// 撞上硬顶必须点明：只说 killed 的话模型不知道改什么，会拿同一个 timeout 再
+	// 试一遍（会话 01a26f10：check_arch.sh 同一 120s 连试两次，白烧 4 分钟）。
+	// 2026-12-13 软预估后硬顶可能是**自动延长**来的：那时要同时报预估与硬顶，
+	// 否则模型会以为自己设的就是 10 分钟。未声明 timeout 而走默认锅盖的不解释
+	// ——那不是模型算错。
+	const capMs = snap.capMs ?? snap.timeoutMs;
+	const capNote =
+		snap.status === "killed" && snap.signal === "SIGKILL" && snap.timeoutMs !== undefined && capMs !== undefined
+			? capMs > snap.timeoutMs
+				? ` It hit the ${fmtDuration(capMs)} hard cap (auto-extended once from your ${fmtDuration(snap.timeoutMs)} estimate); give it a larger timeout if it needs more time.`
+				: ` It hit its ${fmtDuration(capMs)} timeout cap; rerun with a larger timeout if it needs more time.`
+			: "";
+	// 预估 vs 实际（免费教学，不额外唤醒）：只在真的越过预估时点一句。
+	const estimateNote =
+		snap.status !== "killed" &&
+		snap.timeoutMs !== undefined &&
+		snap.durationMs !== undefined &&
+		snap.durationMs > snap.timeoutMs
+			? ` Your ${fmtDuration(snap.timeoutMs)} timeout estimate was short (it ran ${fmtDuration(snap.durationMs)}); budget more next time.`
+			: "";
+	// 【实验 2026-12-11】「bash_bg_task for status」摘掉：工具已无 list。原句：
+	// `Read the output file above for the tail; bash_bg_task for status.`
+	return `Background task ${snap.taskId} ${snap.status}${exit}${dur}.${capNote}${estimateNote}${out}\nRead the output file above for the tail.`;
+}
+
+/**
+ * 预估到点自动延长的唤醒文案（095-2 决策 #21）。
+ *
+ * 四条护栏全在这一段里：
+ * 1. 「结束回合」是最省力选项——明写「Nothing to answer here」；
+ * 2. 明禁 stop + 重派（原始会话的行为正是杀→重派，白烧已跑的几分钟）；
+ * 3. 带硬顶与已跑时长——模型能自己算出还剩多少，不用去翻旧回执；
+ * 4. 只陈述已发生的事 + 唯一出口，不上课（教学在结算文案里，那里才是复盘点）。
+ */
+export function extensionContent(snap: TaskSnapshot, now: number = Date.now()): string {
+	const declared = snap.timeoutMs ?? snap.capMs;
+	const cap = snap.capMs ?? snap.timeoutMs;
+	const elapsed = Math.max(0, now - snap.startedAt);
+	const out = snap.outputPath ? `\nOutput: ${snap.outputPath}` : "";
+	return (
+		`Background task ${snap.taskId} is still running: your ${fmtDuration(declared)} timeout estimate expired, so it was auto-extended once to a ${fmtDuration(cap)} hard cap (${fmtDuration(elapsed)} elapsed).` +
+		` Do not stop it and rerun (the work would be lost) — it will very likely finish before the cap.` +
+		` Nothing to answer here: end your turn and you will be woken when it settles.${out}`
+	);
+}

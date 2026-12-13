@@ -201,3 +201,71 @@ test("未知 stop 抛错（工具层转 isError）", () => {
 		cleanup();
 	}
 });
+
+test("软预估：声明 200ms、锅盖 600ms → 到点只延长一次并唤醒，任务活到自然结束", async () => {
+	const { dir, cleanup } = makeTmpDir();
+	try {
+		const extended: Array<{ taskId: string; capMs?: number }> = [];
+		const runner = new TaskRunner({
+			defaultTimeoutMs: 600,
+			onExtended: (snap) => extended.push({ taskId: snap.taskId, capMs: snap.capMs }),
+		});
+		runner.ensureSession(join(dir, "sess.jsonl"));
+		// 400ms 命令：200ms 处延长一次，600ms 硬顶前自然完成
+		const snap = runner.start({ command: nodeDelayedEcho("mid", 400), cwd: dir, timeoutMs: 200 });
+		await waitFor(() => {
+			const now = runner.get(snap.taskId);
+			return !!now && isTerminalStatus(now.status);
+		}, 10_000);
+		const done = runner.get(snap.taskId);
+		assert.equal(done?.status, "completed", "低估不再杀任务");
+		assert.equal(done?.capMs, 600, "硬顶 = max(锅盖, 声明)");
+		assert.equal(done?.timeoutMs, 200, "声明值原样保留，供结算文案做预估对照");
+		assert.equal(extended.length, 1, "延长只发生一次");
+		assert.equal(extended[0]?.taskId, snap.taskId);
+		assert.equal(extended[0]?.capMs, 600);
+	} finally {
+		cleanup();
+	}
+});
+
+test("软预估：延长后仍超硬顶 → 到点被杀，capMs 记硬顶（不循环延长）", async () => {
+	const { dir, cleanup } = makeTmpDir();
+	try {
+		let extendedCount = 0;
+		const runner = new TaskRunner({ defaultTimeoutMs: 600, onExtended: () => (extendedCount += 1) });
+		runner.ensureSession(join(dir, "sess.jsonl"));
+		const snap = runner.start({ command: nodeDelayedEcho("never", 5_000), cwd: dir, timeoutMs: 200 });
+		await waitFor(() => {
+			const now = runner.get(snap.taskId);
+			return !!now && isTerminalStatus(now.status);
+		}, 10_000);
+		const done = runner.get(snap.taskId);
+		assert.equal(done?.status, "killed", "硬顶到点照杀");
+		assert.equal(done?.signal, "SIGKILL");
+		assert.equal(done?.capMs, 600);
+		assert.equal(extendedCount, 1, "只延一次：第二次到点直接杀");
+	} finally {
+		cleanup();
+	}
+});
+
+test("软预估：声明值不低于锅盖 → 只延不缩，自己就是硬顶（不延长、不唤醒）", async () => {
+	const { dir, cleanup } = makeTmpDir();
+	try {
+		let extendedCount = 0;
+		const runner = new TaskRunner({ defaultTimeoutMs: 200, onExtended: () => (extendedCount += 1) });
+		runner.ensureSession(join(dir, "sess.jsonl"));
+		const snap = runner.start({ command: nodeDelayedEcho("never", 5_000), cwd: dir, timeoutMs: 800 });
+		await waitFor(() => {
+			const now = runner.get(snap.taskId);
+			return !!now && isTerminalStatus(now.status);
+		}, 10_000);
+		const done = runner.get(snap.taskId);
+		assert.equal(done?.status, "killed");
+		assert.equal(done?.capMs, undefined, "没延长就不该盖 cap 戳");
+		assert.equal(extendedCount, 0, "声明 800ms 不能被‘延’成 200ms");
+	} finally {
+		cleanup();
+	}
+});

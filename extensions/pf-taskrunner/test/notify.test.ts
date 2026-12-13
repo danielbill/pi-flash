@@ -1,0 +1,73 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { completionContent, extensionContent } from "../src/notify.ts";
+import type { TaskSnapshot } from "../src/types.ts";
+
+/** 最小快照：只填被测文案读到的字段。 */
+function snap(patch: Partial<TaskSnapshot> = {}): TaskSnapshot {
+	return {
+		taskId: "task-abc123-261213195431",
+		carrier: "shell",
+		status: "running",
+		command: "bash scripts/check_arch.sh",
+		cwd: "/repo",
+		shell: "bash",
+		startedAt: 1_000_000,
+		outputPath: "/tmp/out.txt",
+		outputBytes: 38,
+		notified: false,
+		...patch,
+	};
+}
+
+test("结算文案：撞上声明值（hard == 声明）→ 点明 timeout cap", () => {
+	const text = completionContent(
+		snap({ status: "killed", signal: "SIGKILL", timeoutMs: 120_000, durationMs: 120_000 }),
+	);
+	assert.match(text, /killed/);
+	assert.match(text, /It hit its 2m00s timeout cap; rerun with a larger timeout/);
+	assert.doesNotMatch(text, /hard cap/, "没延长过就不该出现 hard cap 说法");
+});
+
+test("结算文案：延长后撞硬顶 → 同时报硬顶与模型自己的预估", () => {
+	const text = completionContent(
+		snap({ status: "killed", signal: "SIGKILL", timeoutMs: 120_000, capMs: 600_000, durationMs: 600_000 }),
+	);
+	// 会话 01a26f10：只说 killed 时模型拿同一个 120s 又试一遍
+	assert.match(text, /It hit the 10m00s hard cap/);
+	assert.match(text, /auto-extended once from your 2m00s estimate/);
+});
+
+test("结算文案：未声明 timeout 的 killed 不解释上限（不是模型算错）", () => {
+	const text = completionContent(snap({ status: "killed", signal: "SIGKILL", durationMs: 600_000 }));
+	assert.match(text, /killed/);
+	assert.doesNotMatch(text, /cap/);
+});
+
+test("结算文案：预估 vs 实际——只在越过预估时点一句（免费教学）", () => {
+	const short = completionContent(
+		snap({ status: "completed", exitCode: 0, timeoutMs: 120_000, durationMs: 444_800 }),
+	);
+	assert.match(short, /Your 2m00s timeout estimate was short \(it ran 7m25s\)/);
+	const exact = completionContent(
+		snap({ status: "completed", exitCode: 0, timeoutMs: 500_000, durationMs: 3_100 }),
+	);
+	assert.doesNotMatch(exact, /estimate was short/);
+});
+
+test("延长时间唤醒文案：说清已自动延长 + 明禁 stop 重派 + 结束回合是最省力选项", () => {
+	const text = extensionContent(
+		snap({ timeoutMs: 120_000, capMs: 600_000, startedAt: 1_000_000 }),
+		1_000_000 + 120_000,
+	);
+	assert.match(text, /is still running/);
+	assert.match(text, /your 2m00s timeout estimate expired/);
+	assert.match(text, /auto-extended once to a 10m00s hard cap/);
+	assert.match(text, /2m00s elapsed/);
+	// 护栏 2：原始会话的行为正是杀→重派
+	assert.match(text, /Do not stop it and rerun/);
+	// 护栏 1：结束回合是最省力选项
+	assert.match(text, /Nothing to answer here: end your turn/);
+	assert.match(text, /\/tmp\/out\.txt/);
+});

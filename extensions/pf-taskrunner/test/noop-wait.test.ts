@@ -141,4 +141,24 @@ test("running 摘要：短 id + 单行命令 + 时长", () => {
 	const bare = runningTasksSummary([{ taskId: "task-b2ofuk", command: "echo hi", startedAt: now - 2_000 }], now);
 	assert.match(bare, /task-b2ofuk echo hi \(2s\)/, "现行无时间戳格式原样透传");
 	assert.equal(runningTasksSummary([], now), "");
+	// 已自动延长的任务带指向（决策 #21 护栏 4）：闸开启时模型最该知道「已延过时，等它」
+	const extended = runningTasksSummary(
+		[
+			{
+				taskId: "task-abc123-261213195431",
+				command: "bash scripts/check_arch.sh",
+				startedAt: now - 130_000,
+				timeoutMs: 120_000,
+				capMs: 600_000,
+			},
+		],
+		now,
+	);
+	assert.match(extended, /\(2m10s, auto-extended — let it finish\)/);
+	// 未延长的不带这句（避免每条任务都变成提醒）
+	const plain = runningTasksSummary(
+		[{ taskId: "task-plain", command: "cargo build", startedAt: now - 5_000, timeoutMs: 600_000 }],
+		now,
+	);
+	assert.doesNotMatch(plain, /auto-extended/);
 });

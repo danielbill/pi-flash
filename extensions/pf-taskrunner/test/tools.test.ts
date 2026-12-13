@@ -52,10 +52,13 @@ test("转后台回执沿用 run_async 话术：给路不只给禁令（单块 \\
 		assert.match(text, /never in a poll loop/);
 		// 段落顺序定版（2026-12-06 用户定）：唤醒说明紧跟 Started，任务身份在后
 		assert.ok(text.indexOf("The wake cannot be missed") < text.indexOf("command:"), "唤醒说明必须在第二段");
-		// 声明了 timeout 就报声明值；未声明报默认上限（任务必然结算、通知必达）
-		assert.match(text, /timeout: 4m00s — auto-stopped and notified on expiry/);
+		// 声明了 timeout 就报声明值 + 软预估语义（2026-12-13：上限 → 预估 + 到点
+		// 自动延长一次）；未声明报默认锅盖 + 说清那是硬顶（无延长）
+		assert.match(text, /timeout: 4m00s \(your estimate\) — not a hard fuse/);
+		assert.match(text, /auto-extended once to 10 min and you are woken once/);
 		const immediate = backgroundReceipt(start(nodeEcho("x"))).content[0]?.text ?? "";
 		assert.match(immediate, /timeout: 10 min \(default\)/);
+		assert.match(immediate, /this is the hard cap: it gets killed there/);
 		// 回执文案只有一种形态（旧 run_async 原文），不按转后台原因分叉
 		assert.match(immediate, /^Started task-/);
 		assert.doesNotMatch(immediate, /exceeded/);

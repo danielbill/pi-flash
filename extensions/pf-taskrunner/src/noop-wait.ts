@@ -130,15 +130,21 @@ export class NoopTickTracker {
 	}
 }
 
-/** 运行中任务的一行摘要（注解/拦截文案里点名模型在等什么）。 */
+/** 运行中任务的一行摘要（注解/拦截文案里点名模型在等什么）。
+ * 已自动延长的任务带一句指向（095-2 决策 #21 护栏 4）：闸开启时模型最需要
+ * 知道的就是「这个任务已经延过时了，等它」而不是干别的。 */
 export function runningTasksSummary(
-	running: Array<{ taskId: string; command: string; startedAt: number }>,
+	running: Array<{ taskId: string; command: string; startedAt: number; timeoutMs?: number; capMs?: number }>,
 	now: number,
 ): string {
 	if (running.length === 0) return "";
 	return running
 		.slice(0, 3)
-		.map((t) => `${shortId(t.taskId)} ${shortCommand(t.command)} (${fmtElapsed(now - t.startedAt)})`)
+		.map((t) => {
+			const extended = t.capMs !== undefined && t.timeoutMs !== undefined && t.capMs > t.timeoutMs;
+			const mark = extended ? ", auto-extended — let it finish" : "";
+			return `${shortId(t.taskId)} ${shortCommand(t.command)} (${fmtElapsed(now - t.startedAt)}${mark})`;
+		})
 		.join("; ");
 }
 

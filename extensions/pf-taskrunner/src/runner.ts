@@ -80,6 +80,8 @@ export class TaskRunner {
 	#waiters = new Map<string, Array<(snap: TaskSnapshot) => void>>();
 	#onSettled?: (snap: TaskSnapshot) => void;
 	#onStarted?: (snap: TaskSnapshot) => void;
+	/** 预估到点、已自动延长一次时回调（唤醒一次；095-2 决策 #21）。 */
+	#onExtended?: (snap: TaskSnapshot) => void;
 	#defaultTimeoutMs: number | null;
 
 	/** 测试注入（构造期禁副作用：pi 扩展顶层不能写盘）。 */
@@ -90,6 +92,8 @@ export class TaskRunner {
 			/** 任务派发后回调（095-2 决策 #16：变化点主动注入快照——轮首求值
 			 * 看不到轮内变化，短任务全程无求值点）。 */
 			onStarted?: (snap: TaskSnapshot) => void;
+			/** 预估到点自动延长后回调（唤醒一次；模型自行决定 stop 还是继续等）。 */
+			onExtended?: (snap: TaskSnapshot) => void;
 			/** 未传 timeoutMs 时的默认总时长（生产传 DEFAULT_TASK_TIMEOUT_MS；测试注入小值）。 */
 			defaultTimeoutMs?: number;
 		} = {},
@@ -97,6 +101,7 @@ export class TaskRunner {
 		this.#ledger = options.ledger ?? null;
 		this.#onSettled = options.onSettled;
 		this.#onStarted = options.onStarted;
+		this.#onExtended = options.onExtended;
 		this.#defaultTimeoutMs = options.defaultTimeoutMs ?? null;
 	}
 
@@ -179,17 +184,53 @@ export class TaskRunner {
 		ticker.unref?.();
 		this.#tickers.set(taskId, ticker);
 
-		const timeoutMs = options.timeoutMs ?? this.#defaultTimeoutMs ?? undefined;
-		if (timeoutMs !== undefined && timeoutMs > 0) {
-			const timer = setTimeout(() => {
-				this.#intents.set(taskId, "timeout");
-				this.#finish(taskId, "killed", { exitCode: null, signal: "SIGKILL" });
-				terminateTree(snap.pid ?? 0);
-			}, timeoutMs);
-			timer.unref?.();
-			this.#timeouts.set(taskId, timer);
+		// 软预估（2026-12-13）：声明值 = 预估，到点只代表「模型估低了」，不是判死。
+		// 硬顶 = max(默认锅盖, 声明值)：声明 900s 不会被延成 600s（只延不缩）；
+		// 声明 >= 锅盖时 hard == soft，等于不延长（到点直接杀）。
+		const softMs = options.timeoutMs ?? this.#defaultTimeoutMs ?? undefined;
+		if (softMs !== undefined && softMs > 0) {
+			const hardMs = Math.max(softMs, this.#defaultTimeoutMs ?? 0);
+			this.#armTimeout(taskId, softMs, hardMs);
 		}
 		return snap;
+	}
+
+	/** 第一段计时：预估到点 → 延长一次（可延）或直接杀（hard == soft）。 */
+	#armTimeout(taskId: string, softMs: number, hardMs: number): void {
+		const timer = setTimeout(() => this.#onSoftExpiry(taskId, softMs, hardMs), softMs);
+		timer.unref?.();
+		this.#timeouts.set(taskId, timer);
+	}
+
+	/** 预估到点：一次性延长到硬顶 + 唤醒一次（095-2 决策 #21）。
+	 *  延长点正是唯一的决策点——不叫醒的话，“挂死发现”要待到硬顶才发生，
+	 *  而这段时间模型自己没有回合去 stop。 */
+	#onSoftExpiry(taskId: string, softMs: number, hardMs: number): void {
+		const snap = this.registry.get(taskId);
+		if (!snap || isTerminalStatus(snap.status)) return;
+		if (!(hardMs > softMs)) {
+			this.#killOnTimeout(taskId);
+			return;
+		}
+		const extended = this.registry.extendTimeout(taskId, hardMs);
+		const timer = setTimeout(() => this.#killOnTimeout(taskId), hardMs - softMs);
+		timer.unref?.();
+		this.#timeouts.set(taskId, timer);
+		// 延长通知只发一次（本函数只可能进一次）：不循环延长，否则等于没上限。
+		try {
+			this.#onExtended?.((extended ?? snap) as TaskSnapshot);
+		} catch {
+			// 通知尽力而为：硬顶杀时的结算通知仍会到
+		}
+	}
+
+	/** 硬顶到点：结算为 killed 再杀进程（先结算一步不漏，同旧行为）。 */
+	#killOnTimeout(taskId: string): void {
+		const snap = this.registry.get(taskId);
+		if (!snap || isTerminalStatus(snap.status)) return;
+		this.#intents.set(taskId, "timeout");
+		this.#finish(taskId, "killed", { exitCode: null, signal: "SIGKILL" });
+		terminateTree(snap.pid ?? 0);
 	}
 
 	/** 运行中每 2s 落一条 updated（签名去重 + 最小间隔由 ledger 管）。 */

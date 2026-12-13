@@ -30,6 +30,7 @@ import { classifyNoopTick,
 	runningTasksSummary,
 } from "./noop-wait.ts";
 import { evaluateForegroundSleep } from "./sleep-guard.ts";
+import { completionContent, extensionContent } from "./notify.ts";
 import {
 	evalRunningTasksMessage,
 	lastSnapshotInBranch,
@@ -41,6 +42,9 @@ import type { TaskSnapshot, TaskStatus } from "./types.ts";
 
 const TASK_COMPLETION_TYPE = "task-completion";
 const TASK_SETTLED_ENTRY = "task-settled";
+/** 预估到点自动延长的唤醒消息类型（095-2 决策 #21）：独立类型而不是复用
+ *  task-completion——PF 面板/产物按类型分支，结算语义不能被延长污染。 */
+const TASK_EXTENDED_TYPE = "task-extended";
 
 /**
  * 诊断/测试缝：扩展之外拿到本实例的 `TaskRunner`。
@@ -92,22 +96,6 @@ function notifyLevel(status: TaskStatus): "info" | "warning" | "error" {
 	}
 }
 
-function completionContent(snap: TaskSnapshot): string {
-	const exit = snap.exitCode === undefined || snap.exitCode === null ? "" : ` exit=${snap.exitCode}`;
-	const dur = snap.durationMs === undefined ? "" : ` ${(snap.durationMs / 1000).toFixed(1)}s`;
-	const out = snap.outputPath ? `\nOutput: ${snap.outputPath}` : "";
-	// 撞上自己设的 timeout 上限必须点明：只说 killed 的话模型不知道改什么，会拿
-	// 同一个 timeout 再试一遍（会话 01a26f10：check_arch.sh 同一 120s 连试两次，
-	// 白烧 4 分钟）。缺省锅盖（未声明 timeout）不解释——那不是模型算错了。
-	const cap =
-		snap.status === "killed" && snap.signal === "SIGKILL" && snap.timeoutMs !== undefined
-			? ` It hit its ${fmtDuration(snap.timeoutMs)} timeout cap; rerun with a larger timeout if it needs more time.`
-			: "";
-	// 【实验 2026-12-11】「bash_bg_task for status」摘掉：工具已无 list。原句：
-	// `Read the output file above for the tail; bash_bg_task for status.`
-	return `Background task ${snap.taskId} ${snap.status}${exit}${dur}.${cap}${out}\nRead the output file above for the tail.`;
-}
-
 function sessionFileOf(ctx: ExtensionContext): string | undefined {
 	return (ctx.sessionManager as unknown as { sessionFile?: string }).sessionFile;
 }
@@ -133,6 +121,17 @@ function budgetMsFromEnv(): number | undefined {
 	return Math.round(seconds * 1000);
 }
 
+/** 默认锅盖（ms）：`PI_FLASH_TASK_TIMEOUT_MS` 可覆盖——**仅供 QA/调试**缩短
+ * 硬顶以验证软预估路径（真机要等 10 分钟才能看到一次延长）。与
+ * `PI_FLASH_BASH_BUDGET` 同类：未设就是生产值，设错（非数字/≤0）也回落。 */
+function defaultTaskTimeoutMs(): number {
+	const raw = process.env.PI_FLASH_TASK_TIMEOUT_MS;
+	if (raw === undefined || raw.trim() === "") return DEFAULT_TASK_TIMEOUT_MS;
+	const ms = Number(raw);
+	if (!Number.isFinite(ms) || ms <= 0) return DEFAULT_TASK_TIMEOUT_MS;
+	return Math.round(ms);
+}
+
 /** 运行时取 pi SDK（`createBashToolDefinition`）——失败就回落到内置 bash。 */
 async function loadBashOverrideSdk(): Promise<BashOverrideSdk | null> {
 	try {
@@ -145,6 +144,7 @@ async function loadBashOverrideSdk(): Promise<BashOverrideSdk | null> {
 export default function pfTaskrunner(pi: ExtensionAPI): void {
 	let notifySettled: ((snap: TaskSnapshot) => void) | null = null;
 	let notifyStarted: ((snap: TaskSnapshot) => void) | null = null;
+	let notifyExtended: ((snap: TaskSnapshot) => void) | null = null;
 	let bashOverrideDone = false;
 	// 空转刻度台账（noop-wait.ts）：tool_call 钩子单点记账，结算清零。
 	// v2 按会话文件键控（2026-12-07 用户拍板隔离）：同进程内主会话与子代理
@@ -162,7 +162,12 @@ export default function pfTaskrunner(pi: ExtensionAPI): void {
 		onStarted: (snap) => {
 			notifyStarted?.(snap);
 		},
-		defaultTimeoutMs: DEFAULT_TASK_TIMEOUT_MS,
+		// 095-2 决策 #21：预估到点自动延长 = 唯一的决策点，唤醒一次（模型自己
+		// 决定 stop 还是继续等）。结算通知链不受影响。
+		onExtended: (snap) => {
+			notifyExtended?.(snap);
+		},
+		defaultTimeoutMs: defaultTaskTimeoutMs(),
 	});
 	taskrunnerDiagnostics.runner = runner;
 
@@ -431,6 +436,32 @@ export default function pfTaskrunner(pi: ExtensionAPI): void {
 			// 台账不可写（只读盘/权限）：工具仍可用，只是没有历史与台账
 		}
 		notifyStarted = () => pushRunningTasks(ctx as ExtensionContext);
+		notifyExtended = (snap) => {
+			const idle = typeof ctx.isIdle === "function" ? ctx.isIdle() : true;
+			const details = completionDetails(snap);
+			// 不写 task-settled entry：任务还在跑，写进去会让面板提前切终态。
+			// 硬顶（capMs）已随快照进面板/模型，够用。
+			try {
+				ctx.ui.notify(
+					`后台任务已自动延时 ${clip(snap.description?.trim() ? snap.description : snap.taskId, TOAST_LABEL_CHARS)} · 预估 ${fmtDuration(snap.timeoutMs)}`,
+					"info",
+				);
+			} catch {
+				// toast 失败不影响 agent 通知
+			}
+			pi.sendMessage(
+				{
+					customType: TASK_EXTENDED_TYPE,
+					content: extensionContent(snap),
+					display: false,
+					details,
+				},
+				// 延长通知是唤醒（与结算同款）：空闲 triggerTurn、流式 steer。
+				// 与 pf-running-tasks 快照的差别就在「有没有可执行的下一步」。
+				idle ? { triggerTurn: true } : { deliverAs: "steer" },
+			);
+			pushRunningTasks(ctx as ExtensionContext);
+		};
 		notifySettled = (snap) => {
 			const idle = typeof ctx.isIdle === "function" ? ctx.isIdle() : true;
 			const details = completionDetails(snap);

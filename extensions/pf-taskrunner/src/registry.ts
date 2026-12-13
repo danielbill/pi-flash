@@ -107,6 +107,15 @@ export class TaskRegistry {
 		return snap;
 	}
 
+	/** 到点自动延长（2026-12-13 软预估）：只抬硬顶 `capMs`，不动任何终态字段。
+	 *  返回快照供唤醒文案读（已终态返回原样，旧 max 兼底不降）。 */
+	extendTimeout(taskId: string, capMs: number): TaskSnapshot | undefined {
+		const snap = this.#tasks.get(taskId);
+		if (!snap || isTerminalStatus(snap.status)) return snap;
+		snap.capMs = Math.max(snap.capMs ?? 0, capMs);
+		return snap;
+	}
+
 	/** CAS：第一个拿到「通知权」的调用方返回 true，其余 false。 */
 	claimNotify(taskId: string): boolean {
 		const snap = this.#tasks.get(taskId);

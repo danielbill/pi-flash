@@ -17,9 +17,11 @@
  *   组装成正常结果；等不到就**不杀进程**，转后台并立刻返回「你可以歇着了」。
  *
  * 两个语义定死（写进工具 guideline，模型第一触点就知道）：
- * 1. `timeout` 参数 = **任务总时长上限**（前台等待 + 后台运行），不再是「耐心值」；
- *    未声明走默认 600s，声明就按声明走，只有超过绝对上限 7200s 才钳
- *    （2026-12-09 拍板，顶替旧 600s 锅盖）——任务必然结算、通知必然到达。
+ * 1. `timeout` 参数 = **任务总时长的预估**（前台等待 + 后台运行），不再是「耐心值」，
+ *    也不是硬保险丝（2026-12-13 软预估）：未声明走默认 600s，声明就按声明走
+ *    （超过绝对上限 7200s 才钳）；声明值到点 **只算估低了**——自动延长到硬顶
+ *    `max(600s, 声明值)` 并发一条唤醒通知，到硬顶才杀（095-2 决策 #21）。
+ *    任务必然结算、通知必然到达。
  * 2. `to_async_timer` 参数 = **转异步前的前台等待**，两档：缺省/非 0 = 默认
  *    15s；**0 = 不等，派发即转后台**（显式异步声明，zcode `run_in_background`
  *    收编进同一参数，避免双出口误选）；与模型写不写 `timeout` 无关
@@ -30,6 +32,7 @@ import { rmSync } from "node:fs";
 import { StringDecoder } from "node:string_decoder";
 
 import {
+	DEFAULT_TASK_TIMEOUT_MS,
 	FOREGROUND_BUDGET_MS,
 	FOREGROUND_BUDGET_SECONDS,
 	MAX_TASK_TIMEOUT_MS,
@@ -263,7 +266,8 @@ export const BASH_PROMPT_SNIPPET = "Execute bash commands (ls, grep, find, etc.)
 
 export const BASH_PROMPT_GUIDELINES: readonly string[] = [
 	"You can inspect PI_* environment variables for current model and session details.",
-	`A foreground command that is still running after the ${FOREGROUND_BUDGET_SECONDS}s foreground budget is moved to the background: you get a task id and are woken when it exits, so never wait for it yourself. For a command you already know is long (test suites, builds), pass to_async_timer: 0 to skip the foreground wait and dispatch it straight to the background; the timeout parameter is the task's total duration cap, not a wait duration.`,
+	`A foreground command that is still running after the ${FOREGROUND_BUDGET_SECONDS}s foreground budget is moved to the background: you get a task id and are woken when it exits, so never wait for it yourself. For a command you already know is long (test suites, builds), pass to_async_timer: 0 to skip the foreground wait and dispatch it straight to the background; the timeout parameter is the task's total duration budget (an estimate, see below), not a wait duration.`,
+	`The timeout parameter is an ESTIMATE of how long the command needs, not a fuse: if it is still running when the estimate expires, the task is auto-extended once (up to ${DEFAULT_TASK_TIMEOUT_MS / 60_000}s) and you are woken once; only that hard cap kills it. So write your honest expectation (120 for a quick check, 600 for a full build/test); a low estimate no longer saves time, it just costs one extra wake, and an estimate at or above ${DEFAULT_TASK_TIMEOUT_MS / 60_000}s is itself the hard cap.`,
 ];
 
 /** `to_async_timer` 参数在 schema 里的长相（TypeBox 是纯 JSON schema，直接拼）。
@@ -276,14 +280,25 @@ export const TO_ASYNC_TIMER_PARAM = {
 	minimum: TO_ASYNC_TIMER_IMMEDIATE_SECONDS,
 } as const;
 
-/** 把 `to_async_timer` 拼进内置 bash 的参数表（保留原字段与 required）。 */
+/** 把 `to_async_timer` 拼进内置 bash 的参数表（保留原字段与 required），
+ *  并把 `timeout` 的描述换成接管后的真语义（2026-12-13 软预估：硬上限 →
+ *  预估 + 到点自动延长一次）。不改内置描述等于没改：模型仍按「保险丝」
+ *  理解，会越写越小（120 → 60 → 15）。 */
 export function withToAsyncTimer(parameters: unknown): unknown {
 	const base = (parameters ?? {}) as { properties?: Record<string, unknown>; required?: string[] };
-	return {
-		...base,
-		properties: { ...(base.properties ?? {}), to_async_timer: TO_ASYNC_TIMER_PARAM },
-	};
+	const props: Record<string, unknown> = { ...(base.properties ?? {}) };
+	const timeoutParam = props.timeout as { description?: string } | undefined;
+	if (timeoutParam && typeof timeoutParam === "object") {
+		props.timeout = { ...timeoutParam, description: BASH_TIMEOUT_DESCRIPTION };
+	}
+	return { ...base, properties: { ...props, to_async_timer: TO_ASYNC_TIMER_PARAM } };
 }
+
+/** `timeout` 参数的 schema 描述（覆盖内置：内置说它是硬上限/超时秒数）。 */
+export const BASH_TIMEOUT_DESCRIPTION =
+	`Total duration budget in seconds — an ESTIMATE of how long the command needs, not a fuse. ` +
+	`If it is still running when the estimate expires, the task is auto-extended once (up to ${DEFAULT_TASK_TIMEOUT_MS / 60_000}s) and you are woken once; only that hard cap kills it. ` +
+	`Write your honest expectation (120 quick check, 600 full build); a low estimate costs one extra wake instead of saving time, and a value at or above ${DEFAULT_TASK_TIMEOUT_MS / 60_000}s is itself the hard cap.`;
 
 /** 模型声明的 `to_async_timer` → 前台预算（ms）。**两档**：0 = 直接异步（0ms）；
  *  缺省/非法/非 0 一律按默认 15s（没有连续区间，2026-12-06 用户拍板）。 */

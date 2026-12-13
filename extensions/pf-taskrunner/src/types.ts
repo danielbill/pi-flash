@@ -38,10 +38,14 @@ export interface TaskSnapshot {
 	durationMs?: number;
 	exitCode?: number | null;
 	signal?: string | null;
-	/** 模型显式声明的总时长上限（`timeout` 参数 clamp 后）。缺省不记：走默认锅盖
-	 *  的 killed 无需解释，只有「撞上自己设的上限」才在结算文案里点明（会话
-	 *  01a26f10：killed 只说 120.0s，模型拿同一个 120s 又试一遍）。 */
+	/** 模型显式声明的总时长（`timeout` 参数 clamp 后）——**预估**，不是硬上限：
+	 *  到点先自动延长一次（见 `capMs`），只有撞硬顶才杀。缺省不记：未声明的
+	 *  任务不存在「预估低」这回事。 */
 	timeoutMs?: number;
+	/** 实际生效的硬顶（2026-12-13 软预估）：模型声明值 < 默认锅盖时 = 默认
+	 *  锅盖，否则 = 声明值。**只在延长后写入**，杀于硬顶时结算文案点名它；
+	 *  快照行首时钟也用它（`[127/600s]`，而不是 `[127/120s]` 这种超了却没死） */
+	capMs?: number;
 	outputPath: string;
 	outputBytes: number;
 	/** 通知已认领（CAS）；结算后由 index.ts 发 pi 原生 custom message，v1 仅内存位。 */

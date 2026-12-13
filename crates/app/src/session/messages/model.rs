@@ -693,6 +693,9 @@ pub(crate) const SNAPSHOT_CUSTOM_TYPES: &[&str] = &[
     "pf-plan-context",
     "pf-running-tasks",
     "task-completion",
+    // 预估到点自动延长的唤醒（2026-12-13 软预估，095-2 决策 #21）：与完成通知同
+    // 性质（模型真收到、人工要看得到），但任务还在跑——keep-latest 足够。
+    "task-extended",
     "pf-preset-context", // 切档告知：agent 仅切档后首轮可见（context 钩子滤旧不回填），面板 keep-latest 挂最新一条
 ];
 

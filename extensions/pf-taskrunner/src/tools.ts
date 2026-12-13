@@ -200,6 +200,19 @@ export function toolNames(): string[] {
  * 只写「别查状态」不说该做什么，模型于是自己发明 echo 空转（035/095-1 的根因）。
  * 结束回合 = 挂起等闹钟，唤醒必达。
  */
+/** `timeout` 回执行（2026-12-13 软预估）：三种口径——未声明 / 低于锅盖（到点
+ * 延一次）/ 不低于锅盖（只延不缩 ⇒ 自己就是硬顶）。 */
+function timeoutLine(declaredMs: number | undefined): string {
+	const ceilingMin = DEFAULT_TASK_TIMEOUT_MS / 60_000;
+	if (declaredMs === undefined) {
+		return `timeout: ${ceilingMin} min (default) — no estimate given, so this is the hard cap: it gets killed there.`;
+	}
+	if (declaredMs >= DEFAULT_TASK_TIMEOUT_MS) {
+		return `timeout: ${fmtDuration(declaredMs)} (your estimate) — at or above the ${ceilingMin} min auto-extend ceiling, so it is a hard cap: killed there if it overruns.`;
+	}
+	return `timeout: ${fmtDuration(declaredMs)} (your estimate) — not a hard fuse: if it is still running then, it is auto-extended once to ${ceilingMin} min and you are woken once; only that hard cap kills it. An under-estimate costs one extra wake, not the task.`;
+}
+
 export function backgroundReceipt(
 	snap: TaskSnapshot,
 	opts: { timeoutMs?: number; tail?: string; foregroundSeconds?: number } = {},
@@ -215,7 +228,11 @@ export function backgroundReceipt(
 		"The system wake cannot be missed: so end your turn now and do real work, or just wait for further user instruction. Running tasks arrive as `<running_tasks>` messages whenever the running set changes. There is nothing you can call to pass the time; no-op calls (echo, true, short sleeps) wait for nothing and only burn turns. Read the output file on demand, never in a poll loop.",
 		`command: ${shortCommand(snap.command, 200)}`,
 		`output: ${snap.outputPath}`,
-		`timeout: ${opts.timeoutMs === undefined ? `${DEFAULT_TASK_TIMEOUT_MS / 60_000} min (default)` : fmtDuration(opts.timeoutMs)} — auto-stopped and notified on expiry.`,
+		// 2026-12-13 软预估：回执是模型下次写 timeout 的唯一参照点，必须把
+		// "上限→预估" 说透，否则它会按硬上限理解而写得更保守（120→60→15）。
+		// 三种口径分开写：未声明（无延长）、低于锅盖（到点延一次）、
+		// 不低于锅盖（只延不缩 ⇒ 自己就是硬顶，不延）。
+		timeoutLine(opts.timeoutMs),
 	];
 	const tail = opts.tail?.trim();
 	if (tail) lines.push(`already produced (first ${opts.foregroundSeconds ?? 0}s):\n${tail}`);

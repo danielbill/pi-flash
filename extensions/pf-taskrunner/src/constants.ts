@@ -39,7 +39,9 @@ export const MAX_QUERY_ROWS = 20;
  *    （`bash-timeout-policy.ts:7`），在纯 CLI 里是「前台杀/转后台」的 deadline；
  *    我们不再拿它当阻塞窗口——否则一条 5 分钟命令白占 turn 两分钟。
  *  - 600s = `DEFAULT_TASK_TIMEOUT_SECONDS`，**未声明 timeout 时的默认总时长**
- *    （pi-flash-6bxp：任务必然结算、退出通知必然到达）。
+ *    （pi-flash-6bxp：任务必然结算、退出通知必然到达）。2026-12-13 软预估后它多
+ *    一个身份：**自动延长的目标硬顶**——声明值比它小时，到点先延到这里并唤醒
+ *    一次（只延不缩、只延一次）。
  *  - 7200s = `MAX_TASK_TIMEOUT_SECONDS`，**任务总时长的绝对锅盖**（2026-12-09 拍板，
  *    顶替旧 600s 锅盖）：声明 timeout 就按声明走（`timeout: 3600` = 一小时），超过
  *    7200s 才钳到这里，到点杀整棵进程树 + 结算通知；它跟上面的阻塞窗口是两回事。

@@ -157,10 +157,12 @@ function sortedByStart<T extends { startedAt: number }>(rows: T[]): T[] {
  * 空态恒 `(none)`；组 tag 按 carrier 分行包裹、空组整体省略（组级无空态，
  * 095-2 决策 #11）；行内单空格分隔、不做列宽对齐。
  */
-/** shell 行的渲染投影：id / 命令 / 起始时刻 + 模型显式声明的 timeout（可缺）。
- * `timeoutMs` 缺省 = 走默认锅盖，只写已跑时长、不写 `/cap`。 */
+/** shell 行的渲染投影：id / 命令 / 起始时刻 + 声明的 timeout（可缺）。
+ * 时钟用 `capMs ?? timeoutMs`：延长后 cap 变大，不能还拿旧预估当分母
+ * （`[127/120s]` 看着像已经超了却没死）。`timeoutMs` 缺省 = 走默认锅盖。 */
 export type RunningShellRow = Pick<TaskSnapshot, "taskId" | "command" | "startedAt"> & {
 	timeoutMs?: number;
+	capMs?: number;
 };
 
 /** 整数秒（不报毫秒）。行首时钟两侧同单位，模型不用做单位换算。 */
@@ -193,7 +195,7 @@ export function renderRunningTasks(
 			// `[已跑/cap]` = 活性判据（会话 01a26f10：只有 id+命令时模型把"在动"
 			// 误判成"死了"，重派同一脚本）
 			lines.push(
-				`    ${row.taskId} ${fmtClock(row.startedAt, now, row.timeoutMs)} ${clipSummary(row.command)}`,
+				`    ${row.taskId} ${fmtClock(row.startedAt, now, row.capMs ?? row.timeoutMs)} ${clipSummary(row.command)}`,
 			);
 		}
 		lines.push("  </bash>");

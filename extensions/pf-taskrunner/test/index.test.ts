@@ -367,7 +367,7 @@ test("结算发 task-completion custom message：display:false、appendEntry + t
 	}
 });
 
-test("结算文案：撞上自己声明的 timeout 上限要点明（会话 01a26f10：同一 120s 连试两次）", async () => {
+test("结算文案：预估远低于实际 → 不再杀（自动延长），结算里回报预估偏低", async () => {
 	const { dir, cleanup } = makeTmpDir();
 	try {
 		const fake = mountFakePi();
@@ -377,19 +377,21 @@ test("结算文案：撞上自己声明的 timeout 上限要点明（会话 01a2
 		const completionOf = (id: string) =>
 			fake.messages.find((m) => m.message.customType === "task-completion" && String(m.message.content).includes(id));
 
-		// 慢任务 + 小上限 → killed；文案必须点明撞的是**自己设的**上限，否则模型
-		// 只知道「killed」，拿同一个 timeout 再试一遍。
+		// 2026-12-13 软预估（会话 01a26f10 的反面）：旧行为下 150ms 预估会杀掉一个
+		// 3s 的任务，模型只好重跑；现在到点先延长到锅盖，任务活到底。
 		const slow = fake.runner.start({ command: nodeDelayedEcho("late", 3000), cwd: dir, sessionFile, timeoutMs: 150 });
-		await waitFor(() => completionOf(slow.taskId) !== undefined, 5000);
-		const killedText = String(completionOf(slow.taskId)?.message.content);
-		assert.match(killedText, new RegExp(slow.taskId));
-		assert.match(killedText, /killed/);
-		assert.match(killedText, /It hit its 150ms timeout cap; rerun with a larger timeout/);
+		await waitFor(() => completionOf(slow.taskId) !== undefined, 8000);
+		const text = String(completionOf(slow.taskId)?.message.content);
+		assert.match(text, new RegExp(slow.taskId));
+		assert.match(text, /completed/, "预估低估不再杀任务");
+		assert.doesNotMatch(text, /timeout cap/);
+		// 预估 vs 实际对照 = 免费教学（不额外唤醒）
+		assert.match(text, /Your 150ms timeout estimate was short/);
 
-		// 正常完成（即便声明了 timeout）不该出现上限提示
+		// 正常完成（未超预估）不该出现对照提示
 		const ok = fake.runner.start({ command: nodeEcho("ok"), cwd: dir, sessionFile, timeoutMs: 5000 });
 		await waitFor(() => completionOf(ok.taskId) !== undefined, 5000);
-		assert.doesNotMatch(String(completionOf(ok.taskId)?.message.content), /timeout cap/);
+		assert.doesNotMatch(String(completionOf(ok.taskId)?.message.content), /estimate was short/);
 	} finally {
 		cleanup();
 	}
@@ -716,6 +718,59 @@ test("bash_bg_task list：running_only=1 只回 running；默认上限 20 行（
 		// 收尾（避免 30s 子进程留到测试结束后）
 		await fake.hooks.get("session_shutdown")?.({ type: "session_shutdown", reason: "quit" }, ctx);
 	} finally {
+		cleanup();
+	}
+});
+
+test("软预估：预估到点自动延长一次，发 task-extended 唤醒（空闲 triggerTurn / 流式 steer）", async () => {
+	const prevEnv = process.env.PI_FLASH_TASK_TIMEOUT_MS;
+	// QA 旋钮：真机硬顶 10 分钟，缩短到 800ms 才能验延长路径
+	process.env.PI_FLASH_TASK_TIMEOUT_MS = "800";
+	const { dir, cleanup } = makeTmpDir();
+	try {
+		const fake = mountFakePi();
+		const idleCtx = ctxOf(dir, true, fake);
+		await fake.hooks.get("session_start")?.({ type: "session_start", reason: "startup" }, idleCtx);
+		const sessionFile = join(dir, "sess.jsonl");
+		const snap = fake.runner.start({
+			command: nodeDelayedEcho("never", 5_000),
+			cwd: dir,
+			sessionFile,
+			timeoutMs: 200,
+		});
+		await waitFor(() => fake.messages.some((m) => m.message.customType === "task-extended"), 5_000);
+		const wake = fake.messages.find((m) => m.message.customType === "task-extended");
+		const text = String(wake?.message.content);
+		assert.match(text, /is still running: your 200ms timeout estimate expired/);
+		assert.match(text, /auto-extended once to a 800ms hard cap/);
+		// 护栏 1/2：结束回合是最省力选项 + 明禁 stop 重派
+		assert.match(text, /Do not stop it and rerun/);
+		assert.match(text, /Nothing to answer here: end your turn/);
+		assert.equal((wake?.options as { triggerTurn?: boolean } | undefined)?.triggerTurn, true, "空闲时延长通知必须唤醒");
+		assert.equal(fake.notices.length, 1, "人也该看到一次 toast");
+		// 快照行首分母换成硬顶（延长后不能还显示 200ms）
+		const bodies = runningBodies(fake);
+		// 800ms 硬顶按秒取整成 1s（生产值都是整秒，测试值才有小数）
+		assert.match(bodies[bodies.length - 1] ?? "", /\[0\/1s\]/, "快照分母换成硬顶（不是预估 200ms）");
+
+		// 延长后仍超硬顶 → killed（只延一次）
+		await waitFor(() => {
+			const now = fake.runner.get(snap.taskId);
+			return !!now && now.status === "killed";
+		}, 5_000);
+
+		// 流式中：延长通知走 steer（与结算同款），不额外 triggerTurn
+		const busyCtx = ctxOf(dir, false, fake);
+		await fake.hooks.get("session_start")?.({ type: "session_start", reason: "startup" }, busyCtx);
+		fake.messages.length = 0;
+		const busyTask = fake.runner.start({ command: nodeDelayedEcho("never", 5_000), cwd: dir, sessionFile, timeoutMs: 200 });
+		await waitFor(() => fake.messages.some((m) => m.message.customType === "task-extended"), 5_000);
+		const busyWake = fake.messages.find((m) => m.message.customType === "task-extended");
+		assert.equal((busyWake?.options as { deliverAs?: string } | undefined)?.deliverAs, "steer");
+		fake.runner.stop(busyTask.taskId);
+	} finally {
+		if (prevEnv === undefined) delete process.env.PI_FLASH_TASK_TIMEOUT_MS;
+		else process.env.PI_FLASH_TASK_TIMEOUT_MS = prevEnv;
 		cleanup();
 	}
 });

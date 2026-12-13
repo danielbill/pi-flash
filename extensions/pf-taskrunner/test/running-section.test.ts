@@ -96,6 +96,13 @@ test("行首时钟：`[已跑/cap]` 秒数同单位；未声明 timeout 时只�
 	// 走默认锅盖（未报 timeout）：不写 /cap
 	const noCap = renderRunningTasks([shellRow("task_nocap", base, "cargo build")], [], NOW).split("\n")[1];
 	assert.equal(noCap, "    task_nocap [19s] cargo build");
+	// 自动延长后（capMs > timeoutMs）：分母换成硬顶，不能出现「已跑 > 分母」的怪相
+	const extended = {
+		...shellRow("task_ext", NOW - 127_000, "bash scripts/check_arch.sh"),
+		timeoutMs: 120_000,
+		capMs: 600_000,
+	};
+	assert.equal(renderRunningTasks([extended], [], NOW).split("\n")[1], "    task_ext [127/600s] bash scripts/check_arch.sh");
 });
 
 test("同一时刻多次渲染 → 逐字节相同（时钟由调用方传入，纯函数）", () => {
