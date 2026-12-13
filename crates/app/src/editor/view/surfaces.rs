@@ -87,24 +87,38 @@ pub(crate) fn render_image_surface(path: &Path, format: gpui::ImageFormat) -> gp
         .ok()
         .map(|bytes| std::sync::Arc::new(gpui::Image::from_bytes(format, bytes)))
     {
-        Some(image) => div()
-            .id("fv-img")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .bg(rgb(t.bg))
-            .p(px(20.))
-            .flex()
-            .justify_center()
-            .items_start()
-            .child(
-                img(image)
-                    // GIF 播帧前提：img 自身带 .id()（外层 div 的 id 不算，
-                    // gpui 的 global_id 只看元素自身 id()），否则恒静止第 0 帧
-                    .id("fv-img-view")
-                    .max_w_full(),
-            )
-            .into_any_element(),
+        Some(image) => {
+            use std::hash::Hasher;
+            // 元素 id 带文件判别量（zed image_viewer 的 ("image-viewer-image",
+            // entity_id) 同构，md 图片块的 ("md-img", seq) 同款）：ImgState
+            // （frame_index/last_frame_time）按 GlobalElementId 跨帧持久，静态
+            // id 会让 gif 的帧游标泄漏给后开的 png——png frame_count()==1
+            // 跳过重置分支，render_size(旧 frame_index) 直接越界 panic（先
+            // gif 后 png 必崩）。按路径散列：同文件跨帧稳定（gif 连续播帧），
+            // 异文件互不串扰。
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            hasher.write(path.to_string_lossy().as_bytes());
+            let path_hash = hasher.finish() as usize;
+            div()
+                .id("fv-img")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .bg(rgb(t.bg))
+                .p(px(20.))
+                .flex()
+                .justify_center()
+                .items_start()
+                .child(
+                    img(image)
+                        // GIF 播帧前提：img 自身带 .id()（外层 div 的 id 不算，
+                        // gpui 的 global_id 只看元素自身 id()），否则恒静止第 0 帧；
+                        // id 还须按文件判别（见上），不能是静态字面量
+                        .id(("fv-img-view", path_hash))
+                        .max_w_full(),
+                )
+                .into_any_element()
+        }
         None => empty_hint(tr("file_view.image_read_failed"), t),
     }
 }

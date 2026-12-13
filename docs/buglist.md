@@ -4,6 +4,22 @@
 > 与 `docs/agents/*.md`。`待复验` 条目 = 当前待跑的手工清单。2026-11-11 全文压缩：过程
 > 叙事与返工史删去，需要时查 git 历史。
 
+## editor：先开 gif 再开 png 必崩——图片查看器静态元素 id 串帧游标（2026-12-13 修，待真机验收）
+
+- 现象：先打开 gif 再打开 png，PF 整 app 崩溃。panic 点为 vendored gpui
+  `RenderImage::size` 的 `self.data[frame_index]` 索引越界。
+- 根因：`surfaces.rs::render_image_surface` 的 img 用静态 id `"fv-img-view"`。
+  gpui 把 `ImgState`（frame_index/last_frame_time）按 GlobalElementId 跨帧持久，
+  gif 播帧期间 frame_index 一直推进（`request_animation_frame` 让状态常驻
+  rendered_frame）；切到 png tab 后同一元素 id 路径拾到旧 gif 的 ImgState，
+  而 png `frame_count()==1` 跳过重置分支，`render_size(旧 frame_index)` 直接
+  越界。反向 png→gif 不崩（frame_count>1 分支会 `% frame_count`），与用户
+  报告的单向复现完全吻合。md 图片块早前已踩过同款坑（现用 `("md-img", seq)`）。
+- 修法：对齐 zed image_viewer 的 `("image-viewer-image", entity_id)`——img id
+  改 `("fv-img-view", 路径散列)`（DefaultHasher，同文件跨帧稳定、异文件隔离）。
+- 验收：先开 gif（播几秒）再开 png 不崩；gif 在查看器内仍正常播帧；
+  gif/png 两 tab 来回切换不崩。
+
 ## 待复验（2026-12-13 修复）——会话打开后加载页散去，历史/导航条/底部插件区依旧空白（m00001）
 
 - 现象：打开会话（加载页消失后）有的会话立刻就位，有的会话历史、导航条、
