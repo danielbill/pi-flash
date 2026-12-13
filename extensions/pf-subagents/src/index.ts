@@ -20,7 +20,11 @@ import { LocalProvider } from "./backends/local.ts";
 import { COMPLETION_TYPE, composeCompletion, orphanCompletionMessage, SETTLED_ENTRY_TYPE, settledEntry } from "./completion.ts";
 import { SubagentError, SubagentErrorCode } from "./errors.ts";
 import { LineageIndex } from "./lineage.ts";
-import { SubagentLedger } from "./ledger.ts";
+import {
+	RUNNING_TASKS_CHANGE_EVENT,
+	SubagentLedger,
+	type SubagentLedgerChange,
+} from "./ledger.ts";
 import { SubagentManager } from "./manager.ts";
 import {
 	TOOL_TIER_WHITELISTS,
@@ -389,6 +393,22 @@ export function currentDepthOf(ctx: ExtensionContext): number {
 }
 
 /**
+ * 台账行落盘 → 戳扩展总线（尽力而为）：旧宿主没有总线、或扩展正在卸载
+ * （pi 的 emit 带活跃断言）都不阻断记账——那种情况 pf-taskrunner 退回
+ * 仅轮首求值。
+ */
+function emitRunningTasksChange(pi: ExtensionAPI, change: SubagentLedgerChange): void {
+	try {
+		(pi as unknown as { events?: { emit(channel: string, data: unknown): void } }).events?.emit(
+			RUNNING_TASKS_CHANGE_EVENT,
+			change,
+		);
+	} catch {
+		// 通知可丢：台账已落，轮首 / 开机对账兜底
+	}
+}
+
+/**
  * One background dispatch (delivery: parent) whose toolResult was only an ack.
  * `session_file` is carried through so the reconciled card still clicks
  * through to the child transcript.
@@ -665,7 +685,13 @@ export default function piSubagents(pi: ExtensionAPI): void {
 	const initialConfig = loadModuleConfig(defaultProfilePaths(process.cwd()).globalDir).config;
 	// 会话台账适配器（决策 #22）：与 manager 同生命周期；session_start 重绑
 	// 当前会话文件，started/settled 钩子由 manager 在生命周期里回调。
-	const subLedger = new SubagentLedger();
+	// 落行即戳 pf-taskrunner 重算 `<running_tasks>` 快照（扩展总线，按会话
+	// 隔离）：子代理的派发/结算与 bash 任务同频成为变化点，最后一个子代理
+	// 结束时的 N→0 由那边发空壳清除信号——2026-12-13 真机：子代理行只有轮首
+	// 一个求值点，面板快照在任务结束后永久滞留。
+	const subLedger = new SubagentLedger({
+		onChange: (change) => emitRunningTasksChange(pi, change),
+	});
 	// 谱系索引（lineage.ts）：一个子会话文件 = 一个逻辑代理。session_start 从
 	// 转录重建，之后的派发实时写入；resume 靠它继承 label / profile / model，
 	// list 靠它把多次运行并成一行。

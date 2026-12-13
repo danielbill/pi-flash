@@ -32,6 +32,8 @@ import { classifyNoopTick,
 import { evaluateForegroundSleep } from "./sleep-guard.ts";
 import {
 	evalRunningTasksMessage,
+	lastSnapshotInBranch,
+	RUNNING_TASKS_CHANGE_EVENT,
 	RUNNING_TASKS_CUSTOM_TYPE,
 } from "./running-section.ts";
 import { buildToolDefs } from "./tools.ts";
@@ -101,6 +103,11 @@ function completionContent(snap: TaskSnapshot): string {
 
 function sessionFileOf(ctx: ExtensionContext): string | undefined {
 	return (ctx.sessionManager as unknown as { sessionFile?: string }).sessionFile;
+}
+
+/** 当前 leaf 链（开机播种在册快照用）；sessionManager 不带 getBranch = 空链。 */
+function sessionBranchOf(ctx: ExtensionContext): unknown[] {
+	return (ctx.sessionManager as unknown as { getBranch?: () => unknown[] }).getBranch?.() ?? [];
 }
 
 /**
@@ -271,43 +278,65 @@ export default function pfTaskrunner(pi: ExtensionAPI): void {
 	// 即撤下旧快照（2026-12-12 用户令：面板=实况，不残留历史注入）；
 	// 模型侧由 context 钩子滤空壳，不增加噪音。任务结束知会仍由
 	// task-completion 通知承担。求值失败不阻塞。
-	let lastRunningTasksSent: string | null = null; // null = 本会话尚未发过状态
+	//
+	// **求值点（2026-12-13 定稿：bash 任务与子代理行同频）**——哨兵 = 转录在册
+	// 快照，任何求值点同一条规则：实况 == 在册 → 静默；否则落一条（非空 =
+	// 快照，空集合 = 空壳）。
+	// - 变化点主动（steer）：bash 派发 / 转后台 / 结算；**子代理行落台账**
+	//   （pf-subagents 经 RUNNING_TASKS_CHANGE_EVENT 戳一下——两扩展内存不共享，
+	//   台账是唯一事实源，事件只触发重读）；
+	// - 轮首 before_agent_start 兜底（没变化仍静默）；
+	// - 开机 session_start 对账：哨兵从转录尾部播种——上个进程留下的非空快照
+	//   一开机就在册，实况已空则立即发空壳撤下（存量会话自愈）。
+	// 真机教训（2026-12-13，会话 01a26cb2）：子代理行此前只有轮首一个求值点，
+	// 派发不推、结算不清——最后一个子代理结束后集合为空，轮首遇 null 直接
+	// return，面板快照永久滞留。
+	let onRecord: string | null = null; // 转录在册的最新快照；null = 无 / 空壳已清
+	/** 实况求值 + 比对：与在册一致 → null（静默）；否则返回要落盘的正文
+	 * （空集合 = ""）。不改在册值——落盘成功后由调用方 commit。 */
+	const planRunningTasks = (ctx: ExtensionContext): string | null => {
+		const content = evalRunningTasksMessage(runner.registry.running(), sessionFileOf(ctx));
+		if (content === onRecord) return null;
+		return content ?? "";
+	};
+	const commitRunningTasks = (body: string): void => {
+		onRecord = body || null;
+	};
 	/** 变化点主动注入（steer：快照是状态补充，不负责唤醒——唤醒是
-	 * task-completion 的职责）。空集合：曾发过非空 → 发空壳清除信号；
-	 * 与上次已发一致不发。 */
+	 * task-completion 的职责）。 */
 	const pushRunningTasks = (ctx: ExtensionContext): void => {
 		try {
-			const content = evalRunningTasksMessage(
-				runner.registry.running(),
-				sessionFileOf(ctx),
-			);
-			if (content === lastRunningTasksSent) return;
-			lastRunningTasksSent = content;
-			// 空集合（eval → null）：曾发过非空快照 → 发空壳撤下面板旧快照
-			// （模型侧 context 钩子滤空壳，不进上下文）。
-			const body = content ?? "";
+			const body = planRunningTasks(ctx);
+			if (body === null) return;
 			pi.sendMessage(
 				{ customType: RUNNING_TASKS_CUSTOM_TYPE, display: false, content: body },
 				{ deliverAs: "steer" },
 			);
+			commitRunningTasks(body);
 		} catch {
-			// fail-soft：注入失败不影响任务本体
+			// fail-soft：注入失败不影响任务本体（在册未 commit，下次求值重发）
 		}
 	};
+	// 子代理行变化点：pf-subagents 落行后戳一下 → 与 bash 任务同一条推送路径。
+	// liveCtx 由 session_start 绑定；未绑定（本扩展的 session_start 还没跑）
+	// 时不评——开机对账会兜住。总线按会话隔离；旧宿主没有总线则静默降级为
+	// 仅轮首求值。
+	let liveCtx: ExtensionContext | null = null;
+	const bus = (pi as unknown as { events?: { on(channel: string, handler: () => void): unknown } }).events;
+	bus?.on(RUNNING_TASKS_CHANGE_EVENT, () => {
+		if (liveCtx) pushRunningTasks(liveCtx);
+	});
 	pi.on("before_agent_start", (_event, ctx) => {
 		try {
-			const content = evalRunningTasksMessage(
-				runner.registry.running(),
-				sessionFileOf(ctx as ExtensionContext),
-			);
-			if (content === null) return; // 清空不注入
-			if (content === lastRunningTasksSent) return; // 无变化：静默
-			lastRunningTasksSent = content;
+			const body = planRunningTasks(ctx as ExtensionContext);
+			if (body === null) return; // 无变化：静默（含开局即空）
+			commitRunningTasks(body);
+			// 空集合而在册有快照 → 空壳 = 兜底清除信号（变化点漏发时轮首撤下）
 			return {
 				message: {
 					customType: RUNNING_TASKS_CUSTOM_TYPE,
 					display: false,
-					content,
+					content: body,
 				},
 			};
 		} catch {
@@ -349,6 +378,9 @@ export default function pfTaskrunner(pi: ExtensionAPI): void {
 		};
 	});
 	pi.on("session_start", async (_event, ctx) => {
+		// 总线求值上下文先就位（下方有 await；pf-subagents 的 session_start
+		// 可能先跑并戳一下）。
+		liveCtx = ctx;
 		// bash 接管（zcode auto_on_timeout 等价物）：与模型写法无关地释放 turn。
 		// 注册只需一次；`PI_FLASH_BASH_BUDGET=0` 为紧急回落开关（不注册 = 内置行为）。
 		if (!bashOverrideDone && process.env.PI_FLASH_BASH_BUDGET !== "0") {
@@ -401,13 +433,25 @@ export default function pfTaskrunner(pi: ExtensionAPI): void {
 				},
 				idle ? { triggerTurn: true } : { deliverAs: "steer" },
 			);
-			// 结算后集合变化（N→M）：非空变化注入新快照（清空 → null → 不发，
-			// 用户令：清空不注入）。
+			// 结算后集合变化（N→M）：注入新快照；N→0 → 空壳清除信号（面板
+			// 撤下旧快照，模型侧 context 钩子滤空壳）。
 			pushRunningTasks(ctx);
 		};
+		// 开机对账：哨兵从转录尾部播种（上个进程留下的快照一开机就在册），
+		// 再立即求值一次——实况已空而在册非空 → 发空壳撤下（存量会话自愈）。
+		onRecord = null;
+		try {
+			onRecord = lastSnapshotInBranch(sessionBranchOf(ctx));
+		} catch {
+			// 读不到转录：按「无快照在册」起步
+		}
+		pushRunningTasks(ctx);
 	});
 
 	pi.on("session_shutdown", async (event) => {
+		// 运行时即将拆除：总线求值上下文先撤——pf-subagents 关停结算会连戳
+		// 几下，不该再往正在关闭的会话推快照（遗留快照由下次开机对账收口）。
+		liveCtx = null;
 		// 只有 quit 是「这个会话真的要结束了」；reload/new/resume/fork 之后 pi
 		// 还活着，任务必须继续跑（后台可脱离 turn，不可脱离 session）。
 		if (event.reason === "quit") {

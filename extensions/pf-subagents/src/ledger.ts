@@ -5,7 +5,7 @@
  * 的 TaskLedger（两扩展恒同包，release step 0.5 双向清点保证同装；相对导入
  * 是唯一许可的耦合面，不碰它的节流/轮转/重放内部）。
  *
- * 本文件只负责三件事：
+ * 本文件只负责四件事：
  *   1. taskId 确定性：`sub:<子会话文件名>` —— childId 每次进程重启从 sub-1
  *      重编号（index.ts childKey 注释），不能当跨重启 key；resume 同一子会话
  *      文件 = 同一行（续跑在终态之后再落一条 started，结算照常收口）。
@@ -16,6 +16,9 @@
  *      taskId，「中断 → 续跑 → 完成」是 settled 之后再 started，其结算必须
  *      落行——按「出现过」判会把续跑的结算吞掉，台账永远停在 running
  *      （2026-12-10 真机：topbar 常驻 1 个不存在的在跑子代理）。
+ *   4. 落行通知：每真写出一行回调 `onChange`（宿主入口转 emit 到
+ *      `RUNNING_TASKS_CHANGE_EVENT`）——pf-taskrunner 据此重算
+ *      `<running_tasks>` 快照，子代理起止与 bash 任务同频。
  *
  * 台账对子代理的定位是**活性索引**（psp/topbar 跨会话计数 + 崩溃收敛），
  * 面板历史仍走内存账本 + transcript——行保持薄：只记起止，不落 prompt/正文，
@@ -29,6 +32,14 @@ import { TaskLedger } from "../../pf-taskrunner/src/ledger.ts";
 import { ledgerPathForSession } from "../../pf-taskrunner/src/paths.ts";
 import type { TerminalStatus } from "../../pf-taskrunner/src/types.ts";
 import type { StopReason, SubagentResult } from "./types.ts";
+
+/**
+ * 台账变更通知的扩展总线频道（pf-taskrunner 定义，同包相对导入——与上面
+ * TaskLedger 同一个许可耦合面）。本适配器每**真落**一条行就 emit 一次，
+ * pf-taskrunner 订阅后重算 `<running_tasks>` 快照：子代理的起止由此与 bash
+ * 任务同频成为变化点（2026-12-13 修「最后一个子代理结束后面板快照滞留」）。
+ */
+export { RUNNING_TASKS_CHANGE_EVENT } from "../../pf-taskrunner/src/running-section.ts";
 
 /** 子代理行的台账 key：确定性、resume 稳定（`sub:` 前缀 = 非模型可查询任务）。 */
 export function subagentTaskId(childSessionFile: string): string {
@@ -69,9 +80,21 @@ export interface SubagentSettleInfo {
 	errorCode?: string;
 }
 
+/** 台账真落一行后的变更通知载荷（宿主入口拿去 emit 到 RUNNING_TASKS_CHANGE_EVENT）。 */
+export interface SubagentLedgerChange {
+	type: "started" | "settled";
+	taskId: string;
+}
+
 export class SubagentLedger {
 	#ledger: TaskLedger | undefined;
 	#sessionFile: string | undefined;
+	#onChange?: (change: SubagentLedgerChange) => void;
+
+	/** `onChange`：started/settled **真写出**一行后回调（幂等门挡下的不回调）。 */
+	constructor(options: { onChange?: (change: SubagentLedgerChange) => void } = {}) {
+		this.#onChange = options.onChange;
+	}
 
 	/** 跟随宿主会话文件重绑（session_start / 派发前均可调；同文件幂等）。 */
 	ensureSession(sessionFile: string | undefined): void {
@@ -82,12 +105,14 @@ export class SubagentLedger {
 
 	/** 派发成功（prepare 完成、子会话文件已知）后落 started。无文件 = 静默跳过。 */
 	started(info: SubagentStartInfo): void {
-		if (!info.sessionFile) return;
+		const ledger = this.#ledger;
+		if (!info.sessionFile || !ledger) return;
 		// 依赖 session_start 已 ensureSession 绑定宿主会话；未绑（理论不可达：
 		// 委派发生在会话内，session_start 先行）= 静默跳过，不另建台账
-		this.#ledger?.appendRaw({
+		const taskId = subagentTaskId(info.sessionFile);
+		ledger.appendRaw({
 			type: "started",
-			taskId: subagentTaskId(info.sessionFile),
+			taskId,
 			carrier: "subagent",
 			command: "",
 			cwd: "",
@@ -102,6 +127,19 @@ export class SubagentLedger {
 			depth: info.depth,
 			model: info.model,
 		});
+		this.#notify({ type: "started", taskId });
+	}
+
+	/**
+	 * 通知尽力而为：回调抛错不能反噬记账——`started` 的调用方（manager.start）
+	 * 把 try 块里的任何异常都当启动失败处理，通知不是记账的一部分。
+	 */
+	#notify(change: SubagentLedgerChange): void {
+		try {
+			this.#onChange?.(change);
+		} catch {
+			// 通知可丢：行已落，pf-taskrunner 轮首 / 开机对账兜底
+		}
 	}
 
 	/**
@@ -124,6 +162,7 @@ export class SubagentLedger {
 			durationMs: info.durationMs,
 			outputBytes: 0,
 		});
+		this.#notify({ type: "settled", taskId });
 	}
 
 	/**

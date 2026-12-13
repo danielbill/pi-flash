@@ -387,6 +387,12 @@ T1 必须落实的两点：
    - **上下文钩子直接影响真实请求**：`context` handler 的返回列表经 `restoreSystemMessages` 整体替换可见消息（system 重放后前置），再进 `transformContext` → `convertToLlm`。过滤写错 = 模型真看不到（plan_mode 教训）；handler 抛错被吞（保持未过滤列表）。
    - **system prompt 是逐请求重建、逐 tool call 重放**：模型上下文里系统提示在每次 API 请求都从 transcript 重放生成（sections patch 持久化后参与重放）；扩展钩子只该依赖轮首求值点（`_prepareRun`），不要假设「run 中途 sections 会重估」。
    - `sendCustomMessage` 四路投递（`agent-session.js:1989`）：`deliverAs:"nextTurn"` 等下次用户 prompt；流式中 steer/followUp 在 run 内下次 LLM 调用边界注入；非流式 + triggerTurn 新开 run；非流式无 trigger 立即 append。流式中 `triggerTurn=false` 的 custom 消息在 `turn_end`（tool results 落账后）flush——插入点永远避开 tool_use/tool_result 中间（provider 顺序校验）。
+8. **扩展间变化点通道 = `pi.events`**（2026-12-13 实测，bd `pi-flash-lzj8`，探针 `test/095-2-运行中任务/probe-running-tasks.mjs`）：
+   - 总线**按会话隔离**：每个 `DefaultResourceLoader` 各持一份（`resource-loader.js:262`），子代理会话不串；订阅由 `trackEventBusSubscription` 跟踪，运行时拆除自动退订。
+   - `emit` 带**活跃断言**（`assertActive()`）：扩展卸载中（`session_shutdown` 里 await 之后）emit 会抛——通知必须 try/catch 包住，且「通知可丢」要有兜底求值点（轮首 / 开机对账）。
+   - **两扩展内存不共享**：`taskrunnerDiagnostics` 这类模块级状态是进程级的，会被后加载的实例覆盖，别拿它当跨扩展/跨会话通道。共享事实只走文件（台账）+ 总线「戳一下」（载荷不带状态，订阅方重读事实源）。
+   - **去重哨兵的真相在转录尾部而非内存**：面板条目来自转录，上个进程留下的快照这个进程一开机就「在册」。`ctx.sessionManager.getBranch()` 条目里 custom 消息是 `{type:"custom_message", customType, content, display}`；`session_start` 期间 `pi.sendMessage` 可直接落盘并照常发 `message_start`；`before_agent_start` 返回的 `message`（含空 content）走真实轮启动管线，同样落盘 + 广播。
+   - 探针写法陷阱：`SessionManager.dispose()` 会删掉**没有消息**的空会话文件；SDK 没有 `flush`（`_persist` 写穿）；`extensionRunner.emitContext(messages)` 入参是数组不是 `{messages}`（传错 = handler 抛错被吞、原样返回）；`AgentSession.dispose()` 同步返回 void。
 
 ## 调试
 

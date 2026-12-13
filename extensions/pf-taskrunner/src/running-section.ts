@@ -7,9 +7,14 @@
  * ——请求尾部紧贴用户消息，注意力高位；教训同源：plan_mode.ts 的提醒文本
  * 此前从未到达模型（见该文件 context 钩子注）。
  *
- * **变更驱动**：before_agent_start 轮首求值，内容与上次已发快照一致则静默；
- * 集合变化（任务起/止）才注入一条 display:false 消息。频率 = 任务起止次数，
- * 与旧节 patch 同频、transcript 堆积有界（095-2 §5 辨析同款例外）。
+ * **变更驱动**：集合变化（任务起/止）才注入一条 display:false 消息，内容与
+ * 转录在册快照一致则静默。求值点两类，bash 任务与子代理行**同频**：
+ * - 变化点主动：bash 派发/转后台/结算（TaskRunner 钩子）；子代理行落台账
+ *   （pf-subagents 经 `RUNNING_TASKS_CHANGE_EVENT` 戳一下）——sendMessage steer；
+ * - 轮首 / 开机兜底：before_agent_start、session_start 对账。
+ * 频率 = 任务起止次数，transcript 堆积有界（095-2 §5 辨析同款例外）。
+ * 集合 N→0 时发 content 空壳：PF 面板收到即撤下旧快照，模型侧由 context
+ * 钩子滤掉（清空不注入模型）。
  *
  * 三条纪律（095-2 §2，改代码前先读）：
  * 1. **数据非教学**：只写事实行（id / 起始时刻 / 摘要），零指令性文案——
@@ -21,8 +26,9 @@
  * 3. **渲染为纯函数**：`renderRunningTasks` 无 IO 无时钟，同输入恒同输出。
  *
  * 落地形状与旧节机制的差异：custom 消息**没有 pi 自动外壳**，本模块自己包
- * `<running_tasks>` 标签（标签名沿用旧节 key，PF 面板桶解析同构）；空态
- * `(none)` 仍占位——语义从「防 pi 丢空节」变为「清场消息的恒定形状」。
+ * `<running_tasks>` 标签（标签名沿用旧节 key，PF 面板桶解析同构）；空集合
+ * 不产正文（返回 null）——「没有任务」不进模型，撤下面板旧快照由调用方发
+ * content 空壳承担（见 RUNNING_TASKS_CHANGE_EVENT 与 index.ts）。
  */
 
 import { existsSync, readFileSync, statSync } from "node:fs";
@@ -35,6 +41,54 @@ export const RUNNING_TASKS_SECTION_KEY = "running_tasks";
 
 /** custom 消息通道的 customType（095-2 决策 #14）。 */
 export const RUNNING_TASKS_CUSTOM_TYPE = "pf-running-tasks";
+
+/**
+ * 台账变更通知的扩展总线频道（2026-12-13）：pf-subagents 每真落一条子代理行
+ * （started / settled）就 `pi.events.emit` 一次，pf-taskrunner 订阅后走与 bash
+ * 任务**同一条**变化点路径重新求值——此前子代理行只有轮首兜底一个求值点，
+ * 派发不推、结算不清，最后一个子代理结束后面板快照永久滞留。总线按会话
+ * 隔离（每个 pi 实例一份），子会话不串。载荷只作「戳一下」：快照仍以台账
+ * 文件为准（唯一事实源），状态不随事件传。
+ */
+export const RUNNING_TASKS_CHANGE_EVENT = "pf-taskrunner:running-tasks-change";
+
+/** 台账变更通知载荷（pf-subagents 发，见 SubagentLedger 的 onChange）。 */
+export interface RunningTasksChangeEvent {
+	type: "started" | "settled";
+	taskId: string;
+}
+
+/** custom 消息正文归一：string 直取；块数组拼全部 text 块；空 → null。 */
+function bodyOf(content: unknown): string | null {
+	const text =
+		typeof content === "string"
+			? content
+			: Array.isArray(content)
+				? content
+						.filter((b) => b && typeof b === "object" && typeof (b as { text?: unknown }).text === "string")
+						.map((b) => (b as { text: string }).text)
+						.join("")
+				: "";
+	return text.length === 0 ? null : text;
+}
+
+/**
+ * 转录在册快照（session_start 播种哨兵用）：leaf 链上**最后一条**
+ * `pf-running-tasks` 的正文；没有、或最后一条是空壳 → null。
+ *
+ * 面板的条目来自转录，所以哨兵（「上次已发」）的真相在转录尾部而不在内存：
+ * 上个进程留下的非空快照，这个进程一开机就「在册」——不播种的话轮首求值
+ * 遇空集合只会静默，存量会话的滞留快照永远撤不下（2026-12-13 真机）。
+ */
+export function lastSnapshotInBranch(entries: Array<unknown>): string | null {
+	for (let i = entries.length - 1; i >= 0; i--) {
+		const entry = entries[i] as { type?: unknown; customType?: unknown; content?: unknown } | null;
+		if (!entry || typeof entry !== "object") continue;
+		if (entry.type !== "custom_message" || entry.customType !== RUNNING_TASKS_CUSTOM_TYPE) continue;
+		return bodyOf(entry.content);
+	}
+	return null;
+}
 
 /** 空态恒定文本（095-2 决策 #5）。 */
 const EMPTY_STATE = "(none)";
@@ -225,11 +279,12 @@ export function renderRunningTasksMessage(
 }
 
 /**
- * 轮首求值（消息频道）：`evalRunningTasksSection` 同款数据面 + 外壳包装。
- * 调用方（index.ts before_agent_start）拿内容与上次已发快照比对，变化才
- * 注入 `{customType: RUNNING_TASKS_CUSTOM_TYPE, display: false, content}`；
- * null = 空集合，永不注入。历史不积累由 context 钩子 keep-latest 承担
- * （plan_mode 同款，index.ts）。
+ * 求值（消息频道）：bash 行来自 executor 内存 registry（零 IO），subagent 行
+ * 来自台账投影（stat 门控）。变化点与轮首 / 开机兜底共用这一个数据面。
+ * 调用方（index.ts）拿内容与转录在册快照比对，变化才落一条
+ * `{customType: RUNNING_TASKS_CUSTOM_TYPE, display: false, content}`；
+ * null = 空集合：不进模型上下文（在册有快照时改发空壳清除信号）。历史不
+ * 积累由 context 钩子 keep-latest 承担（plan_mode 同款，index.ts）。
  */
 export function evalRunningTasksMessage(
 	runningShellRows: Array<Pick<TaskSnapshot, "taskId" | "command" | "startedAt">>,

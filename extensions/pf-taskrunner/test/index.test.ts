@@ -4,7 +4,14 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import pfTaskrunner, { taskrunnerDiagnostics } from "../src/index.ts";
+import { TaskLedger } from "../src/ledger.ts";
+import { ledgerPathForSession } from "../src/paths.ts";
 import { resetShellCache } from "../src/shell.ts";
+import {
+	RUNNING_TASKS_CHANGE_EVENT,
+	RUNNING_TASKS_CUSTOM_TYPE,
+} from "../src/running-section.ts";
+import { SubagentLedger } from "../../pf-subagents/src/ledger.ts";
 import type { TaskRunner } from "../src/runner.ts";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { makeTmpDir, nodeDelayedEcho, nodeEcho, nodeFail, waitFor } from "./helpers.ts";
@@ -17,6 +24,8 @@ interface FakePi {
 	notices: string[];
 	noticeLevels: string[];
 	commands: Map<string, { description: string }>;
+	/** 扩展总线替身（pi.events）：频道 → 订阅者 */
+	bus: Map<string, Array<(data: unknown) => void>>;
 	/** 本实例的 TaskRunner：agent 侧已无启动后台任务的工具，测试走这条诊断缝 */
 	runner: TaskRunner;
 }
@@ -30,6 +39,7 @@ function mountFakePi(): FakePi {
 		notices: [],
 		noticeLevels: [],
 		commands: new Map(),
+		bus: new Map(),
 		runner: null as unknown as TaskRunner,
 	};
 	const pi = {
@@ -49,12 +59,41 @@ function mountFakePi(): FakePi {
 		registerCommand: (name: string, def: { description: string }) => {
 			fake.commands.set(name, def);
 		},
+		events: {
+			on: (channel: string, handler: (data: unknown) => void) => {
+				const list = fake.bus.get(channel) ?? [];
+				list.push(handler);
+				fake.bus.set(channel, list);
+				return () => {};
+			},
+			emit: () => {},
+		},
 	};
 	pfTaskrunner(pi as never);
 	assert.ok(taskrunnerDiagnostics.runner, "extension must publish its runner");
 	fake.runner = taskrunnerDiagnostics.runner;
 	return fake;
 }
+
+/**
+ * pf-subagents 的真台账适配器（落行 + onChange），onChange 接到替身总线上
+ * ——与 pf-subagents index.ts 的接线同一条路径，只是 bus 换成替身。两端用
+ * 同一个常量与同一张台账文件对拍：子代理行起止 → pf-taskrunner 推快照。
+ */
+function subagentWriter(fake: FakePi, sessionFile: string): SubagentLedger {
+	const ledger = new SubagentLedger({
+		onChange: (change) => {
+			for (const poke of fake.bus.get(RUNNING_TASKS_CHANGE_EVENT) ?? []) poke(change);
+		},
+	});
+	ledger.ensureSession(sessionFile);
+	return ledger;
+}
+
+const runningBodies = (fake: FakePi): string[] =>
+	fake.messages
+		.filter((m) => m.message.customType === RUNNING_TASKS_CUSTOM_TYPE)
+		.map((m) => String(m.message.content));
 
 function ctxOf(dir: string, idle = true, fake?: FakePi): ExtensionContext {
 	return {
@@ -371,6 +410,182 @@ test("流式中结算走 steer，不抢当前轮", async () => {
 
 		await waitFor(() => fake.messages.length === 1);
 		assert.deepEqual(fake.messages[0].options, { deliverAs: "steer" });
+	} finally {
+		cleanup();
+	}
+});
+
+// ---- 2026-12-13 滞留修复：子代理行与 bash 任务同频（变化点 + 清场 + 开机对账）----
+
+test("子代理行变化点：派发即推、结算递减、N→0 发空壳清除——与 bash 任务同频", async () => {
+	// 真机（会话 01a26cb2）：三个子代理派发时零推送；每次 completion 唤醒新
+	// 一轮才在轮首注入；最后一个结束后集合为空，轮首遇 null 静默——面板快照
+	// 永久滞留。现由 pf-subagents 落行戳总线，走 bash 任务同一条推送路径。
+	const { dir, cleanup } = makeTmpDir();
+	try {
+		const fake = mountFakePi();
+		const ctx = ctxOf(dir, true, fake);
+		await fake.hooks.get("session_start")?.({ type: "session_start", reason: "startup" }, ctx);
+		const sessionFile = join(dir, "sess.jsonl");
+		assert.equal(fake.messages.length, 0, "开局即空：零消息");
+
+		const subs = subagentWriter(fake, sessionFile);
+		const child = (name: string) => join(dir, name);
+		subs.started({
+			childId: "sub-1",
+			sessionFile: child("c1.jsonl"),
+			label: "搜中文光计算动态",
+			profile: "东财财经专员",
+		});
+		assert.equal(fake.messages.length, 1, "派发即推（与 bash onStarted 同一个变化点）");
+		assert.equal(fake.messages[0].message.customType, RUNNING_TASKS_CUSTOM_TYPE);
+		assert.equal(fake.messages[0].message.display, false);
+		assert.deepEqual(fake.messages[0].options, { deliverAs: "steer" }, "快照走 steer，不负责唤醒");
+		assert.match(runningBodies(fake)[0] ?? "", /sub-1 \[搜中文光计算动态\] 东财财经专员/);
+
+		subs.started({
+			childId: "sub-2",
+			sessionFile: child("c2.jsonl"),
+			label: "搜海外光计算动态",
+			profile: "东财财经专员",
+		});
+		assert.equal(fake.messages.length, 2);
+		assert.match(runningBodies(fake)[1] ?? "", /sub-1/);
+		assert.match(runningBodies(fake)[1] ?? "", /sub-2/);
+
+		// 部分结算（N→M）：递减后的新快照
+		subs.settled({ childId: "sub-1", childSessionFile: child("c1.jsonl"), stopReason: "completed" });
+		assert.equal(fake.messages.length, 3);
+		assert.match(runningBodies(fake)[2] ?? "", /sub-2/, "剩余子代理仍在快照里");
+		assert.doesNotMatch(runningBodies(fake)[2] ?? "", /sub-1/, "已结算的撤出");
+
+		// 最后一个结算（N→0）：空壳清除信号——PF 面板收到即撤下旧快照
+		subs.settled({ childId: "sub-2", childSessionFile: child("c2.jsonl"), stopReason: "completed" });
+		assert.equal(fake.messages.length, 4, "最后一个子代理结束必须发清除信号");
+		const hollow = fake.messages[3];
+		assert.ok(hollow);
+		assert.equal(hollow.message.customType, RUNNING_TASKS_CUSTOM_TYPE);
+		assert.equal(hollow.message.content, "", "空壳 = 清除信号");
+		assert.equal(hollow.message.display, false);
+		assert.deepEqual(hollow.options, { deliverAs: "steer" });
+
+		// 幂等门挡下的重复结算：不落行 → 不戳 → 零消息
+		subs.settled({ childId: "sub-2", childSessionFile: child("c2.jsonl"), stopReason: "completed" });
+		assert.equal(fake.messages.length, 4);
+
+		// 清空后的轮首兜底：静默（不重复发）
+		assert.equal(fake.hooks.get("before_agent_start")?.({ type: "before_agent_start" }, ctx), undefined);
+		assert.equal(fake.messages.length, 4);
+	} finally {
+		cleanup();
+	}
+});
+
+test("轮首兜底：变化点漏发（集合已空而在册有快照）→ before_agent_start 发空壳撤下", async () => {
+	const { dir, cleanup } = makeTmpDir();
+	try {
+		const fake = mountFakePi();
+		const ctx = ctxOf(dir, true, fake);
+		await fake.hooks.get("session_start")?.({ type: "session_start", reason: "startup" }, ctx);
+		const sessionFile = join(dir, "sess.jsonl");
+		const turn = () =>
+			fake.hooks.get("before_agent_start")?.({ type: "before_agent_start" }, ctx) as
+				| { message: { customType: string; content: string } }
+				| undefined;
+
+		// 派发时在册了非空快照
+		subagentWriter(fake, sessionFile).started({
+			childId: "sub-1",
+			sessionFile: join(dir, "c1.jsonl"),
+			label: "调研",
+		});
+		assert.equal(fake.messages.length, 1);
+
+		// 台账行被外部收口（没有任何变化点通知）→ 轮首必须兜底清除
+		new TaskLedger(ledgerPathForSession(sessionFile)).appendRaw({
+			type: "settled",
+			taskId: "sub:c1.jsonl",
+			carrier: "subagent",
+			status: "completed",
+			outputBytes: 0,
+		});
+		const clear = turn();
+		assert.ok(clear?.message, "在册有快照而实况已空：轮首发空壳");
+		assert.equal(clear.message.customType, RUNNING_TASKS_CUSTOM_TYPE);
+		assert.equal(clear.message.content, "");
+		assert.equal(turn(), undefined, "撤下后静默");
+	} finally {
+		cleanup();
+	}
+});
+
+test("开机对账：转录尾部的滞留快照 → session_start 立即发空壳撤下；无快照 / 已清 / 与实况一致则零消息", async () => {
+	const { dir, cleanup } = makeTmpDir();
+	try {
+		const sessionFile = join(dir, "sess.jsonl");
+		const start = async (branch: unknown[]): Promise<FakePi> => {
+			const fake = mountFakePi();
+			const ctx = ctxOf(dir);
+			(ctx.sessionManager as Record<string, unknown>).getBranch = () => branch;
+			await fake.hooks.get("session_start")?.({ type: "session_start", reason: "startup" }, ctx);
+			return fake;
+		};
+		const snapshot = {
+			type: "custom_message",
+			customType: RUNNING_TASKS_CUSTOM_TYPE,
+			display: false,
+			content: "<running_tasks>\n  <subagent>\n    sub-2 [搜海外光计算动态] 东财财经专员\n  </subagent>\n</running_tasks>",
+		};
+
+		// 存量会话：上个进程留下的非空快照挂在转录尾部，子代理早已结束
+		const stale = await start([{ type: "message", message: { role: "user" } }, snapshot]);
+		assert.equal(stale.messages.length, 1, "开机即撤下滞留快照，不必等首轮");
+		assert.equal(stale.messages[0].message.customType, RUNNING_TASKS_CUSTOM_TYPE);
+		assert.equal(stale.messages[0].message.content, "");
+		assert.deepEqual(stale.messages[0].options, { deliverAs: "steer" });
+
+		// 全新会话 / 转录尾部已是空壳：零消息
+		assert.equal((await start([{ type: "message", message: { role: "user" } }])).messages.length, 0);
+		assert.equal((await start([])).messages.length, 0);
+		assert.equal(
+			(await start([snapshot, { ...snapshot, content: "" }])).messages.length,
+			0,
+			"已清过的会话不重复发",
+		);
+
+		// 在册 == 实况（任务确实还在跑）：不重复注入
+		const live = mountFakePi();
+		await live.hooks.get("session_start")?.({ type: "session_start", reason: "startup" }, ctxOf(dir));
+		subagentWriter(live, sessionFile).started({
+			childId: "sub-2",
+			sessionFile: join(dir, "c2.jsonl"),
+			label: "跑着的",
+		});
+		assert.equal(live.messages.length, 1);
+		assert.equal(
+			(await start([{ ...snapshot, content: runningBodies(live)[0] }])).messages.length,
+			0,
+			"在册 == 实况：静默",
+		);
+	} finally {
+		cleanup();
+	}
+});
+
+test("session_shutdown 后总线静默：关停结算的戳不再往会话推快照", async () => {
+	const { dir, cleanup } = makeTmpDir();
+	try {
+		const fake = mountFakePi();
+		const ctx = ctxOf(dir, true, fake);
+		await fake.hooks.get("session_start")?.({ type: "session_start", reason: "startup" }, ctx);
+		const sessionFile = join(dir, "sess.jsonl");
+		const subs = subagentWriter(fake, sessionFile);
+		subs.started({ childId: "sub-1", sessionFile: join(dir, "c1.jsonl"), label: "调研" });
+		assert.equal(fake.messages.length, 1);
+
+		await fake.hooks.get("session_shutdown")?.({ type: "session_shutdown", reason: "quit" }, ctx);
+		subs.settled({ childId: "sub-1", childSessionFile: join(dir, "c1.jsonl"), stopReason: "completed" });
+		assert.equal(fake.messages.length, 1, "关停后不再推（遗留快照由下次开机对账收口）");
 	} finally {
 		cleanup();
 	}

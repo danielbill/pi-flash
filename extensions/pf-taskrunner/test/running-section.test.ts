@@ -4,8 +4,10 @@
  * 2. 台账折叠：started/settled/resume 语义，shell 行与 updated 行忽略；
  * 3. stat 门控投影：未变化走缓存（同对象）、台账变化后重读；
  * 4. before_agent_start 接线（消息频道，变更驱动 + plan mode 同款 keep-latest）：
- *    首见/集合变化注入、同快照静默、**空集合（含清空）永不注入（连 xml
- *    空壳也不注）**、求值抛错 fail-soft；context 钩子只留最后一条快照。
+ *    首见/集合变化注入、同快照静默、**开局即空静默**、**非空→空时轮首兜底发
+ *    content 空壳**（面板清除信号；模型侧 context 钩子滤掉——清空不注入
+ *    模型）、求值抛错 fail-soft；context 钩子只留最后一条快照；
+ * 5. 转录在册快照（lastSnapshotInBranch）：哨兵跨进程存续的播种源。
  */
 
 import assert from "node:assert/strict";
@@ -21,6 +23,7 @@ import {
 	clipSummary,
 	evalRunningTasksSection,
 	foldSubagentRows,
+	lastSnapshotInBranch,
 	readSubagentRunningRows,
 	renderRunningTasks,
 	RUNNING_TASKS_CUSTOM_TYPE,
@@ -246,7 +249,7 @@ interface InjectedMessage {
 	message: { customType: string; display: boolean; content: string };
 }
 
-test("before_agent_start: 变更驱动消息——开局空不注入、首见注入、同快照静默、清空静默", async () => {
+test("before_agent_start: 变更驱动消息——开局空不注入、首见注入、同快照静默、清空后轮首发空壳", async () => {
 	const tmp = makeTmpDir();
 	try {
 		const hooks = mountHooks();
@@ -303,9 +306,10 @@ test("before_agent_start: 变更驱动消息——开局空不注入、首见注
 		);
 		assert.equal(call(), undefined);
 
-		// 非空 → 空（两任务都收尾）→ 轮首兑底臂静默（2026-12-12 实况口径：
-		// 清空信号 = 变化点 pushRunningTasks 发 content 空壳，面板收到即撤
-		// 下旧快照；模型侧由 context 钩子滤空壳；轮首兑底不重复发）
+		// 非空 → 空（两任务都收尾，且没有任何变化点通知——本用例不走
+		// session_start，pushRunningTasks 从未触发）：轮首兜底发空壳撤下在册
+		// 快照（2026-12-13 修「清空静默」：那正是面板条目滞留的根因——
+		// 在册快照没人撤；空壳由 context 钩子滤掉，不进模型）。
 		taskrunnerDiagnostics.runner.stop("task_wire1-aaaa");
 		new TaskLedger(ledgerPathForSession(sessionFile)).appendRaw({
 			type: "settled",
@@ -314,7 +318,13 @@ test("before_agent_start: 变更驱动消息——开局空不注入、首见注
 			status: "completed",
 			outputBytes: 0,
 		});
-		assert.equal(call(), undefined, "清空后轮首兑底静默");
+		const clear = call();
+		assert.ok(clear?.message, "在册有快照而实况已空：轮首发空壳清除信号");
+		assert.equal(clear.message.customType, RUNNING_TASKS_CUSTOM_TYPE);
+		assert.equal(clear.message.display, false);
+		assert.equal(clear.message.content, "", "空壳不带 xml tag（清空不注入模型）");
+		// 在册已清：此后轮首静默
+		assert.equal(call(), undefined, "撤下后轮首静默");
 		assert.equal(call(), undefined);
 	} finally {
 		tmp.cleanup();
@@ -421,4 +431,27 @@ test("evalRunningTasksSection: bash + 台账 subagent 混合投影", () => {
 	} finally {
 		tmp.cleanup();
 	}
+});
+
+// ---------------------------------------------------------------------------
+// 转录在册快照（哨兵播种）
+// ---------------------------------------------------------------------------
+
+const snap = (content: unknown) => ({ type: "custom_message", customType: RUNNING_TASKS_CUSTOM_TYPE, content });
+
+test("lastSnapshotInBranch: 取 leaf 链上最后一条 pf-running-tasks；无 / 空壳 → null", () => {
+	assert.equal(lastSnapshotInBranch([]), null);
+	assert.equal(
+		lastSnapshotInBranch([{ type: "message", message: { role: "user" } }, { type: "custom_message", customType: "pf-plan-context", content: "plan" }]),
+		null,
+		"其他类型 / 普通消息不算",
+	);
+	assert.equal(lastSnapshotInBranch([snap("<tasks>a</tasks>"), { type: "message", message: { role: "assistant" } }]), "<tasks>a</tasks>");
+	assert.equal(lastSnapshotInBranch([snap("<tasks>a</tasks>"), snap("<tasks>b</tasks>")]), "<tasks>b</tasks>", "最后一条");
+	// 最后一条是空壳 = 已清：null（重开不重复发清除信号）
+	assert.equal(lastSnapshotInBranch([snap("<tasks>a</tasks>"), snap("")]), null);
+	assert.equal(lastSnapshotInBranch([snap([{ type: "text", text: "" }])]), null, "块数组空正文同理");
+	assert.equal(lastSnapshotInBranch([snap([{ type: "text", text: "<tasks>" }, { type: "text", text: "c</tasks>" }])]), "<tasks>c</tasks>", "块数组拼 text");
+	// 坏条目不炸
+	assert.equal(lastSnapshotInBranch([null, 42, snap("<tasks>x</tasks>")]), "<tasks>x</tasks>");
 });

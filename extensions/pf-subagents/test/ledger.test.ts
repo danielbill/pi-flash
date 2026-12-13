@@ -9,7 +9,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 
-import { SubagentLedger, subagentTaskId } from "../src/ledger.ts";
+import piSubagents from "../src/index.ts";
+import {
+	RUNNING_TASKS_CHANGE_EVENT,
+	SubagentLedger,
+	subagentTaskId,
+	type SubagentLedgerChange,
+} from "../src/ledger.ts";
 import { SubagentManager } from "../src/manager.ts";
 import type { SubagentResult } from "../src/types.ts";
 import { baseRequest, ScriptedProvider } from "./helpers.ts";
@@ -273,6 +279,115 @@ describe("manager 台账钩子（三条退出路径全收敛）", () => {
 			manager.registry.register(provider);
 			await manager.start(baseRequest()).catch(() => {});
 			assert.throws(() => rowsOf(join(dir, "p.tasks.jsonl")), "台账文件不应存在");
+		} finally {
+			cleanup();
+		}
+	});
+});
+
+describe("落行通知（onChange → RUNNING_TASKS_CHANGE_EVENT，2026-12-13 滞留修复）", () => {
+	it("真落一行才回调；幂等门挡下的重复 settled 不回调；未绑宿主会话不回调", () => {
+		const { dir, cleanup } = makeTmpDir();
+		try {
+			const changes: SubagentLedgerChange[] = [];
+			const ledger = new SubagentLedger({ onChange: (change) => changes.push(change) });
+
+			// 未绑宿主会话：不落盘也不通知（通知必须与落行一一对应）
+			ledger.started({ childId: "sub-1", sessionFile: "/s/c1.jsonl" });
+			ledger.settled({ childId: "sub-1", childSessionFile: "/s/c1.jsonl", stopReason: "completed" });
+			assert.deepEqual(changes, []);
+
+			ledger.ensureSession(join(dir, "p.jsonl"));
+			ledger.started({ childId: "sub-1", sessionFile: "/s/c1.jsonl", label: "调研" });
+			ledger.settled({ childId: "sub-1", childSessionFile: "/s/c1.jsonl", stopReason: "completed" });
+			ledger.settled({ childId: "sub-1", childSessionFile: "/s/c1.jsonl", stopReason: "completed" });
+			assert.deepEqual(changes, [
+				{ type: "started", taskId: "sub:c1.jsonl" },
+				{ type: "settled", taskId: "sub:c1.jsonl" },
+			]);
+			assert.equal(changes[0]?.taskId, subagentTaskId("/s/c1.jsonl"));
+		} finally {
+			cleanup();
+		}
+	});
+
+	it("回调抛错不反噬记账：派发照常成功，台账照常有 started 行", async () => {
+		// manager.start 把 try 块里的任何异常都当启动失败处理——通知不是记账的一部分。
+		const { dir, cleanup } = makeTmpDir();
+		try {
+			const parent = join(dir, "p.jsonl");
+			const ledger = new SubagentLedger({
+				onChange: () => {
+					throw new Error("bus down");
+				},
+			});
+			ledger.ensureSession(parent);
+			const manager = new SubagentManager({ ledger });
+			const provider = new ScriptedProvider("scripted", { sessionFile: "/s/c1.jsonl" });
+			manager.registry.register(provider);
+
+			const activation = await manager.start(baseRequest({ label: "调研" }));
+			assert.equal(activation.childId, "sub-1");
+			assert.deepEqual(
+				rowsOf(join(dir, "p.tasks.jsonl")).map((r) => [r.type, r.taskId]),
+				[["started", "sub:c1.jsonl"]],
+			);
+			provider.children[0]?.complete("done");
+			await activation.wait();
+			assert.deepEqual(
+				rowsOf(join(dir, "p.tasks.jsonl")).map((r) => [r.type, r.taskId]),
+				[
+					["started", "sub:c1.jsonl"],
+					["settled", "sub:c1.jsonl"],
+				],
+				"结算行的回调抛错同样不吞结算",
+			);
+		} finally {
+			cleanup();
+		}
+	});
+
+	it("入口接线：session_start 的孤儿补账经 pi.events.emit 戳 pf-taskrunner", async () => {
+		// 两扩展内存不共享，总线是唯一的变化点通道——频道名必须与
+		// pf-taskrunner 订阅的是同一个常量。
+		const { dir, cleanup } = makeTmpDir();
+		try {
+			const parent = join(dir, "p.jsonl");
+			// 上个进程：sub-1 开工后宿主死了，settled 没写出来
+			const seed = new SubagentLedger();
+			seed.ensureSession(parent);
+			seed.started({ childId: "sub-1", sessionFile: "/s/c1.jsonl" });
+
+			const emits: Array<{ channel: string; data: unknown }> = [];
+			const hooks = new Map<string, (...args: unknown[]) => unknown>();
+			piSubagents({
+				registerTool: () => {},
+				registerCommand: () => {},
+				on: (event: string, handler: (...args: unknown[]) => unknown) => {
+					hooks.set(event, handler);
+				},
+				appendEntry: () => {},
+				sendMessage: () => {},
+				events: {
+					emit: (channel: string, data: unknown) => {
+						emits.push({ channel, data });
+					},
+					on: () => () => {},
+				},
+			} as never);
+			await hooks.get("session_start")?.(
+				{ type: "session_start", reason: "startup" },
+				{
+					cwd: dir,
+					sessionManager: { sessionFile: parent, getBranch: () => [] },
+					ui: { notify: () => {} },
+					isIdle: () => true,
+				} as never,
+			);
+
+			assert.deepEqual(emits, [
+				{ channel: RUNNING_TASKS_CHANGE_EVENT, data: { type: "settled", taskId: "sub:c1.jsonl" } },
+			]);
 		} finally {
 			cleanup();
 		}
