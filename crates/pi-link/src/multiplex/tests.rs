@@ -40,6 +40,11 @@ fn script_carries_envelope_entrypoints() {
         "handlePrewarm",
         "ctrl: \"prewarm_done\"",
         "noExtensions: params.noExtensions",
+        // 2026-12-13 定位埋点锚：建会话分段耗时（create-phases/create）与
+        // 事件循环卡顿看门狗（loop-lag）——“加载页散去历史/导航/footer 三面
+        // 空白”靠这两个数字定性是装载面慢还是主循环被挤占。
+        "create-phases",
+        "loop-lag",
     ] {
         assert!(
             MULTIPLEX_SCRIPT.contains(needle),

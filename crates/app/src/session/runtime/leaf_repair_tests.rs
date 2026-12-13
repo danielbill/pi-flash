@@ -8,10 +8,19 @@ use super::*;
 use gpui::TestAppContext;
 
 fn write_session(path: &std::path::Path, msgs: usize) {
-    let line = r#"{"type":"message","id":"m","parentId":null,"timestamp":"2026-12-03T00:00:00.000Z","message":{"role":"user","content":"hi"}}"#;
+    // 行必须成**叶链**（parentId 串起来）：read_leaf_messages 只认从最后
+    // 一条 anchor 回溯的链，同 id / 断链会把 4 行归并成 1 条。
     let mut body = String::new();
-    for _ in 0..msgs {
-        body.push_str(line);
+    for i in 0..msgs {
+        let parent = if i == 0 {
+            "null".to_string()
+        } else {
+            format!("\"m{}\"", i - 1)
+        };
+        body.push_str(&format!(
+            r#"{{"type":"message","id":"m{i}","parentId":{parent},"timestamp":"2026-12-03T00:00:{:02}.000Z","message":{{"role":"user","content":"hi{i}"}}}}"#,
+            i % 60
+        ));
         body.push('\n');
     }
     std::fs::write(path, body).unwrap();
@@ -65,4 +74,54 @@ fn disk_count_dropped_when_file_rebound(cx: &mut TestAppContext) {
     });
     let _ = std::fs::remove_file(&a);
     let _ = std::fs::remove_file(&b);
+}
+
+/// 打开期磁盘直出（2026-12-13）：尾窗空（老洪泛会话）时打开瞬间就要有历史，
+/// 不能等 RPC——且同样不能被 epoch 前移作废。
+#[gpui::test]
+fn open_prefill_fills_history_from_disk(cx: &mut TestAppContext) {
+    let path = std::env::temp_dir().join(format!("pf-prefill-{}.jsonl", std::process::id()));
+    write_session(&path, 4);
+    let rt = cx.new(|_| {
+        let mut r = SessionRuntime::new(
+            "prefill-t".into(),
+            PathBuf::from("C:/t"),
+            Some(path.clone()),
+        );
+        r.sound_on = false;
+        r
+    });
+    rt.update(cx, |r, cx| r.spawn_open_prefill(cx));
+    // open 路径时序：prefill 刚排上，pi 进程 spawn 就抬 epoch
+    rt.update(cx, |r, _| r.agent.epoch += 1);
+    cx.run_until_parked();
+    rt.read_with(cx, |r, _| {
+        assert_eq!(r.messages.len(), 4, "尾窗空时历史须由磁盘直出");
+        assert!(r.messages_loaded, "直出后放行加载页");
+        assert!(r.nav_dirty, "导航条随直出数据置脏重建");
+    });
+    let _ = std::fs::remove_file(&path);
+}
+
+/// RPC 投影已落地时磁盘版不得反覆盖（权威在 RPC，磁盘只是占位）。
+#[gpui::test]
+fn open_prefill_skipped_when_projection_landed(cx: &mut TestAppContext) {
+    let path = std::env::temp_dir().join(format!("pf-prefill-skip-{}.jsonl", std::process::id()));
+    write_session(&path, 3);
+    let rt = cx.new(|_| {
+        let mut r = SessionRuntime::new(
+            "prefill-t2".into(),
+            PathBuf::from("C:/t"),
+            Some(path.clone()),
+        );
+        r.sound_on = false;
+        r.messages_loaded = true;
+        r
+    });
+    rt.update(cx, |r, cx| r.spawn_open_prefill(cx));
+    cx.run_until_parked();
+    rt.read_with(cx, |r, _| {
+        assert!(r.messages.is_empty(), "投影已落地：磁盘版不得插入")
+    });
+    let _ = std::fs::remove_file(&path);
 }

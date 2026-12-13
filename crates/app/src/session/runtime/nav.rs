@@ -53,6 +53,56 @@ impl SessionRuntime {
         .detach();
     }
 
+    /// 打开期磁盘直出（2026-12-13「加载页散了内容区/导航条还在加载」根治）：
+    /// 文件绑定会话在打开瞬间先从磁盘把历史投影出来——池进程首建会话实测
+    /// 1.1~20s（p90 数秒），这段空窗里内容区、导航条、footer 都没东西可画。
+    /// 磁盘是同一份真相（全量 leaf 读），先给一版撑住画面；RPC 的
+    /// get_messages 到达后照旧整表覆盖 + leaf 修复对账（权威仍在 RPC 侧）。
+    /// 守卫只认文件身份（不认 epoch：spawn 常在几 ms 内就 bump epoch，
+    /// 拿 epoch 当闸门会把每次打开的第一份静默丢掉——见 load_disk_msg_count）。
+    pub(crate) fn spawn_open_prefill(&mut self, cx: &mut Context<Self>) {
+        if self.observer || self.messages_loaded || !self.messages.is_empty() {
+            return;
+        }
+        let Some(f) = self.file.clone() else { return };
+        let f_read = f.clone();
+        cx.spawn(async move |this, cx| {
+            let (msgs, recs) = cx
+                .background_executor()
+                .spawn(async move {
+                    let values = read_leaf_messages(&f_read, LEAF_REPAIR_MAX);
+                    let recs = values
+                        .iter()
+                        .filter_map(|v| {
+                            crate::session::messages::custom_msg_rec_from_json(
+                                v.get("message").unwrap_or(v),
+                            )
+                        })
+                        .collect();
+                    (msgs_from_tail(values), recs)
+                })
+                .await;
+            if msgs.is_empty() {
+                return; // 真空会话（刚建的文件）：交给 RPC 空投影放行
+            }
+            let _ = this.update(cx, |r, cx| {
+                if r.file.as_deref() != Some(f.as_path()) {
+                    return; // 重绑到别的文件：陈旧快照作废
+                }
+                if r.messages_loaded || !r.messages.is_empty() {
+                    return; // RPC 投影已落地：它是权威，磁盘版不覆盖
+                }
+                r.messages = msgs;
+                r.custom_msgs = crate::session::messages::deduped(recs);
+                r.nav_dirty = true;
+                r.messages_loaded = true;
+                r.sync_disk_baseline();
+                r.notify_list(cx);
+            });
+        })
+        .detach();
+    }
+
     /// 绑定对账：pi 报告过的 sessionFile（state 里）若已落盘就跟随绑定
     /// （FileBound → Chat 迁移 pool key + 摘伪标签换真身）。返回 false =
     /// 报过但确定没落盘（调用方据此撤伪标签）。state 还空着时发一条

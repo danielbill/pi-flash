@@ -79,6 +79,13 @@ impl Chat {
         // new runtime: tail render first (cache or disk), process spawns in
         // the background — the conversation is on screen before node exists
         let (tail, tail_recs) = self.session_tail(&path);
+        // 2026-12-13 诊断：打开现场一行（尾窗条数 + 文件大小）——「加载页散
+        // 了依旧空白」时要分清是尾窗空（等 RPC）还是尾窗满却没画。
+        pi_link::client::ext_trace(&format!(
+            "[open] {key} tail_msgs={} bytes={:?}",
+            tail.len(),
+            std::fs::metadata(&path).map(|m| m.len()).ok()
+        ));
         let rt = cx.new(|_| {
             let mut r = session::runtime::SessionRuntime::new(key, cwd.clone(), Some(path.clone()));
             r.default_model = services::workspace::default_model_pref();
@@ -124,6 +131,9 @@ impl Chat {
         // 秒开深度优化（pi-flash-2o92）：磁盘计数改后台——主线程全文件读
         // 是 O(会话大小) 的打开冻结源
         rt.update(cx, |r, cx| r.load_disk_msg_count(cx));
+        // 2026-12-13：同时把磁盘历史直出（后台线程），RPC 还没回来前
+        // 内容区/导航条先有内容可画——否则加载页散去后是空白假死。
+        rt.update(cx, |r, cx| r.spawn_open_prefill(cx));
         if !self
             .ws
             .cwd

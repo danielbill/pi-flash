@@ -4,6 +4,33 @@
 > 与 `docs/agents/*.md`。`待复验` 条目 = 当前待跑的手工清单。2026-11-11 全文压缩：过程
 > 叙事与返工史删去，需要时查 git 历史。
 
+## 待复验（2026-12-13 修复）——会话打开后加载页散去，历史/导航条/底部插件区依旧空白（m00001）
+
+- 现象：打开会话（加载页消失后）有的会话立刻就位，有的会话历史、导航条、
+  footer 插件区**三面同时空白**且持续「在加载」；用户初判「底部插件区拖慢」。
+- 实测（证伪该猜测）：footer = `session/footer_bar.rs` 的 30px 状态带，纯
+  `ext_status` 内存渲染，无 IO 无 await；去掉它不会让 RPC 变快。
+- 真因（`~/.pi-flash/logs/ext-ui.log` 114 个会话 `pooled spawn ok`→
+  `ext-loader` 差值）：池进程里**首次建会话** p50=1.1s、p90=22s、max=85s；
+  而独立进程同会话同扩展清单 `create-phases` 只需 1.16s
+  （settings=9 sessionManager=12 services=1149 modelScope=10）。即：慢在
+  mux 单进程内建会话，不在命令面、不在 footer。
+- 空白三面同源：内容区等 `get_messages` 投影、导航条由消息重建、footer 靠
+  扩展 `ctx.ui.setStatus`（随会话绑定后才发）。三者都要**会话建完**才落地；
+  加载页只在 `open_loading` 窗口（≤3s）内直出，窗口散去而投影未到 → 空白。
+- 修法（本轮）：① 打开期磁盘直出——`spawn_open_prefill`（nav.rs）在尾窗
+  空的老会话上后台读全量 leaf 先填历史 + 重建导航，RPC 到达照旧整表覆盖
+  （权威仍在 RPC）；守卫只认文件身份，不认 epoch（同 `load_disk_msg_count`
+  的教训）。② 定位埋点：mux 新增 `create-phases` / `create` diag（建会话
+  分段毫秒）与 `loop-lag` 看门狗（主循环卡顿 >500ms 即报），下一次复现即可
+  定性 20s 落在装载面还是模型面。
+- 待复验：打开老大会话（如 2.9MB `01a26a6c`）：加载页散去后历史/导航立即可
+  见；`ext-ui.log` 里该 sid 的 `create-phases` 各段耗时与 `loop-lag` 是否
+  出现（>500ms）。
+- 另案（不是加载慢）：22 条会话插件台账里 **20 条没有 `pi-usage`**，这些
+  会话 footer 恒无 usage 行（实测 loaded=15 只到 antiloop/mcp/pf-tools-preset/
+  pf-plan 四条 setStatus）；与打开速度无关，是台账选择面问题。
+
 ## 待复验（2026-12-13 修复）——定时任务产出行漏摘：后台子代理场景首轮轮终即结算（pi-flash-63mk，046）
 
 - 现象：同日两次「立即运行」，「国产大模型最新消息」日志行带产出行 chip，

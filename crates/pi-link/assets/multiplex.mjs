@@ -201,6 +201,11 @@ class Controller {
     if (!cwd || typeof cwd !== "string") {
       throw new Error("session_new requires params.cwd");
     }
+    // 分段计时（2026-12-13：「会话打开后历史/导航/底栏一起不出」定位用）。
+    // 只发一条 diag，够判断瓶颈落在装载面还是模型面；不改变任何行为。
+    const tBuild = performance.now();
+    const phases = [];
+    const lap = (k) => phases.push(`${k}=${Math.round(performance.now() - tBuild)}`);
     // per-session env（PF_SESSION_KEY 等会话级标识）：进程级注入，同车
     // 冲突由宿主池键（env 指纹）规避——048 §2.3。
     if (params.env && typeof params.env === "object") {
@@ -217,12 +222,14 @@ class Controller {
     applyHttpProxySettings(bootstrapSettingsManager.getGlobalSettings().httpProxy);
     configureHttpDispatcher();
     reportDiagnostics(collectSettingsDiagnostics(bootstrapSettingsManager));
+    lap("settings");
 
     // sessionManager：有 sessionFile = resume（PF --session 形状），否则新建。
     const sessionDir = params.sessionDir ?? undefined;
     const sessionManager = params.sessionFile
       ? SessionManager.open(params.sessionFile, sessionDir)
       : SessionManager.create(cwd, sessionDir);
+    lap("sessionManager");
     if (params.name) {
       sessionManager.appendSessionInfo(String(params.name));
     }
@@ -250,6 +257,7 @@ class Controller {
           extensionFactories,
         },
       });
+      lap("services");
       // 每会话 services 就绪后按其设置刷新 dispatcher 空闲超时（main.js 同款）。
       configureHttpDispatcher(services.settingsManager.getHttpIdleTimeoutMs());
       const extRes = services.resourceLoader.getExtensions();
@@ -284,6 +292,7 @@ class Controller {
             })
           : { scopedModels: [], diagnostics: [] };
       reportDiagnostics(modelScopeDiagnostics);
+      lap(`modelScope(n=${modelPatterns?.length ?? 0})`);
 
       const options = {};
       let cliThinkingFromModel = false;
@@ -349,6 +358,7 @@ class Controller {
         noTools: options.noTools,
         customTools: undefined,
       });
+      lap("session");
       // CLI thinking 收敛（main.js 同款）：模型自带 thinking 档要显式落地。
       const cliThinkingOverride = params.thinking !== undefined || cliThinkingFromModel;
       if (created.session.model && cliThinkingOverride) {
@@ -363,6 +373,11 @@ class Controller {
       cwd: sessionManager.getCwd(),
       agentDir,
       sessionManager,
+    });
+    lap("runtime");
+    emitDiag(this.sid, "create-phases", {
+      total: Math.round(performance.now() - tBuild),
+      phases: phases.join(" "),
     });
   }
 
@@ -986,15 +1001,20 @@ async function handleSessionNew(sid, params) {
   // 048-P2c：占位（pendingNew.add）已由分发器同步完成，这里不再重查——
   // 查了会在链式微任务里把自己拒掉（creation in flight）。
   try {
+    const tCreate = performance.now();
     const controller = await Controller.create(sid, params ?? {});
+    const createMs = Math.round(performance.now() - tCreate);
     // rebind 回调：fork/new/switch 后 AgentSessionRuntime 自动调。
     controller.runtime.setRebindSession(async () => {
       await controller.rebindSession();
       reportDiagnostics(controller.runtime.takeUnreportedDiagnostics());
     });
+    const tRebind = performance.now();
     await controller.rebindSession();
+    const rebindMs = Math.round(performance.now() - tRebind);
     sessions.set(sid, controller);
     reportDiagnostics(controller.runtime.takeUnreportedDiagnostics());
+    emitDiag(sid, "create", { createMs, rebindMs });
     emitCtrl({ ctrl: "session_new_done", sid, ok: true });
   } catch (e) {
     emitCtrl({
@@ -1229,5 +1249,17 @@ for (const signal of ["SIGTERM", "SIGHUP"]) {
 }
 
 emitCtrl({ ctrl: "ready", pid: process.pid });
+
+// 事件循环卡顿看门狗（2026-12-13 定位用）：主循环被同步重活挤占时，
+// 各会话的建会话/命令回执会被一起拖慢——这里直接量出卡顿时段与幅度，
+// 阈值 500ms（正常一帧级抖动不会触发；emit 本身是极短的 raw 写）。
+let lagBase = performance.now();
+setInterval(() => {
+  const now = performance.now();
+  const lag = Math.round(now - lagBase - 1000);
+  lagBase = now;
+  if (lag > 500) emitCtrl({ ctrl: "diag", what: "loop-lag", sid: "-", lag });
+}, 1000).unref?.();
+
 // Keep process alive forever
 await new Promise(() => {});
