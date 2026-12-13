@@ -109,6 +109,12 @@ const rememberInner = (k, ms) => {
   innerTimings.push(`${k}=${Math.round(ms)}`);
   if (innerTimings.length > 200) innerTimings.splice(0, innerTimings.length - 200);
 };
+const shortPath = (p) =>
+  String(p ?? "")
+    .replace(/\\/g, "/")
+    .split("/")
+    .filter(Boolean)
+    .pop() ?? "-";
 {
   const origReload = DefaultResourceLoader.prototype.reload;
   DefaultResourceLoader.prototype.reload = async function (...args) {
@@ -149,12 +155,6 @@ const rememberInner = (k, ms) => {
   wrapAsync(DefaultResourceLoader?.prototype, "updateSkillsFromPaths", "skills.scan");
   // 慢步骤点名（2026-12-13）：包源解析里到底是目录递归扫（collectPackageResources）
   // 还是逐包版本核对/现装现升。只记 ≥80ms 的，键如 `walk:modern-web-guidance=840`。
-  const shortPath = (p) =>
-    String(p ?? "")
-      .replace(/\\/g, "/")
-      .split("/")
-      .filter(Boolean)
-      .pop() ?? "-";
   const wrapSlow = (proto, method, key, label, limit = 80) => {
     const orig = proto?.[method];
     if (typeof orig !== "function") return;
@@ -176,7 +176,7 @@ const rememberInner = (k, ms) => {
       return res;
     };
   };
-  wrapSlow(DefaultPackageManager?.prototype, "collectPackageResources", "walk", (a) => shortPath(a[0]));
+  wrapSlow(DefaultPackageManager?.prototype, "collectPackageResources", "walk", (a) => shortPath(a[0]), 20);
   wrapSlow(
     DefaultPackageManager?.prototype,
     "installedNpmMatchesConfiguredVersion",
@@ -237,26 +237,58 @@ const pkgResolveCache = new Map();
   // `pkg.srcs=1469~2634ms` 就是它）。同样按「源清单 + 指纹」缓存；只缓存
   // 全本地路径的清单（npm:/git: 临时源要现查更新/现装，不碰）。
   const extSrcCache = new Map();
+  // 每个本地源的解析耗时（排查「17 个本地路径为何能吃 1.5~3.3s」用）。
+  const extSrcParts = [];
+  const hash8 = (s) => {
+    let h = 0;
+    for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
+    return (h >>> 0).toString(36).slice(0, 6);
+  };
+  const origLocalSrc = DefaultPackageManager?.prototype?.resolveLocalExtensionSource;
+  if (typeof origLocalSrc === "function") {
+    DefaultPackageManager.prototype.resolveLocalExtensionSource = function (...args) {
+      const t = performance.now();
+      try {
+        return origLocalSrc.apply(this, args);
+      } finally {
+        extSrcParts.push(`${shortPath(args[0]?.path)}=${Math.round(performance.now() - t)}`);
+      }
+    };
+  }
   const origExtSrc = DefaultPackageManager?.prototype?.resolveExtensionSources;
   if (typeof origExtSrc === "function") {
     DefaultPackageManager.prototype.resolveExtensionSources = async function (sources, options) {
       const list = Array.isArray(sources) ? sources.map(String) : [];
       const allLocal = list.every((s) => !/^(npm|git|file):/i.test(s));
       const sm = this.settingsManager;
+      // 键用**排序后**的清单：PF 侧清单来自哈希集合，顺序可变，顺序不影响结果。
       const key = allLocal
-        ? [this.cwd ?? "", this.agentDir ?? "", sm?.projectTrusted ? "t" : "f", list.join("\0")].join("\u0001")
+        ? [this.cwd ?? "", this.agentDir ?? "", sm?.projectTrusted ? "t" : "f", [...list].sort().join("\0")].join("\u0001")
         : "";
       if (key && extSrcCache.has(key)) {
         rememberInner("extsrc.hit", 0);
         return structuredClone(extSrcCache.get(key));
       }
       const t = performance.now();
+      extSrcParts.length = 0;
       const res = await origExtSrc.call(this, sources, options);
-      rememberInner("extsrc", performance.now() - t);
-      if (key && (res?.installFailures?.length ?? 0) === 0) {
+      const ms = performance.now() - t;
+      rememberInner("extsrc", ms);
+      if (ms >= 200 && extSrcParts.length) {
+        const top = extSrcParts
+          .map((s) => s.split("="))
+          .sort((a, b) => Number(b[1]) - Number(a[1]))
+          .slice(0, 6)
+          .map(([n, v]) => `${n}:${v}`)
+          .join(",");
+        rememberInner("extsrc.parts", top);
+      }
+      if (!key) rememberInner("extsrc.nokey", 0);
+      else if ((res?.installFailures?.length ?? 0) === 0) {
+        rememberInner("extsrc.k", hash8([...list].sort().join("\0")));
         extSrcCache.set(key, structuredClone(res));
         if (extSrcCache.size > 4) extSrcCache.delete(extSrcCache.keys().next().value);
-      }
+      } else rememberInner("extsrc.fails", res.installFailures.length);
       return res;
     };
   }
@@ -1197,7 +1229,11 @@ async function runPrewarm(params) {
     });
     const modelMs = Math.round(performance.now() - t0);
     const settingsManager = SettingsManager.create(cwd, agentDir, {
-      projectTrusted: false,
+      // 与 Controller.create 同口径取信任态：预热用 false 会解析出**另一套**
+      // 资源集（项目级 packages/扩展被屏蔽），既没暖到真会话要的模块图，
+      // 也让包源解析缓存（键含信任态）与 create 对不上、首开又付一次全扫。
+      projectTrusted:
+        new ProjectTrustStore(agentDir).get(cwd) ?? !hasTrustRequiringProjectResources(cwd),
     });
     const loader = new DefaultResourceLoader({
       additionalExtensionPaths: Array.isArray(params.extensions)
