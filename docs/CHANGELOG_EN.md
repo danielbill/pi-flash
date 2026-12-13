@@ -2,6 +2,60 @@
 
 All notable changes to released versions live here; see `docs/CHANGELOG规范.md` for the format.
 
+## [0.10.0] - 2026-12-13
+
+Highlights of this update:
+Much faster session opening + System messages panel + in-place editing in global search results + bundled pi 1.9.1
+
+1. Session opening is dramatically faster: history and navigation are rendered straight from disk the moment a session opens (no more "loading page gone while content/nav/footer stay blank"); startup prewarm and the first session open converge, package-source resolution is cached, and git: extension sources no longer refresh over the network on every open — on the dev machine a session is fully in place in about 2.5s (previously still not in place after 11.5s+, with individual session creates taking 6–42s on the same machine);
+2. System messages: a new System messages tab in the status bar aggregates all scheduled-task logs (read line + unread dot), and files produced by agent tasks can now be opened straight from this panel; the system prompt panel gains a "System messages" tab showing the custom messages the agent actually sees right now;
+3. Global search (083-B): each excerpt in the results is a real editor — edits land on disk after a 250ms debounce; match counts, click-to-file-tree sync and match highlighting now follow Zed item by item;
+4. The background-task pipeline is straightened out: running-task injection switches to "change-driven + keep-latest", subagent rows rise and fall in step with bash tasks, and agent tasks settle only after all background subagents/async tasks finish instead of wrapping up early;
+5. Bundled pi 1.9.0→1.9.1 + three hard fixes: background agents popping cards no longer steal editor/terminal focus, the editor no longer panics on multi-byte characters, and bash output no longer turns into GBK mojibake on Chinese Windows.
+
+### Install & Update
+
+```bash
+npm install -g pi-flash@latest   # same command for first install and updates
+pi-flash
+```
+
+Requires Node.js ≥ 22.19. Alternatively, download the zip portable build, unzip and double-click `pi-flash.exe`. Windows x64 only.
+
+### New
+- Faster session opening (048): ① disk-direct history on open — the moment a session opens, history is read from disk and the navigation bar rebuilt, with the RPC projection overwriting it wholesale on arrival, instead of waiting idle for session creation; ② single-flight prewarm + create coalescing — startup prewarm for the same manifest runs only once, and the first session open waits for the in-flight prewarm and reuses the warmed module graph (previously two cold loads ran in parallel, and an overwritten ack caused a 30.8s false timeout); ③ package-source resolution cache — npm:/git: packages and local extension sources are resolved once per configuration; standalone measurement: the second session create in the same process goes 1159ms → 135ms; ④ git: extension sources now mount from the local managed directory instead of cloning/fetching over the network on every create (the culprit behind a 21.7s session create on the dev machine). Dev-machine re-verification: a session is fully in place in about 2.5s (footer 1.9s, navigation 2.4s, usage 2.5s), versus still not in place after 11.5s+ before. (a9a5f572, 5be2bf21, c9be4a6c, 9a3208a7, 19ff58b7)
+- In-place editing in global search results (083-B, aligned with Zed project_search): each excerpt in the results is a real editor — an edit inside an excerpt is diffed at excerpt level and turned into line-level patches, written to disk after a 250ms debounce (CRLF-aware + file cache sync), with line numbers of later excerpts in the same file shifted automatically; dirty/conflicting files are skipped with a notice. Click the body to focus the excerpt editor, click the file header to open the file, Alt+Enter to jump to the active match. (547385dc, 8064c9a9)
+- Global search aligned with Zed (083): counts/ordinals are per match occurrence (previously per line); clicking anywhere in an excerpt locates the active match; stepping and clicking sync the file tree (expand ancestors + select + scroll); match highlighting is now painted. (1b0782e1)
+- System messages panel (015): a new System messages tab to the right of "Projects" in the status bar aggregates the run logs of all scheduled tasks, newest first (open-session/output-file chips behave as on the task page); closing the panel marks the read line — newer messages light the tab dot while older read messages are dimmed, and the read position survives restarts. (7cdddd64, 4456550d, aab6b39f)
+- "System messages" tab in the system prompt panel (095-2): a second page alongside "System prompt" showing the custom messages the agent actually sees right now — four types (plan mode / running tasks / task completion / preset context), keeping only the latest of each type; event-type messages (compaction, branch summaries, etc.) stay out of the panel. (acaf768d, 103b141e, abe41ca8, 05ae47e4)
+- Running-task injection switches to "change-driven + keep-latest" (095-2): the latest `<running_tasks>` snapshot is pushed when tasks are dispatched or settle, with the turn-start evaluation kept only as a fallback; the context keeps exactly one latest snapshot and history never accumulates; when the running set empties, no empty shell is injected to the model any more (the panel withdraws the old snapshot in sync). (ac6eb61b, a3506a81, 103b141e)
+- Output row in scheduled-task run records (046): after an agent-type task settles, the files written during the run are extracted from the session transcript and shown as output-file chips below the log row; click a file name to open it in an editor tab. (16b2c16a)
+
+### Bug fixes
+- Agent tasks settling too early (046): a task was settled on its "first turn end" while background subagents/async tasks were still running — the output-file list went missing and the result dot/duration were finalized prematurely (measured: settled 11s after dispatching 3 background subagents, while the archive file was only written 10 minutes later); a task now settles once all background work is done, stopping settles it immediately, sessions whose process exited or whose wake-up was lost are closed out by the scheduler as a fallback, and unsettled task sessions are no longer retired when idle. (b880df6b)
+- Stale entry in the system messages panel after a subagent task ended (095-2): the task was over and the subagent list cleared, yet the panel still showed the last running-tasks snapshot — the clear signal was hooked only to bash tasks; subagent rows now rise and fall over the extension bus in step with bash tasks, with turn-start and boot reconciliation as fallbacks, so existing sessions self-heal on open. (cc9f806b)
+- Error messages after the final answer were invisible: when the provider errored (e.g. a 402 out of balance), the session looked like it had silently ended with the UI stuck on the last text answer; trailing messages are now rendered after the turn ends, so provider-error red boxes and truncation yellow boxes after the answer are visible. (fb2635ea)
+- System messages read line: quitting the app while on the system messages panel re-counted the messages read during the session as unread on the next start, with the red dot reappearing on every launch; the read line is now refreshed on exit. (0c55866a)
+- Background agents stealing focus with popped cards: when a background session pops an ask card/extension dialog/plan approval, typing in the editor or terminal no longer loses focus (previously the cursor vanished and typing stopped working). (f3e13d54)
+- Editor panic on multi-byte characters while rendering: the wrap map's gap-segment line summary/new extent now follow zed's tab-domain semantics, closing 4 historical crashes of the same family along the way. (e438c8d3)
+- GBK mojibake in bash output on Chinese Windows (095-1): output is converted to UTF-8 line by line before landing on disk (valid UTF-8 passes through zero-copy, binary is left as is, the rest falls back to a locale-inferred gbk/big5/shift_jis/euc-kr), without holding back streaming echo on half lines. (f61f1c49)
+- Session opening spinner and usage arriving 10s+ late (048): npm: extensions from the session ledger now mount from the local managed directory — installed ones no longer query the registry for updates on every reload (measured 8.1s → 0.9s with 6 packages), while uninstalled ones still fall back to the old path; this also fixes the double mount against the custom profile (9 conflicting tools). (265acfe1)
+- Cross-project new sessions missing from "Recently updated": the list refresh now scans the triggering session's own project — after attention moves to another project, the new session still shows up promptly under its own project group. (c648e37c)
+- Plan-mode reminders blinded (031): the context hook used to filter unconditionally and dropped the current turn's plan reminder too (the reminder never reached the model); now keep-latest — old ones are filtered, the new one is not. (19a5cc0b)
+- Plan-off visible in the same turn: the moment /plan off runs or a plan is approved, "Plan mode is off now." is injected immediately instead of waiting for the next turn. (103b141e)
+- Manually deleting the main session now goes through the Recycle Bin (052): the main session file (including inline screenshot attachments) is no longer deleted outright — it is sent to the Recycle Bin together with cascaded child sessions/script task artifacts; if the main session fails to delete, children/artifacts are left untouched. (6ad95243)
+- Dead-shortcut self-heal (081): after the npm install root moves as a whole (e.g. the Node install directory is renamed), taskbar pins and the Start Menu entry pointing at a defunct `pi-flash.exe` are rewritten in place to the stable entry on startup — no re-pinning needed; shortcuts whose target is still alive are never touched. (0e54af6d)
+
+### Improvements
+- Agent-task rows in the system messages panel and the task log now show live status marks (queued request/spinner/background tasks/subagents) sharing the same status chain as the session list; script-task rows keep the result dot. (daa1ff52, 56bc846c)
+- The session right-click details card gains "ID / path" rows, so a session can be matched directly by the ID found in logs or file names. (c178f18c, cda49b91)
+- Timestamps in the task log and system messages are now precise to the minute. (5978de87)
+- Fonts unified across the new-session page and the input panel: the welcome text is pinned to the document font slot and colored with the theme accent, the project-name bar/extension-update card/toolbar are pinned to the panel font slot, and the toolbar font size is panel font size − 1. (d8572a67, 79415b07, 8aa12348, 5c4e5505, e6368772, 53e753a9)
+- Phased timing for session opening + a slow-IO watchdog (prints the stack when fetch/dns/connect exceed 5s) + loading-page decision traces, so slow opens and blanks can be located straight from the logs. (a9a5f572, 962ddfdd, 575ac17a, f1ccfca1)
+- Bundled pi 1.9.0 → 1.9.1: zero wire-layer changes; a new model section in the system prompt (recomputed from the current model before every request); two MCP stdio shutdown fixes (orphan process trees started via `cmd /c`/npx wrappers on Windows no longer linger; a shutdown wait timeout no longer hangs forever). (041ce247)
+- Left function panel (015/082): the session list "Maximize" button becomes a max↔min two-state toggle (Alt+1 has the same semantics); the file tree's maximize button and the Alt+2 shortcut are removed, with the remaining buttons shifted right; the panel starts at 450px wide with a 400px minimum. (d4710d1d, ffdde756, d1aea879, 4077b369, e1db488b)
+- bash_bg_task temporarily keeps only stop (095-1, experiment): the list action is suspended to stop agents from polling and burning tokens — running tasks arrive as `<running_tasks>` messages, and task exits are notified automatically. (17fcf4b1)
+- `<running_tasks>` rows drop the start-time column: the time lives only in the ledger, rows are shorter. (b77ea6ce)
 ## [0.9.6] - 2026-12-11
 
 Highlights of this update:
