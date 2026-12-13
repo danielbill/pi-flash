@@ -155,6 +155,13 @@ pub(crate) fn spawn_idle_retire(cx: &mut gpui::Context<Chat>) {
                         if *key == chat.pool.active_key {
                             continue; // 活跃会话永不退役
                         }
+                        // 046 轮终 ≠ 运行终（tasks/run.rs on_turn_settled）：
+                        // 运行未结算的任务会话不退役——结算正等后台活（子代
+                        // 理之外的载体不在 subagents_running 门禁里，如 095-1
+                        // 异步任务），退役杀进程 = 后台活陪葬、轮终永不到
+                        if chat.tasks.pending.contains_key(key) {
+                            continue;
+                        }
                         let due = {
                             // 执行域豁免（90-6）：该会话挂着绑定中的插件实例
                             // 时，pi 进程 = 轮询器本体；回收它 = 远程消息没人

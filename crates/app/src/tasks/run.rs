@@ -4,7 +4,10 @@
 //!   draft 懒 spawn，不抢前台）——project 用任务所选项目；model/tools/
 //!   thinking 覆盖或继承；投递 prompt（task.desc）；run 记 session_path，
 //!   turn 终态（`SessionEvent::TurnSettled`，唯一可靠轮终）回写 outcome。
-//!   模型 run 内一次性冻结（ZCode fixRunModelSelection 语义）。
+//!   **轮终 ≠ 运行终**（2026-12-13 pi-flash-63mk）：会话仍有后台活（044
+//!   子代理 / 095-1 异步任务）时首个轮终不结算，等后台活清空后的轮终再
+//!   回写——结果点 / 耗时 / 产出行都按真正结束算。模型 run 内一次性冻结
+//!   （ZCode fixRunModelSelection 语义）。
 //! - **脚本任务**：独立子进程（不经内置终端），cwd = 脚本所在目录，
 //!   **30min 超时强杀**；输出尾 + exit code 写 result_json（§1.4 脚本行
 //!   620 弹窗消费）。
@@ -62,6 +65,9 @@ pub(crate) struct RunCtx {
     /// script 派发：中止旗标（poll 循环看见即提前 kill；删除/行尾 stop
     /// 接线）。
     pub kill: Option<Arc<AtomicBool>>,
+    /// 用户叫停（行尾 stop / InputPanel 停止，见 [`on_stop_requested`]）：
+    /// 轮在跑时 abort 的轮终到达后不再因后台活延后，按中止结算。
+    pub stop_requested: bool,
     tx: futures::channel::oneshot::Sender<JobOutcome>,
 }
 
@@ -220,6 +226,7 @@ fn spawn_agent_turn(
             model_frozen: model_str,
             rt: Some(rt.clone()),
             kill: None,
+            stop_requested: false,
             tx,
         },
     );
@@ -486,23 +493,45 @@ fn with_files(detail: Option<String>, files: Vec<String>) -> Option<String> {
 /// `SessionEvent::TurnSettled`（唯一可靠轮终）：在途 agent 上下文 →
 /// session_path 回填 + outcome 经 oneshot 送回统一结算路径。
 /// 非任务会话（pending 无条目）零成本直接返回。
+///
+/// **轮终 ≠ 运行终**（2026-12-13 用户报障，pi-flash-63mk）：后台派发的
+/// 子代理 / 异步任务活着时，主 agent 派完即收轮——首个轮终到达时会话
+/// 里可能一个文件都没写；后台活完成后扩展以 triggerTurn 唤醒续跑轮，
+/// 产出全落在续跑轮。故会话仍有后台活（统一口径
+/// [`Chat::session_has_background_work`]）、进程在世、用户未叫停时**不结
+/// 算**，上下文留在 pending 等后续轮终；结果点 / 耗时 / 产出行都按真正
+/// 结束算。进程已不在（不会再有轮终）或用户叫停则当场结算；等待期进程
+/// 被杀的兜底见 [`sweep_lost_sessions`]。
 pub(crate) fn on_turn_settled(
     chat: &mut Chat,
     rt: &gpui::Entity<SessionRuntime>,
     cx: &mut gpui::Context<Chat>,
 ) {
-    let (key, turn_error, turn_interrupted, file) = {
+    let (key, turn_error, turn_interrupted, file, process_alive) = {
         let r = rt.read(cx);
         (
             r.key.clone(),
             r.turn_error,
             r.turn_interrupted,
             r.file.clone(),
+            r.agent.session.is_some(),
         )
     };
-    let Some(ctx) = chat.tasks.pending.remove(&key) else {
-        return;
+    let (def_id, run_id, stopped) = match chat.tasks.pending.get(&key) {
+        Some(held) => (held.def_id.clone(), held.run_id, held.stop_requested),
+        None => return,
     };
+    if !turn_end_is_run_end(
+        stopped,
+        process_alive,
+        chat.session_has_background_work(&key, cx),
+    ) {
+        tasks_log(&format!(
+            "轮终延后: task={def_id} run={run_id} 后台仍有活，等后续轮终结算"
+        ));
+        return;
+    }
+    let ctx = chat.tasks.pending.remove(&key).expect("上方 get 到过");
     if let Some(f) = &file {
         if let Ok(store) = open_store() {
             let _ = store.bind_run(ctx.run_id, Some(&f.to_string_lossy()), None);
@@ -512,44 +541,179 @@ pub(crate) fn on_turn_settled(
         // 见 spawn_agent_turn）；session_names 前缀方案已废弃——显示层过滤
         // 统一走 SessionInfo.kind。
     }
-    // 结局口径与三色点同源（turn_outcome_tests.rs）：error → failed、
-    // length/aborted → failed（黄档语义在台账里归 failed 带原因；成功行
-    // 的模型已有独立列，result_json 保持干净）
-    let bad = turn_error || turn_interrupted;
-    let outcome = if bad {
-        let reason = if turn_error {
-            "turn error（模型/接口层错误）"
-        } else {
-            "输出中断（length/aborted）"
-        };
-        JobOutcome::failed("failed", Some(error_json(reason)))
-    } else {
-        JobOutcome::ok(None)
-    };
+    let outcome = turn_outcome(turn_error, turn_interrupted, stopped);
     tasks_log(&format!(
-        "turn 终态: task={} run={} outcome={} session={}",
-        ctx.def_id,
-        ctx.run_id,
+        "turn 终态: task={def_id} run={run_id} outcome={} session={}",
         outcome.kind,
         file.as_ref()
             .map(|f| f.to_string_lossy().to_string())
             .unwrap_or_default()
     ));
-    // 046 产出行后处理：摘出本次运行改动的文件（会话 JSONL 内成功的
-    // 写文件工具调用）并进结果载荷。会话文件可能过 MB 级（read 结果全
-    // 量入会话），禁主线程解析——甩后台线程，结算被摘取时间顺延
-    //（oneshot 迟到几百 ms 无害）；无 session（未绑/未落盘）原样回报。
+    deliver(ctx, outcome, file);
+}
+
+/// 轮终是否即运行终（纯判定，单测钉死）：后台还有活、进程在世、用户没叫
+/// 停 → 只是主 agent 这一轮收了，运行没完。
+fn turn_end_is_run_end(stopped: bool, process_alive: bool, has_background_work: bool) -> bool {
+    stopped || !process_alive || !has_background_work
+}
+
+/// 轮结局 → 回报载荷（纯函数）：结局口径与三色点同源
+/// （turn_outcome_tests.rs）——error → failed、length/aborted → failed（黄档
+/// 语义在台账里归 failed 带原因；成功行的模型已有独立列，result_json 保持
+/// 干净）；用户叫停恒按中止（abort 可能落在工具执行间隙，最后一条助手
+/// 消息不带 aborted，不能靠 turn_interrupted 判）。
+fn turn_outcome(turn_error: bool, turn_interrupted: bool, stopped: bool) -> JobOutcome {
+    let reason = if stopped {
+        "输出中断（用户停止）"
+    } else if turn_error {
+        "turn error（模型/接口层错误）"
+    } else if turn_interrupted {
+        "输出中断（length/aborted）"
+    } else {
+        return JobOutcome::ok(None);
+    };
+    JobOutcome::failed("failed", Some(error_json(reason)))
+}
+
+/// 结局送达统一结算路径。046 产出行后处理：摘出本次运行改动的文件（会话
+/// JSONL 内成功的写文件工具调用）并进结果载荷。会话文件可能过 MB 级（read
+/// 结果全量入会话），禁主线程解析——甩后台线程，结算被摘取时间顺延
+///（oneshot 迟到几百 ms 无害）；无 session（未绑/未落盘）原样回报。
+fn deliver(ctx: RunCtx, mut outcome: JobOutcome, file: Option<PathBuf>) {
     let RunCtx { tx, .. } = ctx;
     if let Some(f) = file {
         std::thread::spawn(move || {
             let files = agent_run_files(&f);
-            let mut outcome = outcome;
             outcome.detail = with_files(outcome.detail, files);
             let _ = tx.send(outcome);
         });
     } else {
         let _ = tx.send(outcome);
     }
+}
+
+/// 用户叫停落到在途任务会话（行尾 stop / InputPanel 停止 / 自动化 abort）。
+/// `agent_was_running` = abort **之前**主 agent 是否在跑（abort_stream 会就地
+/// 复位 agent_running，事后读不到）：
+/// - 轮在跑：abort → 轮终照常到账，届时不再因后台活延后，按中止结算；
+/// - 主 agent 空闲、只剩后台活：abort 无轮可掐，不会再有轮终——就地结算。
+///   后台子代理 / 异步任务随会话自行收尾（本次运行不再等它们）。InputPanel
+///   的停止键 / Esc 以轮在跑为前提（空闲态是「发送」），这一臂实际只有行
+///   尾 stop 会走到。
+pub(crate) fn on_stop_requested(
+    chat: &mut Chat,
+    key: &str,
+    agent_was_running: bool,
+    cx: &mut gpui::Context<Chat>,
+) {
+    if agent_was_running {
+        if let Some(ctx) = chat.tasks.pending.get_mut(key) {
+            ctx.stop_requested = true;
+        }
+        return;
+    }
+    let Some(ctx) = chat.tasks.pending.remove(key) else {
+        return;
+    };
+    let file = ctx.rt.as_ref().and_then(|rt| rt.read(cx).file.clone());
+    tasks_log(&format!(
+        "就地结算（用户停止，主 agent 空闲）: task={} run={}",
+        ctx.def_id, ctx.run_id
+    ));
+    deliver(ctx, turn_outcome(false, false, true), file);
+}
+
+/// 唤醒丢失兜底宽限：后台已空、主 agent 空闲之后这么久还没有任何事件，
+/// 收尾轮终就不会再来了（正常链路里后台活结算 → 唤醒续跑轮是毫秒级；
+/// 派发到首轮开跑的启动期也远小于此）。
+const WAKEUP_LOST_GRACE: Duration = Duration::from_secs(60);
+
+/// 在途上下文不会再有轮终的两种情形（纯判定 [`lost_kind`] 的输出）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Lost {
+    /// pi 进程已不在（崩溃 / 会话被关 / 空闲重启挂载）：后台活陪葬。
+    ProcessGone,
+    /// 进程在、后台已空、主 agent 空闲，却迟迟没有收尾轮终——后台活结算
+    /// 的唤醒丢了（例：父会话恰在收轮，completion 被 steer 进已结束的轮）。
+    WakeupLost,
+}
+
+/// 在途上下文是否已等不到轮终（纯判定，单测钉死；后台活查询惰性求值——
+/// 只有轮不在跑、进程在世、空闲过宽限时才需要问）。`busy` = 主 agent 在跑
+/// 或前台 bash 在跑（`!` 开头的任务指令走 rpc bash，没有轮终事件）。
+fn lost_kind(
+    busy: bool,
+    process_alive: bool,
+    idle_for: Duration,
+    has_background_work: impl FnOnce() -> bool,
+) -> Option<Lost> {
+    if busy {
+        return None;
+    }
+    if !process_alive {
+        return Some(Lost::ProcessGone);
+    }
+    (idle_for >= WAKEUP_LOST_GRACE && !has_background_work()).then_some(Lost::WakeupLost)
+}
+
+/// 兜底清扫（调度 tick 每轮调）：在途任务上下文等不到轮终
+/// （[`Lost`] 两种情形）时就地结算——留着就是永久 running（in-flight 不
+/// 出、任务再不被调度）。进程已退出按失败（产出文件照摘，退出前写了什么
+/// 仍可见）；唤醒丢失按末轮结局。pending 为空（常态）零成本。
+pub(crate) fn sweep_lost_sessions(chat: &mut Chat, cx: &mut gpui::Context<Chat>) -> usize {
+    if chat.tasks.pending.is_empty() {
+        return 0;
+    }
+    let mut lost: Vec<(String, Lost)> = Vec::new();
+    for (key, ctx) in chat.tasks.pending.iter() {
+        let Some(rt) = ctx.rt.as_ref() else {
+            continue; // script 派发无 runtime
+        };
+        let (running, alive, idle_for) = {
+            let r = rt.read(cx);
+            (
+                r.agent_running || r.bash_running,
+                r.agent.session.is_some(),
+                r.last_activity.elapsed(),
+            )
+        };
+        let kind = lost_kind(running, alive, idle_for, || {
+            chat.session_has_background_work(key, cx)
+        });
+        if let Some(kind) = kind {
+            lost.push((key.clone(), kind));
+        }
+    }
+    for (key, kind) in &lost {
+        let Some(ctx) = chat.tasks.pending.remove(key) else {
+            continue;
+        };
+        let (file, turn_error, turn_interrupted) = match ctx.rt.as_ref() {
+            Some(rt) => {
+                let r = rt.read(cx);
+                (r.file.clone(), r.turn_error, r.turn_interrupted)
+            }
+            None => (None, false, false),
+        };
+        let outcome = match kind {
+            Lost::ProcessGone => JobOutcome::failed(
+                "failed",
+                Some(error_json("任务会话进程已退出（后台任务未完成）")),
+            ),
+            Lost::WakeupLost => turn_outcome(turn_error, turn_interrupted, ctx.stop_requested),
+        };
+        let why = match kind {
+            Lost::ProcessGone => "任务会话进程已退出",
+            Lost::WakeupLost => "后台已空但收尾轮终未到（唤醒丢失）",
+        };
+        tasks_log(&format!(
+            "兜底结算（{why}）: task={} run={}",
+            ctx.def_id, ctx.run_id
+        ));
+        deliver(ctx, outcome, file);
+    }
+    lost.len()
 }
 
 /// `Chat::on_file_bound`（draft 晋级）：任务会话绑到真实文件 → 迁移在途
@@ -696,6 +860,64 @@ mod tests {
         let capped = with_files(Some("{}".into()), full).unwrap();
         let v: serde_json::Value = serde_json::from_str(&capped).unwrap();
         assert_eq!(v["files"].as_array().unwrap().len(), OUTPUT_FILES_CAP);
+    }
+
+    /// 轮终 ≠ 运行终（pi-flash-63mk）：后台还有活且进程在世、用户没叫停
+    /// → 首个轮终不结算；叫停 / 进程已不在 / 后台已空 → 即运行终。
+    #[test]
+    fn turn_end_is_run_end_only_when_nothing_left() {
+        // 后台子代理还在跑：轮终只是主 agent 收了一轮（2026-12-13 真机：
+        // 派完 3 个后台子代理 11s 后首轮结束，归档文件 10 分钟后才写）
+        assert!(!turn_end_is_run_end(false, true, true));
+        // 后台已空 = 真正收工
+        assert!(turn_end_is_run_end(false, true, false));
+        // 进程已不在：不会再有轮终，等下去就是永久 running → 当场结算
+        assert!(turn_end_is_run_end(false, false, true));
+        // 用户叫停：不等后台活
+        assert!(turn_end_is_run_end(true, true, true));
+    }
+
+    /// 轮结局载荷：与三色点同源 + 用户叫停恒按中止
+    #[test]
+    fn turn_outcome_maps_flags_and_stop() {
+        assert!(turn_outcome(false, false, false).success);
+        let err = turn_outcome(true, false, false);
+        assert!(!err.success);
+        assert!(err.detail.unwrap().contains("turn error"));
+        assert!(
+            turn_outcome(false, true, false)
+                .detail
+                .unwrap()
+                .contains("length/aborted")
+        );
+        // 叫停优先：abort 落在工具执行间隙时 turn_interrupted 不置位
+        let stop = turn_outcome(false, false, true);
+        assert!(!stop.success);
+        assert!(stop.detail.unwrap().contains("用户停止"));
+    }
+
+    /// 兜底清扫判定：轮在跑 / 后台还有活 → 不动；进程已退 → ProcessGone；
+    /// 后台已空且空闲过宽限 → WakeupLost
+    #[test]
+    fn lost_kind_only_when_no_turn_will_come() {
+        let fresh = Duration::from_secs(5);
+        let stale = WAKEUP_LOST_GRACE;
+        // 轮在跑（含前台 bash）：等轮终
+        assert_eq!(lost_kind(true, true, stale, || false), None);
+        // 进程已退出（哪怕账上还有后台活）
+        assert_eq!(
+            lost_kind(false, false, fresh, || true),
+            Some(Lost::ProcessGone)
+        );
+        // 等待期常态：后台有子代理在跑，再久也不动
+        assert_eq!(lost_kind(false, true, stale, || true), None);
+        // 后台刚空、还在宽限内：给唤醒续跑轮留时间
+        assert_eq!(lost_kind(false, true, fresh, || false), None);
+        // 后台已空且过了宽限仍无轮终：唤醒丢失
+        assert_eq!(
+            lost_kind(false, true, stale, || false),
+            Some(Lost::WakeupLost)
+        );
     }
 
     /// 046 产出行：agent 会话文件摘取（pi-link 摘取 + cwd 解析 + 归一去重）

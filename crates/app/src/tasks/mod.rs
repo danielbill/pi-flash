@@ -580,7 +580,8 @@ impl Chat {
     /// 会话时调（aux 弹窗只属于活跃会话——后台任务无弹窗可清，乱清会误
     /// 伤用户会话的在途弹窗）；撤回的排队消息由 RecallInput 按 runtime
     /// 归位（后台任务进自己草稿，不串用户输入框）；该轮照常结算
-    /// （aborted）。脚本任务无 runtime，走 kill 旗标（与超时中止同源，
+    /// （aborted；主 agent 空闲、只剩后台活时不会再有轮终，就地按中止结算
+    /// ——run.rs on_stop_requested）。脚本任务无 runtime，走 kill 旗标（与超时中止同源，
     /// poll 循环看见即提前 kill）。
     pub(crate) fn task_stop_now(&mut self, def_id: &str, cx: &mut Context<Self>) {
         let Some(key) = run::pending_key_for(self, def_id) else {
@@ -598,7 +599,14 @@ impl Chat {
             self.ext_cancel_all(cx);
         }
         if let Some(rt) = rt {
+            // abort 之前的在跑态（abort_stream 就地复位 agent_running，事后
+            // 读不到）
+            let was_running = rt.read(cx).agent_running;
             rt.update(cx, |r, rcx| r.abort_stream(rcx));
+            // 轮终 ≠ 运行终（run.rs on_turn_settled）：停止要落到任务结算——
+            // 轮在跑 = 轮终到达时按中止结算（不再因后台活延后）；主 agent
+            // 空闲只剩后台活 = abort 无轮可掐、不会再有轮终，就地结算
+            run::on_stop_requested(self, &key, was_running, cx);
         } else if let Some(flag) = kill {
             flag.store(true, std::sync::atomic::Ordering::Relaxed);
         }

@@ -297,7 +297,16 @@ impl Chat {
         // 否则阻塞在 ctx.ui.select/confirm 上的 handler 永不返回，prompt 的
         // handled 回执不来，命令相位永远挂着。
         self.ext_cancel_all(cx);
-        self.rt().update(cx, |r, cx| r.abort_stream(cx));
+        let (key, was_running) = self.rt().update(cx, |r, cx| {
+            // abort 之前的在跑态（abort_stream 就地复位 agent_running，事后
+            // 读不到）
+            let was_running = r.agent_running;
+            r.abort_stream(cx);
+            (r.key.clone(), was_running)
+        });
+        // 活跃会话若是在途任务会话（046），停止要落到任务结算；其余会话
+        // pending 无条目，钩子零成本返回
+        crate::tasks::run::on_stop_requested(self, &key, was_running, cx);
         cx.notify();
     }
 

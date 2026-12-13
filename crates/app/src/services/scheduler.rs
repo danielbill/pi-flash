@@ -282,6 +282,11 @@ fn tick(chat: &mut Chat, cx: &mut gpui::Context<Chat>) {
             }
         }
     }
+    // 046 兜底：在途任务上下文等不到轮终的就地结算（进程已退出 / 唤醒
+    // 丢失；轮终永不到 → in-flight 永不出 → 任务再不被调度）；pending 为
+    // 空时零成本。先于 claim：本轮放不出的 in-flight 由结算写台账的
+    // store_changed 信号唤醒下一轮 tick
+    crate::tasks::run::sweep_lost_sessions(chat, cx);
     // tick 级状态面刷新 + 重绘（claim 里可能落了 skipped run；缓存 ≤20 行 µs 级）
     chat.tasks_refresh();
     cx.notify();
