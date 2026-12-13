@@ -6,6 +6,7 @@ use gpui::{MouseButton, SharedString, div, prelude::*, px, rgb};
 
 use crate::Chat;
 use crate::appearance::theme::Theme;
+use crate::ui::WithTip;
 use crate::ui::tokens::align;
 
 pub(crate) use super::psp_row_slot::{pending_row_view, pinned_header_row};
@@ -54,6 +55,14 @@ pub(crate) fn session_row_view(
             }
         });
     let path = info.path.clone();
+    // 行悬停提示（2026-12-13 用户反馈「列表看不见文件编号」）：短 id +
+    // 全路径——按日志/文件名里的编号找会话时不必再靠标题猜。零布局改动。
+    let tip: SharedString = format!(
+        "{} · {}",
+        crate::services::format::short_sid(&info.id),
+        info.path.display()
+    )
+    .into();
     let path_click = path.clone();
     let path_card = path.clone();
     let path_hover = path.clone();
@@ -129,6 +138,7 @@ pub(crate) fn session_row_view(
                 .relative()
                 .group("psrow")
                 .w_full()
+                .with_tip_text(tip)
                 // §5.8：mb 补间距写法废除，真行高 32
                 .h(px(crate::ui::tokens::row::MAIN))
                 .flex()

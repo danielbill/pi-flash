@@ -28,7 +28,7 @@ pub(crate) fn hover_card(
         .hover_card
         .clone()
         .expect("hover_card checked by caller");
-    let mut found: Option<(String, u64, std::time::SystemTime, String)> = None;
+    let mut found: Option<(String, u64, std::time::SystemTime, String, String)> = None;
     for g in &chat.psp.projects {
         if let Some(info) = g.sessions.iter().find(|s| same_path(&s.path, &card.path)) {
             let title = info
@@ -42,11 +42,17 @@ pub(crate) fn hover_card(
                         info.preview.clone()
                     }
                 });
-            found = Some((g.name.clone(), info.message_count, info.modified, title));
+            found = Some((
+                g.name.clone(),
+                info.message_count,
+                info.modified,
+                title,
+                crate::services::format::short_sid(&info.id).to_string(),
+            ));
             break;
         }
     }
-    let Some((prj_name, msgs, modified, title)) = found else {
+    let Some((prj_name, msgs, modified, title, sid)) = found else {
         return div().into_any_element();
     };
     let path = card.path.clone();
@@ -131,6 +137,28 @@ pub(crate) fn hover_card(
             )
         })
         .child(info_row("folder-closed", SharedString::from(prj_name), t))
+        // 会话编号 + 全路径（2026-12-13 用户委派：按编号找会话——日志/文件名
+        // 里就是这截短 id；路径给全，长路径尾部省略）
+        .child(info_row("file-code", SharedString::from(sid), t))
+        .child(
+            // 全路径：长路径尾部省略（info_row 不夹宽，直接往卡宽外顶）
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .mt(px(7.5))
+                .text_size(crate::appearance::ui_size(12.5))
+                .text_color(rgb(t.text_muted))
+                .child(crate::ui::icon("file-text", 15., t.text_muted))
+                .child(
+                    div()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .child(SharedString::from(card.path.display().to_string())),
+                ),
+        )
         .child(info_row(
             "icon-clock-solid",
             // time_ago 已自带「前」后缀（format.rs 的 tf("time.d_ago")）——

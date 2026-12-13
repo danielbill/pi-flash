@@ -144,6 +144,14 @@ pub fn fmt_thousand(n: u64) -> String {
     out
 }
 
+/// 会话短 id（2026-12-13）：会话头部 uuid 取首段——`01a26a02-453d-7159-…`
+/// → `01a26a02`。用在 psp 行悬停提示与右键详情卡：用户按 id 找会话时
+///（日志/排查/交付对照）不再只看得到标题；日志与文件名里的编号也是这一截。
+pub fn short_sid(id: &str) -> &str {
+    let head = id.split('-').next().unwrap_or(id);
+    if head.is_empty() { id } else { head }
+}
+
 /// 会话行相对时间（设计稿 fmtAgo parity）：距今
 /// <5 分钟=「刚刚」；<60 分钟=N分钟；<24 小时=N小时；否则=N天。
 ///
