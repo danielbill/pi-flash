@@ -51,6 +51,23 @@ test("分类：产生外部状态信息的命令永不判刻度", () => {
 	assert.ok(notTick("echo a && grep x f"));
 });
 
+test("分类：前导 cd 前缀剥掉后判本体（会话 01a26e78 教训）", () => {
+	const P = "cd D:/ai_workspace/pi-flash";
+	// 本仓模型的 bash 调用几乎全带 cd 前缀：旧实现要求「恰好一条简单命令」，
+	// `cd … && echo .` 恒为两条 → 零刻度 → 闸从未咬合（实测 10 次全漏）。
+	assert.equal(tick(`${P} && echo ok`), `${P} && echo ok`);
+	assert.equal(tick(`${P} && echo .`), `${P} && echo .`);
+	assert.equal(tick(`${P}; echo .`), `${P}; echo .`);
+	assert.ok(tick(`${P} && true`));
+	assert.ok(tick(`${P} && sleep 20`), "<25s 的 sleep 仍是刻度（≥25s 归 sleep 闸）");
+	// 剥完仍是真工作：不误判
+	assert.ok(notTick(`${P} && ls`));
+	assert.ok(notTick(`${P} && echo a; ls`), "剥前缀后仍是多元素：混真工作不算");
+	assert.ok(notTick("cd"), "裸 cd 本体不是刻度");
+	// 非 cd 的前导元素不剥（`echo a; sleep 20` 仍按旧的「第一个元素」口径放行）
+	assert.ok(notTick("echo a; sleep 20"));
+});
+
 test("分类：边界放行（自限）", () => {
 	assert.ok(notTick("sleep 25s"), "带单位不认（与 sleep 闸同口径）");
 	assert.ok(notTick("sleep .5"), "`.5` 不认");

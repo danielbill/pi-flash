@@ -14,6 +14,10 @@
  * 3. 只看**第一个**顶层元素：`echo a; sleep 30` 放行；
  * 4. 非 Bash 方言（cmd/PowerShell）放行——`until` 循环在那里根本不可用，
  *    拦了也给不出替代做法。
+ * 5. **前导 `cd <path>` 剥掉再判**（2026-12-13 会话 01a26e78 教训）：本仓
+ *    模型的 bash 调用几乎全带 `cd D:/ai_workspace/pi-flash && ` 前缀，
+ *    只认「第一个元素」等于只认 `cd`，闸从未咬合（`cd X && sleep 45` 实测
+ *    放行）。剥前导目录切换 = 解析归位，不是新语义。
  *
  * 自限（这不是沙箱）：<25s 放行；`FOO=1 sleep 30` 放行（首词是赋值）；子 shell /
  * `{…}` / 控制结构不匹配；>10,000 字符或解析失败按整条原文判。
@@ -65,7 +69,7 @@ export function evaluateForegroundSleep(
 
 	const elements =
 		command.length > MAX_PARSED_LENGTH ? [command] : splitTopLevel(command);
-	const first = elements.find((el) => el.trim() !== "");
+	const first = stripLeadingDirChanges(elements).find((el) => el.trim() !== "");
 	if (!first) return null;
 
 	const parsed = parseSleepElement(first);
@@ -87,6 +91,32 @@ export function evaluateForegroundSleep(
 		description,
 		reason: `Blocked: ${description}. ${ADVICE}`,
 	};
+}
+
+/**
+ * 剥掉前导的目录切换元素（`cd <path>` / `pushd <path>`）。
+ *
+ * 本仓模型的 bash 调用几乎全是 `cd <repo> && <真命令>`（AGENTS.md 的写法
+ * 习惯）：不剥这一层，只看「第一个顶层元素」的两道闸（sleep 闸 + noop 刻度
+ * 闸）都只会看到 `cd`，等于全盲——会话 01a26e78 里 10 次 `cd … && echo .`
+ * 一个刻度都没记、`cd … && sleep 45` 直接放行（2026-12-13 实测）。
+ *
+ * 只剥**简单** `cd`/`pushd`（≤2 词）；含重定向之外的子 shell、控制结构、
+ * 赋值前缀一律不剥。全部是 `cd` 时保留最后一条（本体就是它）。
+ */
+export function stripLeadingDirChanges(elements: string[]): string[] {
+	let i = 0;
+	while (i < elements.length - 1 && isDirChangeElement(elements[i] as string)) i++;
+	return elements.slice(i);
+}
+
+/** `cd`/`pushd` 简单命令判定（去重定向 → 首词恰为 cd/pushd 且 ≤2 词）。 */
+function isDirChangeElement(element: string): boolean {
+	const tokens = stripRedirections(tokenize(element));
+	if (tokens.length === 0) return false;
+	const head = unquote(tokens[0] as string).toLowerCase();
+	if (head !== "cd" && head !== "pushd") return false;
+	return tokens.length <= 2;
 }
 
 /** 顶层切分：`;` `\n` `&` `&&` `||` `|` `|&`；引号与 `()`/`{}` 内部不切。 */

@@ -20,13 +20,22 @@
  *    产生外部状态信息的命令永远不算刻度。
  *
  * 自限（照抄时别当沙箱）：只认**单条**简单命令（`echo a; ls` 混了真工作不算）；
+ * **前导 `cd <path>` / `pushd <path>` 先剥掉再判**（2026-12-13 会话 01a26e78：
+ * 模型的每条命令都带 `cd D:/ai_workspace/pi-flash && ` 前缀，不剥则
+ * `cd … && echo .` 恒为“两条” → 一个刻度都不记 → 闸从未咬合）；
  * 重定向剥掉后判定（`echo x > file` 有副作用，理论上算刻度——等待语境下
  * 这是罕见的 marker-file 技巧，误注无害、误拦在第三次才发生）；非 Bash
  * 方言放行；>10,000 字符放行。
  */
 
 import { NOOP_TICK_BLOCK_AT } from "./constants.ts";
-import { splitTopLevel, stripRedirections, tokenize, unquote } from "./sleep-guard.ts";
+import {
+	splitTopLevel,
+	stripLeadingDirChanges,
+	stripRedirections,
+	tokenize,
+	unquote,
+} from "./sleep-guard.ts";
 
 /** 超长命令不再尝试切分（与 sleep 闸同款阈值）：整条原文不判。 */
 const MAX_PARSED_LENGTH = 10_000;
@@ -63,7 +72,7 @@ export function classifyNoopTick(command: string, opts: NoopTickOptions): string
 	const trimmed = command.trim();
 	if (trimmed === "" || trimmed.length > MAX_PARSED_LENGTH) return null;
 
-	const elements = splitTopLevel(trimmed);
+	const elements = stripLeadingDirChanges(splitTopLevel(trimmed));
 	// 只认单条简单命令：`echo a; ls` / `echo a && grep …` 混着真工作，不算刻度
 	if (elements.length !== 1) return null;
 	const tokens = stripRedirections(tokenize(elements[0] as string));

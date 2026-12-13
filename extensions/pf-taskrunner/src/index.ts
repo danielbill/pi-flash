@@ -270,10 +270,10 @@ export default function pfTaskrunner(pi: ExtensionAPI): void {
 	// 注意力低位），custom 消息落请求尾部紧贴用户消息；教训同源：plan_mode
 	// 提醒此前从未到达模型。纪律不变：数据非教学、静态字段零 churn、渲染
 	// 纯函数（running-section.ts 头注）。**变更驱动**：内容与上次已发一致则
-	// 静默，集合变化才注入一条 display:false 消息。**注入点（同日定稿）**：
-	// 变化点主动（任务派发 onStarted / 结算 onSettled 后，sendMessage steer
-	// 通道——轮首求值看不到轮内变化，短任务全程无求值点、模型零感知的
-	// 真机教训）+ 轮首 before_agent_start 兑底（没变化仍静默）。**集合
+	// 静默，集合变化才注入一条 display:false 消息。**注入点**：
+	// 变化点主动（任务派发 onStarted / 结算 onSettled 后，**非唤醒**通道
+	// ——不带走一轮，见 pushRunningTasks 注释的真机教训）
+	// + 轮首 before_agent_start 兑底（没变化仍静默）。**集合
 	// N→0 清空时发一条空壳（content=""）作为清除信号**：PF 面板收到
 	// 即撤下旧快照（2026-12-12 用户令：面板=实况，不残留历史注入）；
 	// 模型侧由 context 钩子滤空壳，不增加噪音。任务结束知会仍由
@@ -282,7 +282,7 @@ export default function pfTaskrunner(pi: ExtensionAPI): void {
 	// **求值点（2026-12-13 定稿：bash 任务与子代理行同频）**——哨兵 = 转录在册
 	// 快照，任何求值点同一条规则：实况 == 在册 → 静默；否则落一条（非空 =
 	// 快照，空集合 = 空壳）。
-	// - 变化点主动（steer）：bash 派发 / 转后台 / 结算；**子代理行落台账**
+	// - 变化点主动（不唤醒）：bash 派发 / 转后台 / 结算；**子代理行落台账**
 	//   （pf-subagents 经 RUNNING_TASKS_CHANGE_EVENT 戳一下——两扩展内存不共享，
 	//   台账是唯一事实源，事件只触发重读）；
 	// - 轮首 before_agent_start 兜底（没变化仍静默）；
@@ -302,16 +302,28 @@ export default function pfTaskrunner(pi: ExtensionAPI): void {
 	const commitRunningTasks = (body: string): void => {
 		onRecord = body || null;
 	};
-	/** 变化点主动注入（steer：快照是状态补充，不负责唤醒——唤醒是
-	 * task-completion 的职责）。 */
+	/** 变化点主动注入（**不唤醒**：纯状态补充，写入转录等下一轮带走）。
+	 *
+	 * 2026-12-13 会话 01a26e78 真机实录：原来用 `deliverAs:"steer"`，而 pi 的
+	 * steer 语义是「当前 assistant 轮的工具调用跑完后、下一次 LLM 调用前
+	 * 投递」——模型刚把活丢到后台就被这条状态消息拽起来多跑一轮，可这一轮
+	 * 没活可干，于是 `echo ok`/`echo .` 空转 10 次。ZCode 同类场景运行期
+	 * 模型流零注入（只有回执 + 终态通知），同模型不空转。
+	 *
+	 * 不带 deliverAs 的语义（agent-session.js）：流式中 → `_pendingCustomMessages`
+	 * 在 turn_end 落盘（不额外唤醒）；空闲时 → 立即 `_appendCustomMessage`。
+	 * 两者都写进转录，下一次 prompt 自然带上——状态消息也从来没有「必须现在
+	 * 就告诉模型」的时效性，它只是补充上下文。
+	 * 唤醒是 task-completion 的职责（任务真结束了，那是有信息增益的事）。 */
 	const pushRunningTasks = (ctx: ExtensionContext): void => {
 		try {
 			const body = planRunningTasks(ctx);
 			if (body === null) return;
-			pi.sendMessage(
-				{ customType: RUNNING_TASKS_CUSTOM_TYPE, display: false, content: body },
-				{ deliverAs: "steer" },
-			);
+			pi.sendMessage({
+				customType: RUNNING_TASKS_CUSTOM_TYPE,
+				display: false,
+				content: body,
+			});
 			commitRunningTasks(body);
 		} catch {
 			// fail-soft：注入失败不影响任务本体（在册未 commit，下次求值重发）

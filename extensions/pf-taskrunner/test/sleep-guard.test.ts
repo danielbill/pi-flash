@@ -48,9 +48,22 @@ test("四条绕过路径：后台符/重定向/注释/数值归一都按 sleep �
 	assert.ok(block("  sleep 30  "));
 });
 
-test("自限：只查第一个顶层元素、非裸 sleep 一律放行", () => {
+test("前导 cd 前缀：剥掉后按本体判（会话 01a26e78 教训）", () => {
+	const P = "cd D:/ai_workspace/pi-flash";
+	// 本仓模型的 bash 调用几乎全带 cd 前缀：不剥则闸恒不咬合（旧行为=MISS）
+	assert.ok(block(`${P} && sleep 45`));
+	assert.ok(block(`${P}; sleep 30`));
+	assert.ok(block(`cd /tmp\nsleep 30`));
+	assert.equal(block(`${P} && sleep 45`)?.seconds, 45);
+	// 剥完首元素仍是真工作：放行（不误伤长命令）
+	assert.ok(allow(`${P} && npm install && sleep 30`));
+	assert.ok(allow(`${P} && ls && sleep 30`));
+	// 阈值以下与裸命令同判
+	assert.ok(allow(`${P} && sleep 5`));
+});
+
+test("自限：剥前导 cd 后只查第一个顶层元素、非裸 sleep 一律放行", () => {
 	assert.ok(allow("echo a; sleep 30"));
-	assert.ok(allow("cd /tmp\nsleep 30"));
 	assert.ok(allow("FOO=1 sleep 30"));
 	assert.ok(allow("/bin/sleep 30"));
 	assert.ok(allow("timeout 40 sleep 30"));

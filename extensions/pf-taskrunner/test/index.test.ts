@@ -336,12 +336,13 @@ test("结算发 task-completion custom message：display:false、appendEntry + t
 		await fake.hooks.get("session_start")?.({ type: "session_start", reason: "startup" }, ctx);
 		const { taskId } = fake.runner.start({ command: nodeEcho("done"), cwd: dir, sessionFile: join(dir, "sess.jsonl") });
 
-		// 派发点注入快照（0→1 变化点，steer——095-2 决策 #16 定稿）：
+		// 派发点注入快照（0→1 变化点，**不唤醒**——steer 会把模型拽起来多跑
+		// 一轮空转，会话 01a26e78 实录）：
 		await waitFor(() => fake.messages.length >= 1);
 		assert.equal(fake.messages[0].message.customType, "pf-running-tasks");
 		assert.equal(fake.messages[0].message.display, false);
 		assert.match(String(fake.messages[0].message.content), new RegExp(taskId));
-		assert.deepEqual(fake.messages[0].options, { deliverAs: "steer" });
+		assert.equal(fake.messages[0].options, undefined, "状态快照不带 deliverAs：写转录等下一轮带走");
 
 		// 结算：completion（triggerTurn）；随后 N→0 发空壳清除信号（实况
 		// 口径：content="" 的 pf-running-tasks，面板收到即撤下旧快照；
@@ -356,7 +357,7 @@ test("结算发 task-completion custom message：display:false、appendEntry + t
 		const hollow = fake.messages[2];
 		assert.equal(hollow.message.customType, "pf-running-tasks", "结算后发空壳清除信号");
 		assert.equal(String(hollow.message.content), "");
-		assert.deepEqual(hollow.options, { deliverAs: "steer" });
+		assert.equal(hollow.options, undefined, "空壳同样不唤醒");
 		assert.equal(fake.entries[0]?.type, "task-settled");
 		assert.equal((fake.entries[0]?.data as { taskId: string }).taskId, taskId);
 		assert.equal(fake.notices.length, 1);
@@ -400,7 +401,7 @@ test("toast 主标签 = description（任务列表同款），级别跟终态走
 	}
 });
 
-test("流式中结算走 steer，不抢当前轮", async () => {
+test("流式中：快照不唤醒，结算 completion 才 steer", async () => {
 	const { dir, cleanup } = makeTmpDir();
 	try {
 		const fake = mountFakePi();
@@ -408,8 +409,17 @@ test("流式中结算走 steer，不抢当前轮", async () => {
 		await fake.hooks.get("session_start")?.({ type: "session_start", reason: "startup" }, ctx);
 		fake.runner.start({ command: nodeEcho("done"), cwd: dir, sessionFile: join(dir, "sess.jsonl") });
 
-		await waitFor(() => fake.messages.length === 1);
-		assert.deepEqual(fake.messages[0].options, { deliverAs: "steer" });
+		// 派发快照：无 options = _pendingCustomMessages → turn_end 落盘，不额外
+		// 唤醒（steer 会强制下一次 LLM 调用，模型无事可做就 echo——01a26e78）。
+		await waitFor(() => fake.messages.length >= 1);
+		assert.equal(fake.messages[0].options, undefined);
+
+		// 结算：completion 走 steer（任务真结束了，有信息增益）；快照仍不唤醒。
+		await waitFor(() => fake.messages.length === 3);
+		const completion = fake.messages[1];
+		assert.equal(completion.message.customType, "task-completion");
+		assert.deepEqual(completion.options, { deliverAs: "steer" }, "流式中结算走 steer，不抢当前轮");
+		assert.equal(fake.messages[2].options, undefined);
 	} finally {
 		cleanup();
 	}
@@ -440,7 +450,7 @@ test("子代理行变化点：派发即推、结算递减、N→0 发空壳清�
 		assert.equal(fake.messages.length, 1, "派发即推（与 bash onStarted 同一个变化点）");
 		assert.equal(fake.messages[0].message.customType, RUNNING_TASKS_CUSTOM_TYPE);
 		assert.equal(fake.messages[0].message.display, false);
-		assert.deepEqual(fake.messages[0].options, { deliverAs: "steer" }, "快照走 steer，不负责唤醒");
+		assert.equal(fake.messages[0].options, undefined, "快照不唤醒，只写转录");
 		assert.match(runningBodies(fake)[0] ?? "", /sub-1 \[搜中文光计算动态\] 东财财经专员/);
 
 		subs.started({
@@ -467,7 +477,7 @@ test("子代理行变化点：派发即推、结算递减、N→0 发空壳清�
 		assert.equal(hollow.message.customType, RUNNING_TASKS_CUSTOM_TYPE);
 		assert.equal(hollow.message.content, "", "空壳 = 清除信号");
 		assert.equal(hollow.message.display, false);
-		assert.deepEqual(hollow.options, { deliverAs: "steer" });
+		assert.equal(hollow.options, undefined, "空壳不唤醒");
 
 		// 幂等门挡下的重复结算：不落行 → 不戳 → 零消息
 		subs.settled({ childId: "sub-2", childSessionFile: child("c2.jsonl"), stopReason: "completed" });
@@ -542,7 +552,7 @@ test("开机对账：转录尾部的滞留快照 → session_start 立即发空�
 		assert.equal(stale.messages.length, 1, "开机即撤下滞留快照，不必等首轮");
 		assert.equal(stale.messages[0].message.customType, RUNNING_TASKS_CUSTOM_TYPE);
 		assert.equal(stale.messages[0].message.content, "");
-		assert.deepEqual(stale.messages[0].options, { deliverAs: "steer" });
+		assert.equal(stale.messages[0].options, undefined, "开机对账不唤醒");
 
 		// 全新会话 / 转录尾部已是空壳：零消息
 		assert.equal((await start([{ type: "message", message: { role: "user" } }])).messages.length, 0);
