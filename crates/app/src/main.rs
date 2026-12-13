@@ -454,6 +454,13 @@ pub(crate) fn shutdown_for_close(chat: &mut Chat, window: &Window) {
         h: f64::from(b.size.height),
         maximized: window.is_maximized(),
     });
+    // 015 已阅线兜底：退出时仍停在系统消息面板 = 面板随进程关闭——
+    // 补刷已阅线（mark_close 即刻落盘）。已阅线原本只在「切走面板」一处
+    // 刷（apply_dock_panel），而启动固定回项目面板不恢复 dock，漏刷时
+    // 打开期间看过的消息下次启动全部重新计未读（红点每次启动复现）。
+    if matches!(chat.layout.dock_panel, crate::DockPanel::SystemMsg) {
+        chat.sys_msgs.mark_close();
+    }
     chat.persist_ui();
     // 001-S4：窗口尺寸快照进 hub.state()（可重建，仅观测；不落盘不投影）
     crate::services::pf_state::publish_window(
