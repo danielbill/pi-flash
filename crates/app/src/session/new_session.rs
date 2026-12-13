@@ -184,14 +184,15 @@ fn logo_backdrop(
 
 /// 欢迎语：「Hi，打算让我做点什么？」——zcode 参考图问候语同款关系（中心
 /// 37%，压水印下半部）：加大字号、斜体；字体族 = 文档字体槽位（用户定稿：
-/// 脱离内置 mono，italic 由回退链合成）。文案由调用方给（插件定制页可注入）。
+/// 脱离内置 mono，italic 由回退链合成）；色 = 主题 accent（用户定稿：弃正文
+/// 黑改主题色）。文案由调用方给（插件定制页可注入）。
 fn heading(t: &'static crate::appearance::theme::Theme, text: &str) -> AnyElement {
     div()
         .text_size(crate::appearance::ui_size(40.))
         .font_family(crate::appearance::file_font().family)
         .italic()
         .font_weight(gpui::FontWeight::SEMIBOLD)
-        .text_color(rgb(t.text))
+        .text_color(rgb(t.accent))
         .child(SharedString::from(text.to_string()))
         .into_any_element()
 }
