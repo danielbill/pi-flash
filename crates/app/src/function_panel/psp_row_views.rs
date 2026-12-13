@@ -6,11 +6,10 @@ use gpui::{MouseButton, SharedString, div, prelude::*, px, rgb};
 
 use crate::Chat;
 use crate::appearance::theme::Theme;
-use crate::tasks::agent::ledger::AgentCarrier;
 use crate::ui::tokens::align;
 
-use super::psp_row_slot::session_status_slot;
 pub(crate) use super::psp_row_slot::{pending_row_view, pinned_header_row};
+use super::psp_row_slot::{session_live_flags, session_status_slot};
 
 /// 会话行：15px 状态槽（运行=旋转圈 / 未读=绿点 / 空）+ 标题；右键详情卡。
 /// `shift` = 所属项目块的避让位移（020 拖拽：整组随头行一起平移让位）。
@@ -39,43 +38,9 @@ pub(crate) fn session_row_view(
         .active_file
         .as_deref()
         .is_some_and(|f| crate::services::workspace::same_path(f, &info.path));
-    // 运行态**每帧现算**：v54 把它缓存进 chat.running_files，而那份缓存的唯一
-    // 写入点是 SessionEvent::Changed 订阅（只在进程退出 / 手动压缩 / 换工具预设
-    // 时发），正常一轮的 AgentStart/AgentSettled/AgentEnd 都不发 Changed →
-    // 缓存恒空，状态槽的旋转圈再也不出现。回到渲染期直接扫常驻 runtime。
-    // 比较用 same_path（大小写不敏感）：pi 自报的会话路径可能带它自拼的
-    // group 大小写形态，Path 的 == 区分大小写会永假（转圈消失的真机回归）
-    let running = chat.pool.runtimes.values().any(|rt| {
-        let r = rt.read(cx);
-        r.file
-            .as_deref()
-            .is_some_and(|f| crate::services::workspace::same_path(f, &info.path))
-            && (r.agent_running || r.state.as_ref().is_some_and(|s| s.is_streaming))
-    });
-    // 后台会话押着未兑现的阻塞扩展请求（#问题卡不弹徽标；与 pool PARKED
-    // 队列一一对应）。键用 path 判等：绑卡前 key 即会话路径。只数阻塞件
-    // （is_blocking）——fire-and-forget（notify/setStatus/…）只是状态重放，
-    // 不代表「在等你回答」：旧口径整个 ext_queue 非空就点亮，轮询/监控
-    // 类服务会话 park 期间猛发 setStatus，橙点常亮且切回也不消
-    let awaiting = chat.pool.runtimes.values().any(|rt| {
-        let r = rt.read(cx);
-        r.ext_queue.iter().any(|q| q.req.method.is_blocking())
-            && crate::services::workspace::same_path(std::path::Path::new(&r.key), &info.path)
-    });
-    // 后台任务运行中（095-1）：台账投影（index.rs 缓存，渲染层查表零读盘）——
-    // 轮歇（无转圈）但还有活，状态槽顶 monitor-play 标记
-    let bg_tasks = chat
-        .agent_tasks
-        .index
-        .count_by(&info.path, AgentCarrier::Shell)
-        > 0;
-    // 子代理运行中（044-3 + 决策 #22）：同一张台账的 subagent 载体行——
-    // 跨会话、跨重启诚实（不再扫池：未打开/退役会话不再盲区）
-    let subagent = chat
-        .agent_tasks
-        .index
-        .count_by(&info.path, AgentCarrier::Subagent)
-        > 0;
+    // 活态四旗（轮在飞/押阻塞请求/后台任务/子代理）：psp 行与系统消息
+    // 面板 agent 任务行共用的同一份算法（口径注释随迁 session_live_flags）
+    let (running, awaiting, bg_tasks, subagent) = session_live_flags(chat, &info.path, cx);
     let title: SharedString = info
         .name
         .clone()

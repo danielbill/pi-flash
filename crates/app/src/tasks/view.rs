@@ -18,6 +18,7 @@ use crate::Chat;
 use crate::appearance::theme::{Theme, theme};
 use crate::appearance::ui_size;
 use crate::editor::markdown::MONO_FAMILY;
+use crate::function_panel::psp_row_slot::session_status_mark;
 use crate::i18n::{tf, tr};
 use crate::services::format::fmt_msg_time;
 use crate::tasks::DefRow;
@@ -576,11 +577,15 @@ fn tasks_detail(
 pub(crate) fn run_log_row(
     gi: usize,
     id_prefix: &str,
+    chat: &Chat,
     r: &TaskRun,
     title: &str,
     open_path: Option<&PathBuf>,
     files: &[String],
     dim: bool,
+    // agent 任务行的会话活态四旗（轮在飞/押请求/后台任务/子代理，
+    // session_live_flags 现算）；None = 脚本任务行（无会话，维持结果点）
+    live: Option<(bool, bool, bool, bool)>,
     weak: &gpui::WeakEntity<Chat>,
     t: &'static Theme,
 ) -> AnyElement {
@@ -609,7 +614,12 @@ pub(crate) fn run_log_row(
                 .flex()
                 .items_center()
                 .gap(px(crate::ui::tokens::space::SP4))
-                // 结果点（hover 摘要同前；状态语义色不随 dim 变灰）
+                // 状态槽（hover 摘要同前；状态语义色不随 dim 变灰）：agent
+                // 任务行（有会话）复用会话列表状态链 session_status_mark
+                // ——押请求/转圈/后台任务/子代理等活态优先，链尾落回结果
+                // 点 run_slot（历史行不丢结果色）；脚本任务行无会话，维持
+                // 结果点（2026-12 用户令：仅限 agent 任务）。活态标记直接
+                // 居中在本槽容器（MD 盒），几何字面量全部留在共用函数内
                 .child(
                     div()
                         .id(dot_id)
@@ -617,7 +627,16 @@ pub(crate) fn run_log_row(
                         .flex_none()
                         .flex()
                         .items_center()
-                        .when_some(run_slot(r, t), |d, s| d.child(s))
+                        .justify_center()
+                        .child(match live.zip(open_path.as_deref()) {
+                            Some(((running, awaiting, bg, sub), sp)) => {
+                                session_status_mark(chat, sp, running, awaiting, bg, sub, t)
+                                    .unwrap_or_else(|| {
+                                        run_slot(r, t).unwrap_or_else(|| div().into_any_element())
+                                    })
+                            }
+                            None => run_slot(r, t).unwrap_or_else(|| div().into_any_element()),
+                        })
                         .with_tip_text(run_tip(r)),
                 )
                 // 一行：名正常色（日志=历史，不随任务启停变灰，2026-11-22
@@ -752,11 +771,14 @@ fn run_log_panel(
             children.push(run_log_row(
                 gi,
                 "task-log",
+                chat,
                 r,
                 title,
                 open_path.as_ref(),
                 files,
                 false,
+                // 任务页日志区 = 历史日志，不查会话活态（结果点）
+                None,
                 &weak_rows,
                 t,
             ));

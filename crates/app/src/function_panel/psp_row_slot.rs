@@ -11,18 +11,151 @@ use crate::ui::WithTip;
 use crate::ui::tokens::align;
 use crate::ui::{icon, spark_spinner};
 
-/// 会话行状态槽（15px）：常态 = 转圈/后台任务标记/彩点/空；悬停换成置顶
-/// 钮（020 会话置顶 ①；MD 档中性色）。**任何行都不常显 pin**——置顶组行
-/// 也不例外（2026-10-18 二改：常显 pin 白占状态槽，转圈/彩点看不到）。悬停
-/// 态图标随置顶态翻转：未置顶 = pin（置顶）、已置顶 = pin-off（取消置顶）。
-/// pin 钮只在可见时存在（tracked hover 态门控），不可见的钮不拦截点击
-/// ——状态槽那 15px 未悬停时要留给以后可能的槽位交互。
+/// 会话活态四旗（psp 行与系统消息行共用，渲染期现算；session_row_view
+/// 原内联口径原样搬移）：①轮在飞/流式中——**每帧现算**，v54 曾缓存进
+/// chat.running_files，但那份缓存的唯一写入点是 SessionEvent::Changed 订
+/// 阅（只在进程退出/手动压缩/换工具预设时发），正常一轮的
+/// AgentStart/AgentSettled/AgentEnd 都不发 Changed → 缓存恒空转圈消失，
+/// 故必须渲染期扫常驻池；比较用 same_path（大小写不敏感）：pi 自报的会
+/// 话路径可能带它自拼的 group 大小写形态，Path 的 == 区分大小写会永假
+/// （转圈消失的真机回归）②押未兑现的**阻塞**扩展请求（#问题卡不弹徽
+/// 标；与 pool PARKED 队列一一对应；只数 blocking 件——fire-and-forget
+/// （notify/setStatus/…）只是状态重放，旧口径整个 ext_queue 非空就点
+/// 亮，轮询/监控类服务会话 park 期间猛发 setStatus，橙点常亮且切回也
+/// 不消）③后台任务运行中（095-1 台账投影 index.rs 缓存，渲染层查表零
+/// 读盘）④子代理运行中（044-3 + 决策 #22，跨会话跨重启诚实，不再扫
+/// 池：未打开/退役会话不再盲区）。
+pub(crate) fn session_live_flags(
+    chat: &Chat,
+    path: &std::path::Path,
+    cx: &gpui::Context<Chat>,
+) -> (bool, bool, bool, bool) {
+    let running = chat.pool.runtimes.values().any(|rt| {
+        let r = rt.read(cx);
+        r.file
+            .as_deref()
+            .is_some_and(|f| crate::services::workspace::same_path(f, path))
+            && (r.agent_running || r.state.as_ref().is_some_and(|s| s.is_streaming))
+    });
+    let awaiting = chat.pool.runtimes.values().any(|rt| {
+        let r = rt.read(cx);
+        r.ext_queue.iter().any(|q| q.req.method.is_blocking())
+            && crate::services::workspace::same_path(std::path::Path::new(&r.key), path)
+    });
+    let bg_tasks = chat
+        .agent_tasks
+        .index
+        .count_by(path, crate::tasks::agent::ledger::AgentCarrier::Shell)
+        > 0;
+    let subagent = chat
+        .agent_tasks
+        .index
+        .count_by(path, crate::tasks::agent::ledger::AgentCarrier::Subagent)
+        > 0;
+    (running, awaiting, bg_tasks, subagent)
+}
+
+/// 会话状态链标记（psp 行与系统消息面板 agent 任务行共用；自
+/// session_status_slot 常显层切出，消费方勿另搓优先链）。链尾无标记 =
+/// None：psp 槽画空，系统消息 agent 行落回任务结果点 run_slot（历史行
+/// 不丢结果色）。
 ///
 /// 优先链（2026-12 用户定夺：活动态整体压过终态色点）：awaiting 橙 >
 /// 转圈 > 后台任务标记 > 子代理标记 > 红 > 黄 > 青。转圈/后台任务/
 /// 子代理互斥由序天然保证：轮在飞时转圈已表达「活着」，轮歇时后台
 /// 任务顶上来；后台任务外延包含子代理（m00441：同时在跑只显后台
 /// 任务），子代理只在无后台任务而有派发在飞时顶上来。
+pub(crate) fn session_status_mark(
+    chat: &Chat,
+    path: &std::path::Path,
+    running: bool,
+    awaiting: bool,
+    bg_tasks: bool,
+    subagent: bool,
+    t: &'static Theme,
+) -> Option<gpui::AnyElement> {
+    if awaiting {
+        // 橙 = 后台会话阻塞请求等你回答（#问题卡不弹）：agent 其实挂着在
+        // 等 select，转圈是骗人的——此态优先级最高，盖过转圈/错误/未读
+        Some(
+            div()
+                .size(px(7.))
+                .rounded_full()
+                .bg(rgb(crate::appearance::theme::ATTENTION))
+                .into_any_element(),
+        )
+    } else if running {
+        Some(spark_spinner(15., t.accent))
+    } else if bg_tasks {
+        // 后台任务运行中（095-1）：agent 轮歇了但台账还有 running 行
+        // （等完成通知的间隙）——不标出来就像已经收工。图标 = fn bar
+        // 【后台任务】钮同款 monitor-play（用户 2026-11-30 定）；色走
+        // accent（registry::status_color 的运行语义色）；tip 可点穿
+        Some(
+            div()
+                .id("bg-task-mark")
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .with_tip("psp.bg_tasks")
+                .child(icon("monitor-play", crate::ui::tokens::icon::SM, t.accent))
+                .into_any_element(),
+        )
+    } else if subagent {
+        // 子代理运行中（044-3）：内存账本（pi 事件流投影，零读盘）。图标
+        // = fn bar【子代理】钮同款 bot；色 accent 同后台任务标记；tip 可
+        // 点穿。与后台任务互斥由优先链保证（外延包含，见函数头）
+        Some(
+            div()
+                .id("subagent-mark")
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .with_tip("psp.subagents")
+                .child(icon("bot", crate::ui::tokens::icon::SM, t.accent))
+                .into_any_element(),
+        )
+    } else if chat.psp.turn_errors.contains(path) {
+        // 红 = 外部错误/崩溃（t.danger，§6 danger 系唯一表达）
+        Some(
+            div()
+                .size(px(7.))
+                .rounded_full()
+                .bg(rgb(t.danger))
+                .into_any_element(),
+        )
+    } else if chat.psp.turn_warnings.contains(path) {
+        // 黄 = 内部中断（上限截断/中止）
+        Some(
+            div()
+                .size(px(7.))
+                .rounded_full()
+                .bg(rgb(crate::appearance::theme::WARN))
+                .into_any_element(),
+        )
+    } else if chat.psp.unread.contains(path) {
+        // 青蓝 = 完成通知（绿色退出通知语义，仅表达正确性）
+        Some(
+            div()
+                .size(px(7.))
+                .rounded_full()
+                .bg(rgb(crate::appearance::theme::NOTICE))
+                .into_any_element(),
+        )
+    } else {
+        None
+    }
+}
+
+/// 会话行状态槽（15px）：常态 = 状态链标记（session_status_mark）或空；
+/// 悬停换成置顶钮（020 会话置顶 ①；MD 档中性色）。**任何行都不常显 pin**
+/// ——置顶组行也不例外（2026-10-18 二改：常显 pin 白占状态槽，转圈/彩点
+/// 看不到）。悬停态图标随置顶态翻转：未置顶 = pin（置顶）、已置顶 =
+/// pin-off（取消置顶）。pin 钮只在可见时存在（tracked hover 态门控），
+/// 不可见的钮不拦截点击——状态槽那 15px 未悬停时要留给以后可能的槽位
+/// 交互。优先链见 session_status_mark。
 pub(crate) fn session_status_slot(
     chat: &Chat,
     path: &std::path::Path,
@@ -48,71 +181,10 @@ pub(crate) fn session_status_slot(
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(if awaiting {
-                        // 橙 = 后台会话阻塞请求等你回答（#问题卡不弹）：
-                        // agent 其实挂着在等 select，转圈是骗人的——此态
-                        // 优先级最高，盖过转圈/错误/未读
-                        div()
-                            .size(px(7.))
-                            .rounded_full()
-                            .bg(rgb(crate::appearance::theme::ATTENTION))
-                            .into_any_element()
-                    } else if running {
-                        spark_spinner(15., t.accent)
-                    } else if bg_tasks {
-                        // 后台任务运行中（095-1）：agent 轮歇了但台账还有
-                        // running 行（等完成通知的间隙）——不标出来就像
-                        // 已经收工。图标 = fn bar【后台任务】钮同款
-                        // monitor-play（用户 2026-11-30 定）；色走 accent
-                        // （registry::status_color 的运行语义色）；tip 可
-                        // 点穿（不拦点击，点行仍开会话）
-                        div()
-                            .id("bg-task-mark")
-                            .size_full()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .with_tip("psp.bg_tasks")
-                            .child(icon("monitor-play", crate::ui::tokens::icon::SM, t.accent))
-                            .into_any_element()
-                    } else if subagent {
-                        // 子代理运行中（044-3）：内存账本（pi 事件流投影，
-                        // 零读盘）。图标 = fn bar【子代理】钮同款 bot；色
-                        // accent 同后台任务标记；tip 可点穿。与后台任务
-                        // 互斥由优先链保证（外延包含，见函数头）
-                        div()
-                            .id("subagent-mark")
-                            .size_full()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .with_tip("psp.subagents")
-                            .child(icon("bot", crate::ui::tokens::icon::SM, t.accent))
-                            .into_any_element()
-                    } else if chat.psp.turn_errors.contains(path) {
-                        // 红 = 外部错误/崩溃（t.danger，§6 danger 系唯一表达）
-                        div()
-                            .size(px(7.))
-                            .rounded_full()
-                            .bg(rgb(t.danger))
-                            .into_any_element()
-                    } else if chat.psp.turn_warnings.contains(path) {
-                        // 黄 = 内部中断（上限截断/中止）
-                        div()
-                            .size(px(7.))
-                            .rounded_full()
-                            .bg(rgb(crate::appearance::theme::WARN))
-                            .into_any_element()
-                    } else if chat.psp.unread.contains(path) {
-                        // 青蓝 = 完成通知（绿色退出通知语义，仅表达正确性）
-                        div()
-                            .size(px(7.))
-                            .rounded_full()
-                            .bg(rgb(crate::appearance::theme::NOTICE))
-                            .into_any_element()
-                    } else {
-                        div().into_any_element()
-                    }),
+                    .child(
+                        session_status_mark(chat, path, running, awaiting, bg_tasks, subagent, t)
+                            .unwrap_or_else(|| div().into_any_element()),
+                    ),
             )
         })
         .when(hovered, |d| {

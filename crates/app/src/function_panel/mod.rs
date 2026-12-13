@@ -91,7 +91,7 @@ pub(crate) fn dock(
             .flex()
             .flex_col()
             .bg(rgb(t.nav))
-            .child(sysmsgs::sysmsg_view(chat, weak.clone()))
+            .child(sysmsgs::sysmsg_view(chat, weak.clone(), cx))
             .into_any_element();
     }
     // 020-1 整合面板：会话列表(上) + 文件树(下)，默认 50/50；分隔线拖拽

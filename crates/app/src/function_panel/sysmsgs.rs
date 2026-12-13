@@ -15,7 +15,13 @@ use crate::appearance::ui_size;
 use crate::i18n::tr;
 use crate::tasks::view::run_log_row;
 
-pub(crate) fn sysmsg_view(chat: &mut Chat, weak: gpui::WeakEntity<Chat>) -> gpui::AnyElement {
+use super::psp_row_slot::session_live_flags;
+
+pub(crate) fn sysmsg_view(
+    chat: &mut Chat,
+    weak: gpui::WeakEntity<Chat>,
+    cx: &gpui::Context<Chat>,
+) -> gpui::AnyElement {
     let t = T();
     let last_close = chat.sys_msgs.last_close;
     // 行数据预解析（run_log_panel 同款：结果点/开话路径/产出文件全预解析，
@@ -61,14 +67,23 @@ pub(crate) fn sysmsg_view(chat: &mut Chat, weak: gpui::WeakEntity<Chat>) -> gpui
                         .collect::<Vec<String>>()
                 })
                 .unwrap_or_default();
+            // agent 任务行（有会话）现算活态四旗（轮在飞/押请求/后台任务/
+            // 子代理），喂给 run_log_row 走会话列表状态链；脚本任务行无会
+            // 话，live = None 维持结果点（2026-12 用户令：仅限 agent 任务）
+            let live = r
+                .session_path
+                .as_deref()
+                .map(|sp| session_live_flags(chat, std::path::Path::new(sp), cx));
             children.push(run_log_row(
                 gi,
                 "sysmsg",
+                chat,
                 r,
                 title,
                 r.session_path.as_deref().map(PathBuf::from).as_ref(),
                 &files,
                 *dim,
+                live,
                 &weak,
                 t,
             ));
