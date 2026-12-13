@@ -268,7 +268,10 @@ const stamp = (p) => {
     DefaultPackageManager.prototype.resolveExtensionSources = async function (sources, options) {
       const list = Array.isArray(sources) ? sources.map(String) : [];
       const sm = this.settingsManager;
-      const scheme = (s) => (/^([a-z]+):/i.exec(s)?.[1] ?? "local").toLowerCase();
+      // 方案名仅供排查（一眼看出清单里还有没有 git:/npm: 临时源）。
+      // 注意 `c:\...` 这类盘符也会命中 `^[a-z]+:`，必须先当本地路径排掉。
+      const scheme = (s) =>
+        /^[a-z]:[\\/]/i.test(s) ? "local" : (/^([a-z]+):/i.exec(s)?.[1] ?? "local").toLowerCase();
       // 键用**排序后**的清单：PF 侧清单来自哈希集合，顺序可变，顺序不影响结果。
       // 临时源（git:/npm:）装到 agentDir/tmp/extensions，其指纹一并计入。
       const key = list.length
