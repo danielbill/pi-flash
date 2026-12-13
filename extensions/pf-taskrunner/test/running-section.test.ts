@@ -20,7 +20,7 @@ import pfTaskrunner, { taskrunnerDiagnostics } from "../src/index.ts";
 import { TaskLedger } from "../src/ledger.ts";
 import { ledgerPathForSession } from "../src/paths.ts";
 import {
-	fmtElapsed,
+	secsOf,
 	clipSummary,
 	evalRunningTasksSection,
 	foldSubagentRows,
@@ -70,32 +70,29 @@ test("renderRunningTasks: bash 组升序、全 taskId、单空格分隔、已跑
 	const lines = out.split("\n");
 	assert.deepEqual(lines, [
 		"  <bash>",
-		`    task_aaaabbbb-1111-2222-3333-444455556666 [13m] cargo build --release`,
-		`    task_eeeeffff-1111-2222-3333-444455556666 [7m] python capture.py`,
+		`    task_aaaabbbb-1111-2222-3333-444455556666 [780s] cargo build --release`,
+		`    task_eeeeffff-1111-2222-3333-444455556666 [420s] python capture.py`,
 		"  </bash>",
 	]);
 });
 
-test("fmtElapsed: 19s / 1m59s / 2m（整分不带 0s）/ 1h05m；负数归 0", () => {
-	assert.equal(fmtElapsed(0), "0s");
-	assert.equal(fmtElapsed(19_000), "19s");
-	assert.equal(fmtElapsed(59_999), "59s");
-	assert.equal(fmtElapsed(60_000), "1m");
-	assert.equal(fmtElapsed(119_000), "1m59s");
-	assert.equal(fmtElapsed(120_000), "2m");
-	assert.equal(fmtElapsed(445_000), "7m25s");
-	assert.equal(fmtElapsed(3_930_000), "1h05m");
-	assert.equal(fmtElapsed(-5_000), "0s");
+test("secsOf: 取整到秒；负数归 0（时钟回拨不泄漏）", () => {
+	assert.equal(secsOf(0), 0);
+	assert.equal(secsOf(19_000), 19);
+	assert.equal(secsOf(19_999), 19);
+	assert.equal(secsOf(152_000), 152);
+	assert.equal(secsOf(3_600_000), 3600);
+	assert.equal(secsOf(-5_000), 0);
 });
 
-test("行首时钟：`[已跑/cap]`；未声明 timeout 时只有 `[已跑]`", () => {
+test("行首时钟：`[已跑/cap]` 秒数同单位；未声明 timeout 时只有 `[已跑s]`", () => {
 	// 会话 01a26f10 原景：19s 前刚派，cap 2m —— 这对数字直接告诉模型“才刚开始，别重派”
 	const base = NOW - 19_000;
 	const explicit = { ...shellRow("task_cap", base, "bash scripts/check_arch.sh"), timeoutMs: 120_000 };
-	assert.equal(renderRunningTasks([explicit], [], NOW).split("\n")[1], "    task_cap [19s/2m] bash scripts/check_arch.sh");
+	assert.equal(renderRunningTasks([explicit], [], NOW).split("\n")[1], "    task_cap [19/120s] bash scripts/check_arch.sh");
 	// 接近撞 cap：一眼看出快被杀（不需要模型自己做除法）
 	const near = { ...shellRow("task_near", NOW - 105_000, "cargo build"), timeoutMs: 120_000 };
-	assert.equal(renderRunningTasks([near], [], NOW).split("\n")[1], "    task_near [1m45s/2m] cargo build");
+	assert.equal(renderRunningTasks([near], [], NOW).split("\n")[1], "    task_near [105/120s] cargo build");
 	// 走默认锅盖（未报 timeout）：不写 /cap
 	const noCap = renderRunningTasks([shellRow("task_nocap", base, "cargo build")], [], NOW).split("\n")[1];
 	assert.equal(noCap, "    task_nocap [19s] cargo build");
@@ -465,7 +462,7 @@ test("evalRunningTasksSection: bash + 台账 subagent 混合投影", () => {
 			sessionFile,
 			NOW,
 		);
-		assert.ok(out.includes("task_eval-1 [10m] python capture.py --pages 200"));
+		assert.ok(out.includes("task_eval-1 [600s] python capture.py --pages 200"));
 		assert.ok(out.includes("sub-5 subagent"));
 	} finally {
 		tmp.cleanup();

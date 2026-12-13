@@ -22,8 +22,9 @@
  * 1. **数据非教学**：只写事实行（id / 已跑 / cap / 摘要），零指令性文案——
  *    消息让模型“看见状态”，不是命令它做任何事（095-1 删 background_wait 节
  *    的教训划界：那次删的是教学，本模块是数据）；
- * 2. **事实字段零 churn**：id、命令摘要、cap 恒不变；**已跑时长用精确值**
- *    （`[1m45s/2m]`，2026-12-13 用户定案：分桶 `(<1m, cap 2m)` 读不懂）——
+ * 2. **事实字段零 churn**：id、命令摘要、cap 恒不变；**已跑时长用精确秒数**
+ *    （`[152/600s]`，2026-12-13 用户定案：分桶 `(<1m, cap 2m)` 读不懂；
+ *    `[1m45s/2m]` 两侧单位不一还要换算，统一成秒）——
  *    同一时刻多次渲染恒同输出，跨回合会变（代价见下）；
  * 3. **渲染为纯函数**：`renderRunningTasks(shellRows, subRows, now)` 无 IO、
  *    不读时钟（`now` 由调用方取 `Date.now()` 传入），同参恒同输出。
@@ -33,8 +34,9 @@
  * 到 2 行（脚本输出被它自己写的 `tail` 缓冲住），判定“没动静”，于是把同一个
  * 脚本**又派了一遍**——两个 120s 任务并行撞 cap 被杀，白烧 125s 墙钟。
  * 旧快照只有 id + 命令，「在动」与「死了」对模型不可区分；而它能用来判断的
- * 静态可比量只有「跑了多久 vs 上限多久」。两个数直接写成 `已跑/cap`（不再是
- * 分桶 + `cap` 字样）：`2m` 这种比例写法模型天然会读，也不用记 jargon。
+ * 静态可比量只有「跑了多久 vs 上限多久」。两个数直接写成同单位的 `已跑/cap`
+ * 秒数（`[152/600s]`）：与 bash 的 `timeout` 参数同单位，模型用秒声明、用秒
+ * 读回，不用换算就能看出离上限还剩多少。
  * **不渲染 outputBytes**：管道缓冲下它恒定（本次会话从头到尾 38 B），
  * 既不是活性信号又每轮都变。
  *
@@ -161,25 +163,19 @@ export type RunningShellRow = Pick<TaskSnapshot, "taskId" | "command" | "started
 	timeoutMs?: number;
 };
 
-/** 已跑时长（整数秒，不报毫秒）：`19s` / `1m59s` / `1h05m`。
- * 与 `fmtDuration` 区别：那个要保留小数/毫秒（回执看耗时），这里看“开了多久”，
- * 只到秒就够（也更短）。 */
-export function fmtElapsed(ms: number): string {
-	const total = Math.max(0, Math.floor(ms / 1000));
-	if (total < 60) return `${total}s`;
-	const m = Math.floor(total / 60);
-	const s = total % 60;
-	if (m < 60) return s === 0 ? `${m}m` : `${m}m${s.toString().padStart(2, "0")}s`;
-	const h = Math.floor(m / 60);
-	const mm = m % 60;
-	return mm === 0 ? `${h}h` : `${h}h${mm.toString().padStart(2, "0")}m`;
+/** 整数秒（不报毫秒）。行首时钟两侧同单位，模型不用做单位换算。 */
+export function secsOf(ms: number): number {
+	return Math.max(0, Math.floor(ms / 1000));
 }
 
-/** 行首时钟：`[已跑/cap]`；未声明 timeout 时只有 `[已跑]`。
- * 2026-12-13 用户定案：`(<1m, cap 2m)` 读不懂，换成 `[1m45s/2m]` 这种比例写法。 */
+/** 行首时钟：`[已跑/cap]` 秒数同单位（`[152/600s]`）；未声明 timeout 时只写
+ * `[152s]`。2026-12-13 用户定案：分桶 `(<1m, cap 2m)` 读不懂、`[1m45s/2m]`
+ * 两侧不同单位还要换算，统一成秒——与 bash 工具 `timeout` 参数同单位（模型
+ * 用秒声明、用秒读回，零换算），且一对数字直接看出离上限还剩多少。 */
 function fmtClock(startedAt: number, now: number, timeoutMs: number | undefined): string {
-	const elapsed = fmtElapsed(now - startedAt);
-	return timeoutMs === undefined ? `[${elapsed}]` : `[${elapsed}/${fmtElapsed(timeoutMs)}]`;
+	const elapsed = secsOf(now - startedAt);
+	if (timeoutMs === undefined) return `[${elapsed}s]`;
+	return `[${elapsed}/${Math.max(1, secsOf(timeoutMs))}s]`;
 }
 
 export function renderRunningTasks(
