@@ -194,6 +194,14 @@
 - **Radius 目录（只读透传）**：默认模型 `balanced`→`deepseek-v4.1-flash`（model-resolver.js 唯一一行）；模型目录 json 全换（radius/baseten/fireworks/copilot 等 12 家）；membership 是 Radius 商业化，PF 不消费。settings 新键 `radiusIntroShown`（Pi→Radius 开场动画已播标记）——PF 设置面板不消费，无感。
 - 兄弟包 pi-ai/pi-agent-core/pi-mcp/pi-codemode/pi-tui/pi-schema 锁步 1.9.1；pi-ai 仅 provider 目录 json + `version.js` 变，`utils/transcript.js`/`utils/retry.js` 全 SAME（transcript.rs 与 auto_retry 泛化消费照旧）。interactive 侧修复（长 transcript 非 ASCII 重绘卡顿、easter-egg-radius、/export 统计口径、pi update Bun shebang）PF 均不消费（无 TUI/不走 pi update）。bundle `cli-runtime.js`/`rpc-entry.js`/`index.js` 纯 chunk 哈希重排，setup 语义一致。
 
+## 1.10.0 升级复核（2026-12-14，npm tarball dist diff + node_modules 实装，跨 1.9.1 直升）
+
+- **wire 层零变化**：`rpc-types.js`/`rpc-client.js`/`rpc-mode.js`/`jsonl.js` 与 1.9.1 **逐字节一致**（multiplex 两镜像源锚点全安）；`main.js`/`index.js`/`auth-storage.js`/`model-runtime.js`/`agent-session-services.js`/`session-manager.js`/`system-prompt.js`（节名集合不变，transcript.rs 分类照旧）全 SAME。`agent-session.js` 唯一增量 = 新私有 `_currentBaseSystemPromptOptions()`（事件字符串集零增删，`AgentSessionEvent` 无新事件）；内置工具名仍 8 个；`get_commands` 未触碰；`"Model not found: "` 锡串原样。protocol.rs 未动。pi-link 353 单测全绿；`PI_VENDOR_VERSION`（lib.rs）已同步 1.10.0。
+- **model 节时效修复（1.10.0 主变更，修 1.9.1 遗留）**：切模型后 `before_agent_start`（`event.systemPrompt`/`systemPromptOptions`）与扩展 `ctx.getSystemPromptOptions()` 报的是上次重建的旧模型——现在 `_baseSystemPromptOptions.model` 每次访问即刷为 `_promptModel()`（下一请求真打到的模型），扩展据此返回的 systemPrompt 不再携旧模型名发给新模型。PF 侧：pf-taskrunner 的 before_agent_start 忽略 event（只拿 ctx 评任务行）、pf-subagents 不读 systemPromptOptions——无感，纯利好。
+- **codemode pending namespace（唯一 breaking，PF 无感）**：`reachesTools` 不再返回工具（codemode 脚本会等 pending namespace），改用新 API `pi.registerPendingNamespace(namespace, ready)`/`pi.getPendingNamespaces()`——PF 全仓 grep 零引用；市场里用 reachesTools 的第三方扩展需各自跟进。连带：MCP server 带 codemode/deferred 工具时连接期成为 pending namespace（脚本只等点名的 server，慢启动不再拖全部脚本）；`codemode-worker.js`/`pi-codemode@1.10.0 dist/index.js` 的 `api()` 查找改按 `__` 段可比较名匹配（大小写/标点不敏感，1.9.0 行为同款强化）。PF 默认加载 `builtin:codemode`，脚本路径直接受益。
+- **兄弟包**：锁步 1.10.0；pi-ai `utils/transcript.js`/`utils/retry.js` **SAME**（transcript.rs 与 auto_retry 泛化消费照旧）；pi-agent-core/pi-schema/pi-mcp dist index SAME。bedrock bundle chunk 仅 `PI_AI_VERSION` 版本串 bump。
+- **其余 changelog（不碰 wire）**：GPT-6.3 Astra 上架 openai/openai-codex 且拒 `off`/`minimal` 思考档（thinking clamp 泛化已覆盖）；llama.cpp thinking 档自 chat template 推导 + Qwen Token Plan thinking toggle 修复（qwen3.8 等不再把 off 压成 low，利好本仓 OSS 模型用户）；Windows 大小写/symlink 致 AGENTS.md 重复入 system prompt 修复 + 同名不同 casing 新文件编辑共享队列（#13004/#12534，利好 Windows）；TUI 长 transcript 渲染提速（interactive 专属，PF 无关）；cache miss notice 误判修复（PF 不消费 notices）。模型目录（只读透传）仅 GPT-6.3 Astra 增量。
+
 ## 共享 node 子进程（048 P1，2026-12-03 起）
 
 PF 多会话共车入口 `crates/pi-link/assets/multiplex.mjs`（信封协议见
