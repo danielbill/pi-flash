@@ -2,6 +2,34 @@
 
 All notable changes to released versions live here; see `docs/CHANGELOG规范.md` for the format.
 
+## [0.10.2] - 2026-12-15
+
+Highlights of this update:
+A new "Config files" page in Settings + bundled pi 1.10.0 + background-task settlement copy fix
+
+0. A new "Config files" page in the settings panel: a two-section list of Pi / PF core config files — click a file chip to open it in an editor tab, or reveal it in Explorer in one click; config files finally have a single entry point;
+1. Bundled pi 1.9.1 → 1.10.0 (zero wire changes), which along the way fixes the extension-visible model not refreshing immediately after switching models (a 1.9.1 leftover);
+2. Background-task settlement copy fix: a model-initiated stop (a triage decision) is no longer lectured as "your timeout estimate was low";
+3. System messages panel: today's messages are no longer dimmed (read ones get normal color too), and today's rows show hh:mm only.
+
+### Install & Update
+
+```bash
+npm install -g pi-flash@latest   # same command for first install and updates
+pi-flash
+```
+
+Requires Node.js ≥ 22.19. Alternatively, download the zip portable build, unzip and double-click `pi-flash.exe`. Windows x64 only.
+
+### New
+- New "Config files" page in Settings (002-1): placed after MCP and before Misc. A two-section list — 01 Pi core config files (AGENTS.md / settings.json / models.json / auth.json) and 02 PF core config files (app-settings.json / custom-provider.json) — with files already editable via dedicated UI panels not listed again; click a file chip to open it directly in an editor tab or reveal it in Explorer; the description column follows in gray text; auth.json carries a lock badge (its plaintext is masked), pf-auth.json is retired and listed as .bak if such a leftover exists; the old "workspace data directory" item on the Misc page is removed in sync, its path display folded into this page. (22eccbbc, e50e5610, 5f8ecd67, 0bef92ec, 395aac81, 18a40bed, eea0f0bd, 45c12ff7)
+
+### Bug fixes
+- Background-task settlement copy lectured the wrong party on model-initiated stops (095-1): the model investigated, deliberately stopped, and switched to a better-bounded variant (a correct triage decision), yet the settlement said "your 2m timeout estimate was short, budget more next time" — treating "chose not to run to completion" as "the estimate was low"; the estimate note is now narrowed to natural endings (completed/failed), stopped/killed each keep their own copy, and no more misleading overlay. (77d12122)
+
+### Improvements
+- System messages panel (015): today's messages are no longer dimmed — read messages from today get the same normal color as unread (dimming is reserved for older days), and today's rows show hh:mm only, so a glance reads like "today's activity". (1cbfa23d)
+- Bundled pi 1.9.1 → 1.10.0: zero wire changes (the rpc trio + jsonl.js + main.js are byte-identical, with no additions or removals in the event string set); the only user-visible upstream fix is the extension-visible model refreshing immediately after a model switch; the codemode pending namespace is the sole breaking change and PF references none of it. (f2603fad)
 ## [0.10.1] - 2026-12-13
 
 Highlights of this update:
