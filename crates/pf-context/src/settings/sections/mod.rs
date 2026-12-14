@@ -9,7 +9,6 @@ mod appearance;
 mod chat;
 pub(crate) mod dev_flags;
 mod index;
-mod models;
 mod sessions;
 mod shell;
 mod subagents;
@@ -19,7 +18,6 @@ pub use appearance::{Appearance, FontSpec};
 pub use chat::{CHAT_WIDTH_DEFAULT, CHAT_WIDTH_MAX, CHAT_WIDTH_MIN, CHAT_WIDTH_STEP, Chat};
 pub use dev_flags::DevFlags;
 pub use index::Index;
-pub use models::Models;
 pub use sessions::Sessions;
 pub use shell::{Shell, Updates};
 pub use subagents::Subagents;
@@ -64,11 +62,6 @@ pub(crate) fn registered() -> &'static [SectionDef] {
         },
         SectionDef {
             key: Index::KEY,
-            in_file: true,
-            exportable: false,
-        },
-        SectionDef {
-            key: Models::KEY,
             in_file: true,
             exportable: false,
         },
@@ -122,11 +115,6 @@ pub(crate) fn registered() -> &'static [SectionDef] {
         },
         SectionDef {
             key: Index::KEY,
-            in_file: true,
-            exportable: false,
-        },
-        SectionDef {
-            key: Models::KEY,
             in_file: true,
             exportable: false,
         },
@@ -189,7 +177,6 @@ pub(crate) fn build(
         Chat::KEY => build_one::<Chat>(layers),
         Sessions::KEY => build_one::<Sessions>(layers),
         Index::KEY => build_one::<Index>(layers),
-        Models::KEY => build_one::<Models>(layers),
         Updates::KEY => build_one::<Updates>(layers),
         Shell::KEY => build_one::<Shell>(layers),
         DevFlags::KEY => build_one::<DevFlags>(layers),
@@ -235,7 +222,6 @@ pub(crate) fn read_legacy(key: &str, map: &serde_json::Map<String, Value>) -> Op
         Chat::KEY => of::<Chat>(map),
         Sessions::KEY => of::<Sessions>(map),
         Index::KEY => of::<Index>(map),
-        Models::KEY => of::<Models>(map),
         Updates::KEY => of::<Updates>(map),
         Shell::KEY => of::<Shell>(map),
         _ => None,
@@ -261,7 +247,6 @@ pub(crate) fn write_legacy(
         Chat::KEY => via!(Chat),
         Sessions::KEY => via!(Sessions),
         Index::KEY => via!(Index),
-        Models::KEY => via!(Models),
         Updates::KEY => via!(Updates),
         Shell::KEY => via!(Shell),
         _ => {}
@@ -303,8 +288,9 @@ mod tests {
     }
 
     #[test]
-    fn all_25_keys_have_legacy_mapping() {
-        // 001-1 §3 全表：每个 v1 平铺键都能被对应 section 的 from_legacy 认领
+    fn all_keys_have_legacy_mapping() {
+        // 001-1 §3 全表：每个 v1 平铺键都能被对应 section 的 from_legacy 认领。
+        // 042-3：default_provider/default_model 迁往 pi settings.json，不在本表。
         let mut map = serde_json::Map::new();
         for (k, v) in [
             ("theme", json!("rose")),
@@ -325,8 +311,6 @@ mod tests {
             ("auto_clean_days", json!(30)),
             ("at_index_ttl_secs", json!(120)),
             ("at_index_max_projects", json!(20)),
-            ("default_provider", json!("deepseek")),
-            ("default_model", json!("deepseek-flash")),
             ("auto_update", json!(false)),
             ("autohide_icons", json!(false)),
             ("sound", json!(true)),
@@ -348,11 +332,10 @@ mod tests {
                 "chat",
                 "sessions",
                 "index",
-                "models",
                 "updates",
                 "shell",
             ],
-            "25 键必须被 8 个 in-file section 全量认领"
+            "23 键必须被 7 个 in-file section 全量认领"
         );
     }
 }

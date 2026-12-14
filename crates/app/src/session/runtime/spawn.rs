@@ -315,8 +315,9 @@ impl SessionRuntime {
         // 不挂 permission 门禁；扩展自己的 ctx.ui.* 请求仍照常呈现（060 翻案）。
         // draft picks made before the process existed ride the spawn flags
         // (pi CLI parity: --model provider/id, --thinking level)
-        // 042：无手选时落 PF 默认模型——只在全新 draft（`file` 空）生效，
-        // 重绑/恢复的会话不强行切模型。用户手选（pending_model）优先于默认。
+        // 042-3：无手选时落默认模型（唯一真相源 = pi settings.json，星标同源）
+        // ——只在全新 draft（`file` 空）生效，重绑/恢复的会话不强行切模型。
+        // 用户手选（pending_model）优先于默认。
         // clone 不 take（2026-11-10 真机割裂）：pi 冷启动 1-3s+，首个
         // get_state 到达前标签三段链（pending → state → 新会话默认）会跌进
         // 默认模型、state 一到又跳回手选——挑中模型必须撑满这段窗口。清账

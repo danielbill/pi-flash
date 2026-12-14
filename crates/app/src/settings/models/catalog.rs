@@ -39,9 +39,8 @@ impl Chat {
             .unwrap_or_else(|| format!("{provider}/{id}"))
     }
 
-    /// Re-read the model-related defaults a new session starts with. 042：
-    /// 默认模型只认 PF 自己的 app-settings.json（五角星写入，不读 pi
-    /// settings.json 的同名键——系统 pi / pi-web 的地盘）；思考档仍读 pi。
+    /// Re-read the model-related defaults a new session starts with. 042-3：
+    /// 默认模型唯一真相源 = pi settings.json（星标即写这两个键）。思考档仍读 pi。
     /// Cheap (one settings.json read) — also called at startup.
     pub(crate) fn reload_model_defaults(&mut self) {
         let settings_path = pi_link::config::settings_path();
@@ -55,13 +54,10 @@ impl Chat {
         self.cfg.mc_project_scope = project
             .and_then(|p| pi_link::config::read_enabled_models(&p).unwrap_or_else(|_| None))
             .is_some();
-        self.cfg.mc_default_model = services::workspace::default_model_pref();
-        // pi 自己的默认模型：仅草稿 pill 无星标时的显示兜底（见 CfgUi 注释）
-        self.cfg.mc_pi_default_model = pi_link::config::read_default_model(&settings_path);
-        // 凭据清单随默认项一起装（2026-12-10）：new_session_default 的 ②链
-        // （pi settings 默认模型需该商有凭据）在草稿期依赖它——此前只在设置页
-        // reload_settings_panel 里装，启动后首个会话前链 ② 恒失败，草稿 pill
-        // 直接跌到「显示名序第一」。auth.json 小文件，三处调用点都是启动/设置路径
+        self.cfg.mc_default_model = pi_link::config::read_default_model(&settings_path);
+        // 凭据清单随默认项一起装（2026-12-10）：侧栏成员资格 / 商详情页凭据
+        // 行依赖它——此前只在设置页 reload_settings_panel 里装，启动后首个
+        // 会话前侧栏少商。auth.json 小文件，三处调用点都是启动/设置路径
         self.cfg.mc_creds = pi_link::auth_json::kinds().unwrap_or_default();
         self.cfg.mc_default_thinking = pi_link::config::read_default_thinking_level(&settings_path);
         self.cfg.mc_model_thinking = pi_link::config::read_model_thinking_levels(&settings_path);
@@ -86,13 +82,12 @@ impl Chat {
                 scoped
             }
         };
-        // 兜底链（2026-11-02 定稿，镜像 pi findInitialModel：PF 不传 --models，
-        // 其第 1 步恒空）：① PF 星标在 scope 内 → ② pi settings.json 默认——在
-        // scope 内 ∧ 该商有凭据（auth.json 口径，对应 pi hasConfiguredAuth）
-        // → ③ 显示名序第一个（与下列表同一把尺子）。无星标时 spawn 不传
-        // --model，pi 真会选 ②，草稿 pill 先显示它才不会在进程起来后跳一下。
-        // 残差（已知不镜像）：pi 第 3 步的内置 defaultModelPerProvider 表；
-        // models.json 手写 apiKey 这种凭据 PF 不算——这两种情形仍可能跳
+        // 兜底链（042-3 统一后）：① pi settings.json 默认（= PF 星标，唯一
+        // 真相源）在 scope 内 → ② 显示名序第一个（与下列表同一把尺子）。
+        // 全新草稿 spawn 恒带 --model（有默认时），pi 的 findInitialModel
+        // 不再参与，所以 ① 无需凭据门（无凭据的默认会在首条消息报 auth
+        // 错——星标是显式意图，报错比静默换模型诚实）。已知残差：默认在
+        // scope 外时 pill 显示 ② 而 spawn 仍用默认（沿用 042 星标时代口径）。
         let find_in_scope = |p: &str, id: &str| {
             scope
                 .iter()
@@ -104,11 +99,6 @@ impl Chat {
             .mc_default_model
             .as_ref()
             .and_then(|(p, id)| find_in_scope(p, id))
-            .or_else(|| {
-                let (p, id) = self.cfg.mc_pi_default_model.as_ref()?;
-                let has_cred = self.cfg.mc_creds.iter().any(|(prov, _)| prov == p);
-                has_cred.then(|| find_in_scope(p, id)).flatten()
-            })
             .or_else(|| {
                 scope
                     .iter()

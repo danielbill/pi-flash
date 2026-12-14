@@ -24,6 +24,7 @@ pub mod json;
 pub mod market;
 pub mod mcp;
 pub mod migrate_0421;
+pub mod migrate_default_model;
 pub mod model_price;
 pub mod model_ref;
 pub mod model_test;

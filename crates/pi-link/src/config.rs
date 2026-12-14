@@ -343,13 +343,34 @@ pub fn enabled_builtin_extensions_from(
 }
 
 /// `settings.defaultProvider` + `settings.defaultModel` — the model a new
-/// session starts with (pi-web /api/models `defaultModel`, consumed by
-/// selectInitialModelScope parity on the app side). Both keys must be present.
+/// session starts with (pi `findInitialModel` 第 2 步). 042-3 起与 PF 星标
+/// 同源（唯一真相源）；两键齐才算设置了默认。
 pub fn read_default_model(path: &Path) -> Option<(String, String)> {
     let value = read_json(path).ok()?;
     let provider = value.get("defaultProvider")?.as_str()?.to_string();
     let model = value.get("defaultModel")?.as_str()?.to_string();
     Some((provider, model))
+}
+
+/// `settingsManager.setDefaultModel(provider, modelId)` parity — 042-3 默认
+/// 模型统一后的唯一写入口（PF 星标 / pfctx 工具都走这里）。`None` = 清除
+/// 两键（取消星标）。读-改-写保其余键不动；settings.json 缺失按空对象起。
+pub fn write_default_model(path: &Path, pref: Option<(&str, &str)>) -> Result<(), String> {
+    let mut value = read_json(path)?;
+    let obj = value
+        .as_object_mut()
+        .ok_or_else(|| "settings.json is not an object".to_string())?;
+    match pref {
+        Some((provider, model)) => {
+            obj.insert("defaultProvider".into(), Value::String(provider.into()));
+            obj.insert("defaultModel".into(), Value::String(model.into()));
+        }
+        None => {
+            obj.remove("defaultProvider");
+            obj.remove("defaultModel");
+        }
+    }
+    write_json(path, &value)
 }
 
 /// pi 侧全局思考档缺省值（pi `core/defaults.ts` 的

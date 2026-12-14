@@ -120,6 +120,15 @@ pub(crate) fn boot() {
             eprintln!("[startup] migrate: {line}");
         }
     }
+    // 042-3 一次性迁移：默认模型双账本合一——PF 星标（app-settings models
+    // 段 / v1 平铺键）→ pi settings.json defaultProvider/defaultModel；迁后
+    // 剥离旧存放。必须早于 pf-context hub 接管 app-settings.json（boot()
+    // 内即满足）。失败只记日志，绝不阻塞启动（下次启动重试）。
+    for line in pi_link::migrate_default_model::run() {
+        if cfg!(debug_assertions) {
+            eprintln!("[startup] migrate: {line}");
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------

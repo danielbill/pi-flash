@@ -290,7 +290,6 @@ impl Chat {
                 mj_probe_cache: Default::default(),
                 mc_project_scope: false,
                 mc_default_model: None,
-                mc_pi_default_model: None,
                 mc_default_thinking: None,
                 mc_model_thinking: Vec::new(),
                 mc_skills: Vec::new(),

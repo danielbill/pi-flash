@@ -25,7 +25,7 @@ cargo test -p pi-link                           # 协议/路径测试都在 pi-l
 - 构建产物只留在 `target/`（安装版 exe 有 pre-push sha256 守卫）
 - 排版全自动：pre-commit 对暂存 crates/**.rs 跑 rustfmt 并自动回暂存（机制见 `docs/agents/engineering.md`「格式化」）
 - 冻结区（钩子拦截，红灯自明）：Settings 模块、CHANGELOG（发版驱动，发版走 `docs/RELEASE.md`）
-- **models.json / auth.json 是 pi 的文件，但 042-1 起 PF 会写**：整份草稿保存、**不可读拒写**、proper-lockfile 同款锁（`fs_lock.rs`）；用户手写的明文/oauth 条目一律只读不改；apikey 只进系统钥匙库
+- **models.json / auth.json 是 pi 的文件，但 042-1 起 PF 会写**：整份草稿保存、**不可读拒写**、proper-lockfile 同款锁（`fs_lock.rs`）；用户手写的明文/oauth 条目一律只读不改；apikey 只进系统钥匙库。042-3 起 settings.json 的 `defaultProvider`/`defaultModel`（默认模型星标，`write_default_model`）也由 PF 写
 
 # 路径
 - vendored pi：`vendor/pi`（package.json+lock 入库；node_modules 走 `npm ci` 不入库）

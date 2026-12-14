@@ -4,7 +4,7 @@
 use super::*;
 use section::Section;
 use sections::probe::Probe;
-use sections::{Appearance, Chat, DevFlags, FontSpec, Index, Models, Sessions, Shell, Subagents};
+use sections::{Appearance, Chat, DevFlags, FontSpec, Index, Sessions, Shell, Subagents};
 use serde_json::json;
 use std::path::Path;
 
@@ -326,8 +326,6 @@ fn s2_full_upgrade_writes_version_and_all_sections() {
             "chat_content_width": 1000,
             "session_display_count": 5,
             "auto_clean_days": 30,
-            "default_provider": "deepseek",
-            "default_model": "deepseek-flash",
             "auto_update": false,
             "sound": true,
             "subagent_capacity": 5,
@@ -339,10 +337,6 @@ fn s2_full_upgrade_writes_version_and_all_sections() {
     assert_eq!(store.get::<Appearance>().theme.as_deref(), Some("rose"));
     assert_eq!(store.get::<Chat>().content_width, Some(1000));
     assert_eq!(store.get::<Sessions>().display_count, Some(5));
-    assert_eq!(
-        store.get::<Models>().default_model.as_deref(),
-        Some("deepseek-flash")
-    );
     assert_eq!(store.get::<Shell>().sound, Some(true));
 
     // 任一 set → 整份升级：version:2 + 全部 section + 全部平铺键保留 + 未知键
@@ -356,7 +350,6 @@ fn s2_full_upgrade_writes_version_and_all_sections() {
         "chat",
         "sessions",
         "index",
-        "models",
         "updates",
         "shell",
     ] {

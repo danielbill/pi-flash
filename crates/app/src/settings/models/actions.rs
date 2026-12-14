@@ -104,9 +104,9 @@ impl Chat {
         }
     }
 
-    /// 042 五角星：设/取消 PF 默认模型（设置页下列表与 inputpanel 菜单
-    /// 共用）。落 app-settings.json，并扇出到全部 runtime——全新 draft
-    /// spawn 时以 `--model` 带上（重绑/恢复的会话不动）。
+    /// 042 五角星：设/取消默认模型（设置页下列表与 inputpanel 菜单共用）。
+    /// 042-3 起落 pi settings.json（唯一真相源），并扇出到全部 runtime——
+    /// 全新 draft spawn 时以 `--model` 带上（重绑/恢复的会话不动）。
     pub(crate) fn mc_set_default(&mut self, provider: String, id: String, cx: &mut Context<Self>) {
         let next = if self.cfg.mc_default_model.as_ref() == Some(&(provider.clone(), id.clone())) {
             None

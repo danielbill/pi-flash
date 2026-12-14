@@ -7,7 +7,7 @@
 //! pf-context 读-改-写保证）。getters 群不变。自 workspace.rs 拆出（090 重构）。
 
 use pf_context::sections::{
-    Appearance, Chat, DevFlags, Index, Models, Sessions, Shell, Subagents, Updates,
+    Appearance, Chat, DevFlags, Index, Sessions, Shell, Subagents, Updates,
 };
 
 mod subagent_prefs;
@@ -58,11 +58,6 @@ pub struct AppSettings {
     pub at_index_ttl_secs: Option<u64>,
     /// @ 文件索引缓存的最多项目数（每 cwd 一份，1-100，默认 10）
     pub at_index_max_projects: Option<u64>,
-    /// 042：默认模型（设置-模型页下列表五角星）。PF 自有默认——不写 pi 的
-    /// settings.json（系统 pi / pi-web 的地盘），spawn 时以 `--model` 落到
-    /// 新会话。两键齐才算设置了默认。
-    pub default_provider: Option<String>,
-    pub default_model: Option<String>,
     /// 081 其他页: 自动更新（默认 on——off 时只提示新版本号 ↑ 不下载）
     pub auto_update: Option<bool>,
     /// 052 其他页: 会话自动清理天数——默认 0 = 关闭（2026-10-18 用户定夺）
@@ -91,7 +86,6 @@ pub fn app_settings() -> AppSettings {
     let c = st.get::<Chat>();
     let se = st.get::<Sessions>();
     let ix = st.get::<Index>();
-    let mo = st.get::<Models>();
     let up = st.get::<Updates>();
     let sh = st.get::<Shell>();
     let sub = st.get::<Subagents>();
@@ -111,8 +105,6 @@ pub fn app_settings() -> AppSettings {
         auto_collapse_hours: se.auto_collapse_hours,
         at_index_ttl_secs: ix.at_index_ttl_secs,
         at_index_max_projects: ix.at_index_max_projects,
-        default_provider: mo.default_provider.clone(),
-        default_model: mo.default_model.clone(),
         auto_update: up.auto_update,
         auto_clean_days: se.auto_clean_days,
         md_live_preview: c.md_live_preview,
@@ -184,12 +176,6 @@ pub fn save_app_settings(s: &AppSettings) {
             ix.at_index_max_projects = s.at_index_max_projects;
         });
     }
-    if cur.default_provider != s.default_provider || cur.default_model != s.default_model {
-        st.set::<Models>(|m| {
-            m.default_provider = s.default_provider.clone();
-            m.default_model = s.default_model.clone();
-        });
-    }
     if cur.auto_update != s.auto_update {
         st.set::<Updates>(|u| u.auto_update = s.auto_update);
     }
@@ -214,10 +200,11 @@ pub fn agent_self_debug() -> bool {
         .self_debug
 }
 
-/// 042：默认模型读取（两键齐生效；键不存在 = 未设置默认）。
+/// 042-3：默认模型读取（唯一真相源 = pi `settings.json` 的
+/// `defaultProvider`/`defaultModel`，两键齐生效；键不存在 = 未设置默认）。
+/// 打开会话/派发任务的低频路径调用，一次小文件读。
 pub fn default_model_pref() -> Option<(String, String)> {
-    let s = app_settings();
-    Some((s.default_provider?, s.default_model?))
+    pi_link::config::read_default_model(&pi_link::config::settings_path())
 }
 
 /// 090 排队护栏：运行中发送方式（设置-其他）。返回 "queue"（默认，含缺键
@@ -252,21 +239,15 @@ pub fn save_terminal_shell(pref: &str) {
     save_app_settings(&s);
 }
 
-/// 042：默认模型写入（设置页五角星 / inputpanel 星标共用；None = 取消）。
+/// 042-3：默认模型写入（设置页五角星 / inputpanel 星标 / pfctx 工具共用；
+/// None = 取消）。唯一真相源 = pi `settings.json`——系统 `pi` 命令本就是
+/// PF 的全局 shim（081，同一内核），CLI 与 PF 新会话默认自然一致。
 /// 落盘即生效——新会话 spawn 读最新值。
 pub fn set_default_model_pref(pref: Option<(String, String)>) {
-    let mut s = app_settings();
-    match pref {
-        Some((p, m)) => {
-            s.default_provider = Some(p);
-            s.default_model = Some(m);
-        }
-        None => {
-            s.default_provider = None;
-            s.default_model = None;
-        }
+    let pref: Option<(&str, &str)> = pref.as_ref().map(|(p, m)| (p.as_str(), m.as_str()));
+    if let Err(e) = pi_link::config::write_default_model(&pi_link::config::settings_path(), pref) {
+        eprintln!("[app-settings] 默认模型写入失败: {e}");
     }
-    save_app_settings(&s);
 }
 
 /// Startup load time window in days (settings-其他「加载时间窗口」档位
