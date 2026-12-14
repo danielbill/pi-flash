@@ -140,33 +140,17 @@ fn file_row(
         .py(px(crate::ui::tokens::space::SP3))
         .border_b_1()
         .border_color(gpui::rgba(crate::appearance::theme::border_alpha(t, 0x40)))
-        // 文件 chip：圆角描边 + 图标（+锁标）+ mono 文件名；点击在内容区打开
-        .child(
-            div()
-                .id(chip_id)
-                .flex()
-                .items_center()
-                .gap(px(crate::ui::tokens::space::SP3))
-                .px(px(crate::ui::tokens::space::SP5))
-                .py(px(crate::ui::tokens::space::SP3))
-                .rounded(px(crate::ui::tokens::radius::CARD))
-                .border_1()
-                .border_color(gpui::rgba(crate::appearance::theme::border_alpha(t, 0x66)))
-                .when(path.is_some(), |d| {
-                    d.cursor_pointer().hover(|s| s.bg(rgb(t.bg_hover)))
-                })
-                .on_mouse_down(gpui::MouseButton::Left, move |_, _, cx| {
-                    cx.stop_propagation();
-                    if let Some(p) = click_path.clone() {
-                        let _ = weak.update(cx, |c, cx| c.open_file_tab(p.clone(), cx));
-                    }
-                })
-                .child(crate::ui::icon_path(icon, 14., t.text_muted))
-                .when(locked, |d| {
-                    d.child(crate::ui::icon("lock", 12., t.text_dim))
-                })
-                .child(mono_text(file, false)),
-        )
+        // 文件 chip 套定宽槽（表格列口径，说明栏左缘对齐）
+        .child(chip_slot(cfg_chip(
+            chip_id,
+            icon,
+            &file,
+            locked,
+            path.is_some(),
+            weak,
+            click_path,
+            t,
+        )))
         // 说明栏：标题 + 灰字（警示备注同款灰字，不额外渲染）
         .child(
             div()
@@ -189,6 +173,56 @@ fn file_row(
                         .child(SharedString::from(tr(desc_key).to_string())),
                 ),
         )
+        .into_any_element()
+}
+
+/// chip 定宽槽：说明栏左缘对齐（表格列口径，宽度随 UI 密度缩放，
+/// 容下最长文件名 custom-provider.json）。槽链无交互方法，
+/// 裸几何字面量合法（ui-raw 守卫只拦交互链）。
+fn chip_slot(chip: gpui::AnyElement) -> gpui::AnyElement {
+    div()
+        .flex_shrink_0()
+        .w(crate::appearance::ui_size(200.))
+        .child(chip)
+        .into_any_element()
+}
+
+/// 文件 chip 本体：交互链（几何全 tokens）。
+#[allow(clippy::too_many_arguments)]
+fn cfg_chip(
+    chip_id: SharedString,
+    icon: &'static str,
+    file: &str,
+    locked: bool,
+    clickable: bool,
+    weak: gpui::WeakEntity<Chat>,
+    click_path: Option<PathBuf>,
+    t: &'static crate::appearance::theme::Theme,
+) -> gpui::AnyElement {
+    div()
+        .id(chip_id)
+        .flex()
+        .items_center()
+        .gap(px(crate::ui::tokens::space::SP3))
+        .px(px(crate::ui::tokens::space::SP5))
+        .py(px(crate::ui::tokens::space::SP3))
+        .rounded(px(crate::ui::tokens::radius::CARD))
+        .border_1()
+        .border_color(gpui::rgba(crate::appearance::theme::border_alpha(t, 0x66)))
+        .when(clickable, |d| {
+            d.cursor_pointer().hover(|s| s.bg(rgb(t.bg_hover)))
+        })
+        .on_mouse_down(gpui::MouseButton::Left, move |_, _, cx| {
+            cx.stop_propagation();
+            if let Some(p) = click_path.clone() {
+                let _ = weak.update(cx, |c, cx| c.open_file_tab(p.clone(), cx));
+            }
+        })
+        .child(crate::ui::icon_path(icon, 14., t.text_muted))
+        .when(locked, |d| {
+            d.child(crate::ui::icon("lock", 12., t.text_dim))
+        })
+        .child(mono_text(file.to_string(), false))
         .into_any_element()
 }
 
