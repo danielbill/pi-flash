@@ -534,6 +534,11 @@ pub(crate) struct FileTab {
     /// 上次算过统计的选区 byte offsets：offset 未变的 observe 回调 O(1)
     /// 跳过，避免拖选每帧重扫；文本变更（Change）回 None 失效
     pub(crate) sel_cache: Option<(usize, usize)>,
+    /// 内容版本号（026 表格视图缓存键）：编辑器内容变更 / 磁盘重载 / 全项目
+    /// 替换时 +1；表格视图渲染帧对比 `TableView.parsed_rev` 决定是否重解析
+    pub(crate) rev: u64,
+    /// 026 表格视图状态（csv/tsv/psv/ssv：解析结果 + 排序态 + Table 实体）
+    pub(crate) table: Option<crate::editor::table::TableView>,
 }
 
 impl FileTab {
@@ -560,6 +565,8 @@ impl FileTab {
             stats: Default::default(),
             sel_stats: None,
             sel_cache: None,
+            rev: 0,
+            table: None,
         }
     }
 }

@@ -452,6 +452,7 @@ pub(crate) fn flush_now(chat: &mut Chat, cx: &mut gpui::Context<Chat>) {
         // 编辑器值由渲染帧经 reload_pending 灌入（set_value 要 &mut Window）
         if let Some(ft) = chat.ws.file_cache.get_mut(&abs) {
             ft.content = out;
+            ft.rev = ft.rev.wrapping_add(1);
             ft.conflict = None;
             ft.dirty = false;
             // 磁盘基准必须**写后重取**（`sig_now` 是写前签名：拿它当新基准，

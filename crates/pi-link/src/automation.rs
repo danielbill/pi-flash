@@ -56,6 +56,10 @@ pub mod method {
     pub const FILE_CLOSE: &str = "file.close";
     pub const FILE_SET_TEXT: &str = "file.set_text";
     pub const FILE_VIEW_MODE: &str = "file.view_mode";
+    /// 026 表格视图：列排序（col = 数据列下标 0-based；dir = asc|desc|none）。
+    /// 与表头点击同路径（delegate.apply_sort + Table.refresh 同步图标）；
+    /// files 面 table.first_row / sort_col / sort_dir 断言用
+    pub const FILE_TABLE_SORT: &str = "file.table_sort";
     /// 023 冲突横幅「重新加载」（磁盘为准，丢弃本地未保存修改）：
     /// 与横幅按钮同一条方法（file_reload_from_disk），UI 测试用
     pub const FILE_RELOAD: &str = "file.reload";

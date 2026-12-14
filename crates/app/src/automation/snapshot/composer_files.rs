@@ -216,6 +216,9 @@ pub(super) fn files_surface(chat: &Chat, cx: &Context<Chat>) -> Value {
                         })
                     }),
                     "pending": f.map(|f| f.reload_pending).unwrap_or(false),
+                    // 026 表格视图断言面：cols/rows/visible_rows/headers/
+                    // sort_col/sort_dir/parsed（csv/tsv/psv/ssv 才非 null）
+                    "table": chat.table_snapshot(p, cx),
                 }))
             }
             _ => None,

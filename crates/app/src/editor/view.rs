@@ -82,6 +82,9 @@ fn ensure_file_editor(
                     let dirty = rope != ft.content;
                     if dirty {
                         ft.last_edit = Some(std::time::Instant::now());
+                        // 026 表格视图缓存失效：内容版本号随编辑前进（表格态
+                        // 渲染帧对比 parsed_rev 触发重解析）
+                        ft.rev = ft.rev.wrapping_add(1);
                     }
                     // 023 编辑器状态栏：Change 即整文一遍扫重算（editor/stats.rs，
                     // 直接迭代 ropey chars 零物化）；统计变了才 notify——Chat 级
@@ -315,7 +318,7 @@ pub(crate) fn file_view(
             None => unsupported_body(&path),
         }
     } else {
-        file_editor_body(chat, kind, &path, weak, cx)
+        file_editor_body(chat, kind, &path, weak, window, cx)
     };
     let md_preview = !binary
         && kind.supports_view_mode()
@@ -389,6 +392,7 @@ fn file_editor_body(
     kind: &'static dyn FileKind,
     path: &Path,
     weak: &gpui::WeakEntity<Chat>,
+    window: &mut gpui::Window,
     cx: &mut Context<Chat>,
 ) -> gpui::AnyElement {
     let source_mode = chat.ws.file_cache.get(path).is_some_and(|f| f.md_source);
@@ -398,6 +402,7 @@ fn file_editor_body(
             chat,
             weak,
             path,
+            window,
             source_mode,
         },
     )

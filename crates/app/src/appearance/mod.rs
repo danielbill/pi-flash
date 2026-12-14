@@ -104,6 +104,20 @@ pub fn sync_gpui_tokens(cx: &mut App) {
     c.danger = gpui::rgb(t.danger).into();
     c.danger_hover = gpui::rgb(t.danger_hover).into();
     c.danger_foreground = gpui::rgb(0xffffff).into();
+    // 026 表格视图 tokens（gpui-component Table 读 table_*）：组件默认盘是
+    // 浅色主题的 #fafafa/#f5f5f5，深色主题下变浅色表头——逐项按应用主题映射：
+    // 容器底 = 编辑器底；表头 = 面板底 + text_dim 字；偶行 = 底色微混 text；
+    // active（选中行/列）与边框用 accent 薄纱/主题边框。
+    c.table = gpui::rgb(t.bg).into();
+    c.table_head = gpui::rgb(t.bg_panel).into();
+    c.table_head_foreground = gpui::rgb(t.text_dim).into();
+    c.table_even = gpui::rgb(theme::mix_rgb(t.text, t.bg, 0.03)).into();
+    c.table_hover = gpui::rgb(t.bg_hover).into();
+    let mut table_active: gpui::Hsla = gpui::rgb(t.accent).into();
+    table_active.a = 0.16;
+    c.table_active = table_active;
+    c.table_active_border = gpui::rgb(t.accent).into();
+    c.table_row_border = gpui::rgb(t.border).into();
     // 滚动条（ZED Regular 视觉）：**只有 thumb、无 track**——gpui-component
     // 默认 track 色是半透明灰白条（#fafafa80），即截图里"两条滚动条"的第
     // 一条；透明化后只剩 thumb。thumb 用 text 薄纱（贴合各主题，hover 加深）。

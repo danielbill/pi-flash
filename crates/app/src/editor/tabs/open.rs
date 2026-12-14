@@ -212,6 +212,8 @@ impl Chat {
                     ft = FileTab::from_disk(decoded.text);
                     ft.encoding = decoded.encoding;
                     ft.has_bom = decoded.has_bom;
+                    // 026：双态类默认视图由 kind 决定（md 源码 / 表格=表格视图）
+                    ft.md_source = kind.default_source_mode();
                 }
                 Err(_) => {
                     ft.binary = true;

@@ -17,8 +17,8 @@
 //! "text" 混在一起）；html/htm 与 xml/vue 共用一个 CodeKind（ts_lang
 //! "html"）——「在浏览器中打开」是**路径判据**（[`browser_openable`]）
 //! 而不是一个专门 kind，编辑器右键菜单与文件树菜单（021）共用同一处
-//! 判断；`csv` 等未注册后缀自然落 TextKind（将来表格视图 = 纯增量注册
-//! CsvKind）。
+//! 判断；`csv/tsv/psv/ssv` 注册为 [`CsvKind`]（026 表格视图，默认表格态
+//! + eye 切源码编辑），其余未注册后缀自然落 TextKind。
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -78,12 +78,24 @@ const DEFAULT_FILE_ACTIONS: &[MenuAction] = &[
     MenuAction::Delete,
 ];
 
+/// 双态类型源码态的菜单骨架：首位多「预览」项（点击切回渲染/表格态）。
+const SOURCE_FILE_ACTIONS: &[MenuAction] = &[
+    MenuAction::PreviewToggle,
+    MenuAction::Explorer,
+    MenuAction::Terminal,
+    MenuAction::Sep,
+    MenuAction::Rename,
+    MenuAction::Delete,
+];
+
 /// 主体渲染上下文：壳（view.rs file_editor_body）解析好后传给 handler，
 /// 渲染真值（脏→编辑器值）等类型相关解析由各 handler 自取。
 pub(crate) struct BodyCtx<'a> {
     pub chat: &'a mut Chat,
     pub weak: &'a gpui::WeakEntity<Chat>,
     pub path: &'a Path,
+    /// 渲染帧 window（表格 kind 需它创建 `Table` 实体）
+    pub window: &'a mut gpui::Window,
     /// 当前视图态（FileTab.md_source：true = 源码态）；仅双态类型消费
     pub source_mode: bool,
 }
@@ -111,6 +123,12 @@ pub(crate) trait FileKind: Sync {
     /// 的门控）
     fn supports_view_mode(&self) -> bool {
         false
+    }
+
+    /// 打开文件时的默认视图态（`FileTab.md_source` 初值）：true = 源码态。
+    /// md 默认源码（WYSIWYG 感官完整）；表格类（csv 等）默认预览态（表格）。
+    fn default_source_mode(&self) -> bool {
+        true
     }
 
     /// 导航操作栏右侧按钮（023：默认仅搜索）
@@ -145,6 +163,11 @@ struct CodeKind {
 /// 图片粘贴插图钩子（025）。软换行开（stock 路径；仅 WYSIWYG 装饰挂上
 /// 期间由 sync_live_decorations 关——折叠与折行经变换链组合（dqjd S3 后无互斥））。
 struct MarkdownKind;
+
+/// CSV/TSV/PSV/SSV：双态（默认表格视图，eye 切源码编辑）——026 表格视图：
+/// 数据层对齐 Zed `tabular_data_preview`（手写解析/排序引擎），渲染走
+/// vendored gpui-component Table（行号钉左列/表头排序/列拖宽/右键复制）。
+struct CsvKind;
 
 /// 图片：gpui img() 查看器，无编辑器、只读。注册即后缀门（zed
 /// `is_image_file` 的 `Img::extensions()` 同口径）；能否真渲染由
@@ -205,16 +228,8 @@ impl FileKind for MarkdownKind {
         &[ToolButton::Eye, ToolButton::Search]
     }
     fn menu_file_actions(&self, source_mode: bool) -> &'static [MenuAction] {
-        const SOURCE: &[MenuAction] = &[
-            MenuAction::PreviewToggle,
-            MenuAction::Explorer,
-            MenuAction::Terminal,
-            MenuAction::Sep,
-            MenuAction::Rename,
-            MenuAction::Delete,
-        ];
         if source_mode {
-            SOURCE
+            SOURCE_FILE_ACTIONS
         } else {
             DEFAULT_FILE_ACTIONS
         }
@@ -226,6 +241,44 @@ impl FileKind for MarkdownKind {
             super::view::render_editor_surface(body.chat, body.weak, body.path, cx)
         } else {
             super::markdown::render_preview_body(body.chat, body.weak, body.path, cx)
+        }
+    }
+}
+
+impl FileKind for CsvKind {
+    fn name(&self) -> &'static str {
+        "table"
+    }
+    fn editor_config(&self) -> Option<EditorConfig> {
+        // 源码态 = 纯文本编辑器（无高亮语言，软换行开）
+        Some(EditorConfig {
+            ts_lang: "text",
+            soft_wrap: true,
+            image_paste: false,
+        })
+    }
+    fn supports_view_mode(&self) -> bool {
+        true
+    }
+    fn default_source_mode(&self) -> bool {
+        // 默认打开即表格视图（md_source=false），eye 才切源码
+        false
+    }
+    fn toolbar(&self) -> &'static [ToolButton] {
+        &[ToolButton::Eye, ToolButton::Search]
+    }
+    fn menu_file_actions(&self, source_mode: bool) -> &'static [MenuAction] {
+        if source_mode {
+            SOURCE_FILE_ACTIONS
+        } else {
+            DEFAULT_FILE_ACTIONS
+        }
+    }
+    fn render_body(&self, cx: &mut Context<Chat>, body: BodyCtx<'_>) -> AnyElement {
+        if body.source_mode {
+            super::view::render_editor_surface(body.chat, body.weak, body.path, cx)
+        } else {
+            super::table::render_table_body(body.chat, body.weak, body.path, body.window, cx)
         }
     }
 }
@@ -264,6 +317,7 @@ impl FileKind for ImageKind {
 
 static TEXT: TextKind = TextKind;
 static MARKDOWN: MarkdownKind = MarkdownKind;
+static CSV: CsvKind = CsvKind;
 static IMG_PNG: ImageKind = ImageKind {
     format: gpui::ImageFormat::Png,
 };
@@ -331,6 +385,8 @@ fn registry() -> &'static HashMap<&'static str, &'static dyn FileKind> {
             }
         };
         put(&["md", "markdown"], &MARKDOWN);
+        // 026 表格视图：csv=逗号 tsv=制表 psv=竖线 ssv=分号（zed TabularFormat 同口径）
+        put(&["csv", "tsv", "psv", "ssv"], &CSV);
         // svg 不进图片类（zed is_image_file 显式排除 `!ext.contains("svg")`
         // ——svg 是文本，默认开源码，预览走单独动作）：并入树状标记语言
         put(&["png"], &IMG_PNG);

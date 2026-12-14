@@ -117,6 +117,38 @@ pub(super) fn dispatch(
             cx.notify();
             ok()
         }
+        // 026 表格视图列排序（自动化验证入口：与表头点击 perform_sort 同
+        // 路径——delegate.apply_sort + Table.refresh 同步列图标）
+        method::FILE_TABLE_SORT => {
+            let path = params_path(params, "path")?;
+            let col = params.get("col").and_then(Value::as_u64).ok_or_else(|| {
+                bad("需要 {\"col\": 数据列下标(0-based), \"dir\": \"asc|desc|none\"}")
+            })? as usize;
+            let dir = params.get("dir").and_then(Value::as_str).unwrap_or("asc");
+            let sort = match dir {
+                "asc" => gpui_component::table::ColumnSort::Ascending,
+                "desc" => gpui_component::table::ColumnSort::Descending,
+                "none" => gpui_component::table::ColumnSort::Default,
+                other => return Err(bad(format!("未知 dir: {other}"))),
+            };
+            let tbl = chat
+                .ws
+                .file_cache
+                .get(&path)
+                .and_then(|f| f.table.as_ref())
+                .and_then(|t| t.table.clone())
+                .ok_or_else(|| not_found("表格视图未就绪（非表格类或尚未渲染）"))?;
+            let ncols = tbl.read(cx).delegate().engine().contents.ncols;
+            if col >= ncols {
+                return Err(bad(format!("列下标越界: {col}（共 {ncols} 列）")));
+            }
+            tbl.update(cx, |t, tcx| {
+                t.delegate_mut().apply_sort(col + 1, sort);
+                t.refresh(tcx);
+            });
+            cx.notify();
+            ok()
+        }
         // 文件树删除流（自动化验证入口）：与右键菜单「删除」同链路——先补
         // 齐右键选中语义（活动条目移到该行 + 未标记即折叠标记集，op 无真实
         // 右键前置），再走 from_slot 合并规则取待删集合（021 多选：标记集

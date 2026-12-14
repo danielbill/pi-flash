@@ -191,6 +191,12 @@ assets! {
     "icons/coins.svg",
     "icons/arrow-up.svg",
     "icons/arrow-down.svg",
+    // 026 表格视图表头排序图标（gpui-component Table 排序钮引用
+    // sort-ascending/sort-descending/chevrons-up-down；vendored 组件不带资产，
+    // 缺了静默画空白——同 SearchPanel 空白钮坑）
+    "icons/sort-ascending.svg",
+    "icons/sort-descending.svg",
+    "icons/chevrons-up-down.svg",
     "icons/wand.svg",
     "icons/bot.svg",
     // 046 任务列表行类型 icon（脚本行，lucide file-code；agent 行复用 bot

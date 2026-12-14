@@ -137,6 +137,7 @@ impl Chat {
             // 编辑器值由渲染帧经 reload_pending 灌入（set_value 要 &mut Window）
             if let Some(ft) = self.ws.file_cache.get_mut(&abs) {
                 ft.content = out;
+                ft.rev = ft.rev.wrapping_add(1);
                 ft.conflict = None;
                 ft.dirty = false;
                 ft.disk_sig = crate::services::workspace::file_sig(&abs);

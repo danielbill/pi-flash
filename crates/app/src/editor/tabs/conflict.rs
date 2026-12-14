@@ -16,6 +16,7 @@ impl Chat {
         };
         if let Some(ft) = self.ws.file_cache.get_mut(path) {
             ft.content = decoded.text;
+            ft.rev = ft.rev.wrapping_add(1);
             ft.encoding = decoded.encoding;
             ft.has_bom = decoded.has_bom;
             ft.dirty = false;
@@ -80,6 +81,7 @@ impl Chat {
                             self.ws.ext_probe.1 += 1;
                             if !ft.dirty {
                                 ft.content = decoded.text;
+                                ft.rev = ft.rev.wrapping_add(1);
                                 ft.encoding = decoded.encoding;
                                 ft.has_bom = decoded.has_bom;
                                 ft.reload_pending = true;

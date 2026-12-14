@@ -797,3 +797,28 @@
 - **已知边界**：子代理卡仍是 044-0 定稿的紧凑行、不展示 result 正文（主会
   话无可选文本，观察窗里可选；是否恢复正文待定夺）；流式期代码块不再有
   语言栏/复制按钮（定稿后本就消失）；用户气泡、diff 视图、tooltip 不可划选。
+
+## 2026-12-15 feat(026)：CSV/TSV/PSV/SSV 表格视图（对齐 Zed tabular_data_preview）
+
+- **需求**：用户提出 Zed 打开 csv 是表格展示，PF 还没有；GO 后按
+  「数据层逐字对齐 Zed，渲染层换 vendored gpui-component Table」落地。
+- **落地**：`crates/app/src/editor/table/` 四文件——`parse.rs`（`parse_delimited`
+  手写字符状态机：引号转义 `""`/引内换行/CRLF/孤立 CR/全空行跳过/短行补空/
+  行号区间；纯函数 9 单测）、`engine.rs`（`TableEngine` 显示↔数据双坐标 +
+  `sort_data_rows` 字符串字典序稳定排序，Zed 原样；3 单测）、`delegate.rs`
+  （`TableDelegate`：行号列 fixed_left 钉左、表头排序、单元格 truncate、
+  右键复制 stop_propagation、空态 i18n）、`mod.rs`（`TableView` 状态机 +
+  `render_table_body` 后台解析/懒建 Table 实体 + `deliver_table_parse` 过期
+  丢弃 + `table_snapshot` 断言面）。
+- **接线**：`CsvKind`（name=table，default_source_mode=false → 打开即表格，
+  eye/`file.view_mode` 切源码）；`FileTab.rev` 内容版本号（编辑器 Change、
+  磁盘自动重载、conflict 重载、全项目替换处 +1）驱动重解析；
+  `sync_gpui_tokens` 映射 table 8 token（组件默认浅色盘深色主题刺眼）；
+  `file.table_sort` 自动化 op（参数 path/col 0 基数据列/dir asc|desc|none）；
+  `snapshot files` → `file_tabs[].table`（cols/rows/visible_rows/headers/
+  first_row/sort_col/sort_dir/parsed）。
+- **验证**：`cargo test table::` 12 绿、`editor::kind::` 11 绿；UI 用例
+  `test/026-表格视图/run.sh` 7 步（默认表格态、排序 asc/desc/none 首行变化、
+  源码态编辑切回重解析且排序保持、引号/引内换行、tsv）。
+- **二期未做**（见文档非目标）：列过滤、单元格↔源码跳转、多行单元格、
+  行号列切换、键盘导航/焦点仲裁、后台排序、列宽持久化。

@@ -10,6 +10,8 @@
 //! - markdown：Markdown 渲染器（聊天正文 + md 预览），含 render/
 //!   {html,math,mermaid} 富渲染组件
 //!   └─ wysiwyg：Markdown 所见即所得（Live Preview，024 设计）
+//! - table：CSV/TSV/PSV/SSV 表格视图（026，对齐 zed tabular_data_preview
+//!   数据层 + gpui-component Table 渲染）
 //! - file_content：文件字节 ↔ 文本解码/编码（Zed file_content.rs 逐字
 //!   移植：BOM/二进制判定/chardetng 嗅探），打开与保存共用
 //! - stats：编辑器状态栏统计（x 行 y 字 z 字符，小说文稿字数口径）
@@ -23,5 +25,6 @@ pub(crate) mod kind;
 pub mod markdown;
 pub(crate) mod stats;
 pub(crate) mod statusbar;
+pub(crate) mod table;
 pub(crate) mod tabs;
 pub mod view;

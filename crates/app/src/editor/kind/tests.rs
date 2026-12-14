@@ -20,9 +20,12 @@ fn ext_routing() {
     // 大小写不敏感（后缀统一 lower 进表）
     assert_eq!(kind("MD").name(), "markdown");
     assert_eq!(kind("RS").editor_config().unwrap().ts_lang, "rust");
-    // 无后缀 / 未注册 → 默认 TextKind（csv 走 default，行为同今天）
+    // 无后缀 / 未注册 → 默认 TextKind；csv/tsv/psv/ssv → 026 表格 kind
     assert_eq!(kind_of(&PathBuf::from("README")).name(), "text");
-    assert_eq!(kind("csv").name(), "text");
+    assert_eq!(kind("csv").name(), "table");
+    assert_eq!(kind("tsv").name(), "table");
+    assert_eq!(kind("psv").name(), "table");
+    assert_eq!(kind("ssv").name(), "table");
     assert_eq!(kind("unknownext").name(), "text");
     // vendored 裁剪的语言（rb/sql）保持回退纯色文本
     assert_eq!(kind("rb").name(), "text");
@@ -163,4 +166,20 @@ fn image_formats() {
     assert_eq!(kind("png").name(), "image");
     assert_eq!(kind("jpeg").name(), "image");
     assert_eq!(kind("webp").name(), "image");
+}
+
+/// 026 表格视图 kind：双态（默认表格态，eye 切源码）、eye+search 工具栏、
+/// 源码态菜单带预览项；默认视图态与 md 相反（md 默认源码）。
+#[test]
+fn csv_table_kind_shape() {
+    let k = kind("csv");
+    assert!(k.supports_view_mode());
+    assert!(!k.default_source_mode());
+    assert!(kind("md").default_source_mode());
+    assert_eq!(k.toolbar(), &[ToolButton::Eye, ToolButton::Search]);
+    let cfg = k.editor_config().unwrap();
+    assert_eq!(cfg.ts_lang, "text");
+    assert!(cfg.soft_wrap);
+    assert_eq!(DEFAULT_FILE_ACTIONS, k.menu_file_actions(false));
+    assert_eq!(MenuAction::PreviewToggle, k.menu_file_actions(true)[0]);
 }
