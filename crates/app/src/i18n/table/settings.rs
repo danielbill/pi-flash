@@ -120,8 +120,6 @@ pub(super) const TABLE: &[(&str, &str, &str, &str)] = &[
     ("settings.file_tree_git_markers", "文件树 Git 标识", "檔案樹 Git 標識", "File tree Git markers"),
     ("settings.git_markers_hint", "文件树显示 git 修改徽标与目录变更点", "檔案樹顯示 git 修改徽標與目錄變更點", "Show git modification badges and directory change dots in the file tree"),
     ("skills.failed_to_toggle_count", "{total} 个技能中有 {count} 个未能更改", "{total} 個技能中有 {count} 個未能更改", "{count} of {total} skills failed to toggle"),
-    ("settings.data_dir", "工作区数据目录", "工作區數據目錄", "Workspace data directory"),
-    ("settings.memory_dir", "会话记忆 / 布局状态存放位置", "會話記憶 / 佈局狀態存放位置", "Session memory / layout state location"),
     ("settings.restore_hint", "启动时恢复上次激活的项目与会话", "啟動時恢復上次激活的項目與會話", "Restore the last active project and session at startup"),
     ("settings.restore_title", "启动恢复", "啟動恢復", "Startup restore"),
     // 082 设置「快捷键」页

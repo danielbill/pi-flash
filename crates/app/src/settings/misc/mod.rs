@@ -1,5 +1,5 @@
 //! 设置「其他」页 (v54): pi 版本 / 启动恢复 / 加载时间窗口 / 自动折叠时间 /
-//! 会话显示数 / 提示音 / 工作区数据目录。set-row 版式（标题+描述左，控件右）。
+//! 会话显示数 / 提示音 / 自检调试。set-row 版式（标题+描述左，控件右）。
 //! 展示思考 / 文件树 Git 标识已挪至「界面」页。
 //!
 //! itlq.2 拆分（只搬不改）：本文件 = 页骨架与各行；controls = 步进器/
@@ -8,7 +8,7 @@
 use super::*;
 
 pub(crate) mod controls;
-use controls::{clean_stepper, dir_row, switch};
+use controls::{clean_stepper, switch};
 
 pub(crate) fn mc_misc_view(_chat: &mut Chat, weak: &gpui::WeakEntity<Chat>) -> gpui::AnyElement {
     let t = T();
@@ -201,27 +201,6 @@ pub(crate) fn mc_misc_view(_chat: &mut Chat, weak: &gpui::WeakEntity<Chat>) -> g
             },
             t,
         ),
-        t,
-    ));
-
-    // 工作区数据目录：pf 自有目录（~/.pi-flash）在上、pi 目录（~/.pi/agent）
-    // 在下，上下两行；每行右侧「打开」按钮（系统文件浏览器打开，右对齐）
-    let pf_dir = pi_link::paths::dir()
-        .map(|p| p.to_string_lossy().to_string())
-        .unwrap_or_default();
-    let home = std::env::var("USERPROFILE")
-        .or_else(|_| std::env::var("HOME"))
-        .unwrap_or_default();
-    col = col.child(set_row(
-        tr("settings.data_dir"),
-        tr("settings.memory_dir"),
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(6.))
-            .child(dir_row("pf", &pf_dir, t))
-            .child(dir_row("pi", &format!("{home}\\.pi\\agent"), t))
-            .into_any_element(),
         t,
     ));
 

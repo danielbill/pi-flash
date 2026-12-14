@@ -28,38 +28,6 @@ pub(super) fn clean_stepper(weak: &gpui::WeakEntity<Chat>) -> gpui::AnyElement {
     )
 }
 
-/// 目录行：mono 路径占满左侧，「打开」按钮右对齐（系统文件浏览器打开）。
-pub(super) fn dir_row(
-    key: &str,
-    path: &str,
-    t: &'static crate::appearance::theme::Theme,
-) -> gpui::AnyElement {
-    let open_path = std::path::PathBuf::from(path);
-    div()
-        .flex()
-        .items_center()
-        .gap(px(10.))
-        .child(div().flex_1().min_w_0().truncate().child(mono_value(path)))
-        .child(
-            div()
-                .id(SharedString::from(format!("misc-open-{key}")))
-                .size(px(24.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(5.))
-                .cursor_pointer()
-                .hover(|s| s.bg(rgb(t.bg_hover)))
-                // 文件树标题栏「在资源管理器中打开」同款 icon
-                .child(crate::ui::icon("folder-input", 16., t.text_dim))
-                .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                    cx.stop_propagation();
-                    crate::services::shell_open::open_in_explorer(&open_path);
-                }),
-        )
-        .into_any_element()
-}
-
 fn mono_value(text: &str) -> gpui::AnyElement {
     let t = T();
     div()
