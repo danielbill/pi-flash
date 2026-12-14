@@ -361,12 +361,3 @@ trash（Windows 回收站删除）必须**只在 `background_spawn` 线程池线
 panic 真实位置毁掉（删会话两连崩只看到 `panic in a function that cannot unwind`，
 靠 CrashDumps + pdbtool 从栈内存反推）——write_crash_log 文件名已加进程内 seq。
 dump 定位手法见 buglist 2026-11-30 条（python minidump 扫栈 + pdb crate 解 RVA）。
-
-## File Map 脚本生成：AGENTS.md 段落瘦身（2026-12-15）
-
-AGENTS.md 的「File Map」手工清单已改为脚本生成，落 `docs/agents/filemap.md`：
-
-- **结构永远来自磁盘**（`crates/*/src` 递归；mod.rs 跳过；目录全列，文件有说明才列、src 根下文件必列）——`node scripts/filemap.mjs` 再生成，输出 196 行（664 结构项），比手工版更能兜住漏网 crate（pf-context/pf-plugin-host 是这次生成时才补上的）。
-- **手写的只有说明**：`scripts/filemap-notes.json`（路径相对 crates/ → 一行中文说明）。改结构后给新目录补一行说明即可，新目录没说明照样出现（裸路径），说明是增益不是门槛。
-- **守卫**：`node scripts/filemap.mjs --check`——输出与磁盘不符或说明键成孤儿（目录/文件已不存在）即非零退出；可挂 pre-commit（暂未挂，先跑观察期）。
-- Rust 2018 同名并存形状（`foo.rs` + `foo/` 辅助目录）两者都列，说明键一般两份同文案。
