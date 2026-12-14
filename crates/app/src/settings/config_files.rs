@@ -76,6 +76,9 @@ fn section_head(
         .gap(px(8.))
         .pt(px(14.))
         .pb(px(6.))
+        // 段头下分隔线（仅 01/02 两处）
+        .border_b_1()
+        .border_color(gpui::rgba(crate::appearance::theme::border_alpha(t, 0x40)))
         .child(
             // 编号徽（mono dim，与设计稿 01/02 徽同位）
             div()
