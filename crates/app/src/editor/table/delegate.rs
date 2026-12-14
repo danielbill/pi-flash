@@ -14,6 +14,8 @@ use gpui::{
 use gpui_component::ActiveTheme as _;
 use gpui_component::table::{Column, ColumnSort, Table, TableDelegate};
 
+use crate::ui::tokens::space;
+
 use super::engine::{AppliedSorting, SortDirection, TableEngine};
 use super::parse::TableData;
 
@@ -190,8 +192,8 @@ impl TableDelegate for CsvDelegate {
             .flex_1()
             .min_w_0()
             .overflow_hidden()
-            .pl(px(10.))
-            .pr(px(6.))
+            .pl(px(space::SP5))
+            .pr(px(space::SP3))
             .child(div().min_w_0().truncate().child(name))
     }
 
@@ -219,7 +221,7 @@ impl TableDelegate for CsvDelegate {
                 .flex()
                 .items_center()
                 .justify_end()
-                .pr(px(10.))
+                .pr(px(space::SP5))
                 .text_color(cx.theme().muted_foreground)
                 .child(label)
                 .into_any_element();
@@ -241,8 +243,8 @@ impl TableDelegate for CsvDelegate {
             .flex()
             .items_center()
             .overflow_hidden()
-            .pl(px(10.))
-            .pr(px(10.))
+            .pl(px(space::SP5))
+            .pr(px(space::SP5))
             // 数据栏竖向分隔线（用户 2026-12-15 提出）：贴列右缘画 1px，
             // 与表头列分隔（resize 手柄线）对齐、每列都画（含末列）
             .border_r_1()
