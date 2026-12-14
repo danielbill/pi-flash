@@ -17,7 +17,6 @@ struct CfgRow {
     icon: &'static str,
     /// chip 显示名（mono 一体，不拆 name/ext）
     file: String,
-    title_key: &'static str,
     desc_key: &'static str,
     /// auth.json 锁标
     locked: bool,
@@ -125,7 +124,6 @@ fn file_row(
     let CfgRow {
         icon,
         file,
-        title_key,
         desc_key,
         locked,
         path,
@@ -149,26 +147,14 @@ fn file_row(
             click_path,
             t,
         )))
-        // 说明栏：首行说明（普通字体）+ 灰字备注（无标题字体、无分隔线）
+        // 说明栏：单段说明文字（002-1 表格「说明」列原文口径）
         .child(
             div()
                 .flex_1()
                 .min_w_0()
-                .flex()
-                .flex_col()
-                .gap(px(crate::ui::tokens::space::SP1))
-                .child(
-                    div()
-                        .text_size(crate::appearance::ui_size(11.5))
-                        .text_color(rgb(t.text))
-                        .child(SharedString::from(tr(title_key).to_string())),
-                )
-                .child(
-                    div()
-                        .text_size(crate::appearance::ui_size(11.5))
-                        .text_color(rgb(t.text_dim))
-                        .child(SharedString::from(tr(desc_key).to_string())),
-                ),
+                .text_size(crate::appearance::ui_size(11.5))
+                .text_color(rgb(t.text_dim))
+                .child(SharedString::from(tr(desc_key).to_string())),
         )
         .into_any_element()
 }
@@ -231,7 +217,6 @@ fn pi_rows(pi_dir: Option<PathBuf>) -> Vec<CfgRow> {
         CfgRow {
             icon: "icons/file_icons/book.svg",
             file: "AGENTS.md".into(),
-            title_key: "settings.cfg.agents_md.title",
             desc_key: "settings.cfg.agents_md.desc",
             locked: false,
             path: f("AGENTS.md"),
@@ -239,7 +224,6 @@ fn pi_rows(pi_dir: Option<PathBuf>) -> Vec<CfgRow> {
         CfgRow {
             icon: "icons/file_icons/code.svg",
             file: "settings.json".into(),
-            title_key: "settings.cfg.settings_json.title",
             desc_key: "settings.cfg.settings_json.desc",
             locked: false,
             path: f("settings.json"),
@@ -247,7 +231,6 @@ fn pi_rows(pi_dir: Option<PathBuf>) -> Vec<CfgRow> {
         CfgRow {
             icon: "icons/file_icons/code.svg",
             file: "models.json".into(),
-            title_key: "settings.cfg.models_json.title",
             desc_key: "settings.cfg.models_json.desc",
             locked: false,
             path: f("models.json"),
@@ -255,7 +238,6 @@ fn pi_rows(pi_dir: Option<PathBuf>) -> Vec<CfgRow> {
         CfgRow {
             icon: "icons/file_icons/code.svg",
             file: "auth.json".into(),
-            title_key: "settings.cfg.auth_json.title",
             desc_key: "settings.cfg.auth_json.desc",
             locked: true,
             path: f("auth.json"),
@@ -265,25 +247,10 @@ fn pi_rows(pi_dir: Option<PathBuf>) -> Vec<CfgRow> {
 
 fn pf_rows(pf_dir: Option<PathBuf>) -> Vec<CfgRow> {
     let f = |name: &str| pf_dir.as_ref().map(|d| d.join(name));
-    // pf-auth.json 已退役（042-1 迁入 pi auth.json）：.bak 存量存在则列 .bak
-    let pf_auth = f("pf-auth.json");
-    let pf_auth_bak = pf_auth
-        .as_ref()
-        .map(|p| {
-            let mut s = p.as_os_str().to_os_string();
-            s.push(".bak");
-            PathBuf::from(s)
-        })
-        .filter(|p| p.exists());
-    let (pf_auth_name, pf_auth_path) = match &pf_auth_bak {
-        Some(p) => ("pf-auth.json.bak".to_string(), Some(p.clone())),
-        None => ("pf-auth.json".to_string(), pf_auth),
-    };
     vec![
         CfgRow {
             icon: "icons/file_icons/code.svg",
             file: "app-settings.json".into(),
-            title_key: "settings.cfg.app_settings_json.title",
             desc_key: "settings.cfg.app_settings_json.desc",
             locked: false,
             path: f("app-settings.json"),
@@ -291,23 +258,13 @@ fn pf_rows(pf_dir: Option<PathBuf>) -> Vec<CfgRow> {
         CfgRow {
             icon: "icons/file_icons/code.svg",
             file: "custom-provider.json".into(),
-            title_key: "settings.cfg.custom_provider_json.title",
             desc_key: "settings.cfg.custom_provider_json.desc",
             locked: false,
             path: f("custom-provider.json"),
         },
         CfgRow {
             icon: "icons/file_icons/code.svg",
-            file: pf_auth_name,
-            title_key: "settings.cfg.pf_auth_json.title",
-            desc_key: "settings.cfg.pf_auth_json.desc",
-            locked: true,
-            path: pf_auth_path,
-        },
-        CfgRow {
-            icon: "icons/file_icons/code.svg",
             file: "workspace.json".into(),
-            title_key: "settings.cfg.workspace_json.title",
             desc_key: "settings.cfg.workspace_json.desc",
             locked: false,
             path: f("workspace.json"),
