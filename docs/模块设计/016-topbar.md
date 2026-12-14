@@ -42,10 +42,8 @@ SessionSearch（084）/ Plugin（090 插件页签）/ Observer（044 子代理�
   可见）。
 - 会话 tab / 自由 tab 拖拽换位 = zed pane.rs 原文移植：
   - **元素 id 每 tab 唯一**（`Tab::new(ix)` 同款：文件 = `ctab-file`、其余 =
-    `ctab-term`，配下标）。所有 tab 共用同一个字符串 id 时 gpui 的
-    element_state 是同一条（pending_mouse_down / drag_listener 共用），在
-    任意 tab 上起手拖拿到的都是**最后一个** tab 的载荷——幽灵黏住最后一个
-    tab（黏连 bug 根因）。
+    `ctab-term`，配下标）——共用同一字符串 id 时 gpui 的 element_state 是同一条，
+    任意 tab 起手拖拿到的都是最后一个 tab 的载荷（黏连根因）。
   - on_drag 发起（载荷 `TabDrag { ix, key, label, icon, path, active, strike }`）：
     幽灵 = 被拖 tab 本体（`TabDragGhost`，`DraggedTab::render` 同款，复用
     tab_body 外观：icon + 标题 + 激活态配色 + shadow），不另造小签。幽灵

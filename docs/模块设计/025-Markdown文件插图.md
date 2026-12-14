@@ -101,7 +101,7 @@ crates/app/src/editor/markdown/attachments.rs   # 目标目录/命名/转码/引
 
 ## 5. 分期与验收
 
-P0 落盘链路与 preview 渲染均已上线（§3.1/§3.3）；源码态可视（§3.2）
+落盘链路与 preview 渲染已上线（§3.1/§3.3）；源码态可视（§3.2）
 未施工，等 024 块级 widget。落盘链路由 `attachments.rs` 单元测试钉住
 （目录规则/17 位命名/防撞/转码/引用串；pif-ui 无剪贴板图片注入，端到
 端靠手测）。

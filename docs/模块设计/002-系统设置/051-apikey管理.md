@@ -60,21 +60,18 @@ apikeyManager
 
 ### 1. pf-auth.json（目录 provider 账本）
 
-已退役（042-1）：目录 provider 的 key 不再记 PF 私有账本，直接写
-`auth.json` 标记条目（凭据模型见 042-1 §2）。存量账本由 `migrate_0421`
-一次性迁移后改名 `.bak`。
+已退役（042-1，凭据模型见 042-1 §2）：目录 provider 的 key 直接写
+`auth.json` 标记条目；存量账本由 `migrate_0421` 一次性迁移后改名 `.bak`（见 §7）。
 
 ### 2. providers.json（自定义 provider 账本）
 
 已退役（042-1）：自定义 provider 直写 pi 的 models.json（骨架 + 勾选投影），
-完整定义存 `~/.pi-flash/custom-provider.json` 清单仓；key 与目录 provider
-同一条 auth.json 路径。存量由 `migrate_0421` 一次性迁移（同名 provider 以
-models.json 现有为准，不覆盖；用户手写条目一律只读）。
+完整定义存 `~/.pi-flash/custom-provider.json` 清单仓；存量由 `migrate_0421`
+一次性迁移（同名 provider 以 models.json 现有为准，不覆盖；用户手写条目一律只读）。
 
 ### 3. 扩展注入（pf-providers.mjs）
 
-已退役（042-1）：不再生成 `-e` 扩展、不再 spawn 注入 env——pi 直接读
-models.json 与 auth.json，PF 不需要任何注入通道。
+已退役（042-1）：pi 直接读 models.json 与 auth.json，无任何注入通道。
 
 ### 4. 凭据库条目规范
 

@@ -56,7 +56,7 @@ subagent({ action: "interrupt", childId })                # 停当前轮次
 `generation`（第几次运行）/ `resumed_from`（上一次的 childId）；谱系没查到（别的
 会话的文件）才退回现状（标题 = message 前 25 字）。
 
-**参数形状（上一轮整合翻车的根因）**：schema 扁平 + 单一必填判别键 `action`，
+**参数形状**：schema 扁平 + 单一必填判别键 `action`，
 每个动作一支 `if/then`（`then.required` = 该动作必填字段，其余动作字段一律
 `false`）——缺字段或带了别的动作的字段都在**参数校验**被点名拒绝，没有任何静默
 兜底（`SUBAGENT_PARAMETERS`，契约测试 `test/parameters.test.ts` 用 pi-schema 实跑）。
@@ -66,7 +66,6 @@ subagent({ action: "interrupt", childId })                # 停当前轮次
 的 details 也带 `child_id`，按它判就是一行永远转圈的幽灵卡）。
 - 工具描述注册期动态注入容量上限 +「CAPACITY_REACHED 等槽位释放重派」引导
   （注册期快照，PF 每会话独立 spawn pi，下次会话见到新值）。
-```
 
 - `exposure: "direct"` + `executionMode: "parallel"` + `namespace: "subagents"` + `outputSchema`；direct = 模型可直接声明调用，脚本也可经 `ctx.executeTool` 调用——不设 model-only。
 - 错误结果用稳定分码（§1 第 6 条），不解析自由文本。
@@ -162,7 +161,7 @@ manager 快照为准，早先进程的取谱系里记的终态）；运行中置
 subagent({ action: "resume", sessionFile: "…/2026-11-08T05-20-11-330Z_01a1b….jsonl" })   # message 可选
 ```
 
-- **语义**：新 childId + **同一会话文件**。子代理带着完整历史续跑，父会话看到一张新卡、一条新结算；不复用旧 childId（卡片=一次运行，复用会让已结算卡二次结算，破坏 044-3 的「一个状态」不变量）。**会话内单调编号**（2026-12-10）：`session_start` 让 `scanSessionBranch` 取转录里已用过的最大 `sub-N`，`manager.reserveSequence(max)` 把计数器抬过去（只升不降）——重开的会话新号从 max+1 起，不再与历史种子撞号（此前每次进程重启从 sub-1 重编号）。`SubagentLedger::settle` 仍只把终态落给**尚未收口**的记录（旧转录里同号并存）（旧实现按 HashMap 任意序取第一条、同值即 return，撞上历史行就让本轮那条永远转圈——2026-12-10 真机：续跑的子代理已完成，fn bar 仍「子代理 1」）。
+- **语义**：新 childId + **同一会话文件**。子代理带着完整历史续跑，父会话看到一张新卡、一条新结算；不复用旧 childId（卡片=一次运行，复用会让已结算卡二次结算，破坏 044-3 的「一个状态」不变量）。**会话内单调编号**（2026-12-10）：`session_start` 让 `scanSessionBranch` 取转录里已用过的最大 `sub-N`，`manager.reserveSequence(max)` 把计数器抬过去（只升不降）——重开的会话新号从 max+1 起，不再与历史种子撞号（此前每次进程重启从 sub-1 重编号）。`SubagentLedger::settle` 仍只把终态落给**尚未收口**的记录（旧转录里同号并存）。
 - **message 可选**：缺省 prompt = `DEFAULT_RESUME_PROMPT`（`tool.ts`，固定一句「继续未完成的任务：
   从中断处接着做，已完成的部分不要重做。」）——模型不必再手写「你被中断了，请继续」。
 - **继承身份**：`runDelegation` 在 args 没给时（schema 本就禁 resume 带 label / profile /
@@ -214,7 +213,7 @@ createAgentSession({
 
 - 子会话落 `subagent/child` 标记 entry（provider + 深度）；父会话只落终态两件（`subagent-settled` 条目 + `subagent-completion` 消息），descriptor 不落盘
 - **会话台账行（095-1 决策 #22，2026-12）**：派发开工/结算时另落父会话的 `<会话>.tasks.jsonl`（`carrier:"subagent"`，taskId = `sub:<子会话文件名>`，只记起止；写手 = pf-taskrunner `TaskLedger::appendRaw`，两扩展恒同包）。定位是**活性索引**（PF psp 行/topbar 跨会话计数 + 崩溃收敛），面板历史仍走内存账本 + transcript；详见 095-1 §5 子代理行 schema
-- 孤儿对账：宿主重启/侧车重启后，子代理的 `subagent-settled` 条目永远写不出来——重开会话时 `scanSessionBranch` 单趟扫描找出「有派发 ack、无终态记录、manager 不认识」的孤儿，补一条 `aborted` 终态消息（`orphanCompletionMessage`，带 `resumeFrom` 指引；不带 `triggerTurn`，重开不烧轮次）**并同步补台账 settled**（幂等：该 taskId **最后一条**行已是终态则不写——只看最后一条，resume 续跑 = 同一 taskId 在终态之后再 started，其结算必须落行；2026-12-10 真机 bug 即旧门按「出现过 settled」判，把续跑的结算吞掉，topbar 常驻 1 个不存在的在跑子代理）。session_start 另走 `SubagentLedger.closeStaleRuns`：此刻 manager 不认识任何子代理，本会话台账里最后一条仍是 started 的 `carrier=subagent` 行一律补 cancelled（只补台账不动 transcript，shell 行归 PF 孤儿探针）
+- 孤儿对账：宿主重启/侧车重启后，子代理的 `subagent-settled` 条目永远写不出来——重开会话时 `scanSessionBranch` 单趟扫描找出「有派发 ack、无终态记录、manager 不认识」的孤儿，补一条 `aborted` 终态消息（`orphanCompletionMessage`，带 `resumeFrom` 指引；不带 `triggerTurn`，重开不烧轮次）**并同步补台账 settled**（幂等：该 taskId **最后一条**行已是终态则不写——只看最后一条，resume 续跑 = 同一 taskId 在终态之后再 started，其结算必须落行）。session_start 另走 `SubagentLedger.closeStaleRuns`：此刻 manager 不认识任何子代理，本会话台账里最后一条仍是 started 的 `carrier=subagent` 行一律补 cancelled（只补台账不动 transcript，shell 行归 PF 孤儿探针）
 - 卡片上的「继续」按钮未做（当前由模型/用户经 `subagent({ action: "resume", sessionFile })` 触发，路径来自卡片/结算的 `session_file`）
 
 ## 8 profile = Agent 定义（用户资产）

@@ -6,11 +6,10 @@
 
 ## 背景
 
-内层 wasm 插件（宿主证明验签门，见插件仓 `docs/插件框架/090-5-插件包防盗设计.md`
-L3）的行为测试（fn_bar chrome、弹窗画布、命令回环、验签门）需要**真宿主运行时**
-才能跑：wasmtime 组件装载、proof 验签、host import（storage/measure/open-popup…）、
-动作通道。这些只在 PF 的 `pf-plugin-host` 里有。测试 case 属于插件、不属于宿主
-——PF 里出现任何插件的文案/像素/镜像文件断言都是越界耦合。
+内层 wasm 插件的行为测试需要**真宿主运行时**（wasmtime 组件装载、proof 验签、
+host import（storage/measure/open-popup…）、动作通道），这些只在 PF 的
+`pf-plugin-host` 里有；而测试 case 属于插件、不属于宿主——PF 里出现任何插件的
+文案/像素/镜像文件断言都是越界耦合。
 
 ## 分工
 
