@@ -22,16 +22,15 @@ cargo test -p pi-link                           # 协议/路径测试都在 pi-l
 - **GitHub 推送**：origin 已直连 SSH，`git push`/`git fetch` 直接推拉即可；勿走 HTTPS 远端、勿手拼 GIT_SSH_COMMAND
 - UI绘制遵循 docs\UI设计\UI组件规范.md，禁手写参数造新组件
 - **插件唯一开发载体 = Rust→wasm**：禁止先写 `main.js` 再移植 wasm，新能力先落 WIT；提交前 L1（编译+契约）+L2（wasm 逻辑）+L3（pif-ui 接线）全绿（`docs/模块设计/090-插件系统/90-8-插件开发闭环.md`）
-- 构建产物只留在 `target/`，禁替换本机安装的 `D:\softwares\...\payload\pi-flash.exe`
-- CHANGELOG 发版驱动，勿碰！
-- 禁止排版！pre-commit 自动对暂存的 crates/**.rs 跑 rustfmt；**提交后必须全量 `git status --porcelain` 验净**（查工作区 ` M` 行，不能只看暂存区——rustfmt 差异遗留过三次），机制见 `docs/agents/engineering.md`「格式化」
-- 勿修改“Settings”模块
+- 构建产物只留在 `target/`（安装版 exe 有 pre-push sha256 守卫）
+- 排版全自动：pre-commit 对暂存 crates/**.rs 跑 rustfmt 并自动回暂存（机制见 `docs/agents/engineering.md`「格式化」）
+- 冻结区（钩子拦截，红灯自明）：Settings 模块、CHANGELOG（发版驱动，发版走 `docs/RELEASE.md`）
 - **models.json / auth.json 是 pi 的文件，但 042-1 起 PF 会写**：整份草稿保存、**不可读拒写**、proper-lockfile 同款锁（`fs_lock.rs`）；用户手写的明文/oauth 条目一律只读不改；apikey 只进系统钥匙库——规则详见 `docs/模块设计/042-1-模型管理理清对齐.md`
 
 # 路径
 - vendored pi：`vendor/pi`（package.json+lock 入库；node_modules 走 `npm ci` 不入库）
 - 架构设计：`docs/ARCHITECTURE.md`；模块设计：`docs/模块设计/`（编号即模块）；领域笔记：`docs/agents/`
-- 调研笔记：本地 `docs/调研/`（ignore 不入库，正文勿引用）
+- 调研笔记：本地 `docs/调研/`（不入库）
 - 软件分发：`docs/模块设计/080-软件分发.md`；发版唯一路径：`docs/RELEASE.md`
 - bug 追踪：`docs/buglist.md`；进度：`docs/progress.md`；测试用例：`test/`；临时文件入 `tmp/`
 
