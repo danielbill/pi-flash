@@ -193,6 +193,7 @@ pub(crate) fn render_settings(
             &error,
         ),
         TAB_MISC => mc_misc_view(chat, weak),
+        TAB_CFGFILES => crate::settings::config_files::mc_config_files_view(chat, weak),
         TAB_ABOUT => crate::settings::about::mc_about_view(),
         TAB_SHORTCUTS => crate::settings::shortcuts::mc_shortcuts_view(window),
         _ => mc_general_view(
@@ -210,8 +211,11 @@ pub(crate) fn render_settings(
 
     // 界面/其他页保持旧行为：body 滚动 + 大内边距；分栏页 body 不滚动、
     // pane 自身 h_full（顶条/底栏/侧栏滚动各自管理）
-    let single_column =
-        tab == TAB_GENERAL || tab == TAB_MISC || tab == TAB_ABOUT || tab == TAB_SHORTCUTS;
+    let single_column = tab == TAB_GENERAL
+        || tab == TAB_MISC
+        || tab == TAB_CFGFILES
+        || tab == TAB_ABOUT
+        || tab == TAB_SHORTCUTS;
     let body = if single_column {
         let mut body_el = div()
             .id("mc-body")
@@ -338,6 +342,12 @@ fn nav_items(tab: u8, weak_close: gpui::WeakEntity<Chat>) -> Vec<gpui::AnyElemen
         (TAB_PLUGINS, tr("settings.tab.extensions"), "plug"),
         (TAB_AGENTS, tr("settings.tab.agents"), "bot"),
         (TAB_MCP, tr("settings.tab.mcp"), "server"),
+        // 002-1 配置文件：MCP 之后、其他之前（设计稿定稿的页签位）
+        (
+            TAB_CFGFILES,
+            tr("settings.tab.config_files"),
+            "file-sliders",
+        ),
         (TAB_MISC, tr("settings.tab.misc"), "settings-2"),
         (TAB_SHORTCUTS, tr("settings.tab.shortcuts"), "keyboard"),
         (TAB_ABOUT, tr("settings.tab.about"), "info"),

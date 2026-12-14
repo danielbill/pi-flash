@@ -6,6 +6,7 @@
 
 pub(crate) mod about;
 pub(crate) mod agents;
+pub(crate) mod config_files;
 pub(crate) mod custom_models;
 pub(crate) mod general;
 pub(crate) mod mcp;
@@ -41,6 +42,8 @@ pub(crate) const TAB_AGENTS: u8 = 9;
 pub(crate) const TAB_MISC: u8 = 5;
 pub(crate) const TAB_ABOUT: u8 = 7;
 pub(crate) const TAB_SHORTCUTS: u8 = 8;
+/// 配置文件页（002-1）：Pi/PF 核心配置文件清单，点击在内容区打开。
+pub(crate) const TAB_CFGFILES: u8 = 10;
 
 /// The settings modal's form state (pi-web SettingsPanel own-state parity).
 pub(crate) struct SettingsPanel {

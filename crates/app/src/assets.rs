@@ -71,6 +71,8 @@ assets! {
     "icons/caret-down.svg",
     // 090-4 PF 插件市场页内图标（lucide package）
     "icons/package.svg",
+    // 002-1 配置文件页：auth.json 锁标（lucide lock，currentColor 随主题）
+    "icons/lock.svg",
     "icons/git-branch.svg",
     "icons/eye.svg",
     "icons/eye-off.svg",
