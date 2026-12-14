@@ -117,13 +117,29 @@ pub(crate) fn run_slot(r: &TaskRun, t: &'static Theme) -> Option<AnyElement> {
     }
 }
 
-/// mono 时间戳 `MM-DD HH:MM`（截图拍板格式；2026-12-18 用户令：去掉秒，精确到分）。
-/// 时间列占位串（与 fmt_stamp 同格式同长，定时间列宽）
+/// mono 时间戳：今日只显 `HH:MM`，往日 `MM-DD HH:MM`（截图拍板格式；
+/// 2026-12-18 用户令：去掉秒精确到分 + 今日日期隐藏，今日消息更易
+/// 辨认）。
+/// 时间列占位串（与 fmt_stamp 最长格式同长，定时间列宽）
 const STAMP_PLACEHOLDER: &str = "00-00 00:00";
+
+/// 毫秒时间戳是否落在今天（本地时区；解析失败按非今日）。
+pub(crate) fn is_today(ms: i64) -> bool {
+    match chrono::Local.timestamp_millis_opt(ms) {
+        chrono::LocalResult::Single(t) => t.date_naive() == chrono::Local::now().date_naive(),
+        _ => false,
+    }
+}
 
 pub(crate) fn fmt_stamp(ms: i64) -> String {
     match chrono::Local.timestamp_millis_opt(ms) {
-        chrono::LocalResult::Single(t) => t.format("%m-%d %H:%M").to_string(),
+        chrono::LocalResult::Single(t) => {
+            if is_today(ms) {
+                t.format("%H:%M").to_string()
+            } else {
+                t.format("%m-%d %H:%M").to_string()
+            }
+        }
         _ => String::new(),
     }
 }
@@ -640,7 +656,8 @@ pub(crate) fn run_log_row(
                         .with_tip_text(run_tip(r)),
                 )
                 // 一行：名正常色（日志=历史，不随任务启停变灰，2026-11-22
-                // 用户令；系统消息面板已阅旧消息 dim——015 文档口径）+
+                // 用户令；系统消息面板往日已阅旧消息 dim、今日不 dim
+                // （2026-12-18 用户令）——015 文档口径）+
                 // 右对齐 mono 时间
                 .child({
                     let mut name_el = div()

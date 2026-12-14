@@ -1,7 +1,8 @@
 //! 015 系统消息面板（DockPanel::SystemMsg）：左列 dock 视图。消息聚合
 //! （渠道订阅者，0.9.6 = 定时任务日志 sche_task_log），行渲染与任务页
 //! 日志区同源（run_log_row：「同组件，同内容」），差异 = 汇聚**所有**
-//! 任务运行日志、按时间倒序；晚于已阅线的消息正常样式，旧消息 dim。
+//! 任务运行日志、按时间倒序；晚于已阅线的往日消息 dim，今日消息
+//! 与晚于已阅线的消息正常样式（2026-12-18 用户令）。
 //! tab 红点判据见 status_bar sysmsg_tab；已阅线维护见 services/system_msgs。
 
 use gpui::{div, prelude::*, px, rgb};
@@ -13,7 +14,7 @@ use crate::Chat;
 use crate::appearance::theme::theme as T;
 use crate::appearance::ui_size;
 use crate::i18n::tr;
-use crate::tasks::view::run_log_row;
+use crate::tasks::view::{is_today, run_log_row};
 
 use super::psp_row_slot::session_live_flags;
 
@@ -34,7 +35,9 @@ pub(crate) fn sysmsg_view(
             (
                 m.run.clone(),
                 m.title.clone(),
-                m.ts <= last_close, // 已阅旧消息 → dim（015 文档口径）
+                // 已阅旧消息 → dim（015 文档口径）；今日不 dim（2026-12-18
+                // 用户令：今日消息即使已阅也正常色，配合只显 hh:mm 更易辨认）
+                m.ts <= last_close && !is_today(m.ts),
             )
         })
         .collect();
