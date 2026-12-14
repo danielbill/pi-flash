@@ -31,7 +31,7 @@ cargo test -p pi-link                           # 协议/路径测试都在 pi-l
 - vendored pi：`vendor/pi`（package.json+lock 入库；node_modules 走 `npm ci` 不入库）
 - 架构设计：`docs/ARCHITECTURE.md`；模块设计：`docs/模块设计/`（编号即模块）；领域笔记：`docs/agents/`
 - 调研笔记：本地 `docs/调研/`（不入库）
-- 软件分发：`docs/模块设计/080-软件分发.md`；发版唯一路径：`docs/RELEASE.md`
+- 软件分发：`docs/模块设计/080-软件分发/`（分发 / 自动更新 / 模块化载荷更新三篇）；发版唯一路径：`docs/RELEASE.md`
 - bug 追踪：`docs/buglist.md`；进度：`docs/progress.md`；测试用例：`test/`；临时文件入 `tmp/`
 
 # 架构
@@ -53,7 +53,7 @@ crates/pi-link/src/     钉版 pi RPC 协议层（typed bridge，测试在此）
   config.rs               pi 配置文件访问（Models 面板）
   models_json.rs auth_json.rs  models.json + auth.json 的 PF 写入视图（042-1）
   register_to_sys.rs      向系统注册：pif-secret + 全局 pi shim（051/081）
-  fs_lock.rs migrate_0421.rs  文件锁 / 042-1 一次性迁移
+  fs_lock.rs migrate_0421.rs migrate_default_model.rs  文件锁 / 042-1 / 042-3 默认模型 一次性迁移
   registry.rs credentials.rs probe.rs  Provider 注册表（弹窗元数据）/ OS 凭据库 keyring / 通路探查
   projects.rs estimate.rs mcp.rs skills.rs  项目注册表（004）/ token 估算 / mcp.json（043）/ 技能发现
   extensions.rs session_ext.rs  扩展发现 / 会话级插件清单（031/034）
@@ -75,9 +75,11 @@ crates/app/src/         GPUI 界面（组织方式：Chat = 全应用状态实�
   dialogs/                弹窗域（090）：provider/project picker、ask_card、ext_ui
   terminal/               内置终端（alacritty+ConPTY）
   appearance/ i18n/ i18n_audit.rs  界面域：主题色板+字体槽位（006/007）/ 三语分表 i18n/table/（zh-CN 为源）+ 审计
-  automation/ assets.rs status_bar.rs titlebar.rs top_panels.rs  pif-ui 服务 / 图标编入 / 状态栏 / topbar / 系统提示词面板
-  editor/                 文件编辑器域：kind 注册表 + view/tabs + markdown（023/024/025）
+  automation/ assets.rs status_bar.rs titlebar/ top_panels/  pif-ui 服务 / 图标编入 / 状态栏 / topbar / 系统提示词面板
+  editor/                 文件编辑器域：kind 注册表 + view/tabs + markdown（023/024/025）+
+                          table（026 表格视图：parse/engine/delegate）
   function_panel/         左 dock 域：psp/file_tree 面板（015/020/021/022；git 面板 038-2 已废除，提交域收敛进文件树「只看变更」视图 = git_panel.rs）
+  git_diff/               未提交变更整页 diff（GitDiff 页：unified diff + Stage/Commit；入口唯一 = 文件树「只看变更」条目）
   search/                 全局搜索域（083 Zed ProjectSearch 复刻）：actions/engine/nav/
                           panel/query/replace/results/sessions
   mode/                   计划模式（031）：dialog/state + plan_mode.ts
@@ -89,12 +91,12 @@ crates/app/src/         GPUI 界面（组织方式：Chat = 全应用状态实�
                           file_icons/at_file/file_index/file_tree/format/git/paths_sort/sound/
                           token_probe/watcher/shell_open/asset_evict/pi_extension_updates（082）/session_clean（052）/
                           custom_models_store/mj_doc_cache/pf_state/pfctx_ops（001）/script_exec/win_pin/
-                          scheduler（046 定时调度）/eventbus（095-0-A 事件总线）/task_endpoint（046 计划任务工具回调端点）
+                          scheduler（046 定时调度）/eventbus（095-0-A 事件总线）/task_endpoint（046 计划任务工具回调端点）/system_msgs
   session/                会话域：retire（047 空闲退役双窗 600s/30s，参数内定）/runtime（030）/messages（032）/input（031）/nav_panel（033）/
                           pool/chat_list/footer_bar·fn_bar（034）/menu+menu_rows/attachments/fork/diff/
                           model·mcp·pi_extension picker/new_session（012）/tools_recipe（034）/
                           subagent_panel（044-3）/template/actions_bar
-  settings/               设置面板十页（通用/模型/自定义模型/代理/技能/Pi 扩展/MCP/快捷键/其他/关于）；公共件全部转发 ui/kit
+  settings/               设置面板（通用/模型/自定义模型/配置文件/Agent/技能/Pi 扩展/MCP/快捷键/其他/关于）；公共件全部转发 ui/kit
   ui/  ui/kit/            通用件（tokens = UI组件规范唯一代码落点）/ 页面级组件库（新页面从这里取控件，禁手搓）
 ```
 
