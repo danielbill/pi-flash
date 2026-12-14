@@ -1,4 +1,4 @@
-//! 「其他」页小构件：clean_stepper / dir_row / mono_value / switch。
+//! 「其他」页小构件：clean_stepper / switch。
 //! 通用 stepper 已上移 [`crate::ui::kit::stepper`]（2026-11-07）。
 
 use super::*;
@@ -27,17 +27,6 @@ pub(super) fn clean_stepper(weak: &gpui::WeakEntity<Chat>) -> gpui::AnyElement {
         weak,
     )
 }
-
-fn mono_value(text: &str) -> gpui::AnyElement {
-    let t = T();
-    div()
-        .font_family(crate::editor::markdown::MONO_FAMILY)
-        .text_size(crate::appearance::ui_size(12.))
-        .text_color(rgb(t.text_dim))
-        .child(SharedString::from(text.to_string()))
-        .into_any_element()
-}
-
 /// 开关（原 34×19 私有实现 → 委托 [`switch_base`]，SW_MD 28×16 全局统一）。
 pub(super) fn switch(
     id: &'static str,
