@@ -1,5 +1,6 @@
 #!/bin/bash
 # push 前静态守卫：check_arch §1-§4（不编译，秒级）
+# + 安装版 pi-flash.exe 防替换 + docs 正文勿引用调研笔记（AGENTS.md 铁律 → 钩子机械执行）
 # 详见 docs/agents/engineering.md「pre-push 静态守卫」节。
 #
 # 背景（2026-11-26 复盘：25 次 CI 16 红，全是 UI 提交）：ui-raw 手搓控件 /
@@ -24,6 +25,34 @@ while read -r _lref lsha _rref _rsha; do
   pushed="$lsha"
 done
 [[ -n "$pushed" ]] || exit 0
+
+# ---------- A5. 安装版 pi-flash.exe 防替换（构建产物只留 target/）----------
+# 基线 scripts/installed-piflash.sha256 随仓提交；基线漂移只能由
+# PF 自更新/正式发版造成，处置见拦截信息。
+EXE="D:/softwares/node/node_modules/pi-flash/payload-0.10.2/pi-flash.exe"
+BASE="scripts/installed-piflash.sha256"
+if [ -f "$EXE" ] && [ -f "$BASE" ]; then
+    cur=$(sha256sum "$EXE" | cut -d' ' -f1)
+    want=$(head -1 "$BASE" | cut -d' ' -f1)
+    if [ "$cur" != "$want" ] && [ "${PI_FLASH_ALLOW_INSTALL_UPDATE:-}" != "1" ]; then
+        echo "⛔ 本机安装版 pi-flash.exe 与基线不符（AGENTS.md：构建产物只留 target/，禁替换安装版）。"
+        echo "   若为 PF 自更新/正式发版所致，刷新基线：sha256sum \"$EXE\" > \"$BASE\"（随仓提交）"
+        echo "   逃生：PI_FLASH_ALLOW_INSTALL_UPDATE=1 git push"
+        exit 1
+    fi
+fi
+
+# ---------- A4b. docs 正文勿引用 docs/调研（不入库，引用必 404）----------
+# docs/agents/** 豁免：那是规则手册自身，合法提及目录名。
+if git rev-parse --abbrev-ref --symbolic-full-name '@{u}' >/dev/null 2>&1; then
+    ref_lines=$(git diff '@{u}...HEAD' -- docs/ ':(exclude)docs/agents/*' | grep '^+' | grep 'docs/调研' || true)
+    if [ -n "$ref_lines" ]; then
+        echo "⛔ 待推 docs 正文引用了 docs/调研（该目录不入库）："
+        printf '%s\n' "$ref_lines" | head -10
+        echo "   改写引用后重交；逃生 git push --no-verify"
+        exit 1
+    fi
+fi
 
 if [[ "$pushed" != "$(git rev-parse HEAD)" ]]; then
   echo "pre-push: 推送非 HEAD 提交，守卫按工作树口径仅供参考"

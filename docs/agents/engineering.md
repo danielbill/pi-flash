@@ -285,6 +285,22 @@ powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { `
 红一下午）：删词表行/动 table/ 时先跑 i18n 测试，新写的回归测试尽量让
 标本运行期自选（见 i18n.rs untranslated_falls_back_to_zh），不钉死具体键。
 
+## 禁区守卫：AGENTS.md 铁律进钩子（2026-12-15）
+
+原则同「格式化」：**能用脚本拦的规则不进 agent 记忆**。铁律里机械可判的条目
+由钩子当场拦截，拦截信息自带处置与逃生旗标：
+
+| 守卫 | 位置 | 逃生旗标 |
+|---|---|---|
+| CHANGELOG 发版驱动勿碰 | pre-commit（docs/CHANGELOG*.md） | `PI_FLASH_RELEASE=1` |
+| Settings 模块冻结 | pre-commit（crates/app/src/settings/**） | `PI_FLASH_ALLOW_SETTINGS=1` |
+| 临时文件/调研笔记不入库 | pre-commit（tmp/*、*.tmp/*.bak/*.log/*.pyc/__pycache__、docs/调研/*） | 移出暂存即可 |
+| pi 扩展改动自动跑测试 | pre-commit（extensions/<名>/ 有 package.json 且含 test 脚本才触发；pf-svc-runtime 无测试自动跳过） | `PI_FLASH_SKIP_EXT_TEST=1` |
+| 安装版 pi-flash.exe 防替换 | pre-push（sha256 对照 scripts/installed-piflash.sha256 基线，随仓提交） | `PI_FLASH_ALLOW_INSTALL_UPDATE=1`；PF 自更新/发版后刷新基线：`sha256sum <exe> > scripts/installed-piflash.sha256` |
+| docs 正文勿引用 docs/调研 | pre-push（@{u}...HEAD 增量行扫描；规则手册 docs/agents/** 豁免） | `git push --no-verify` |
+
+注：release.sh step5 只改 CHANGELOG 不提交，收编提交需手动带 `PI_FLASH_RELEASE=1`。
+
 ## 任务栏固定随更新失效（081 布局 × Windows pin 语义，2026-10-23）
 
 机制与修复主体在 `services/win_pin.rs` 的 `//!` 头注释：pin lnk 记录**固定那

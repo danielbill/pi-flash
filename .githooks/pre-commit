@@ -1,5 +1,5 @@
 #!/bin/bash
-# 提交前钩子：① 自动格式化 ② 批量入库事故网（pi-flash engineering.md §格式化）
+# 提交前钩子：⓪ 禁区守卫 ① 自动格式化 ② 批量入库事故网（pi-flash engineering.md）
 #
 # 本仓自 2026-10-20 起是 rustfmt-clean 仓（基线提交见 .git-blame-ignore-revs），
 # 所以格式化是**幂等**的：对已 clean 的文件再跑 rustfmt 只动你新写的那几行。
@@ -24,6 +24,59 @@
 set -uo pipefail
 
 staged=$(git diff --cached --name-only)
+
+# ---------- ⓪ 禁区守卫（AGENTS.md 铁律 → 钩子机械执行，agent 不用记）----------
+# 逃生口各段自明；--no-verify 连守卫带格式化一起跳过。
+
+# A1. CHANGELOG 发版驱动（release.sh step5 只改不提交；收编提交用 PI_FLASH_RELEASE=1 放行）
+if git diff --cached --name-only --diff-filter=ACM -- 'docs/CHANGELOG*.md' | grep -q .; then
+    if [ "${PI_FLASH_RELEASE:-}" = "1" ]; then
+        echo "[pre-commit] PI_FLASH_RELEASE=1，放行 CHANGELOG（发版驱动）"
+    else
+        echo "⛔ CHANGELOG 发版驱动，勿手工提交。发版走 docs/RELEASE.md；"
+        echo "   发版后收编 CHANGELOG 的提交：PI_FLASH_RELEASE=1 git commit …"
+        exit 1
+    fi
+fi
+
+# A2. Settings 模块冻结（AGENTS.md：勿修改 Settings）
+if git diff --cached --name-only --diff-filter=ACM -- 'crates/app/src/settings/*' | grep -q .; then
+    if [ "${PI_FLASH_ALLOW_SETTINGS:-}" = "1" ]; then
+        echo "[pre-commit] PI_FLASH_ALLOW_SETTINGS=1，放行 Settings 模块改动"
+    else
+        echo "⛔ 暂存含 crates/app/src/settings/**（Settings 模块冻结）。"
+        echo "   确需改动：PI_FLASH_ALLOW_SETTINGS=1 git commit …"
+        exit 1
+    fi
+fi
+
+# A4. 临时文件/调研笔记不入库（AGENTS.md：临时文件入 tmp/；docs/调研 ignore 不入库）
+tmp_staged=$(git diff --cached --name-only --diff-filter=ACM -- \
+    'tmp/*' '*.tmp' '*.bak' '*.log' '*.pyc' '*__pycache__*' 'docs/调研/*' || true)
+if [ -n "$tmp_staged" ]; then
+    echo "⛔ 暂存含临时文件/调研笔记："
+    printf '  %s\n' "$tmp_staged"
+    echo "   git restore --staged <file> 移除后重交。"
+    exit 1
+fi
+
+# A3. pi 扩展改动 → 自动跑该扩展测试（L2 红灯前置，agent 不用记流程）
+ext_names=$(git diff --cached --name-only --diff-filter=ACM -- 'extensions/*' | cut -d/ -f2 | sort -u)
+for ext in ${ext_names+${ext_names}}; do
+    [ -f "extensions/$ext/package.json" ] || continue
+    grep -q '"test"' "extensions/$ext/package.json" || continue
+    if [ "${PI_FLASH_SKIP_EXT_TEST:-}" = "1" ]; then
+        echo "[pre-commit] PI_FLASH_SKIP_EXT_TEST=1，跳过 extensions/$ext 测试"
+        continue
+    fi
+    echo "[pre-commit] extensions/$ext 有改动，跑测试…"
+    if ! (cd "extensions/$ext" && npm test --silent >/tmp/precommit-ext-test.log 2>&1); then
+        echo "⛔ extensions/$ext 测试红灯（L2 须全绿才提交）："
+        tail -15 /tmp/precommit-ext-test.log
+        echo "   逃生：PI_FLASH_SKIP_EXT_TEST=1 git commit …"
+        exit 1
+    fi
+done
 
 # git add 带重试：多 agent 并行同仓时会短暂撞 index.lock。失败必须显式中止
 # ——静默丢暂存 = 提交里混入未格式化版本 + 工作区遗留排版差异
