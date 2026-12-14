@@ -31,8 +31,11 @@ export function completionContent(snap: TaskSnapshot): string {
 				: ` It hit its ${fmtDuration(capMs)} timeout cap; rerun with a larger timeout if it needs more time.`
 			: "";
 	// 预估 vs 实际（免费教学，不额外唤醒）：只在真的越过预估时点一句。
+	// 排除 killed（已有硬顶点明）与 stopped（那是模型自己的分诊决策，不是
+	// 估低——2026-12-14 会话 01a272be：izo1rv 主动 stop 后收到“估低了”，
+	// 教训发错了对象）。
 	const estimateNote =
-		snap.status !== "killed" &&
+		(snap.status === "completed" || snap.status === "failed") &&
 		snap.timeoutMs !== undefined &&
 		snap.durationMs !== undefined &&
 		snap.durationMs > snap.timeoutMs

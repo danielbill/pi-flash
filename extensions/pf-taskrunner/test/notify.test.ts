@@ -56,6 +56,25 @@ test("结算文案：预估 vs 实际——只在越过预估时点一句（免�
 	assert.doesNotMatch(exact, /estimate was short/);
 });
 
+test("结算文案：stopped 不报预估对照（分诊性 stop 不是估低，会话 01a272be 教训）", () => {
+	// izo1rv 实景：模型调查脚本后主动 stop（130.7s > 声明 120s），报“估低了”
+	// 是发错对象——分派变化不该被当成估算课。
+	const stopped = completionContent(
+		snap({ status: "stopped", timeoutMs: 120_000, durationMs: 130_658 }),
+	);
+	assert.doesNotMatch(stopped, /estimate was short/);
+	// killed 同样不报（硬顶文案已点明，两句叠加是噪音）
+	const killed = completionContent(
+		snap({ status: "killed", signal: "SIGKILL", timeoutMs: 120_000, durationMs: 120_500 }),
+	);
+	assert.doesNotMatch(killed, /estimate was short/);
+	// failed（真实错误自然结束）保留对照
+	const failed = completionContent(
+		snap({ status: "failed", exitCode: 1, timeoutMs: 120_000, durationMs: 130_000 }),
+	);
+	assert.match(failed, /estimate was short/);
+});
+
 test("延长时间唤醒文案：说清已自动延长 + 明禁 stop 重派 + 结束回合是最省力选项", () => {
 	const text = extensionContent(
 		snap({ timeoutMs: 120_000, capMs: 600_000, startedAt: 1_000_000 }),
