@@ -265,12 +265,5 @@ fn pf_rows(pf_dir: Option<PathBuf>) -> Vec<CfgRow> {
             locked: false,
             path: f("custom-provider.json"),
         },
-        CfgRow {
-            icon: "icons/file_icons/code.svg",
-            file: "workspace.json".into(),
-            desc_key: "settings.cfg.workspace_json.desc",
-            locked: false,
-            path: f("workspace.json"),
-        },
     ]
 }
