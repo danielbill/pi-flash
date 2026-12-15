@@ -33,18 +33,35 @@ pub(super) fn custom_msgs_panel(chat: &Chat, t: &Theme, cx: &App) -> gpui::AnyEl
     // 内容宽，2026-12-12 用户指出「消息面板不是全宽」的根因）
     let col = div().flex_1().min_w_0().min_h_0().flex().flex_col();
 
-    let mut list = div().flex().flex_col();
+    // 空态：全幅上下左右居中（2026-12-19 用户令；滚动壳/滚动条在空态无意义，
+    // 一并省去，避免 pt10/pb30 非对称内边距把居中挤偏）
     if empty {
-        list = list.child(empty_state(
-            &tr("session.custom_msgs_empty").to_string(),
-            t,
-            true,
-        ));
-    } else {
+        return col
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .child(empty_state(
+                        &tr("session.custom_msgs_empty").to_string(),
+                        t,
+                        false,
+                    )),
+            )
+            .into_any_element();
+    }
+
+    let list = {
+        let mut list = div().flex().flex_col();
         for rec in recs.iter().rev() {
             list = list.child(msg_row(rec, t));
         }
-    }
+        list
+    };
 
     // 滚动条只属于滚动区（psp 同款结构：relative 包裹 + 滚动条绝对贴右缘）
     col.child(
