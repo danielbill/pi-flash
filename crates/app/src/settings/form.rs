@@ -278,8 +278,9 @@ pub(crate) fn render_settings(
         Some(
             div()
                 // §7 设置主导航列 160（2026-10-10 定夺恢复——P3 曾误按
-                // sidebar_shell 的 240 改宽，两处是不同的面）
-                .w(px(160.))
+                // sidebar_shell 的 240 改宽，两处是不同的面）；2026-10-11 英文
+                // 词条（Config Files 等）截行，用户定夺 +30 → 190
+                .w(px(190.))
                 .flex_shrink_0()
                 .bg(rgb(t.nav))
                 // 左导航贴弹窗左下角，同理自己倒左下角
