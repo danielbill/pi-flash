@@ -105,6 +105,9 @@ pub(crate) struct CfgUi {
     /// 扩展页 CLI op（install/remove）进行中：转圈按 op 种类落按钮；op 泵
     /// 收到完成消息即清零（泵同时重读 globals + 刷新列表面板）
     pub(crate) pkg_op: Option<PkgOp>,
+    /// 扩展商目录扫链在跑（防抖：启动/装包完成/开关切换可能连发，重叠
+    /// 扫链 = 重复 pi 进程；完成在 sweep 异步块首行清零，FAILED 也清）
+    pub(crate) ext_sweep_inflight: bool,
     /// 卸载确认浮层（040：点垃圾桶先确认）：待卸载来源
     pub(crate) pkg_confirm_remove: Option<String>,
     pub(crate) mc_default_tools: Option<Vec<String>>,

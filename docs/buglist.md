@@ -4,6 +4,18 @@
 > 与 `docs/agents/*.md`。`待复验` 条目 = 当前待跑的手工清单。2026-11-11 全文压缩：过程
 > 叙事与返工史删去，需要时查 git 历史。
 
+## 已修（2026-12-16）——装完扩展包 Provider 不进模型面板（扫链只在启动跑一次）
+
+- 根因：`spawn_ext_catalog_sweep` 只在启动 pump 调一次且读启动时包快照；
+  会话中途装包（pi-our-free-model）/开关切换后无人重扫 → 面板无该商，
+  直到重启 PF（用户侧“老 bug 又在”）。另外重型包（OFM 移植版 gateway
+  冷启动单独实测 ~18s）挤破 25s 死线，ext-ui.log 近两次 sweep FAILED。
+- 修法：①装/卸/更 op 泵收尾（boot.rs）+ 单开关 + 总开关三处触发
+  `spawn_ext_catalog_sweep`（读已同步的 globals.packages，防抖旗标
+  `ext_sweep_inflight` 拒重叠，异步块首行无条件清零）；②死线 25s→45s。
+- 验证：`cargo check -p app` + `cargo test -p app --lib settings::models::catalog`；
+  真机——装包后不重启，设置-模型页出现 our-free-model。
+
 ## editor：gif 加载观感仍慢于 zed——无占位屏（zed 秒开观感 = 容器常驻棋盘格）（2026-12-13 修，待真机验收）
 
 - 现象：二期去掉衬底后，图片已双向居中 ✓，但 gif 打开瞬间纯空白且无

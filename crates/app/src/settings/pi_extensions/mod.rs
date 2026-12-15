@@ -48,6 +48,8 @@ impl Chat {
         }
         // globals 是启动时的内存副本：不同步的话 reload_settings_panel 拷回旧列表
         self.pool.globals.packages = next;
+        // 开关即重扫：启用→并入新商条目；停用→扫链答复收敛掉旧商桶
+        self.spawn_ext_catalog_sweep(cx);
         self.reload_settings_panel();
         cx.notify();
     }
@@ -85,6 +87,8 @@ impl Chat {
             return;
         }
         self.pool.globals.packages = next;
+        // 总开关同理：批量启停后重扫收敛扩展商桶
+        self.spawn_ext_catalog_sweep(cx);
         self.reload_settings_panel();
         cx.notify();
     }

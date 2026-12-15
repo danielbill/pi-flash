@@ -297,6 +297,7 @@ impl Chat {
                 mc_pkgs_global: Vec::new(),
                 mc_pkgs_project: Vec::new(),
                 pkg_op: None,
+                ext_sweep_inflight: false,
                 pkg_confirm_remove: None,
                 mc_default_tools: None,
                 mc_mj_error: None,
@@ -432,6 +433,10 @@ impl Chat {
                         // 082：CLI op（装/卸/更）动了包 → 重跑扩展更新检测，
                         // 刷新新会话页通知与扩展页箭头
                         chat.spawn_pi_extension_updates_check(cx);
+                        // 040-2（2026-12-16）：装/卸/更完成即重扫扩展商目录——
+                        // 此前只在启动扫一次，装完 pi-our-free-model 这类重型包
+                        // 要重启 PF 才进模型面板（用户侧“Provider 出不来”根因）
+                        chat.spawn_ext_catalog_sweep(cx);
                         cx.notify();
                     })
                     .is_err()

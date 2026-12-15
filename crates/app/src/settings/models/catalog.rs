@@ -203,6 +203,9 @@ impl Chat {
     /// pi-web-access 与自动发现的两份装载同名工具冲突 → pi fatal exit；
     /// token_probe 同款先例）。
     pub(crate) fn spawn_ext_catalog_sweep(&mut self, cx: &mut Context<Self>) {
+        if self.cfg.ext_sweep_inflight {
+            return; // 防抖：装包完成/开关切换/启动可能连发，重叠扫链=重复 pi 进程
+        }
         let sources = pi_link::skills::enabled_sources_in_packages(&self.pool.globals.packages);
         if sources.is_empty() {
             return; // 无启用全局包：扩展商桶本就无供给，零新进程
@@ -210,12 +213,16 @@ impl Chat {
         let args: Vec<String> = std::iter::once("-ne".to_string())
             .chain(sources.iter().flat_map(|s| ["-e".to_string(), s.clone()]))
             .collect();
+        self.cfg.ext_sweep_inflight = true;
         pi_link::client::ext_trace(&format!("ext-sweep start sources={sources:?}"));
         cx.spawn(async move |this, cx| {
             let swept = cx
                 .background_executor()
                 .spawn(async move { ext_catalog_sweep_process(&args) })
                 .await;
+            // 旗帜先行清零：FAILED / registry missing / 正常路径都要落到，
+            // 否则一次扫链异常永久卡死后续重扫
+            let _ = this.update(cx, |c, _| c.cfg.ext_sweep_inflight = false);
             let Some(sweep) = swept else {
                 pi_link::client::ext_trace(
                     "ext-sweep FAILED: process none (spawn err / timeout / exited)",
@@ -296,7 +303,7 @@ fn ext_catalog_sweep_process(args: &[String]) -> Option<Vec<pi_link::protocol::M
     {
         return None;
     }
-    let deadline = Instant::now() + Duration::from_secs(25); // 实测 6 包装载 ~14s，留并发余量
+    let deadline = Instant::now() + Duration::from_secs(45); // 实测 6 包装载 ~14s；OFM 移植版 gateway 冷启动单独 ~18s（2026-12-16），重叠包最坏 ~35s
     let mut result = None;
     loop {
         if Instant::now() >= deadline {
