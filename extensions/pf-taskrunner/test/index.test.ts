@@ -207,6 +207,60 @@ test("tool_call 钩子：等待语境下空转刻度先教后拦（2026-12-07 �
 	}
 });
 
+test("tool_call 钩子：有后台任务在跑时 sleep 拦文案只教结束回合（会话 01a27bd0）", async () => {
+	const { dir, cleanup } = makeTmpDir();
+	try {
+		const fake = mountFakePi();
+		const hook = fake.hooks.get("tool_call");
+		assert.ok(hook);
+		const { taskId } = fake.runner.start({
+			command: nodeDelayedEcho("slow", 30_000),
+			cwd: dir,
+			sessionFile: join(dir, "sess.jsonl"),
+		});
+		const blocked = hook(
+			{ toolName: "bash", input: { command: "sleep 60 && cat out.txt" } },
+			ctxOf(dir),
+		) as { block?: boolean; reason?: string };
+		assert.equal(blocked?.block, true);
+		assert.match(blocked.reason ?? "", /A background task is already running/);
+		assert.doesNotMatch(blocked.reason ?? "", /until-loop/, "有任务在跑时不得再教 until-loop（会造出后台监听器）");
+		fake.runner.stop(taskId);
+		await waitFor(() => fake.runner.registry.runningCount() === 0);
+	} finally {
+		cleanup();
+	}
+});
+
+test("tool_call 钩子：读在跑任务输出算轮询刻度、不清零（会话 01a27bd0 实录）", async () => {
+	const { dir, cleanup } = makeTmpDir();
+	try {
+		const fake = mountFakePi();
+		const hook = fake.hooks.get("tool_call");
+		assert.ok(hook);
+		const ctx = ctxOf(dir);
+		const { taskId } = fake.runner.start({
+			command: nodeDelayedEcho("slow", 30_000),
+			cwd: dir,
+			sessionFile: join(dir, "sess.jsonl"),
+		});
+		assert.equal(hook({ toolName: "bash", input: { command: "echo waiting" } }, ctx), undefined, "tick 1");
+		assert.equal(hook({ toolName: "bash", input: { command: "true" } }, ctx), undefined, "tick 2");
+		// 旧行为：tail 在跑任务输出被当成「不是刻度」→ 台账清零，梯子重数。
+		const blocked = hook(
+			{ toolName: "bash", input: { command: `tail -3 "${join(dir, `${taskId}.out`)}"` } },
+			ctx,
+		) as { block?: boolean; reason?: string };
+		assert.equal(blocked?.block, true, "第 3 次（轮询）拦");
+		assert.match(blocked.reason ?? "", /3rd consecutive poll/);
+		assert.match(blocked.reason ?? "", new RegExp(taskId));
+		fake.runner.stop(taskId);
+		await waitFor(() => fake.runner.registry.runningCount() === 0);
+	} finally {
+		cleanup();
+	}
+});
+
 test("tool_call 钩子：主会话与子代理按会话文件隔离计数（v2）", async () => {
 	// 2026-12-07 用户拍板：同进程内主会话与子代理各记各的账，互不合并互不清零。
 	const { dir, cleanup } = makeTmpDir();

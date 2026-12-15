@@ -24,9 +24,11 @@ import { registerBashOverride, type BashOverrideSdk } from "./bash-override.ts";
 import { TaskRunner } from "./runner.ts";
 import { isPosixShell, resolveShell } from "./shell.ts";
 import { classifyNoopTick,
+	classifyRunningOutputPoll,
 	NoopTickTracker,
 	noopBlockReason,
 	noopTickNote,
+	pollTickNote,
 	runningTasksSummary,
 } from "./noop-wait.ts";
 import { evaluateForegroundSleep } from "./sleep-guard.ts";
@@ -185,13 +187,21 @@ export default function pfTaskrunner(pi: ExtensionAPI): void {
 	taskrunnerDiagnostics.runner = runner;
 
 	/** 空转刻度注解：预算内完成的 echo/true/pwd… 在真实输出后追加教学注
-	 *  （bash-override 回调；记账在 tool_call 钩子，这里只读不记）。 */
+	 *  （bash-override 回调；记账在 tool_call 钩子，这里只读不记）。
+	 *  轮询在跑任务的输出（`tail … <task.out>`）同路：也是刻度，但文案不同。 */
 	const annotateNoopTick = (command: string, ctx: unknown): string | null => {
-		const tick = classifyNoopTick(command, { posixShell: isPosixShell(resolveShell()) });
-		if (!tick || runner.registry.runningCount() === 0) return null;
+		const posix = isPosixShell(resolveShell());
+		const tick = classifyNoopTick(command, { posixShell: posix });
+		const running = runner.registry.running();
+		if (running.length === 0) return null;
+		const pollTaskId = tick ? null : classifyRunningOutputPoll(command, running, { posixShell: posix });
+		if (!tick && !pollTaskId) return null;
 		const key = sessionFileOf(ctx as ExtensionContext) ?? FALLBACK_TICK_KEY;
-		const runningDesc = runningTasksSummary(runner.registry.running(), Date.now());
-		return noopTickNote(tick, tickTracker.peek(key).count, runningDesc);
+		const runningDesc = runningTasksSummary(running, Date.now());
+		const count = tickTracker.peek(key).count;
+		return tick
+			? noopTickNote(tick, count, runningDesc)
+			: pollTickNote(command, pollTaskId as string, count, runningDesc);
 	};
 
 	for (const def of buildToolDefs(runner)) {
@@ -269,22 +279,30 @@ export default function pfTaskrunner(pi: ExtensionAPI): void {
 			// bash 接管恒可用（注册失败或应急开关关掉时才有回落）；
 			// 留参数是为了将来执行端口受限时有地方落放行条件。
 			backgroundAvailable: true,
+			// 已有后台任务在跑 → 建议文案改成「结束回合」。旧文案教的 until-loop
+			// 会造出第二个后台「监听器」任务（2026-12-15 会话 01a27bd0 教训）。
+			runningBackgroundTasks: runner.registry.runningCount() > 0,
 		});
 		if (sleepVerdict) return { block: true, reason: sleepVerdict.reason };
+		const running = runner.registry.running();
 		const tick = classifyNoopTick(command, { posixShell: posix });
-		if (!tick) {
+		// 读在跑任务的输出（命令里带它的 taskId）也是轮询刻度：不清台账
+		// （2026-12-15 会话 01a27bd0：tail/git status/exit 0 把梯子反复清零）。
+		const pollTaskId = tick ? null : classifyRunningOutputPoll(command, running, { posixShell: posix });
+		if (!tick && !pollTaskId) {
 			tickTracker.reset(tickKey);
 			return;
 		}
-		if (runner.registry.runningCount() === 0) {
+		if (running.length === 0) {
 			// 无等待语境的 echo（正常输出/脚本片段）不是刻度，不记不打扰。
 			tickTracker.reset(tickKey);
 			return;
 		}
-		const verdict = tickTracker.record(tickKey, command);
+		const tickCommand = tick ?? command;
+		const verdict = tickTracker.record(tickKey, tickCommand);
 		if (verdict.blocked) {
-			const runningDesc = runningTasksSummary(runner.registry.running(), Date.now());
-			return { block: true, reason: noopBlockReason(tick, verdict, runningDesc) };
+			const runningDesc = runningTasksSummary(running, Date.now());
+			return { block: true, reason: noopBlockReason(tickCommand, verdict, runningDesc, pollTaskId ? "poll" : "no-op") };
 		}
 		// 第 1–2 次：放行执行，教学注由 bash-override 预算内完成时追加（annotateNoopTick）。
 	});

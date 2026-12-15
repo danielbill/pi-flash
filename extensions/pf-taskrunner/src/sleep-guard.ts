@@ -19,6 +19,14 @@
  *    只认「第一个元素」等于只认 `cd`，闸从未咬合（`cd X && sleep 45` 实测
  *    放行）。剥前导目录切换 = 解析归位，不是新语义。
  *
+ * 6. **建议文案分叉：已有后台任务在跑时不再教 until-loop**（2026-12-15 会话
+ *    01a27bd0 教训）：旧文案照 ZCode 抄了「To wait for a condition, use an
+ *    until-loop in bash」——模型 4 秒后原样照做，起了一个后台 until 循环
+ *    「监听器」盯着刚转后台的编译任务（多占一个任务、多一条完成唤醒、还给
+ *    自己找了 3 次 tail 轮询的可盯目标），之后 60 秒空转 15 次。等的是
+ *    **一个已在跑的后台任务**时正确做法是什么都不做：结束回合，结算会
+ *    唤醒它。until-loop 只在没有后台任务、等外部条件时才教。
+ *
  * 自限（这不是沙箱）：<25s 放行；`FOO=1 sleep 30` 放行（首词是赋值）；子 shell /
  * `{…}` / 控制结构不匹配；>10,000 字符或解析失败按整条原文判。
  *
@@ -40,6 +48,10 @@ export interface SleepGuardOptions {
 	posixShell: boolean;
 	/** 替代做法可用性：bash 接管不可用（应急开关关掉）时不能拦（zcode 的「后台不可用」放行）。 */
 	backgroundAvailable?: boolean;
+	/** 是否已有后台任务在跑（registry 真值）。为 true 时建议文案换成「结束回合，结算会唤醒你」，
+	 *  **不再教 until-loop**：那会造出第二个后台任务当「监听器」，把等待变成更多空转
+	 *  （2026-12-15 会话 01a27bd0）。 */
+	runningBackgroundTasks?: boolean;
 }
 
 export interface SleepGuardVerdict {
@@ -50,8 +62,12 @@ export interface SleepGuardVerdict {
 	reason: string;
 }
 
-const ADVICE =
+const ADVICE_NO_RUNNING_TASK =
 	"To wait for a condition, use an until-loop in bash (e.g. bash(\"until <check>; do sleep 2; done\")) — a command that outlives the foreground budget keeps running in the background and wakes you on exit. " +
+	"Do not chain shorter sleeps to work around this block.";
+
+const ADVICE_RUNNING_TASK =
+	"A background task is already running — do not wait for it and do not spawn a watcher: end your turn now and you will be woken when it settles. " +
 	"Do not chain shorter sleeps to work around this block.";
 
 /**
@@ -89,7 +105,7 @@ export function evaluateForegroundSleep(
 	return {
 		seconds: parsed.seconds,
 		description,
-		reason: `Blocked: ${description}. ${ADVICE}`,
+		reason: `Blocked: ${description}. ${opts.runningBackgroundTasks ? ADVICE_RUNNING_TASK : ADVICE_NO_RUNNING_TASK}`,
 	};
 }
 

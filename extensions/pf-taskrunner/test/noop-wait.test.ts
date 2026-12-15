@@ -4,9 +4,11 @@ import { test } from "node:test";
 import { NOOP_TICK_BLOCK_AT } from "../src/constants.ts";
 import {
 	classifyNoopTick,
+	classifyRunningOutputPoll,
 	noopBlockReason,
 	noopTickNote,
 	NoopTickTracker,
+	pollTickNote,
 	runningTasksSummary,
 } from "../src/noop-wait.ts";
 
@@ -36,6 +38,9 @@ test("分类：其余无信息增益原语", () => {
 	assert.ok(tick("whoami"));
 	assert.ok(tick("sleep 3"), "<25s 的 sleep 是 sleep 闸放行的残余，也是刻度");
 	assert.ok(tick("sleep 24.9"));
+	assert.ok(tick("exit 0"), "exit 0：会话 01a27bd0 实录的钻空（不在表里→放行且清台账）");
+	assert.ok(tick("exit"));
+	assert.ok(tick("cd /tmp && exit 0"), "剥前导 cd 后仍认 exit");
 	assert.ok(tick("echo . > /dev/null"), "重定向剥掉后判定（自限：有副作用的 echo 理论上算）");
 	assert.ok(tick("  echo .  "), "首尾空白归一");
 	assert.ok(tick("# waiting\necho ."), "注释先剥");
@@ -120,6 +125,42 @@ test("文案：注解点名命令/次数/running/出路，拦截点名历史", (
 	const reason = noopBlockReason("echo .", v, "task_abcd1234 cargo test (2m01s)");
 	assert.match(reason, /^Blocked: `echo \.` is your 3rd consecutive no-op/);
 	assert.match(reason, /echo wait-for-tests/);
+	assert.match(reason, /End your turn now/);
+});
+
+test("轮询分类：带在跑任务 taskId 的命令算轮询，不带/无任务不算（会话 01a27bd0）", () => {
+	const running = [
+		{ taskId: "task-j4bfql-261216070339" },
+		{ taskId: "task-tyfstk-261216070405" },
+	];
+	const opts = { posixShell: true };
+	const poll = (command: string) => classifyRunningOutputPoll(command, running, opts);
+	assert.equal(
+		poll(`tail -3 "C:\\Users\\x\\sess.tasks\\task-j4bfql-261216070339.out"`),
+		"task-j4bfql-261216070339",
+	);
+	assert.equal(poll("cat task-tyfstk-261216070405.out"), "task-tyfstk-261216070405");
+	assert.equal(poll("cd D:/ai_workspace/pi-flash && tail -2 TASK-J4BFQL-261216070339.out"), "task-j4bfql-261216070339", "大小写归一");
+	assert.equal(poll("tail -3 out.log"), null, "不带 taskId 不算轮询");
+	assert.equal(poll("ls"), null);
+	assert.equal(poll("echo task-j4bfql-261216070339"), "task-j4bfql-261216070339", "带 taskId 即归类（空转另外自己归 no-op）");
+	assert.equal(classifyRunningOutputPoll("cat task-j4bfql-261216070339.out", running, { posixShell: false }), null, "非 Bash 方言放行");
+	assert.equal(classifyRunningOutputPoll("", running, opts), null);
+});
+
+test("文案：轮询注解/拦截点名 task 与 poll（与 no-op 词面区分）", () => {
+	const note = pollTickNote("tail -3 …task-j4bfql.out", "task-j4bfql-261216070339", 1, "task-j4bfql cargo check (1m1s)");
+	assert.match(note, /is a poll/);
+	assert.match(note, /running task task-j4bfql/);
+	assert.match(note, /poll tick 1/);
+	assert.match(note, /END YOUR TURN/);
+	const tracker = new NoopTickTracker();
+	tracker.record("", "echo a");
+	tracker.record("", "echo b");
+	const v = tracker.record("", "tail -3 …task-j4bfql.out");
+	const reason = noopBlockReason("tail -3 …task-j4bfql.out", v, "task-j4bfql cargo check (1m1s)", "poll");
+	assert.match(reason, /^Blocked: `tail -3 …task-j4bfql\.out` is your 3rd consecutive poll/);
+	assert.match(reason, /Polls cannot wait/);
 	assert.match(reason, /End your turn now/);
 });
 

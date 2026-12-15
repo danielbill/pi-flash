@@ -38,6 +38,24 @@ test("描述格式照 zcode：standalone / followed by", () => {
 	);
 });
 
+test("建议文案分叉：已有后台任务在跑就只教「结束回合」，不再教 until-loop（会话 01a27bd0 教训）", () => {
+	// 旧文案无条件地教 until-loop：模型 4 秒后照做，起了一个后台「监听器」任务
+	// 盯刚转后台的编译，多占一个任务 + 多一条唤醒 + 自责 3 次 tail 轮询。
+	const withRunning = evaluateForegroundSleep("sleep 60 && cat out.txt", {
+		posixShell: true,
+		runningBackgroundTasks: true,
+	});
+	assert.ok(withRunning);
+	assert.match(withRunning.reason, /^Blocked: sleep 60 followed by: cat out\.txt\./);
+	assert.match(withRunning.reason, /A background task is already running/);
+	assert.match(withRunning.reason, /end your turn now/);
+	assert.doesNotMatch(withRunning.reason, /until-loop/, "有任务在跑时不得再教 until-loop");
+	assert.match(withRunning.reason, /Do not chain shorter sleeps to work around this block\./);
+	// 无后台任务：保留 until-loop 建议（等外部条件的合法写法）
+	const noRunning = evaluateForegroundSleep("sleep 60", { posixShell: true });
+	assert.match(noRunning?.reason ?? "", /use an until-loop in bash/);
+});
+
 test("四条绕过路径：后台符/重定向/注释/数值归一都按 sleep 判", () => {
 	assert.ok(block("sleep 30 &"));
 	assert.ok(block("sleep 30 > /dev/null"));

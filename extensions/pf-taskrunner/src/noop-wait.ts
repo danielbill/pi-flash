@@ -58,11 +58,42 @@ const NOOP_HEADS = new Set([
 	"hostname",
 	"whoami",
 	"sleep",
+	// `exit 0`：2026-12-15 会话 01a27bd0 实录——模型用它当填空，不在表里于是
+	// 干净放行 **且把连续刻度台账清零**（下一轮从 tick 1 重数）。
+	"exit",
 ]);
 
 export interface NoopTickOptions {
 	/** 命令将跑在 bash 系方言上；false（cmd/PowerShell）= 不判。 */
 	posixShell: boolean;
+}
+
+/**
+ * 轮询判定：命令里出现了某个**正在运行的任务**的 taskId——就是在读它的
+ * 输出文件当填空（`tail -3 <task.out>` / `cat …` / `grep …`）。
+ *
+ * 2026-12-15 会话 01a27bd0 教训：这类命令以前被当成「不是刻度」，**把连续
+ * 刻度台账清零**（7 次刻度只拦到 2 次，其余全被 tail/git status/exit 0
+ * 打断梯子）。读一个还没结算的任务的输出是轮询不是工作：它既拿不到完整
+ * 结果（管道还缓冲着），真正的结果要等结算唤醒。
+ *
+ * 只认 taskId（唯一、路径怎么写都命中）；非 Bash 方言/空/超长放行。纯函数。
+ */
+export function classifyRunningOutputPoll(
+	command: string,
+	running: ReadonlyArray<{ taskId: string }>,
+	opts: NoopTickOptions,
+): string | null {
+	if (!opts.posixShell) return null;
+	if (typeof command !== "string") return null;
+	const trimmed = command.trim();
+	if (trimmed === "" || trimmed.length > MAX_PARSED_LENGTH) return null;
+	const hay = trimmed.toLowerCase();
+	for (const task of running) {
+		const id = task.taskId ?? "";
+		if (id && hay.includes(id.toLowerCase())) return id;
+	}
+	return null;
 }
 
 /** 判定一条 bash 命令是否是「空转刻度」。返回刻度描述（原命令）或 `null`。纯函数。 */
@@ -182,16 +213,37 @@ export function noopTickNote(
 	);
 }
 
+/** 轮询注解（第 1–2 次）：读在跑任务输出时追加的教学注（措辞与 noopTickNote 平行）。 */
+export function pollTickNote(
+	command: string,
+	taskId: string,
+	count: number,
+	runningDesc: string,
+	blockAt: number = NOOP_TICK_BLOCK_AT,
+): string {
+	return (
+		`Note: \`${command}\` is a poll — reading the live output of running task ${shortId(taskId)} is not work; poll tick ${count} while background tasks still run (${runningDesc}). ` +
+		`The output is incomplete until the task settles, and the completion notice only arrives after you END YOUR TURN. ` +
+		`Do real work now, or end the turn and wait. Ticks repeat to ${blockAt}+ are blocked.`
+	);
+}
+
 /** 拦截文案（第 3 次起）：zcode 式教学拒绝，点名历史刻度与正确出路。 */
 export function noopBlockReason(
 	command: string,
 	verdict: NoopTickVerdict,
 	runningDesc: string,
+	kind: "no-op" | "poll" = "no-op",
 ): string {
 	const ticks = verdict.history.map((c) => `\`${c}\``).join(", ");
+	const what = kind === "poll" ? "poll" : "no-op";
+	const why =
+		kind === "poll"
+			? `Polls cannot wait — the output stays incomplete until the task settles and the notification only arrives after you end your turn. `
+			: `No-ops cannot wait — each returns instantly and the notification only arrives after you end your turn. `;
 	return (
-		`Blocked: \`${command}\` is your ${verdict.count}${ordinal(verdict.count)} consecutive no-op while background tasks are still running (${runningDesc}). ` +
-		`Your recent no-ops: ${ticks}. No-ops cannot wait — each returns instantly and the notification only arrives after you end your turn. ` +
+		`Blocked: \`${command}\` is your ${verdict.count}${ordinal(verdict.count)} consecutive ${what} while background tasks are still running (${runningDesc}). ` +
+		`Your recent ${kind === "poll" ? "polls" : "no-ops"}: ${ticks}. ` + why +
 		`End your turn now and do real work, or just wait; the wake cannot be missed.`
 	);
 }
