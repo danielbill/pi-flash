@@ -72,7 +72,7 @@ pub(super) const TABLE: &[(&str, &str, &str, &str)] = &[
     ("subagent.ago_mins", "分钟前", "分鐘前", "m ago"),
     ("subagent.ago_hours", "小时前", "小時前", "h ago"),
     // -- 046 自动任务（task.*：§1.7 清单 + 入口钮/下拉后缀/错误注记）
-    ("task.entry", "任务", "任務", "Tasks"),
+    ("task.entry", "任务", "任務", "Task"),
     ("task.manager", "任务管理", "任務管理", "Task Manager"),
     ("task.new", "新建", "新建", "New"),
     ("task.filter_all", "全部任务", "全部任務", "All tasks"),
