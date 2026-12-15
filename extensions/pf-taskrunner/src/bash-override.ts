@@ -238,7 +238,7 @@ function exitCodeOf(snap: TaskSnapshot): number {
 	return snap.status === "completed" ? 0 : 137;
 }
 
-/** 转后台回执（旧 `run_async` 那套提示原样迁移）。无转后台则返 null。 */
+/** 转后台回执（对齐 zcode）。无转后台则返 null。 */
 export function detachReceipt(
 	runner: Pick<TaskRunner, "get">,
 	state: ForegroundOpsState,
@@ -343,10 +343,6 @@ export interface BashOverrideDeps {
 	pollMs?: number;
 	sessionFileOf: (ctx: unknown) => string | undefined;
 	sdk: BashOverrideSdk;
-	/** 空转刻度注解（noop-wait.ts）：预算内完成的 echo/true/pwd… 在真实输出后
-	 *  追加教学注；返回 null = 不注。记账在 tool_call 钩子，这里只读不记。
-	 *  第二参 = 调用方 ctx：注解按会话键读数（与钩子的记账键同一来源）。 */
-	annotateNoopTick?: (command: string, ctx: unknown) => string | null;
 }
 
 /**
@@ -391,17 +387,10 @@ export function registerBashOverride(pi: RegisterToolApi, deps: BashOverrideDeps
 				if (receipt) return receipt;
 				throw error;
 			}
-			// 转后台：整份结果换成 run_async 式回执（含已产出尾巴），不再给「半截输出」。
-			// 预算内完成：空转刻度（echo/true/pwd…）在真实输出后追加教学注（noop-wait.ts）。
+			// 转后台：整份结果换成 zcode 式回执（含已产出尾巴），不再给「半截输出」。
+			// 预算内完成的空转命令在 tool_call 钩子里就被拦截停机了，这里没有注解。
 			const receipt = detachReceipt(runner, ops.state);
 			if (receipt) return receipt;
-			const command = typeof (params as { command?: unknown } | undefined)?.command === "string"
-				? (params as { command: string }).command
-				: "";
-			const tickNote = command ? deps.annotateNoopTick?.(command, ctx) : null;
-			if (!tickNote) return result;
-			const last = result.content[result.content.length - 1];
-			if (last?.type === "text") last.text = `${last.text}\n\n${tickNote}`;
 			return result;
 		},
 	});

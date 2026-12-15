@@ -823,3 +823,11 @@
   源码态编辑切回重解析且排序保持、引号/引内换行、tsv）。
 - **二期未做**（见文档非目标）：列过滤、单元格↔源码跳转、多行单元格、
   行号列切换、键盘导航/焦点仲裁、后台排序、列宽持久化。
+
+## 2026-12-16 fix(pf-taskrunner)：空转治理第 6 轮（回执对齐 zcode + 空转首击停机 + finishing_work 系统提示）
+
+- **背景**：第 5 轮修完 2026-12-15 会话 01a27bd0 仍 15 次空转。复盘 zcode model-io 实录（同 GLM-5.3-Flash）：zcode 系统提示有 `# Finishing work` 节、后台回执只有短句、无 echo 闸/教学注/运行期注入，模型自己发纯文本收尾。
+- **五条拍板**：① `<running_tasks>` 保留不动（非病因）；② 回执对齐 zcode；③ 空转不教学直接停止模型；④ 系统提示加回并对齐 zcode；⑤ 不做 API 通道差异对比。
+- **落地**：`tools.ts` `backgroundReceipt` 改为 zcode 单句回执（id/输出路径/完成通知/`read` 路径）+ PF timeout 行 + 已产出尾巴，删 `command:` 行与长段教学；`noop-wait.ts` 删 `NoopTickTracker`/全部教学文案/`NOOP_TICK_BLOCK_AT`，`index.ts` tool_call 钩子等待语境下空转或轮询首次命中即 `{block, reason, terminate:true}`，`bash-override.ts` 删 `annotateNoopTick` 教学注入；新增 `finishing-work.ts` 经 `before_agent_start` 注入 `finishing_work` 节（zcode Finishing work 原文 + pi 挂起语义）。
+- **验证**：`cd extensions/pf-taskrunner && node --test test/*.test.ts` 全绿（149 tests / 143 pass / 6 skip / 0 fail）。
+- **文档**：095-1 §4.5、095-2 决策 #23、README。

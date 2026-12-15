@@ -142,7 +142,7 @@ test("runner 不可用（无 session 文件）时回落 fallback", async () => {
 	}
 });
 
-test("转后台回执：整份换成 run_async 话术（Started/输出路径/结束回合）+ 已产出尾巴", async () => {
+test("转后台回执对齐 zcode（id/输出路径/完成通知/Read）+ 已产出尾巴", async () => {
 	const { dir, cleanup } = makeTmpDir();
 	try {
 		const runner = runnerFor(dir);
@@ -152,11 +152,10 @@ test("转后台回执：整份换成 run_async 话术（Started/输出路径/结
 		const receipt = detachReceipt(runner, ops.state);
 		assert.ok(receipt);
 		const text = receipt.content.map((c) => c.text).join("\n");
-		assert.match(text, new RegExp(`Started ${ops.state.detachedTaskId}`));
-		assert.match(text, /running in background; you will be notified when it exits/);
-		assert.match(text, /output: /);
-		assert.match(text, /end your turn now/);
-		assert.match(text, /never in a poll loop/);
+		assert.match(text, new RegExp(`^Command running in background with ID: ${ops.state.detachedTaskId}\\. Output is being written to: `));
+		assert.match(text, /You will be notified when it completes\. To check interim output, use the read tool on that file path\./);
+		assert.doesNotMatch(text, /end your turn now/);
+		assert.doesNotMatch(text, /never in a poll loop/);
 		// 尾巴可选：前 300ms 无输出时不出 already produced 段（不硬造空段）
 		assert.doesNotMatch(text, /already produced \(first 0s\):\s*$/);
 		runner.stop(ops.state.detachedTaskId!);

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import pfTaskrunner, { taskrunnerDiagnostics } from "../src/index.ts";
+import { attachFinishingWork, FINISHING_WORK_SECTION_KEY } from "../src/finishing-work.ts";
 import { TaskLedger } from "../src/ledger.ts";
 import { ledgerPathForSession } from "../src/paths.ts";
 import { resetShellCache } from "../src/shell.ts";
@@ -109,15 +110,42 @@ function ctxOf(dir: string, idle = true, fake?: FakePi): ExtensionContext {
 	} as unknown as ExtensionContext;
 }
 
-test("入口注册一件工具（执行交给 bash 接管）+ 两个会话钩子，没有 wait / 读输出工具", () => {
+test("入口注册一件工具（执行交给 bash 接管）+ 会话钩子 + 系统提示节，没有 wait / 读输出工具", () => {
 	const fake = mountFakePi();
 	assert.deepEqual([...fake.tools.keys()], ["bash_bg_task"]);
 	assert.ok(fake.runner, "扩展必须发布 runner（bash 接管走它；测试从这里起任务）");
 	assert.ok(fake.hooks.has("session_start"));
 	assert.ok(fake.hooks.has("session_shutdown"));
+	assert.ok(fake.hooks.has("before_agent_start"), "系统提示节经 before_agent_start 注入");
 	assert.ok(fake.commands.has("pf-task-stop"), "行内停止钮依赖 /pf-task-stop 扩展命令");
 	for (const name of fake.tools.keys()) assert.ok(!/wait/i.test(name), name);
 	assert.match(fake.tools.get("bash_bg_task")?.description ?? "", /that bash moved to the background/);
+});
+
+test("系统提示节：加回 finishing_work，文案对齐 zcode Finishing work", () => {
+	// fake pi 的 hooks Map 只存同名最后一个钩子（index.ts 里 running_tasks 那支
+	// 也注册了 before_agent_start），所以这里直接测 attachFinishingWork 注册的处理器。
+	let handler: ((event: unknown) => void) | undefined;
+	attachFinishingWork({
+		on: (name: string, fn: (event: unknown) => void) => {
+			if (name === "before_agent_start") handler = fn;
+		},
+	} as never);
+	assert.ok(handler);
+	const event = { systemPromptOptions: {} as { sections?: Record<string, string> } };
+	handler(event);
+	const sections = event.systemPromptOptions.sections ?? {};
+	assert.equal(FINISHING_WORK_SECTION_KEY, "finishing_work");
+	assert.ok(sections.finishing_work, "节名 finishing_work");
+	const text = sections.finishing_work ?? "";
+	assert.match(text, /Ending your turn means your work stops there until asked to continue/);
+	assert.match(text, /avoid stopping while work the user asked for is still owed/);
+	assert.match(text, /suspend-with-alarm/, "pi 后台任务挂起语义");
+	assert.match(text, /wake|notification/i);
+	assert.doesNotMatch(text, /teaching note|tick/i);
+	// 幂等：同一 event 重调文本不变（pi sections diff 零成本）
+	handler(event);
+	assert.equal(event.systemPromptOptions.sections?.finishing_work, text);
 });
 
 test("tool_call 钩子：sleep 30 被 block，报错指向 bash until-loop", () => {
@@ -171,9 +199,9 @@ test("tool_call 钩子：裸 echo 在无等待语境不拦（正常输出/脚本
 	assert.equal(hook({ toolName: "bash", input: { command: "echo x > f.txt" } }, ctxOf(process.cwd())), undefined);
 });
 
-test("tool_call 钩子：等待语境下空转刻度先教后拦（2026-12-07 真机回归）", async () => {
-	// session 01a24f51 实录：转后台后 echo 刻度连发，连用户两次 steer 都压不住。
-	// 现在机械化：第 1–2 次放行（注解在 bash-override 结果上），第 3 次拦。
+test("tool_call 钩子：等待语境下空转首击即 block+terminate 停模型（不教学）", async () => {
+	// 2026-12-16 用户拍板：zcode 实录同模型无空转闸也不空转 → 不教学、不数梯子，
+	// 命中空转（无信息增益命令或读在跑任务输出）立即 block + terminate 结束本回合。
 	const { dir, cleanup } = makeTmpDir();
 	try {
 		const fake = mountFakePi();
@@ -187,21 +215,23 @@ test("tool_call 钩子：等待语境下空转刻度先教后拦（2026-12-07 �
 		});
 		assert.equal(fake.runner.registry.runningCount(), 1, "等待语境就位");
 
-		assert.equal(hook({ toolName: "bash", input: { command: "echo wait-for-tests" } }, ctx), undefined, "第 1 次放行");
-		assert.equal(hook({ toolName: "bash", input: { command: "echo ." } }, ctx), undefined, "第 2 次放行");
-		const blocked = hook({ toolName: "bash", input: { command: "echo ." } }, ctx) as { block: boolean; reason: string };
-		assert.equal(blocked?.block, true, "第 3 次拦");
-		assert.match(blocked.reason, /Blocked: `echo \.` is your 3rd consecutive no-op/);
-		assert.match(blocked.reason, /echo wait-for-tests/, "拦文案点名历史刻度");
+		const blocked = hook({ toolName: "bash", input: { command: "echo wait-for-tests" } }, ctx) as {
+			block: boolean;
+			reason: string;
+			terminate?: boolean;
+		};
+		assert.equal(blocked?.block, true, "第一次空转就拦");
+		assert.equal(blocked?.terminate, true, "terminate：agent 到此停机，不再续生成");
+		assert.match(blocked.reason, /^Blocked: no-op command while a background task is running\.$/);
+		assert.doesNotMatch(blocked.reason, /turn|tick|note|Do real work/i, "不教学");
 
-		// 真工作经过 → 连续性清零，下一次 echo 重新从第 1 次起算
+		// 真工作放行
 		assert.equal(hook({ toolName: "bash", input: { command: "ls" } }, ctx), undefined);
-		assert.equal(hook({ toolName: "bash", input: { command: "echo ." } }, ctx), undefined, "清零后重新教学");
 
-		// 后台任务结算 → 全清；无等待语境后 echo 永远放行
+		// 后台任务结算 → 无等待语境：echo 永远放行
 		fake.runner.stop(taskId);
 		await waitFor(() => fake.runner.registry.runningCount() === 0);
-		assert.equal(hook({ toolName: "bash", input: { command: "echo ." } }, ctx), undefined, "结算后刻度台账清零");
+		assert.equal(hook({ toolName: "bash", input: { command: "echo ." } }, ctx), undefined, "结算后无等待语境放行");
 	} finally {
 		cleanup();
 	}
@@ -232,7 +262,7 @@ test("tool_call 钩子：有后台任务在跑时 sleep 拦文案只教结束回
 	}
 });
 
-test("tool_call 钩子：读在跑任务输出算轮询刻度、不清零（会话 01a27bd0 实录）", async () => {
+test("tool_call 钩子：读在跑任务输出算轮询，首击即 block+terminate（会话 01a27bd0 实录）", async () => {
 	const { dir, cleanup } = makeTmpDir();
 	try {
 		const fake = mountFakePi();
@@ -244,98 +274,14 @@ test("tool_call 钩子：读在跑任务输出算轮询刻度、不清零（会�
 			cwd: dir,
 			sessionFile: join(dir, "sess.jsonl"),
 		});
-		assert.equal(hook({ toolName: "bash", input: { command: "echo waiting" } }, ctx), undefined, "tick 1");
-		assert.equal(hook({ toolName: "bash", input: { command: "true" } }, ctx), undefined, "tick 2");
-		// 旧行为：tail 在跑任务输出被当成「不是刻度」→ 台账清零，梯子重数。
 		const blocked = hook(
 			{ toolName: "bash", input: { command: `tail -3 "${join(dir, `${taskId}.out`)}"` } },
 			ctx,
-		) as { block?: boolean; reason?: string };
-		assert.equal(blocked?.block, true, "第 3 次（轮询）拦");
-		assert.match(blocked.reason ?? "", /3rd consecutive poll/);
-		assert.match(blocked.reason ?? "", new RegExp(taskId));
-		fake.runner.stop(taskId);
-		await waitFor(() => fake.runner.registry.runningCount() === 0);
-	} finally {
-		cleanup();
-	}
-});
-
-test("tool_call 钩子：主会话与子代理按会话文件隔离计数（v2）", async () => {
-	// 2026-12-07 用户拍板：同进程内主会话与子代理各记各的账，互不合并互不清零。
-	const { dir, cleanup } = makeTmpDir();
-	try {
-		const fake = mountFakePi();
-		const hook = fake.hooks.get("tool_call");
-		assert.ok(hook);
-		const mkCtx = (name: string) =>
-			({
-				cwd: dir,
-				sessionManager: { sessionFile: join(dir, name) },
-				isIdle: () => true,
-				ui: { notify: () => {} },
-			}) as unknown as ExtensionContext;
-		const ctxA = mkCtx("a.jsonl");
-		const ctxB = mkCtx("b.jsonl");
-		fake.runner.start({
-			command: nodeDelayedEcho("slow", 30_000),
-			cwd: dir,
-			sessionFile: join(dir, "a.jsonl"),
-		});
-		const taskId = fake.runner.registry.running()[0]?.taskId;
-
-		// A 连 tick 两次；B 的第一次 echo 仍是自己的第 1 次（不继承 A 的连击）
-		assert.equal(hook({ toolName: "bash", input: { command: "echo x" } }, ctxA), undefined);
-		assert.equal(hook({ toolName: "bash", input: { command: "echo x" } }, ctxA), undefined);
-		assert.equal(hook({ toolName: "bash", input: { command: "echo y" } }, ctxB), undefined, "B 不继承 A 的计数");
-		// A 第 3 次拦；B 第 2 次仍放行（各自的第 3 次各自拦）
-		const blocked = hook({ toolName: "bash", input: { command: "echo x" } }, ctxA) as { block: boolean };
-		assert.equal(blocked?.block, true, "A 自己的第 3 次拦");
-		assert.equal(hook({ toolName: "bash", input: { command: "echo y" } }, ctxB), undefined, "B 独立走到自己的第 2 次");
-
-		// 收尾：先停任务等结算，再 cleanup（否则台账落盘打 ENOENT uncaughtException）
-		if (taskId) fake.runner.stop(taskId);
-		await waitFor(() => fake.runner.registry.runningCount() === 0);
-	} finally {
-		cleanup();
-	}
-});
-
-test("bash 接管：预算内 echo 在等待语境下结果尾部追加 noop 教学注", async () => {
-	const { dir, cleanup } = makeTmpDir();
-	try {
-		const fake = mountFakePi();
-		const ctx = ctxOf(dir, false);
-		// 内置 bash 层（exposeSessionEnvironment 默认开）要读会话环境；fake ctx 补齐
-		(ctx.sessionManager as Record<string, unknown>).getSessionId = () => "test-session";
-		(ctx.sessionManager as Record<string, unknown>).getSessionFile = () => join(dir, "sess.jsonl");
-		await fake.hooks.get("session_start")?.({ type: "session_start", reason: "startup" }, ctx);
-		const bashTool = fake.tools.get("bash");
-		assert.ok(bashTool, "SDK 可解析时 bash 接管必须注册（同名义覆盖内置）");
-
-		// 无等待语境：echo 正常执行，无注解
-		const plain = (await bashTool.execute("t1", { command: "echo ." }, undefined, undefined, ctx)) as {
-			content: Array<{ type: string; text: string }>;
-		};
-		assert.ok(!plain.content.some((c) => c.text.includes("no-op tick")), "无 running 不注");
-
-		// 等待语境：tool_call 记刻度 → bash 结果尾部带教学注（真实输出仍在）
-		const hook = fake.hooks.get("tool_call");
-		assert.ok(hook);
-		const { taskId } = fake.runner.start({
-			command: nodeDelayedEcho("slow", 30_000),
-			cwd: dir,
-			sessionFile: join(dir, "sess.jsonl"),
-		});
-		assert.equal(hook({ toolName: "bash", input: { command: "echo ." } }, ctx), undefined);
-		const annotated = (await bashTool.execute("t2", { command: "echo ." }, undefined, undefined, ctx)) as {
-			content: Array<{ type: string; text: string }>;
-		};
-		const lastText = annotated.content[annotated.content.length - 1]?.text ?? "";
-		assert.match(lastText, /\./, "echo 真实输出保留");
-		assert.match(lastText, /no-op tick 1/, "注解点名刻度次数");
-		assert.match(lastText, /END YOUR TURN/);
-
+		) as { block?: boolean; reason?: string; terminate?: boolean };
+		assert.equal(blocked?.block, true);
+		assert.equal(blocked?.terminate, true);
+		assert.match(blocked.reason ?? "", /^Blocked: read of a running task's output is a poll, not work\.$/);
+		assert.doesNotMatch(blocked.reason ?? "", /turn|tick|note/i);
 		fake.runner.stop(taskId);
 		await waitFor(() => fake.runner.registry.runningCount() === 0);
 	} finally {

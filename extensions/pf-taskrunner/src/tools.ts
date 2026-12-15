@@ -193,12 +193,14 @@ export function toolNames(): string[] {
 }
 
 /**
- * 转后台回执（旧 run_async 那套提示的原样迁移，2026-12-06）：bash 接管后只有
- * 「转后台」这一支用它，模型看到的话术与历史一致，零迁移成本。
+ * 转后台回执（2026-12-16 用户拍板：对齐 zcode）。
  *
- * 回执是模型决定「下一步干什么」的瞬时位置，必须给路而不只给禁令：旧文案
- * 只写「别查状态」不说该做什么，模型于是自己发明 echo 空转（035/095-1 的根因）。
- * 结束回合 = 挂起等闹钟，唤醒必达。
+ * zcode 原文只给四件事：后台任务 id、输出文件路径、完成时必然通知、
+ * 中途要看就 Read 那个文件。没有长段教学/禁令——2026-12-15 会话 01a27bd0
+ * 复盘确认同模型在 zcode 里看完这类回执就自己发纯文本收尾；我们这边的
+ * 长段「end your turn / no-op」话术反而是空转轮的上下文噪声。
+ * PF 专有信息只剩两行：timeout 软预估口径（模型下次写 timeout 的参照）
+ * 和转后台前已产出的尾巴。
  */
 /** `timeout` 回执行（2026-12-13 软预估）：三种口径——未声明 / 低于锅盖（到点
  * 延一次）/ 不低于锅盖（只延不缩 ⇒ 自己就是硬顶）。 */
@@ -217,17 +219,8 @@ export function backgroundReceipt(
 	snap: TaskSnapshot,
 	opts: { timeoutMs?: number; tail?: string; foregroundSeconds?: number } = {},
 ): ToolTextResult {
-	// 回执文案定稿（2026-12-06 用户两次拍板）：就是旧 run_async 那套，一字不改。
-	// 「超预算被转后台」这类 zcode 原文**不进回执**——模型不需要知道内部为何转后台，
-	// 它只需要 taskId + 输出路径 + 「结束回合等唤醒」。
 	const lines = [
-		`Started ${snap.taskId} (pid ${snap.pid ?? "?"}, ${snap.shell}) — running in background; you will be notified when it exits (status + duration, failure and kill included).`,
-		// 2026-12-06 用户定版：「结束回合等唤醒」提到第二段
-		// 【实验 2026-12-11】「Use bash_bg_task or」摘掉：工具已无 list，留着只会诱导
-		// 模型来查状态吃错误。原句：`Use bash_bg_task or read the output file on demand, never in a poll loop.`
-		"The system wake cannot be missed: so end your turn now and do real work, or just wait for further user instruction. Running tasks arrive as `<running_tasks>` messages whenever the running set changes. There is nothing you can call to pass the time; no-op calls (echo, true, short sleeps) wait for nothing and only burn turns. Read the output file on demand, never in a poll loop.",
-		`command: ${shortCommand(snap.command, 200)}`,
-		`output: ${snap.outputPath}`,
+		`Command running in background with ID: ${snap.taskId}. Output is being written to: ${snap.outputPath}. You will be notified when it completes. To check interim output, use the read tool on that file path.`,
 		// 2026-12-13 软预估：回执是模型下次写 timeout 的唯一参照点，必须把
 		// "上限→预估" 说透，否则它会按硬上限理解而写得更保守（120→60→15）。
 		// 三种口径分开写：未声明（无延长）、低于锅盖（到点延一次）、

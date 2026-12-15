@@ -16,8 +16,7 @@ renderer 全部仍由内置实现负责，我们只接管「等多久」。
   参数，避免双出口误选）；缺省或任何非 0 值 = 15s 前台等待（没有连续区间，非 0 一律
   归默认档）。不做全局开关：作用域就是这次调用，模型清楚自己为何选档。预算内完成 →
   与内置逐字一致的输出；预算耗尽 →
-  **不杀进程**，转后台 + 立即返回回执（**旧 `run_async` 原文，一字不改**——模型不需要知道内部
-  为何转后台），退出时照常唤醒模型
+  **不杀进程**，转后台 + 立即返回回执（2026-12-16 起对齐 zcode 单句回执，见下），退出时照常唤醒模型
   （`runner.arm()` 摘掉静默位）。
   注意别跟 120s 混：`DEFAULT_BASH_TIMEOUT_MS = 120s` 是 zcode bash 自己的 timeout
   缺省值（CLI 里兼作前台 deadline），拿它当阻塞窗口 = 每条长命令白占 turn 两分钟。
@@ -34,8 +33,7 @@ renderer 全部仍由内置实现负责，我们只接管「等多久」。
   早前每条 `grep`/`sed` 都挂一张「foreground bash 已完成」卡片。
 - **面板标题 = 命令本体**：前台接管不传 `description`，PF 面板回落用 `command`（点击
   看全文），不再是一堆同名「foreground bash」分不清谁是谁。
-- 回执整份换 `backgroundReceipt()`（旧 `run_async` 那套话术 + 已产出尾巴），模型
-  看到的东西与历史完全一致，零迁移成本。
+- 回执整份换 `backgroundReceipt()`（对齐 zcode：`Command running in background with ID: <id>. Output is being written to: <path>. You will be notified when it completes. To check interim output, use the read tool on that file path.` + PF 的 timeout 行与已产出尾巴），旧长段教学/禁令与 `command:` 行已删。
 - 应急开关：`PI_FLASH_BASH_BUDGET=0` 不注册覆盖（回落内置 bash）；正数覆盖预算秒数。
 - `run_async` 工具**已删除**（2026-12-06）：后台化是 harness 的内部行为，两个都
   能跑命令的出口只会诱发误选（模型曾把它当等待器用）。
@@ -64,12 +62,13 @@ bash 的 until 循环（会被自动转后台），并明确禁止「拆成小 s
   方言放行、后台不可用放行——自限与 zcode 一致，不做额外花样。
 - 这是 zcode 那唯一一道硬闸的逐字同构版本（`bash-semantics.ts:335-385`）。
 
-## 闸门清单（一道硬闸 + 一套接管）
+## 闸门清单（一道硬闸 + 一套接管 + 空转停机）
 
 | 层 | 判据 | 与 zcode 的关系 |
 |---|---|---|
 | sleep 闸 | 首顶层元素是裸 `sleep N`，N ≥ 25 → block | **完全相同**（阈值/放行面/文案结构均照抄） |
-| bash 接管 | 前台等待 120s 后转后台（非拦截） | `auto_on_timeout` 等价物：到位就转后台，模型零感知 |
+| bash 接管 | 前台等待默认 15s 后转后台（非拦截） | `auto_on_timeout` 等价物：到位就转后台，模型零感知 |
+| 空转闸 | 等待语境（有 running 任务）下，无信息增益单条命令（echo/true/pwd/date/短 sleep/exit…）或读在跑任务输出（带 taskId）→ **首次命中即 `block + terminate` 停模型**，无教学注 | 比 zcode 多一道硬停（zcode 实录同模型不空转；本仓模型顽固，不教学直接停） |
 
 **两个数不能混**（2026-12-06 两轮复盘，真机各栽一次）：
 
@@ -82,23 +81,15 @@ bash 的 until 循环（会被自动转后台），并明确禁止「拆成小 s
   里 `bash capture.py`（**不带 timeout**）照样阻塞几分钟，闸根本没参手——这条
   死路是「参数级闸只能拦声明，拦不住模型不写参数」的最终证据。
 
-**已删的闸（不再复活）**：裸 echo 空转闸——无界枚举（`true`/`pwd`/`date`/`:`/`printf`
-换原语即绕过）+ 可绕性高（无 running 上下文就放行），zcode 也没有此闸：
-它的 echo 一样瞬回，伪等待无收益靠**循环结构 + 提示词**治理，不靠拦命令。
+**空转闸（2026-12-16 定稿：不教学，命中即停模型）**：等待语境下 `classifyNoopTick` / `classifyRunningOutputPoll` 任一命中 → `{block: true, reason, terminate: true}`，首次即停，不再先教两次、不再按会话计梯子（旧 `NoopTickTracker`/`NOOP_TICK_BLOCK_AT`/教学注全删）。无 running 任务时的 echo 是正常输出，放行；`ls`/`grep`/`cat`/`git status` 等产生外部状态信息的命令与混了真工作的命令永不判。
 
-## 等待协议全局节（第四层引导，2026-12-06 zcode 对齐档1）
+## 收尾/结束回合系统提示节（`finishing_work`，对齐 zcode）
 
-硬闸只拦已发生的伪等待；动机消解靠引导。`before_agent_start` 向
-`systemPromptOptions.sections` 注入 `background_wait` 节（`wait-protocol.ts`）：
-从第 1 个 turn 就告诉模型——结束回合=挂起等闹钟（唤醒必达）、timeout 是
-时长上限不是等待时长、无操作原语等不到任何东西、等待条件用 bash until-loop
-（会被自动转后台）、未收到通知前不要预测/编造后台结果。pi 对 sections 自带 diffing，
-每 turn 重设同一文本零成本幂等；刻意不走 `systemPrompt` 返回路径（整段替换
-打爆提示词缓存）。
-
-落地形态：zcode 式「timeout 改写」不在提示词层做（pi 的 bash **无默认击杀
-上限**，摘除 timeout 会让挂死命令永久挂起），而是**接管执行权**——同一个
-120s 预算，到点转后台而不是杀，模型连 timeout 都不用写。
+`before_agent_start` 向 `systemPromptOptions.sections` 注入 `finishing_work` 节
+（`src/finishing-work.ts`）：正文照 zcode 系统提示的 `# Finishing work` 节，并补
+pi 后台任务挂起语义（结束回合=挂起等唤醒，通知必达；没有可调用来耗时间的东西；
+长 sleep / 瞬间空转命令会被拦）。pi 对 sections 自带 diffing，每 turn 重设同一文本
+零成本幂等；不走 `systemPrompt` 返回路径（整段替换会打爆提示词缓存）。
 
 ## 落点（与 PF 侧同规则，两侧各自算、不传参）
 

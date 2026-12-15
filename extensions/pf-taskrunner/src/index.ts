@@ -23,14 +23,8 @@ import { DEFAULT_TASK_TIMEOUT_MS, EXTENSION_GRACE_MS } from "./constants.ts";
 import { registerBashOverride, type BashOverrideSdk } from "./bash-override.ts";
 import { TaskRunner } from "./runner.ts";
 import { isPosixShell, resolveShell } from "./shell.ts";
-import { classifyNoopTick,
-	classifyRunningOutputPoll,
-	NoopTickTracker,
-	noopBlockReason,
-	noopTickNote,
-	pollTickNote,
-	runningTasksSummary,
-} from "./noop-wait.ts";
+import { classifyNoopTick, classifyRunningOutputPoll, noopStopReason } from "./noop-wait.ts";
+import { attachFinishingWork } from "./finishing-work.ts";
 import { evaluateForegroundSleep } from "./sleep-guard.ts";
 import { completionContent, extensionContent } from "./notify.ts";
 import {
@@ -160,15 +154,8 @@ export default function pfTaskrunner(pi: ExtensionAPI): void {
 	let notifyStarted: ((snap: TaskSnapshot) => void) | null = null;
 	let notifyExtended: ((snap: TaskSnapshot) => void) | null = null;
 	let bashOverrideDone = false;
-	// 空转刻度台账（noop-wait.ts）：tool_call 钩子单点记账，结算清零。
-	// v2 按会话文件键控（2026-12-07 用户拍板隔离）：同进程内主会话与子代理
-	// 各记各的账，互不合并、互不清零；ctx 无 sessionFile 时退回全局键（fail-soft）。
-	const tickTracker = new NoopTickTracker();
-	const FALLBACK_TICK_KEY = "";
 	const runner = new TaskRunner({
 		onSettled: (snap) => {
-			// 任务结算 = 等待语境变化（唤醒已出发）：旧刻度不再连续，全清。
-			tickTracker.resetAll();
 			notifySettled?.(snap);
 		},
 		// 095-2 决策 #16：变化点主动注入快照（派发 = 0→N 可见变化；session_start
@@ -185,24 +172,6 @@ export default function pfTaskrunner(pi: ExtensionAPI): void {
 		extensionGraceMs: extensionGraceMs(),
 	});
 	taskrunnerDiagnostics.runner = runner;
-
-	/** 空转刻度注解：预算内完成的 echo/true/pwd… 在真实输出后追加教学注
-	 *  （bash-override 回调；记账在 tool_call 钩子，这里只读不记）。
-	 *  轮询在跑任务的输出（`tail … <task.out>`）同路：也是刻度，但文案不同。 */
-	const annotateNoopTick = (command: string, ctx: unknown): string | null => {
-		const posix = isPosixShell(resolveShell());
-		const tick = classifyNoopTick(command, { posixShell: posix });
-		const running = runner.registry.running();
-		if (running.length === 0) return null;
-		const pollTaskId = tick ? null : classifyRunningOutputPoll(command, running, { posixShell: posix });
-		if (!tick && !pollTaskId) return null;
-		const key = sessionFileOf(ctx as ExtensionContext) ?? FALLBACK_TICK_KEY;
-		const runningDesc = runningTasksSummary(running, Date.now());
-		const count = tickTracker.peek(key).count;
-		return tick
-			? noopTickNote(tick, count, runningDesc)
-			: pollTickNote(command, pollTaskId as string, count, runningDesc);
-	};
 
 	for (const def of buildToolDefs(runner)) {
 		pi.registerTool({
@@ -242,10 +211,9 @@ export default function pfTaskrunner(pi: ExtensionAPI): void {
 		},
 	});
 
-	// 095-1 §4.5 第四层（引导）：等待协议全局节——2026-12-07 删除。A/B 实验
-	// （注入 OFF 跑真机）证实该节无增量：弱模型照犯（noop 闸拦得住）、强模型
-	// 不需要；提示词层教学对等待行为不可证增 worthwhile，机械层（bash 接管 +
-	// sleep 闸 + noop 刻度守卫）全保留。见 docs/模块设计/095-1 §4.5。
+	// 095-1 §4.5 第四层（系统提示）：2026-12-07 删的等待协议节 2026-12-16 加回，
+	// 文案对齐 zcode 系统提示的 Finishing work 节（finishing-work.ts）。
+	attachFinishingWork(pi);
 
 	// 095-1 §4.5（硬闸）——只留一道：zcode 同款的「前台 sleep ≥ 25s 拦」。
 	//
@@ -260,19 +228,18 @@ export default function pfTaskrunner(pi: ExtensionAPI): void {
 	//   照样阻塞 turn 几分钟——闸根本没参手。已删，改由 bash-override 接管
 	//   执行权（到预算真转后台，与模型怎么写无关）。
 	//
-	// 所以等待的治理现在分两层：提示词（background_wait 节 + bash 转后台回执）
+	// 所以等待的治理现在分两层：系统提示（finishing_work 节）+ zcode 式回执
 	// 管动机，bash 接管管事实，sleep 闸管那个 zcode 也拦的特例。
 	//
-	// 空转刻度闸（2026-12-07 重设，与被删旧闸的三点区别见 noop-wait.ts 头注）：
-	// 真机 session 01a24f51 实录——echo 刻度连发对弱模型（glm-5.3-flash）
-	// 连用户两次 steer 都压不住，教学必须落在错误发生的那一刻（结果注）
-	// 并在 demonstrated abuse（连续刻度）时机械拦断循环。running 真值来自
-	// executor 自己的 registry（旧闸「无 running 上下文就放行」的启发式已死）。
-	pi.on("tool_call", (event, ctx) => {
+	// 空转闸（2026-12-16 定稿）：等待语境（有 running 后台任务）下，无信息增益
+	// 命令（echo/true/pwd/date/短 sleep/exit…）或读在跑任务输出（带 taskId）
+	// 一旦命中就 blocked + terminate 直接停掉本回合——不教学、不数梯子。
+	// zcode 实录（同模型无空转闸也从不空转）证明教学不是关键；教学注与长拦截
+	// 文案只是等待期上下文噪声（docs/模块设计/095-1 §4.5）。
+	pi.on("tool_call", (event) => {
 		if (event.toolName !== "bash") return;
 		const command = (event.input as { command?: unknown } | undefined)?.command;
 		if (typeof command !== "string") return;
-		const tickKey = sessionFileOf(ctx as ExtensionContext) ?? FALLBACK_TICK_KEY;
 		const posix = isPosixShell(resolveShell());
 		const sleepVerdict = evaluateForegroundSleep(command, {
 			posixShell: posix,
@@ -285,26 +252,13 @@ export default function pfTaskrunner(pi: ExtensionAPI): void {
 		});
 		if (sleepVerdict) return { block: true, reason: sleepVerdict.reason };
 		const running = runner.registry.running();
+		// 无等待语境的 echo（正常输出/脚本片段）不是空转，不拦。
+		if (running.length === 0) return;
 		const tick = classifyNoopTick(command, { posixShell: posix });
-		// 读在跑任务的输出（命令里带它的 taskId）也是轮询刻度：不清台账
-		// （2026-12-15 会话 01a27bd0：tail/git status/exit 0 把梯子反复清零）。
 		const pollTaskId = tick ? null : classifyRunningOutputPoll(command, running, { posixShell: posix });
-		if (!tick && !pollTaskId) {
-			tickTracker.reset(tickKey);
-			return;
-		}
-		if (running.length === 0) {
-			// 无等待语境的 echo（正常输出/脚本片段）不是刻度，不记不打扰。
-			tickTracker.reset(tickKey);
-			return;
-		}
-		const tickCommand = tick ?? command;
-		const verdict = tickTracker.record(tickKey, tickCommand);
-		if (verdict.blocked) {
-			const runningDesc = runningTasksSummary(running, Date.now());
-			return { block: true, reason: noopBlockReason(tickCommand, verdict, runningDesc, pollTaskId ? "poll" : "no-op") };
-		}
-		// 第 1–2 次：放行执行，教学注由 bash-override 预算内完成时追加（annotateNoopTick）。
+		if (!tick && !pollTaskId) return;
+		// 空转命中：不教学，直接 block + terminate 停止模型（结束本回合，等唤醒）。
+		return { block: true, reason: noopStopReason(pollTaskId ? "poll" : "no-op"), terminate: true };
 	});
 
 	// 095-2【<running_tasks> 状态消息】——运行中任务的模型侧任务感知上下文。
@@ -451,7 +405,6 @@ export default function pfTaskrunner(pi: ExtensionAPI): void {
 						sdk,
 						budgetMs: budgetMsFromEnv(),
 						sessionFileOf: (inner) => sessionFileOf(inner as ExtensionContext),
-						annotateNoopTick,
 					});
 					bashOverrideDone = true;
 				} catch {

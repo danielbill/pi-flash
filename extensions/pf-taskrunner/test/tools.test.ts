@@ -36,7 +36,7 @@ test("工具面就是一件（执行交给 bash 接管），刻意没有 wait_* 
 	for (const def of defs) assert.equal(def.exposure, "direct");
 });
 
-test("转后台回执沿用 run_async 话术：给路不只给禁令（单块 \\n\\n 分段）", () => {
+test("转后台回执对齐 zcode：id + 输出路径 + 完成通知 + Read 路径（无长段教学）", () => {
 	const { dir, cleanup } = makeTmpDir();
 	try {
 		const { runner, start } = defsFor(dir);
@@ -44,14 +44,17 @@ test("转后台回执沿用 run_async 话术：给路不只给禁令（单块 \\
 		const receipt = backgroundReceipt(snap, { timeoutMs: 240_000, tail: "partial-out", foregroundSeconds: 120 });
 		const text = receipt.content.map((c) => c.text).join("\n");
 		assert.equal(receipt.isError, undefined);
-		assert.match(text, new RegExp(`Started ${snap.taskId}`));
-		assert.match(text, /running in background; you will be notified when it exits/);
-		assert.match(text, /wake cannot be missed/i);
-		assert.match(text, /end your turn now/);
-		assert.match(text, /nothing you can call to pass the time/);
-		assert.match(text, /never in a poll loop/);
-		// 段落顺序定版（2026-12-06 用户定）：唤醒说明紧跟 Started，任务身份在后
-		assert.ok(text.indexOf("The wake cannot be missed") < text.indexOf("command:"), "唤醒说明必须在第二段");
+		assert.ok(
+			text.startsWith(
+				`Command running in background with ID: ${snap.taskId}. Output is being written to: ${snap.outputPath}. You will be notified when it completes. To check interim output, use the read tool on that file path.`,
+			),
+			"首句就是 zcode 回执同款",
+		);
+		// 旧的长段教学/禁令不再出现（zcode 实录：同模型看完这类回执自己发纯文本收尾）
+		assert.doesNotMatch(text, /wake cannot be missed/i);
+		assert.doesNotMatch(text, /end your turn now/i);
+		assert.doesNotMatch(text, /no-op/i);
+		assert.doesNotMatch(text, /never in a poll loop/i);
 		// 声明了 timeout 就报声明值 + 软预估语义（2026-12-13：上限 → 预估 + 到点
 		// 自动延长一次）；未声明报默认锅盖 + 说清那是硬顶（无延长）
 		assert.match(text, /timeout: 4m00s \(your estimate\) — not a hard fuse/);
@@ -59,8 +62,8 @@ test("转后台回执沿用 run_async 话术：给路不只给禁令（单块 \\
 		const immediate = backgroundReceipt(start(nodeEcho("x"))).content[0]?.text ?? "";
 		assert.match(immediate, /timeout: 10 min \(default\)/);
 		assert.match(immediate, /this is the hard cap: it gets killed there/);
-		// 回执文案只有一种形态（旧 run_async 原文），不按转后台原因分叉
-		assert.match(immediate, /^Started task-/);
+		// 回执文案只有一种形态（zcode 原文），不按转后台原因分叉
+		assert.match(immediate, /^Command running in background with ID: task-/);
 		assert.doesNotMatch(immediate, /exceeded/);
 		// 转后台时把已产出尾巴带上，模型不必先读文件
 		assert.match(text, /already produced \(first 120s\):\npartial-out/);

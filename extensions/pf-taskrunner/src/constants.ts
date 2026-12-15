@@ -101,13 +101,3 @@ export const MAX_TASK_TIMEOUT_SECONDS = 7200;
 
 /** 任务总时长绝对上限（毫秒）。 */
 export const MAX_TASK_TIMEOUT_MS = MAX_TASK_TIMEOUT_SECONDS * 1000;
-
-/**
- * 空转刻度拦截阈值（2026-12-07）：等待语境（有 running 后台任务）下，第 1–2 次
- * 无信息增益命令（echo/true/pwd/date/短 sleep…）只在结果上追加教学注，
- * 连续第 3 次才拦（demonstrated abuse，不是词法预防）。非刻度命令或任务
- * 结算都清零计数。旧「裸 echo 闸」（2026-12-06 删）的区别见 noop-wait.ts 头注。
- */
-export const NOOP_TICK_BLOCK_AT = 3;
-
-
