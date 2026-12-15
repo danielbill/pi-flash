@@ -203,7 +203,7 @@ pub(crate) fn pl_sidebar(
         .into_any_element()
 }
 
-/// 右侧详情（040 五行）：[全局]+名称+卸载 / 说明 / 状态 / 来源 / 路径。
+/// 右侧详情（040 五行）：名称+版本+[全局]+卸载 / 说明 / 状态 / 来源 / 路径。
 /// 启停统一在左列表的行内开关（040：详情页不放开关）。
 pub(crate) fn pl_detail(
     chat: &Chat,
@@ -287,7 +287,8 @@ pub(crate) fn pl_detail(
                 .items_center()
                 .gap(px(8.))
                 .min_h(px(28.))
-                // 范围标在后：title 在前（与技能页「路径 + 开关」同为名前标后）
+                // 版本号夹在 title 与范围标之间：不加粗（普通字重、次级色），
+                // 未安装/无 version 字段时整段不渲染
                 .child(
                     div()
                         .font_family(crate::editor::markdown::MONO_FAMILY)
@@ -298,6 +299,13 @@ pub(crate) fn pl_detail(
                             pi_link::skills::display_source(&src).to_string(),
                         )),
                 )
+                .children(pi_link::skills::package_installed_version(&src).map(|ver| {
+                    div()
+                        .font_family(crate::editor::markdown::MONO_FAMILY)
+                        .text_size(crate::appearance::ui_size(12.))
+                        .text_color(rgb(t.text_dim))
+                        .child(SharedString::from(ver))
+                }))
                 .child(scope_tag(&tr("scope.global"), false))
                 .child(div().flex_1())
                 .children(pl_update_button(chat, weak, &src, t))

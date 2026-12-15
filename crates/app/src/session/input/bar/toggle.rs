@@ -142,7 +142,8 @@ pub(crate) fn composer_bar(
                                     )
                             }))
                             // 悬浮详情浮层（absolute 越界，浮层随 hover/淡出态挂载）
-                            .children(ctx_tip),
+                            // flatten：ctx_tip_element 返回 Option，外面这层 Some 是双包裹（f624fcdf）
+                            .children(ctx_tip.flatten()),
                     ),
             )
         });
