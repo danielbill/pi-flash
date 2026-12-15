@@ -431,12 +431,34 @@ fn plugin_update_notice(
                     div()
                         .flex_1()
                         .min_w_0()
+                        .flex()
+                        .items_baseline()
+                        .gap(px(6.))
                         .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
-                        .text_color(rgb(t.text_muted))
-                        .child(SharedString::from(r.display_name.clone())),
+                        .child(
+                            div()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .text_color(rgb(t.text_muted))
+                                .child(SharedString::from(r.display_name.clone())),
+                        )
+                        // 现版号随名（次级色；git/本地源无版本不渲染）
+                        .children(r.current_version.as_ref().map(|v| {
+                            div()
+                                .flex_shrink_0()
+                                .text_color(rgb(t.text_dim))
+                                .child(SharedString::from(v.clone()))
+                        })),
                 )
+                // 新版号在 ↑ 左（次级色）
+                .children(r.latest_version.as_ref().map(|v| {
+                    div()
+                        .flex_shrink_0()
+                        .text_color(rgb(t.text_dim))
+                        .child(SharedString::from(v.clone()))
+                }))
                 .child(crate::ui::icon("arrow-up", 10., t.accent)),
         );
     }
@@ -458,11 +480,33 @@ fn plugin_update_notice(
                     div()
                         .flex_1()
                         .min_w_0()
+                        .flex()
+                        .items_baseline()
+                        .gap(px(6.))
                         .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
-                        .text_color(rgb(t.text_muted))
-                        .child(SharedString::from(r.display.clone())),
+                        .child(
+                            div()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .text_color(rgb(t.text_muted))
+                                .child(SharedString::from(r.display.clone())),
+                        )
+                        // 现版号随名（台账版本恒有）
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .text_color(rgb(t.text_dim))
+                                .child(SharedString::from(r.current_version.clone())),
+                        ),
+                )
+                // 新版号在 ↑ 左（索引版本恒有）
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .text_color(rgb(t.text_dim))
+                        .child(SharedString::from(r.latest_version.clone())),
                 )
                 .child(crate::ui::icon("arrow-up", 10., t.accent)),
         );

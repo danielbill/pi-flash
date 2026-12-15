@@ -98,6 +98,10 @@ pub(crate) struct PkgUpdateResult {
     pub(crate) source: String,
     pub(crate) display_name: String,
     pub(crate) state: PkgUpdateState,
+    /// 实装版本（新会话更新卡行左展示用；npm 行有值，git/本地/错误态 None）。
+    pub(crate) current_version: Option<String>,
+    /// registry 最新版（新会话更新卡行右展示用；同上仅 npm 行有值）。
+    pub(crate) latest_version: Option<String>,
     /// 仅 error 态填：失败原因。**不进 UI**（用户不需要看检测失败），
     /// 只供开发构建的 trace 打印定位（release 静默）。
     pub(crate) detail: Option<String>,
@@ -108,6 +112,8 @@ fn mk(source: &str, state: PkgUpdateState) -> PkgUpdateResult {
         source: source.to_string(),
         display_name: pi_link::skills::display_source(source).to_string(),
         state,
+        current_version: None,
+        latest_version: None,
         detail: None,
     }
 }
@@ -168,6 +174,10 @@ fn mk_err(source: &str, detail: impl ToString) -> PkgUpdateResult {
 pub(crate) struct PfUpdateRow {
     pub(crate) name: String,
     pub(crate) display: String,
+    /// 实装版本（台账）：新会话更新卡行左展示用。
+    pub(crate) current_version: String,
+    /// 索引最新版：行右展示用。
+    pub(crate) latest_version: String,
 }
 
 /// PF 行前缀（用户定稿 2026-11-28，形如 `Pi-Flash · 扩展显示名`）：
@@ -197,6 +207,8 @@ pub(crate) fn pf_update_rows(
                         e.display.zh.clone()
                     }
                 ),
+                current_version: l.version.clone(),
+                latest_version: e.version.clone(),
             })
         })
         .collect()
@@ -309,7 +321,11 @@ fn check_npm(agent_dir: &Path, registry: &str, source: &str, npm: NpmSource) -> 
             } else {
                 PkgUpdateState::UpToDate
             };
-            mk(source, state)
+            let mut res = mk(source, state);
+            // 版本对进 UI（新会话更新卡行：名+现版 … 新版↑）
+            res.current_version = Some(current.to_string());
+            res.latest_version = Some(latest.to_string());
+            res
         }
         Err(e) => mk_err(source, e),
     }
