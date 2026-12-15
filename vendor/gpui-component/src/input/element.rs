@@ -1690,7 +1690,11 @@ impl TextElement {
                         strikethrough: None,
                     });
                 }
-                line_runs.push(text_style.clone().highlight(*st).to_run(r.len()));
+                let mut run = text_style.clone().highlight(*st).to_run(r.len());
+                if st.color.is_none() {
+                    run.color = base_color;
+                }
+                line_runs.push(run);
                 cursor = r.end;
             }
             if cursor < row_len {
@@ -1786,6 +1790,9 @@ impl TextElement {
                     });
                 }
                 let mut run = text_style.clone().highlight(*st).to_run(r.len());
+                if st.color.is_none() {
+                    run.color = base_color;
+                }
                 // 占位符段（buffer=None 的 local 区间）灰显
                 if segs
                     .iter()
@@ -1852,7 +1859,11 @@ impl TextElement {
                         strikethrough: None,
                     });
                 }
-                line_runs.push(text_style.clone().highlight(*st).to_run(r.len()));
+                let mut run = text_style.clone().highlight(*st).to_run(r.len());
+                if st.color.is_none() {
+                    run.color = base_color;
+                }
+                line_runs.push(run);
                 cursor = r.end;
             }
             if cursor < row_len {
