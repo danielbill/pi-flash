@@ -6,6 +6,8 @@ use super::*;
 /// 控件行：左 = 图片 + 工具预设；右 = 上下文环 + 模型 + 思考 + 发送/停止。
 /// `task_form` = 046 任务页嵌入态：右组**无发送/停止**（任务由表单【保存】
 /// 提交，2026-11-17 拍板），其余 pill/环原样。
+/// `hero` = 012 新会话页：无上下文环（2026-12-14 用户令——会话尚未产生
+/// 用量，环恒空徒占位）。
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn composer_bar(
     chat: &mut Chat,
@@ -18,6 +20,7 @@ pub(crate) fn composer_bar(
     tools_label: &str,
     ctx_pct: Option<f64>,
     task_form: bool,
+    hero: bool,
     t: &'static crate::appearance::theme::Theme,
     cx: &mut Context<Chat>,
 ) -> gpui::Div {
@@ -67,8 +70,13 @@ pub(crate) fn composer_bar(
         ;
     // 右侧：环 + 模型 + 思考 + 发送，按钮间距统一 15px（2026-10-13 用户
     // 定夺，与左组一致）；操作栏左右 padding 10px = 发送钮距胶囊边框 10px。
-    // 任务嵌入态无上下文环（2026-11-19 用户令：会话用量与任务表单无关）
-    let ctx_tip = ctx_tip_element(chat, t, cx);
+    // 任务嵌入态无上下文环（2026-11-19 用户令：会话用量与任务表单无关）；
+    // 新会话页同免（2026-12-14 用户令：无用量环恒空）
+    let ctx_tip = if task_form || hero {
+        None
+    } else {
+        Some(ctx_tip_element(chat, t, cx))
+    };
     // 布局契约（2026-12-01 用户令：同一 InputPanel 两处表现必须一致）：
     // 右组 **flex_1 + min_w_0 + justify_end**——宽度由父行剩余空间决定，
     // 不依赖自身内容测量。这是关键：ml_auto 时组宽=内容宽，内部文本的
@@ -82,7 +90,7 @@ pub(crate) fn composer_bar(
         .items_center()
         .justify_end()
         .gap(px(15.))
-        .when(!task_form, |d| {
+        .when(!task_form && !hero, |d| {
             d.child(
                 // 上下文用量环：track 在下、实际比例的主题色弧在上（弧 SVG 按百分比
                 // 运行时生成，icons/ring-p{1-99}；100% 走静态 ring-100）。悬浮显示

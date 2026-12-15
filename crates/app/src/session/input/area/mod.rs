@@ -305,6 +305,7 @@ pub(crate) fn input_area(
         &tools_label,
         ctx_pct,
         task_form,
+        hero,
         t,
         cx,
     ));
