@@ -221,8 +221,8 @@ test("tool_call 钩子：等待语境下空转首击即 block+terminate 停模�
 			terminate?: boolean;
 		};
 		assert.equal(blocked?.block, true, "第一次空转就拦");
-		assert.equal(blocked?.terminate, true, "terminate：agent 到此停机，不再续生成");
-		assert.match(blocked.reason, /^Blocked: no-op command while a background task is running\.$/);
+		assert.equal(blocked?.terminate, true, "terminate：告完理由直接停机，模型零输出");
+		assert.equal(blocked.reason, "Blocked: no-op command is not allowed.");
 		assert.doesNotMatch(blocked.reason, /turn|tick|note|Do real work/i, "不教学");
 
 		// 真工作放行
@@ -280,7 +280,7 @@ test("tool_call 钩子：读在跑任务输出算轮询，首击即 block+termin
 		) as { block?: boolean; reason?: string; terminate?: boolean };
 		assert.equal(blocked?.block, true);
 		assert.equal(blocked?.terminate, true);
-		assert.match(blocked.reason ?? "", /^Blocked: read of a running task's output is a poll, not work\.$/);
+		assert.equal(blocked.reason, "Blocked: polling a running task's output is not allowed.");
 		assert.doesNotMatch(blocked.reason ?? "", /turn|tick|note/i);
 		fake.runner.stop(taskId);
 		await waitFor(() => fake.runner.registry.runningCount() === 0);

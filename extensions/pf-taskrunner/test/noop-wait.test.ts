@@ -99,11 +99,11 @@ test("轮询分类：带在跑任务 taskId 的命令算轮询，不带/无任�
 	assert.equal(classifyRunningOutputPoll("", running, opts), null);
 });
 
-test("拦截理由：一句话陈述事实，不教学（不出现 turn/note/advice 类话术）", () => {
+test("拦截理由：只说禁止什么，不教学不解释", () => {
 	const noop = noopStopReason("no-op");
-	assert.match(noop, /^Blocked: no-op command while a background task is running\.$/);
-	assert.doesNotMatch(noop, /turn|END|tick|note|Do real work/i);
+	assert.equal(noop, "Blocked: no-op command is not allowed.");
+	assert.doesNotMatch(noop, /turn|END|tick|note|Do real work|because|please/i);
 	const poll = noopStopReason("poll");
-	assert.match(poll, /^Blocked: read of a running task's output is a poll, not work\.$/);
-	assert.doesNotMatch(poll, /turn|END|tick|note|Do real work/i);
+	assert.equal(poll, "Blocked: polling a running task's output is not allowed.");
+	assert.doesNotMatch(poll, /turn|END|tick|note|Do real work|because|please/i);
 });
