@@ -904,7 +904,8 @@ fn log_output_row(
         row = row.child(
             div()
                 // ui-raw: ok 复刻轮末写文件块形制（2026-12-12 拍板；px8/py2/rounded6/gap4 与
-                // turn/render.rs written_files_chips 逐值同款，产出行点开文件，§10 登记）
+                // turn/render.rs written_files_chips 逐值同款，产出行点开文件，§10 登记）；
+                // 字号 11→9（2026-12-18 用户令：系统消息列表与任务页日志区一起改小）
                 .id(SharedString::from(format!("task-of-{gi}-{fi}")))
                 .flex()
                 .items_center()
@@ -916,7 +917,7 @@ fn log_output_row(
                 .border_1()
                 .border_color(rgb(t.border))
                 .font_family(MONO_FAMILY)
-                .text_size(ui_size(11.))
+                .text_size(ui_size(9.))
                 .text_color(rgb(if dim { t.text_dim } else { t.text }))
                 .cursor_pointer()
                 .hover(|s| s.text_color(rgb(t.text)))
