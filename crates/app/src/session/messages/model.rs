@@ -73,6 +73,11 @@ pub(crate) struct Msg {
     pub(crate) model: Option<String>,
     /// Role::Bash 专属（其余角色恒 None）
     pub(crate) bash: Option<BashInfo>,
+    /// 流看门狗留痕（2026-12-16 用户令）：看门狗 abort 的轮由 runtime 在
+    /// AgentSettled 时写入提示文案——渲染层对 abort 类错误天然静音（人工
+    /// ESC 是正常操作），只有看门狗打的标才显黄字框。live 独有：磁盘
+    /// 重放时恒 None（transcript 无法区分人工 ESC 与看门狗）。
+    pub(crate) stall_notice: Option<String>,
 }
 
 /// 最后一次真实请求的 prompt 口径（provider 上报的事实数据）：倒序取第
@@ -747,6 +752,7 @@ pub(crate) fn msgs_from_tail(values: Vec<serde_json::Value>) -> Vec<Msg> {
         let entry_ts = parse_iso_ms(&v["timestamp"]);
         match role {
             "user" => out.push(Msg {
+                stall_notice: None,
                 role: Role::User,
                 bash: None,
                 blocks,
@@ -762,6 +768,7 @@ pub(crate) fn msgs_from_tail(values: Vec<serde_json::Value>) -> Vec<Msg> {
                 model: None,
             }),
             "assistant" => out.push(Msg {
+                stall_notice: None,
                 role: Role::Assistant,
                 bash: None,
                 blocks,
@@ -794,6 +801,7 @@ pub(crate) fn msgs_from_tail(values: Vec<serde_json::Value>) -> Vec<Msg> {
                 //（ingest/stream 同款过滤）。
             }
             "custom" => out.push(Msg {
+                stall_notice: None,
                 role: Role::Custom,
                 bash: None,
                 blocks,
@@ -811,6 +819,7 @@ pub(crate) fn msgs_from_tail(values: Vec<serde_json::Value>) -> Vec<Msg> {
             // `!` 执行记录（pi role:"bashExecution"；会话文件里的 message 条目。
             // get_messages 快照不带它——磁盘重读是唯一来源）
             "bashExecution" => out.push(Msg {
+                stall_notice: None,
                 role: Role::Bash,
                 blocks: Vec::new(),
                 usage: None,

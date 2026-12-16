@@ -51,6 +51,8 @@ pub(super) const TABLE: &[(&str, &str, &str, &str)] = &[
     ("messages.plan_generating", "正在生成计划… {chars} 字", "正在生成計劃… {chars} 字", "Generating plan… {chars} chars"),
     ("status.stream_stalled_stop", "响应流 25 秒无进展，已自动停止，请重新发送", "回應流 25 秒無進展，已自動停止，請重新發送", "Model stream stalled (25s without progress) — stopped, please resend"),
     ("status.stream_stalled_resend", "响应流 25 秒无进展，已自动停止并重发一次", "回應流 25 秒無進展，已自動停止並重發一次", "Model stream stalled (25s without progress) — stopped and resent once"),
+    ("status.stream_stalled_notice", "响应流 25 秒无进展，已自动停止——请重新发送", "回應流 25 秒無進展，已自動停止——請重新發送", "Model stream stalled (25s without progress) — stopped, please resend"),
+    ("status.stream_stalled_notice_resend", "响应流 25 秒无进展，已自动停止并重发一次", "回應流 25 秒無進展，已自動停止並重發一次", "Model stream stalled (25s without progress) — stopped and resent once"),
     ("messages.too_large", "消息内容过大，已按纯文本显示", "", ""),
     ("messages.truncated", "回复因达到模型输出长度上限而被截断。发送一条后续消息以继续。", "", ""),
     ("psp.confirm_delete", "确认删除", "", ""),

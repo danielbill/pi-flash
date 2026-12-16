@@ -35,6 +35,7 @@ impl SessionRuntime {
                 // 快照重建路径（打开会话/刷新循环调用）：不做清屏，
                 // reset 后 Bottom 对齐保持贴底；清屏只属活事件路径
                 self.messages.push(Msg {
+                    stall_notice: None,
                     role: Role::User,
                     bash: None,
                     blocks,
@@ -52,6 +53,7 @@ impl SessionRuntime {
             }
             "assistant" => {
                 self.messages.push(Msg {
+                    stall_notice: None,
                     role: Role::Assistant,
                     bash: None,
                     blocks,
@@ -92,6 +94,7 @@ impl SessionRuntime {
                     return;
                 }
                 self.messages.push(Msg {
+                    stall_notice: None,
                     role: Role::Custom,
                     bash: None,
                     blocks,
@@ -111,6 +114,7 @@ impl SessionRuntime {
             // 出现只可能是未来 pi 行为——照磁盘口径转成 Role::Bash
             "bashExecution" => {
                 self.messages.push(Msg {
+                    stall_notice: None,
                     role: Role::Bash,
                     blocks: Vec::new(),
                     usage: None,
@@ -180,6 +184,7 @@ impl SessionRuntime {
                 return &mut self.messages[ix];
             }
             self.messages.push(Msg {
+                stall_notice: None,
                 role: Role::Assistant,
                 bash: None,
                 blocks: Vec::new(),

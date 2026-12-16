@@ -227,6 +227,10 @@ pub(crate) struct SessionRuntime {
     /// 本用户动作链是否已用过自动重发（stall→resend→stall 防循环：
     /// 同一条 prompt 只自动重发一次，下次手动发送时复位）
     pub stall_resend_used: bool,
+    /// 流看门狗留痕装填（2026-12-16 用户令）：fire 时写入黄字提示文案
+    /// （区分已重发与否），AgentSettled 时写进本轮末条 aborted assistant
+    /// 消息的 `stall_notice`（渲染层黄字框）；新轮 prompt 发出时清除防串轮
+    pub stall_mark: Option<String>,
     /// 最近一次实际发出的用户 prompt 文本（optimistic_send 漏斗盖章，
     /// 斜杠命令不记）：看门狗自动重发的原料
     pub last_sent_prompt: Option<String>,
@@ -541,6 +545,7 @@ impl SessionRuntime {
             turn_tool_ran: false,
             stall_resend: None,
             stall_resend_used: false,
+            stall_mark: None,
             last_sent_prompt: None,
             turn_error: false,
             turn_interrupted: false,

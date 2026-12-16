@@ -279,6 +279,13 @@ pub(crate) fn render_assistant_turn(
             .unwrap_or("Unknown provider error");
         col = col.child(alert_box(format!("Error: {msg}"), 0xef4444, 0xef4444, t));
     }
+    // 流看门狗黄字（2026-12-16 用户令：abort 类错误渲染天然静音（人工
+    // ESC 是正常操作），看门狗 abort 的轮由 runtime settled 时打 stall_notice
+    // 标——持久黄字框，切走再回仍在（toast 3s 即逝的补救）；配色抄截断
+    // 黄框（truncated parity，用户定稿：内部中断非外部错误，不用红档）
+    if let Some(notice) = final_msg.stall_notice.as_deref().filter(|s| !s.is_empty()) {
+        col = col.child(alert_box(notice.to_string(), 0xca8a04, 0xeab308, t));
+    }
     if final_truncated {
         col = col.child(alert_box(
             tr("messages.truncated").to_string(),

@@ -105,6 +105,7 @@ impl SessionRuntime {
                     user_arrived = Some(echo_pin);
                 } else {
                     self.messages.push(Msg {
+                        stall_notice: None,
                         role: Role::User,
                         bash: None,
                         blocks,
@@ -136,6 +137,7 @@ impl SessionRuntime {
                 // 整表重读）。
                 self.streaming_content = false;
                 self.messages.push(Msg {
+                    stall_notice: None,
                     role: Role::Assistant,
                     bash: None,
                     blocks,
@@ -181,6 +183,7 @@ impl SessionRuntime {
                 // 两个字段，卡片转圈到永远（重开会话走磁盘重放才自愈）。
                 let is_settled = custom_type.as_deref() == Some(COMPLETION_CUSTOM);
                 self.messages.push(Msg {
+                    stall_notice: None,
                     role: Role::Custom,
                     bash: None,
                     blocks,
@@ -408,6 +411,7 @@ impl SessionRuntime {
             // assistant 消息到达（也会落盘，下次 tail 解码同样滤），
             // 渲染成气泡毫无意义（2026-10-25 定夺：桌面侧消化）
             let banner_probe = Msg {
+                stall_notice: None,
                 role: Role::Assistant,
                 bash: None,
                 blocks: blocks.clone(),

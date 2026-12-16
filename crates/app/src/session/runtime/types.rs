@@ -53,6 +53,10 @@ pub(crate) enum SessionEvent {
     /// 据此打开计划审批弹窗（plan 正文在工具 args 里，同一时刻仅一份挂起
     /// 裁决，弹窗开着时后来的丢弃）。
     PlanPresent { plan: String },
+    /// 流看门狗 fire（卡死 abort 已发出）：活跃会话 toast 已由 Toast 冒泡，
+    /// 本事件供非活跃会话点 psp 未读点（切回后 runtime.messages 里的红字
+    /// 行自然可见，2026-12-16 用户令）
+    StreamStalled,
 }
 
 /// 090 排队护栏：PF 本地排队条目。运行中（queue 模式）的发送扣在这里，

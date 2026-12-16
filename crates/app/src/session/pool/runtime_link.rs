@@ -189,6 +189,18 @@ impl Chat {
                         chat.set_status(msg.clone(), cx);
                     }
                 }
+                SessionEvent::StreamStalled => {
+                    // 流看门狗 fire（2026-12-16 用户令）：活跃会话 toast + 轮末
+                    // 黄字行双通道；非活跃会话 toast 被上面闸掉，点 psp 未读点
+                    // （plan_present 同款）——切回后 runtime.messages 里的黄字
+                    // 行自然可见，不再「静默断」。
+                    if !is_active {
+                        if let Some(f) = rt.read(cx).file.clone() {
+                            chat.psp.unread.insert(f);
+                        }
+                        cx.notify();
+                    }
+                }
                 SessionEvent::ExtUiDied => {
                     // pi 进程死亡（zi2s.3）：在屏扩展弹窗/问卷卡清空并对死管道
                     // 逐个回 cancelled（handler promise 落地）。弹窗只会来自

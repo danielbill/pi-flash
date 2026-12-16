@@ -7,6 +7,7 @@ use serde_json::json;
 
 fn running_card(child_id: &str) -> Msg {
     Msg {
+        stall_notice: None,
         role: Role::Assistant,
         blocks: vec![Block::ToolCall {
             content_index: 0,
@@ -41,6 +42,7 @@ fn running_card(child_id: &str) -> Msg {
 
 fn user_msg() -> Msg {
     Msg {
+        stall_notice: None,
         role: Role::User,
         blocks: vec![Block::Text {
             content_index: 0,
@@ -232,6 +234,7 @@ fn completion_msg(child_id: &str, ts: i64, duration_ms: Option<i64>) -> Msg {
         details["durationMs"] = json!(ms);
     }
     Msg {
+        stall_notice: None,
         role: Role::Custom,
         blocks: Vec::new(),
         usage: None,

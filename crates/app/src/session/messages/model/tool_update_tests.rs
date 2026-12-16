@@ -3,6 +3,7 @@ use serde_json::json;
 
 fn assistant_with_calls(ids: &[&str]) -> Msg {
     Msg {
+        stall_notice: None,
         role: Role::Assistant,
         blocks: ids
             .iter()

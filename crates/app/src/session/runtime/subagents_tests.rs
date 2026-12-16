@@ -13,6 +13,7 @@ use pi_link::protocol::Block;
 
 fn msg(role: Role, blocks: Vec<Block>) -> Msg {
     Msg {
+        stall_notice: None,
         role,
         blocks,
         usage: None,

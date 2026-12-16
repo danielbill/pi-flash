@@ -45,6 +45,7 @@ impl SessionRuntime {
                     .ok();
                 self.pending_bash = Some(self.messages.len());
                 self.messages.push(Msg {
+                    stall_notice: None,
                     role: Role::Bash,
                     bash: Some(BashInfo {
                         command: command.to_string(),
@@ -109,6 +110,7 @@ impl SessionRuntime {
             // 卡片丢了：补一张完整卡（命令名无从找回时留空——正常链路
             // pending_bash 不会失效）
             self.messages.push(Msg {
+                stall_notice: None,
                 role: Role::Bash,
                 bash: Some(BashInfo {
                     output: result.output,

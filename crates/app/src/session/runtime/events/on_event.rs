@@ -126,6 +126,17 @@ impl SessionRuntime {
                 // 等于立刻撤销「发言钉顶」）。锚点留待用户滚轮 / 发送失败 /
                 // 快照重建 / 会话切换退役。
                 self.status = status_line(true, "idle");
+                // 流看门狗留痕打标（2026-12-16 用户令）：fire 时装填的文案写进
+                // 本轮末条 aborted assistant 消息——abort 类错误渲染天然静音
+                //（人工 ESC 是正常操作），只有看门狗打的标才显黄字框。找不到
+                // aborted 消息时直接丢弃装填（兜底，不隔轮串标）。
+                if let Some(notice) = self.stall_mark.take() {
+                    if let Some(m) = self.messages.iter_mut().rev().find(|m| {
+                        m.role == Role::Assistant && m.stop_reason.as_deref() == Some("aborted")
+                    }) {
+                        m.stall_notice = Some(notice);
+                    }
+                }
                 self.settle_turn();
                 self.refresh_state();
                 // 090：本轮**彻底**结束（settled 是唯一可靠信号——AgentEnd

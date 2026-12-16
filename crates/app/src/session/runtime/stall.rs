@@ -20,7 +20,7 @@ use gpui::Context;
 
 use crate::i18n;
 
-use super::SessionRuntime;
+use super::{SessionEvent, SessionRuntime};
 
 /// 模型流静默判死阈值：流式生成中 25s 无**任何** wire 事件即病理态
 /// （流式 provider 的 delta 间隔是亚秒级；用户口径 25s，与 sleep-guard
@@ -93,8 +93,18 @@ impl SessionRuntime {
             self.stall_resend = resend.clone();
             self.stall_resend_used = true;
         }
+        // 黄字留痕装填（2026-12-16 用户令：toast 3s 即逝、切走再回无痕）：
+        // 文案区分已重发与否，AgentSettled 时写进本轮末条 aborted assistant
+        // 消息（stall_notice），渲染层显持久黄字框
+        let notice_key = if resend.is_some() {
+            "status.stream_stalled_notice_resend"
+        } else {
+            "status.stream_stalled_notice"
+        };
+        self.stall_mark = Some(i18n::tr(notice_key).to_string());
         // abort 与 ESC 同路径（Abort+ClearQueue+本地队列退回编辑器）
         self.abort_stream(cx);
+        cx.emit(SessionEvent::StreamStalled);
         match resend {
             Some(_) => self.notify_toast(i18n::tr("status.stream_stalled_resend").into(), cx),
             None => self.notify_toast(i18n::tr("status.stream_stalled_stop").into(), cx),

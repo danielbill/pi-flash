@@ -109,7 +109,11 @@ impl SessionRuntime {
             text: text.clone(),
             pin,
         });
+        // 新用户 prompt 出发：看门狗黄字装填作废（防上一轮 settled 晚到时
+        // 把标打到别的轮上）；装填的兑现窗口 = fire..AgentSettled
+        self.stall_mark = None;
         self.messages.push(Msg {
+            stall_notice: None,
             role: Role::User,
             bash: None,
             blocks: vec![Block::Text {

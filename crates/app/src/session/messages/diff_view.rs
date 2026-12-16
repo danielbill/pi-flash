@@ -399,6 +399,7 @@ mod written_files_tests {
 
     fn write_call(name: &str, path_arg: &str) -> Msg {
         Msg {
+            stall_notice: None,
             role: Role::Assistant,
             blocks: vec![Block::ToolCall {
                 content_index: 0,

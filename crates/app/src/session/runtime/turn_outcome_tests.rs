@@ -456,3 +456,62 @@ fn auto_retry_backoff_window_lifecycle(cx: &mut TestAppContext) {
         assert!(!r.agent_running);
     });
 }
+
+/// 流看门狗黄字留痕锁（2026-12-16 真机：ghzw 会话看门狗 abort 只有 3s
+/// toast，切走再回无痕 = 观感静默断；用户令持久黄字）。定义：fire 装填
+/// stall_mark 文案 → AgentSettled 写进本轮末条 aborted assistant 消息
+///（stall_notice，渲染层黄字框）；纯 thinking 轮（无 answer）也要标上。
+#[gpui::test]
+fn stall_fire_marks_aborted_final_message(cx: &mut TestAppContext) {
+    let rt = runtime(cx);
+    feed(&rt, cx, ev_start("assistant", false));
+    rt.update(cx, |r, _| {
+        r.agent_running = true;
+        r.model_stream_active = true;
+        r.last_wire_activity = Some(std::time::Instant::now() - std::time::Duration::from_secs(26));
+    });
+    rt.update(cx, |r, cx| r.check_stream_stall(cx));
+    rt.read_with(cx, |r, _| {
+        assert!(r.stall_mark.is_some(), "fire 装填黄字文案");
+        assert!(r.stall_resend.is_none(), "无 last_sent_prompt → 不重发");
+    });
+    feed(
+        &rt,
+        cx,
+        ev_end("assistant", "aborted", Some("Request was aborted")),
+    );
+    feed(&rt, cx, Event::AgentSettled);
+    rt.read_with(cx, |r, _| {
+        assert!(r.stall_mark.is_none(), "settled 消化装填");
+        let last = r
+            .messages
+            .iter()
+            .rev()
+            .find(|m| m.role == Role::Assistant)
+            .expect("aborted assistant 消息");
+        assert_eq!(last.stop_reason.as_deref(), Some("aborted"));
+        assert!(last.stall_notice.is_some(), "看门狗轮必须带黄字标");
+    });
+}
+
+/// 防串轮锁：fire → abort 后 settled 未到，用户抢发新消息（乐观发送
+/// 漏斗）→ stall_mark 作废，旧轮不打标——黄字只属于看门狗轮，不隔轮
+/// 串到后续轮。
+#[gpui::test]
+fn stall_mark_cleared_on_new_prompt(cx: &mut TestAppContext) {
+    let rt = runtime(cx);
+    feed(&rt, cx, ev_start("assistant", false));
+    rt.update(cx, |r, _| {
+        r.agent_running = true;
+        r.model_stream_active = true;
+        r.last_wire_activity = Some(std::time::Instant::now() - std::time::Duration::from_secs(26));
+    });
+    rt.update(cx, |r, cx| r.check_stream_stall(cx));
+    rt.read_with(cx, |r, _| assert!(r.stall_mark.is_some()));
+    rt.update(cx, |r, cx| {
+        r.optimistic_send("？".into(), false, cx);
+    });
+    rt.read_with(cx, |r, _| {
+        assert!(r.stall_mark.is_none(), "新 prompt 作废装填");
+    });
+}
