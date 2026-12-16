@@ -365,7 +365,13 @@ fn check_git(source: &str) -> PkgUpdateResult {
             } else {
                 PkgUpdateState::UpdateAvailable
             };
-            mk(source, state)
+            let mut res = mk(source, state);
+            // git 源无「新版号」语义（HEAD 对 HEAD）；实装包 package.json
+            // 的 version 可读则作现版号进 UI（右侧仍只有 ↑）
+            if let Ok(v) = read_installed_version(&dir) {
+                res.current_version = Some(v.to_string());
+            }
+            res
         }
         None => mk(source, PkgUpdateState::Error),
     }
