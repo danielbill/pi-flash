@@ -225,6 +225,7 @@ pub(crate) fn nav_card(
 pub(crate) fn phase_row(
     started: std::time::Instant,
     backoff: Option<crate::session::runtime::RetryBackoff>,
+    ttft_wait: Option<std::time::Instant>,
     t: &crate::appearance::theme::Theme,
 ) -> gpui::AnyElement {
     div()
@@ -258,7 +259,26 @@ pub(crate) fn phase_row(
                         ],
                     )))
                 } else {
-                    el.child(tr("status.working"))
+                    let el = el.child(tr("status.working"));
+                    // TTFT 黄字副行（2026-12-16 novels 真机：高峰等首包 ~40s
+                    // 界面空白无提示）：超过 45s 阈值后逐秒实时显已等时长，
+                    // 首包到达（runtime 收表）/ 轮末自动消失。文案与巡检
+                    // Toast 同 key，秒数由动画帧重算
+                    match ttft_wait {
+                        Some(t0)
+                            if t0.elapsed().as_millis() as u64
+                                >= crate::session::runtime::MODEL_TTFT_STALL_MS =>
+                        {
+                            let secs = t0.elapsed().as_secs();
+                            el.child(div().text_color(rgb(0xeab308)).child(SharedString::from(
+                                crate::i18n::tf(
+                                    "status.ttft_stalled",
+                                    &[("secs", secs.to_string())],
+                                ),
+                            )))
+                        }
+                        _ => el,
+                    }
                 };
                 let secs = started.elapsed().as_secs();
                 let days = secs / 86_400;

@@ -97,6 +97,10 @@ impl SessionRuntime {
                 // 新一轮：工具执行记录归零（自动重发资格闸按轮重算）
                 self.turn_tool_ran = false;
                 self.model_stream_active = false;
+                // TTFT 计量开表：从本轮 AgentStart 到首个 assistant 消息壳
+                // （流窗开）之间是服务端首包延迟，超阈由巡检提示（45s 一次）
+                self.ttft_started_at = Some(std::time::Instant::now());
+                self.ttft_toast_fired = false;
                 // 真轮开跑：命令相位让位（扩展 handler 里 sendMessage 引出的
                 // 轮次从这一刻起就是正经的模型等待语义）
                 self.phase_command = false;
@@ -117,6 +121,9 @@ impl SessionRuntime {
                 self.model_stream_active = false;
                 // 轮已收：退避窗不可能再兑现
                 self.retry_backoff = None;
+                // TTFT 计量收表：轮已结束，等待行黄字副行随之消失
+                self.ttft_started_at = None;
+                self.ttft_toast_fired = false;
                 // 轮次彻底结束：残包窗口（abort..settle）关闭的兜底清除——
                 // 之后到达的流事件都属新轮，不得再并入旧 assistant
                 self.stream_cut = false;

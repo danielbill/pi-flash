@@ -544,13 +544,14 @@ pub(crate) fn session_list(
                                     .w_full()
                                     .flex()
                                     .justify_center()
-                                    .child(
-                                        div()
-                                            .w_full()
-                                            .max_w(px(content_w))
-                                            .pt(px(2.))
-                                            .child(phase_row(started, rt_view.retry_backoff, t)),
-                                    )
+                                    .child(div().w_full().max_w(px(content_w)).pt(px(2.)).child(
+                                        phase_row(
+                                            started,
+                                            rt_view.retry_backoff,
+                                            rt_view.ttft_started_at,
+                                            t,
+                                        ),
+                                    ))
                                     .into_any_element()
                             }
                             // 结构外下标 / 缩短间隙：0 高占位

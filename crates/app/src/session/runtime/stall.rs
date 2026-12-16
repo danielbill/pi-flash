@@ -27,6 +27,11 @@ use super::{SessionEvent, SessionRuntime};
 /// 一致）。3s 巡检粒度下实际 25–28s 触发。
 pub(crate) const MODEL_STREAM_STALL_SILENCE_MS: u64 = 25_000;
 
+/// 首包延迟（TTFT）超时阈值：prompt 发出后 assistant message_start 迟迟
+/// 不来（服务端排队/预推理，2026-12-16 novels 真机实测 ~40s 零事件）。
+/// 只提示不中止——排队中 abort 会丢掉已排的位置，重发照样排队。
+pub(crate) const MODEL_TTFT_STALL_MS: u64 = 45_000;
+
 /// 看门狗决策（纯函数，便于单测）：当前是否应判卡死。
 /// 窗口未开 / 轮不在跑 / 已切断 / 静默不足 → 否。
 fn stall_should_fire(
@@ -43,6 +48,25 @@ fn stall_should_fire(
         Some(last) => {
             now.duration_since(last) >= Duration::from_millis(MODEL_STREAM_STALL_SILENCE_MS)
         }
+        None => false,
+    }
+}
+
+/// 首包看门狗决策（纯函数）：轮在跑、流窗未开（首包未到）、未切断、
+/// AgentStart 后静默超阈、Toast 未发过 → 提示一次。
+fn ttft_should_fire(
+    agent_running: bool,
+    model_stream_active: bool,
+    stream_cut: bool,
+    ttft_started_at: Option<std::time::Instant>,
+    toast_fired: bool,
+    now: std::time::Instant,
+) -> bool {
+    if !agent_running || model_stream_active || stream_cut || toast_fired {
+        return false;
+    }
+    match ttft_started_at {
+        Some(t) => now.duration_since(t) >= std::time::Duration::from_millis(MODEL_TTFT_STALL_MS),
         None => false,
     }
 }
@@ -65,6 +89,28 @@ fn resend_candidate(
 impl SessionRuntime {
     /// 3s 巡检（startup/pumps.rs 主泵派生拍）：卡死判定的唯一入口。
     pub(crate) fn check_stream_stall(&mut self, cx: &mut Context<Self>) {
+        // 首包等待（TTFT）分支先行：流窗未开时流内判定无从谈起。
+        // 只提示不中止（用户定稿 2026-12-16）：排队中 abort 白排，等真首包。
+        if ttft_should_fire(
+            self.agent_running,
+            self.model_stream_active,
+            self.stream_cut,
+            self.ttft_started_at,
+            self.ttft_toast_fired,
+            Instant::now(),
+        ) {
+            self.ttft_toast_fired = true;
+            let secs = self
+                .ttft_started_at
+                .map(|t| Instant::now().duration_since(t).as_secs())
+                .unwrap_or(0);
+            self.notify_toast(
+                i18n::tf("status.ttft_stalled", &[("secs", secs.to_string())]).into(),
+                cx,
+            );
+            cx.emit(SessionEvent::Changed);
+            return;
+        }
         // 装填态已在等 AgentSettled 兑现，不重复 fire
         if self.stall_resend.is_some() {
             return;

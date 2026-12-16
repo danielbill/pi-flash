@@ -45,6 +45,12 @@ impl SessionRuntime {
         // 之后任意 delta 都重置静默锚；message_end 关窗。工具执行期（窗内为
         // false）静默是常态，不计量（031 卡死修复 2026-11-30）。
         self.model_stream_active = role == "assistant";
+        // 首包落地（任何 message_start 都是服务器真实响应）：TTFT 提示收闸
+        //——等待行黄字副行消失，巡检不再发 Toast
+        if role == "assistant" {
+            self.ttft_started_at = None;
+            self.ttft_toast_fired = false;
+        }
         // is_error 只出现在 toolResult 上（协议口径：非 toolResult 恒
         // false），而工具报错是 agent 工作过程的一部分——它经常一边
         // 试错一边把事情做完（grep 未命中、命令非零退出…），**不是**

@@ -219,6 +219,13 @@ pub(crate) struct SessionRuntime {
     pub model_stream_active: bool,
     /// 最近一次 wire 事件到达时刻（on_event 入口盖章）：看门狗静默计量锚
     pub last_wire_activity: Option<std::time::Instant>,
+    /// 首包等待起点（2026-12-16 novels 真机：glm-5.3-flash 高峰 TTFT ~40s，
+    /// 界面空白无任何提示——流看门狗只盯流内，等首包阶段不设防）。
+    /// AgentStart 装填 / MessageStart（首包到，流窗开）/ AgentSettled 清除。
+    /// 等待行（phase_row）按它实时刻显黄字副行，45s 巡检一次性 Toast。
+    pub ttft_started_at: Option<std::time::Instant>,
+    /// TTFT Toast 已发旗标：巡检 3s 一拍，不锁会连发 15 条；首包/轮末复位。
+    pub ttft_toast_fired: bool,
     /// 本轮已有工具开始执行：自动重发资格闸——工具跑过=可能有副作用，
     /// 重发会重复执行，只允许纯生成轮（从未到过工具阶段）自动重发
     pub turn_tool_ran: bool,
@@ -542,6 +549,8 @@ impl SessionRuntime {
             agent_running: false,
             model_stream_active: false,
             last_wire_activity: None,
+            ttft_started_at: None,
+            ttft_toast_fired: false,
             turn_tool_ran: false,
             stall_resend: None,
             stall_resend_used: false,
@@ -637,6 +646,8 @@ impl SessionRuntime {
         self.phase_command = false;
         self.stream_started = None;
         self.model_stream_active = false;
+        self.ttft_started_at = None;
+        self.ttft_toast_fired = false;
         self.stall_resend = None;
         if let Some(s) = self.state.as_mut() {
             s.is_streaming = false;
@@ -854,6 +865,7 @@ mod stream;
 mod subagents;
 mod types;
 
+pub(crate) use stall::MODEL_TTFT_STALL_MS;
 pub(crate) use subagents::{
     ChildStatus, SubagentCall, SubagentLedger, classify_block, dispatch_labels, is_subagent_tool,
 };

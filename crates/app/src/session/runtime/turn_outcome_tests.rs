@@ -515,3 +515,42 @@ fn stall_mark_cleared_on_new_prompt(cx: &mut TestAppContext) {
         assert!(r.stall_mark.is_none(), "新 prompt 作废装填");
     });
 }
+
+/// 首包看门狗锁（2026-12-16 novels 真机：glm-5.3-flash 高峰 TTFT ~40s，
+/// 界面空白无提示——流看门狗只盯流内，等首包阶段不设防）。定义：
+/// AgentStart 后 45s 无 assistant message_start → 巡检一次性 Toast，
+/// **不中止不重发**（排队中 abort 会丢掉已排的位置）；首包到达收闸。
+#[gpui::test]
+fn ttft_fire_toasts_once(cx: &mut TestAppContext) {
+    let rt = runtime(cx);
+    feed(&rt, cx, Event::AgentStart);
+    rt.update(cx, |r, _| {
+        r.ttft_started_at = Some(std::time::Instant::now() - std::time::Duration::from_secs(46));
+    });
+    rt.update(cx, |r, cx| r.check_stream_stall(cx));
+    rt.read_with(cx, |r, _| {
+        assert!(r.ttft_toast_fired, "fire 一次性 Toast");
+        assert!(r.stall_resend.is_none(), "TTFT 不中止不重发");
+        assert!(r.agent_running, "轮继续跑");
+    });
+    // 3s 巡检重复拍：不连发
+    rt.update(cx, |r, cx| r.check_stream_stall(cx));
+    rt.read_with(cx, |r, _| assert!(r.ttft_toast_fired));
+}
+
+/// 首包到达（assistant message_start）收闸：TTFT 提示消失、巡检不再发，
+/// 流窗正常开。
+#[gpui::test]
+fn ttft_cleared_on_first_packet(cx: &mut TestAppContext) {
+    let rt = runtime(cx);
+    feed(&rt, cx, Event::AgentStart);
+    rt.update(cx, |r, _| {
+        r.ttft_started_at = Some(std::time::Instant::now() - std::time::Duration::from_secs(46));
+    });
+    feed(&rt, cx, ev_start("assistant", false));
+    rt.read_with(cx, |r, _| {
+        assert!(r.ttft_started_at.is_none(), "首包收表");
+        assert!(!r.ttft_toast_fired);
+        assert!(r.model_stream_active, "流窗开");
+    });
+}
