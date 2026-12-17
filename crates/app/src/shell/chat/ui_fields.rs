@@ -455,6 +455,9 @@ pub(crate) struct ComposerUi {
     /// 031-1 计划模式状态 pill 悬停态（input/bar plan_marker_button）：
     /// 悬停时图标 notebook-pen 原位换 x（§5.10 状态驱动）
     pub(crate) plan_marker_hover: bool,
+    /// 061 语音输入（系统 Win+H）激活态：**乐观翻转**（点击取反），不与
+    /// 系统浮条同步（浮条 cloaked UWP 窗口不可探测）——设计文档明示
+    pub(crate) voice_typing_active: bool,
 }
 
 /// 壳布局簇（4ea 字段重组）：dock 面板、内容区路由、分隔条拖拽、

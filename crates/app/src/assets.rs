@@ -85,6 +85,9 @@ assets! {
     "icons/pencil.svg",
     // 031-1 计划模式状态 pill（lucide notebook-pen，用户指定）
     "icons/notebook-pen.svg",
+    // 061 语音输入（系统 Win+H）：mic 常态 / mic-audio-lines 乐观激活态（lucide）
+    "icons/mic.svg",
+    "icons/mic-audio-lines.svg",
     "icons/play.svg",
     "icons/copy.svg",
     "icons/file-text.svg",

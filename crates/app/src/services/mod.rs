@@ -25,6 +25,8 @@ pub(crate) mod system_msgs;
 pub(crate) mod task_endpoint;
 pub mod token_probe;
 pub mod updater;
+#[cfg(windows)]
+pub(crate) mod voice_input;
 pub mod watcher;
 #[cfg(windows)]
 pub(crate) mod win_pin;

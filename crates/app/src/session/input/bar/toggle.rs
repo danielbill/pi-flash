@@ -220,6 +220,65 @@ pub(crate) fn composer_bar(
         // 统一定位测量端：抓按钮 bounds（paint 期，每帧覆盖）
         .child(crate::PillBtns::tracker(&chat.dlg.pill_btn.thinking)),
     );
+    // 061 语音输入（系统 Win+H）：发送钮左侧。五信号检测不过 → 不出
+    //（隐藏 ≠ 屏蔽：用户手动 Win+H 文字照进输入框）。icon 状态**乐观翻转**
+    //（浮条 cloaked UWP 不可探测，不承诺与系统同步）。点击 = 焦点显式设回
+    // 输入框 → 短延迟落稳 → SendInput Win↓ H↓ H↑ Win↑——语音文字打进
+    // 发键那一刻的前台焦点，顺序不能反（设计文档前置 spike 之一）。在线
+    // 识别未开时按 Win+H 系统自弹 consent 引导，属预期。
+    #[cfg(windows)]
+    if !task_form && !locked && crate::services::voice_input::detect().available {
+        let active = chat.composer.voice_typing_active;
+        right = right.child(
+            div()
+                .id("voice-input")
+                .flex_shrink_0()
+                // §5.2 图标按钮口径：方形槽 ib::MD、圆角 radius::INLINE、
+                // 内图标 icon::LG（18 与同排 attach-image 方钮同尺寸）
+                .size(px(crate::ui::tokens::ib::MD))
+                .rounded(px(crate::ui::tokens::radius::INLINE))
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .text_color(rgb(if active { t.accent } else { t.text_muted }))
+                .hover(move |s| {
+                    s.bg(rgb(t.bg_hover))
+                        .text_color(rgb(if active { t.accent } else { t.text }))
+                })
+                .with_tip(if active {
+                    "composer.mic_tip_active"
+                } else {
+                    "composer.mic_tip"
+                })
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _: &gpui::MouseDownEvent, window, cx| {
+                        this.composer.voice_typing_active = !this.composer.voice_typing_active;
+                        // 焦点先落稳（gpui focus 下一帧生效），延迟后再发键
+                        if let Some(c) = this.composer.composer.as_ref() {
+                            window.focus(&c.read(cx).focus_handle_in(cx));
+                        }
+                        cx.spawn(async move |this, cx| {
+                            cx.background_executor()
+                                .timer(std::time::Duration::from_millis(120))
+                                .await;
+                            this.update(cx, |_, _| {
+                                crate::services::voice_input::send_win_h();
+                            })
+                            .ok();
+                        })
+                        .detach();
+                        cx.notify();
+                    }),
+                )
+                .child(icon(
+                    if active { "mic-audio-lines" } else { "mic" },
+                    crate::ui::tokens::icon::LG,
+                    if active { t.accent } else { t.text_muted },
+                )),
+        );
+    }
     // 圆形发送 ↑（运行中变停止：主题色圆角方块+对比色停止块）；用户定位：
     // 左移 5px、上移 13px（034 胶囊 pb 12→7 后底距只剩 7，补上 5 追平右边
     // 距 12——2026-11-08 用户定夺）。任务嵌入态整颗不出
