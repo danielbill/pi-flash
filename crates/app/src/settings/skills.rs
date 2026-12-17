@@ -44,7 +44,24 @@ impl Chat {
         cx.notify();
     }
 
-    /// 090-5 设置-技能面板：删除技能——SKILL.md 所在的技能根目录整目录
+    /// 090-5 删除入口：点垃圾桶先弹确认浮层（同扩展卸载确认机制）。
+    pub(crate) fn mc_ask_remove_skill(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.cfg.skill_confirm_remove = Some(path);
+        cx.notify();
+    }
+
+    /// 确认浮层收尾：ok = 真删（进回收站），否则关层不动作。
+    pub(crate) fn mc_remove_skill_close(&mut self, ok: bool, cx: &mut Context<Self>) {
+        let Some(path) = self.cfg.skill_confirm_remove.take() else {
+            return;
+        };
+        if ok {
+            self.mc_delete_skill(path, cx);
+        }
+        cx.notify();
+    }
+
+    /// 090-5 设置-技能面板：删除技能——确认后 SKILL.md 所在的技能根目录整目录
     /// 进回收站（trash crate；后台执行，COM FFI panic 就地降级成 Err 防
     /// 整进程 abort，同 tree_delete_commit）。成功静默重载面板（skills
     /// 盘上现读，删除立即从列表消失），失败挂面板错误条。
@@ -237,21 +254,44 @@ pub(crate) fn mc_skills_view(
                                 .text_ellipsis()
                                 .child(SharedString::from(sk.path.to_string_lossy().to_string())),
                         )
+                        // 删除钮放开关左侧（090-5 用户令），形态同设置-扩展卸载钮
+                        // （28 盒 danger 描边底 + icon-trash-solid；点击先确认）
+                        .child({
+                            let weak_del = weak.clone();
+                            let del = del_path.clone();
+                            // 形态同 pi_extensions 卸载钮：底盒（几何）与交互两条
+                            // 链分写，与 panes.rs 同构
+                            let mut trash = div()
+                                .id("skill-delete")
+                                .size(px(28.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(5.))
+                                .border_1()
+                                .border_color(gpui::rgba(crate::appearance::theme::danger_alpha(
+                                    t, 0x59,
+                                )))
+                                .bg(gpui::rgba(crate::appearance::theme::danger_alpha(t, 0x0f)));
+                            trash = trash
+                                .cursor_pointer()
+                                .hover(|s| {
+                                    s.bg(gpui::rgba(crate::appearance::theme::danger_wash(t)))
+                                })
+                                .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                                    let _ = weak_del.update(cx, |c, cx| {
+                                        c.mc_ask_remove_skill(PathBuf::from(&del), cx)
+                                    });
+                                })
+                                .child(crate::ui::icon("icon-trash-solid", 14., t.danger));
+                            trash
+                        })
                         .child(config_switch(
                             "skill-switch",
                             weak,
                             visible,
                             false,
                             move |c, cx| c.mc_toggle_skill(sw_path.clone(), visible, cx),
-                        ))
-                        // 开启按钮右侧删除钮（090-5 用户令）：技能根目录进回收站
-                        .child(widgets::icon_btn(
-                            "skill-delete",
-                            weak,
-                            "trash",
-                            "skills.remove_skill",
-                            false,
-                            move |c, cx| c.mc_delete_skill(PathBuf::from(&del_path), cx),
                         )),
                 )
                 .child(field(&tr("field.name"), mono_text(sk.name.clone(), false)))
@@ -309,4 +349,32 @@ pub(crate) fn mc_skills_view(
             .into_any_element(),
         detail.into_any_element(),
     )
+}
+
+/// 090-5 技能删除确认浮层（040 扩展卸载确认同款机制：`overlay::confirm`
+/// 统一组件）。挂在 shell/render/overlay.rs 的 settings 之后（顶层模态）。
+pub(crate) fn skill_remove_confirm_overlay(
+    chat: &Chat,
+    cx: &mut gpui::Context<Chat>,
+) -> Option<gpui::AnyElement> {
+    let path = chat.cfg.skill_confirm_remove.as_ref()?;
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| path.display().to_string());
+    let message = crate::i18n::tf("skills.remove_confirm", &[("name", name)]);
+    let weak = cx.entity().downgrade();
+    Some(crate::ui::overlay::confirm(
+        &chat.dlg.dialog_focus,
+        message,
+        {
+            let weak = weak.clone();
+            move |_, cx| {
+                let _ = weak.update(cx, |c, cx| c.mc_remove_skill_close(false, cx));
+            }
+        },
+        move |_, cx| {
+            let _ = weak.update(cx, |c, cx| c.mc_remove_skill_close(true, cx));
+        },
+    ))
 }

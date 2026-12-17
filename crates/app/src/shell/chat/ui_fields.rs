@@ -110,6 +110,8 @@ pub(crate) struct CfgUi {
     pub(crate) ext_sweep_inflight: bool,
     /// 卸载确认浮层（040：点垃圾桶先确认）：待卸载来源
     pub(crate) pkg_confirm_remove: Option<String>,
+    /// 090-5 技能删除确认浮层：待删技能根目录（SKILL.md 的父目录）
+    pub(crate) skill_confirm_remove: Option<PathBuf>,
     pub(crate) mc_default_tools: Option<Vec<String>>,
     pub(crate) mc_mj_error: Option<String>,
     /// 自定义商【删除】确认浮层：待删 provider 名（含其下全部模型）

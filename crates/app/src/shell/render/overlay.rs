@@ -67,6 +67,10 @@ impl Chat {
         if let Some(el) = settings::pi_extensions::remove_confirm_overlay(self, cx) {
             root = root.child(el);
         }
+        // 090-5 设置-技能【删除】确认浮层（同款机制，叠在设置弹窗之上）
+        if let Some(el) = settings::skills::skill_remove_confirm_overlay(self, cx) {
+            root = root.child(el);
+        }
         // 090-4 PF 插件市场【已安装】卸载确认浮层（同款机制）
         if let Some(el) = market::pf_installed::remove_confirm_overlay(self, cx) {
             root = root.child(el);

@@ -209,8 +209,8 @@ impl Chat {
         match result {
             Ok(()) => {
                 self.aux.market.skill.error = None;
-                // 全量重扫（全局 + 当前项目 .pi/.agents skills）：项目安装
-                // 也可能落在当前项目，insert 单条会误标装到别项目的技能
+                // 全量重扫（全局 + 当前项目 + 全部注册项目）：装到哪都
+                // 打勾，不再限于当前会话项目
                 self.aux.market.skill.installed = super::scan_installed(self.ws.cwd.as_deref());
             }
             Err(e) => {

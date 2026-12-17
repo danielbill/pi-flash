@@ -256,12 +256,23 @@ pub(crate) fn install_target(slug: &str) -> (std::path::PathBuf, std::path::Path
 }
 
 /// 扫已装技能（目录名 = slug；目录不存在 = 空集）：全局 agent-dir skills
-/// + 当前项目的 `.pi/skills` / `.agents/skills`（090-5 项目安装同口径）。
+/// + 当前项目与全部注册项目的 `.agents/skills`（安装落点口径）与
+/// `.pi/skills`（旧版 pi 项目技能目录，兼容识别）——装到任一已知项目
+/// 都算已装，不在当前会话也打勾。
 fn scan_installed(cwd: Option<&std::path::Path>) -> HashSet<String> {
     let mut roots = vec![pi_link::config::agent_dir().join("skills")];
+    let mut projs: Vec<std::path::PathBuf> = Vec::new();
     if let Some(cwd) = cwd {
-        roots.push(cwd.join(".pi").join("skills"));
-        roots.push(cwd.join(".agents").join("skills"));
+        projs.push(cwd.to_path_buf());
+    }
+    for r in pi_link::projects::project_records() {
+        if r.path.is_dir() && !projs.contains(&r.path) {
+            projs.push(r.path);
+        }
+    }
+    for p in projs {
+        roots.push(p.join(".agents").join("skills"));
+        roots.push(p.join(".pi").join("skills"));
     }
     let mut out = HashSet::new();
     for root in roots {

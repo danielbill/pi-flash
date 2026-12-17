@@ -299,6 +299,7 @@ impl Chat {
                 pkg_op: None,
                 ext_sweep_inflight: false,
                 pkg_confirm_remove: None,
+                skill_confirm_remove: None,
                 mc_default_tools: None,
                 mc_mj_error: None,
                 mc_mj_delete_confirm: None,

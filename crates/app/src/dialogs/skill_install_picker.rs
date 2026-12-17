@@ -295,7 +295,7 @@ impl Chat {
                     }
                 }
                 c.psp.project_hits = entries;
-                c.psp.project_sel = 0;
+                // 回填不覆盖选中：打开即【全局】，用户若已抢先选行尊重之
                 cx.notify();
             });
         })
@@ -320,7 +320,8 @@ impl Chat {
     }
 
     /// [安装] / Enter：按选中行落点真装。0 = 全局 agent-dir skills；
-    /// 项目行 = `<project>/.pi/skills`（pi 项目技能目录）。选中真值 =
+    /// 项目行 = `<project>/.agents/skills`（对齐 pf 目录下的 skill 目录结构；
+    /// `.pi/skills` 只作识别口径不作安装落点）。选中真值 =
     /// `psp.project_sel`（渲染/键盘/行点击同口径）。菜单关闭归 UI 入口。
     pub(crate) fn skill_install_confirm(&mut self, cx: &mut Context<Self>) {
         let slug = match self.dlg.dialog.as_ref() {
@@ -334,7 +335,7 @@ impl Chat {
         } else {
             self.psp.project_hits[visible[sel - 1]]
                 .path
-                .join(".pi")
+                .join(".agents")
                 .join("skills")
         };
         self.dlg.dialog = None;
