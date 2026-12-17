@@ -359,10 +359,12 @@ pub(crate) fn skill_remove_confirm_overlay(
     cx: &mut gpui::Context<Chat>,
 ) -> Option<gpui::AnyElement> {
     let path = chat.cfg.skill_confirm_remove.as_ref()?;
-    let name = path
+    // 存的是 SKILL.md 路径，弹窗名称取父目录名（技能目录 = 整个目录进回收站）
+    let dir = path.parent().unwrap_or(path);
+    let name = dir
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
-        .unwrap_or_else(|| path.display().to_string());
+        .unwrap_or_else(|| dir.display().to_string());
     let message = crate::i18n::tf("skills.remove_confirm", &[("name", name)]);
     let weak = cx.entity().downgrade();
     Some(crate::ui::overlay::confirm(
