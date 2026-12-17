@@ -10,7 +10,6 @@ pub(super) const TABLE: &[(&str, &str, &str, &str)] = &[
     ("market.skillhub.tab", "Skillhub 技能市场", "Skillhub 技能市場", "Skillhub Skills"),
     ("market.skill.recent", "最近更新", "最近更新", "Recently updated"),
     ("market.skill.src_title", "数据来源 · skillhub.cn / tencent skillhub · 已验签优先", "資料來源 · skillhub.cn / tencent skillhub · 已驗簽優先", "Source · skillhub.cn / tencent skillhub · verified first"),
-    ("market.skill.src_sub", "全部技能", "全部技能", "All skills"),
     ("market.skill.search_ph", "搜索技能…", "搜尋技能…", "Search skills…"),
     ("market.skill.retry", "重试", "重試", "Retry"),
     ("market.skill.prev", "上一页", "上一頁", "Prev"),

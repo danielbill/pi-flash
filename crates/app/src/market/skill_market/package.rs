@@ -382,40 +382,40 @@ pub(super) fn skill_card(
     card.into_any_element()
 }
 
-/// 卡名：slug mono 700 + muted 版本号；有 homepage 才做成可点链接。
+/// 卡名：slug mono 700 + muted 版本号；点击开 Skillhub 详情页。
 fn name_link(e: &Entry, weak: &gpui::WeakEntity<Chat>) -> AnyElement {
     let mut line = gpui::div()
         .flex()
         .items_baseline()
         .gap(gpui::px(7.))
         .min_w_0();
-    let mut name_el = gpui::div()
+    let url = format!("https://skillhub.cn/skills/{}", e.slug);
+    let w = weak.clone();
+    let name_el = gpui::div()
         .whitespace_nowrap()
         .overflow_hidden()
         .text_ellipsis()
+        .cursor_pointer()
         .font_family(d::MONO)
         .font_weight(gpui::FontWeight::BOLD)
         .text_size(gpui::px(px18::NAME_FS))
         .line_height(gpui::px(px18::NAME_FS * 1.35))
         .text_color(d::text())
-        .child(SharedString::from(e.slug.clone()));
-    if !e.homepage.is_empty() {
-        let w = weak.clone();
-        let url = e.homepage.clone();
-        name_el = name_el
-            .cursor_pointer()
-            .text_decoration_1()
-            .text_decoration_color(d::accent_alpha(0.55))
-            .hover(|mut s| {
-                let st = s.text.get_or_insert_with(Default::default);
-                st.color = Some(gpui::rgb(d::ACCENT).into());
-                s
-            })
-            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                let url = url.clone();
-                let _ = w.update(cx, |_, _| crate::services::shell_open::open_url(&url));
+        .hover(|mut s| {
+            let st = s.text.get_or_insert_with(Default::default);
+            st.color = Some(gpui::rgb(d::ACCENT).into());
+            st.underline = Some(gpui::UnderlineStyle {
+                thickness: gpui::px(1.),
+                color: Some(gpui::rgb(d::ACCENT).into()),
+                ..Default::default()
             });
-    }
+            s
+        })
+        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+            let url = url.clone();
+            let _ = w.update(cx, |_, _| crate::services::shell_open::open_url(&url));
+        })
+        .child(SharedString::from(e.slug.clone()));
     line = line.child(name_el);
     if !e.version.is_empty() {
         line = line.child(

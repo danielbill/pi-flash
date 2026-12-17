@@ -223,10 +223,7 @@ pub(super) fn index_head(
     centered(
         slice_shell(m, true, false)
             .child(card_header(
-                header_title(
-                    tr("market.skill.src_title"),
-                    Some(tr("market.skill.src_sub")),
-                ),
+                header_title(tr("market.skill.src_title"), None),
                 Some(count.into_any_element()),
                 m,
             ))
