@@ -77,7 +77,8 @@ pub(crate) fn page(
                 &m_c,
             );
         }
-        if ix == 1 + rows + 1 {
+        // 末段 = items-1 = 1+rows（页码条）；090-5 修：原写 1+rows+1 越界永不命中
+        if ix == 1 + rows {
             return pager_block(pager(&weak_c, page_ix, total_pages, &m_c), &m_c);
         }
         let r = ix - 1;
