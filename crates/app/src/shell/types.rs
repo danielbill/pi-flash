@@ -34,12 +34,11 @@ pub(crate) enum Dialog {
     },
     /// 090-5 技能安装目标菜单：搜索框 + 【全局】（默认选中）+ 最近 30 天
     /// 项目列表 + 底部确认栏（宽 600 高 500，用户定稿）。命中数据复用
-    /// `psp.project_hits`（搜索词 `psp.project_filter`，与打开项目菜单互斥
-    /// 使用，打开时重置）。`sel` = 键盘选中行：0 = 全局，1.. = 过滤后项目行。
+    /// `psp.project_hits`；选中行真值 = `psp.project_sel`（0 = 全局，1.. =
+    /// 过滤后项目行），与渲染/键盘/行点击同一口径。
     SkillInstallPicker {
         slug: String,
         input: gpui::Entity<TextInput>,
-        sel: usize,
         scroll: gpui::ScrollHandle,
     },
     /// composer 缩略图点击大图预览：直接持渲染源（Arc 指针拷贝，无索引

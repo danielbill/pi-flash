@@ -263,7 +263,6 @@ impl Chat {
         self.dlg.dialog = Some(Dialog::SkillInstallPicker {
             slug,
             input,
-            sel: 0,
             scroll: gpui::ScrollHandle::new(),
         });
         cx.notify();
@@ -321,14 +320,15 @@ impl Chat {
     }
 
     /// [安装] / Enter：按选中行落点真装。0 = 全局 agent-dir skills；
-    /// 项目行 = `<project>/.pi/skills`（pi 项目技能目录）。菜单关闭归 UI 入口。
+    /// 项目行 = `<project>/.pi/skills`（pi 项目技能目录）。选中真值 =
+    /// `psp.project_sel`（渲染/键盘/行点击同口径）。菜单关闭归 UI 入口。
     pub(crate) fn skill_install_confirm(&mut self, cx: &mut Context<Self>) {
-        let (slug, sel) = match self.dlg.dialog.as_ref() {
-            Some(Dialog::SkillInstallPicker { slug, sel, .. }) => (slug.clone(), *sel),
+        let slug = match self.dlg.dialog.as_ref() {
+            Some(Dialog::SkillInstallPicker { slug, .. }) => slug.clone(),
             _ => return,
         };
         let visible = project_visible(self);
-        let sel = sel.min(visible.len());
+        let sel = self.psp.project_sel.min(visible.len());
         let target_root = if sel == 0 {
             crate::market::skill_market::install_target("").0
         } else {
