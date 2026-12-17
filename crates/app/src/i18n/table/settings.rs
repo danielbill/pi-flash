@@ -15,6 +15,7 @@ pub(super) const TABLE: &[(&str, &str, &str, &str)] = &[
     // skills tab
     ("skills.no_skills_found", "没有找到技能", "沒有找到技能", "No skills found"),
     ("skills.empty_hint", "没有找到技能（扫描项目 .pi/skills、.agents/skills 与全局目录）", "沒有找到技能（掃描項目 .pi/skills、.agents/skills 與全局目錄）", "No skills found (scans project .pi/skills, .agents/skills and global dirs)"),
+    ("skills.remove_skill", "删除技能（进回收站）", "刪除技能（進回收站）", "Delete skill (moves to recycle bin)"),
     ("skills.visible_to_model", "对模型可见", "對模型可見", "Visible to model"),
     ("skills.hidden_hint", "已隐藏（仍可手动调用）", "已隱藏（仍可手動調用）", "Hidden (still invocable manually)"),
     ("skills.write_failed", "写入 SKILL.md 失败: {e}", "寫入 SKILL.md 失敗: {e}", "Failed to write SKILL.md: {e}"),

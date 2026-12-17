@@ -43,6 +43,44 @@ impl Chat {
         self.reload_settings_panel();
         cx.notify();
     }
+
+    /// 090-5 设置-技能面板：删除技能——SKILL.md 所在的技能根目录整目录
+    /// 进回收站（trash crate；后台执行，COM FFI panic 就地降级成 Err 防
+    /// 整进程 abort，同 tree_delete_commit）。成功静默重载面板（skills
+    /// 盘上现读，删除立即从列表消失），失败挂面板错误条。
+    pub(crate) fn mc_delete_skill(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let root = match path.parent() {
+            Some(p) => p.to_path_buf(),
+            None => return,
+        };
+        let root_bg = root.clone();
+        cx.spawn(async move |this, cx| {
+            let res = cx
+                .background_spawn(async move {
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        trash::delete(&root_bg)
+                    }))
+                    .unwrap_or_else(|_| {
+                        Err(trash::Error::Unknown {
+                            description: "trash::delete panicked".into(),
+                        })
+                    })
+                })
+                .await;
+            let _ = this.update(cx, |c, cx| {
+                match res {
+                    Ok(()) => {
+                        c.reload_settings_panel();
+                    }
+                    Err(e) => {
+                        c.mc_set_error(&e.to_string(), cx);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
 }
 
 /// 休眠（对模型隐藏）技能排后面。
@@ -160,6 +198,7 @@ pub(crate) fn mc_skills_view(
             let project = sk.scope == pi_link::skills::SkillScope::Project;
             let visible = !sk.disable_invocation;
             let sw_path = sk.path.to_string_lossy().to_string();
+            let del_path = sw_path.clone();
             div()
                 .id("mc-detail")
                 .flex_1()
@@ -204,6 +243,15 @@ pub(crate) fn mc_skills_view(
                             visible,
                             false,
                             move |c, cx| c.mc_toggle_skill(sw_path.clone(), visible, cx),
+                        ))
+                        // 开启按钮右侧删除钮（090-5 用户令）：技能根目录进回收站
+                        .child(widgets::icon_btn(
+                            "skill-delete",
+                            weak,
+                            "trash",
+                            "skills.remove_skill",
+                            false,
+                            move |c, cx| c.mc_delete_skill(PathBuf::from(&del_path), cx),
                         )),
                 )
                 .child(field(&tr("field.name"), mono_text(sk.name.clone(), false)))
