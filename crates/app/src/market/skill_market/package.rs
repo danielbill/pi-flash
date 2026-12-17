@@ -390,7 +390,7 @@ fn name_link(e: &Entry, weak: &gpui::WeakEntity<Chat>) -> AnyElement {
         .gap(gpui::px(7.))
         .min_w_0();
     let mut name_el = gpui::div()
-        .min_w_0()
+        .whitespace_nowrap()
         .overflow_hidden()
         .text_ellipsis()
         .font_family(d::MONO)
