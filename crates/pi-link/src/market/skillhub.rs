@@ -173,25 +173,21 @@ pub fn format_downloads(n: u64) -> String {
     }
 }
 
-/// 双引擎安全扫描结论：`true` = keen 与 sanbu 都 `benign`（已验签）。
-/// 请求失败 / 报告缺失 → None（UI 显示「未校验」或不挂徽标，不打假结论）。
+/// 安全徽标结论（对齐官网 skillhub.cn：只认 keen 引擎）：keen `benign`
+/// → `Some(true)`（绿盾「安全」）；keen 非良性 / 报告缺失 → `None`
+/// （不挂徽标不提示——官网对风险也不展示，不自我发挥）。
+/// 请求失败 → None。旧版双引擎口径（keen && sanbu）会误标 sanbu 报
+/// 「可疑」的官方技能（如 tencent-docs），弃用。
 pub fn security_ok(slug: &str) -> Option<bool> {
     let body = super::http_get_json(&format!("{BASE}/api/v1/skills/{slug}")).ok()?;
     let v: serde_json::Value = crate::json::parse_value(&body).ok()?;
     let reports = v.get("securityReports")?;
-    let st = |k: &str| {
-        reports
-            .get(k)
-            .and_then(|r| r.get("status"))
-            .and_then(|s| s.as_str())
-            .map(|s| s.eq_ignore_ascii_case("benign"))
-    };
-    match (st("keen"), st("sanbu")) {
-        (Some(a), Some(b)) => Some(a && b),
-        (Some(a), None) => Some(a),
-        (None, Some(b)) => Some(b),
-        (None, None) => None,
-    }
+    let keen = reports
+        .get("keen")
+        .and_then(|r| r.get("status"))
+        .and_then(|s| s.as_str())
+        .map(|s| s.eq_ignore_ascii_case("benign"))?;
+    keen.then_some(true)
 }
 
 /// 给整页条目补安全扫描结论（详情接口逐条取，10 条一批、批内并发 8——

@@ -136,22 +136,14 @@ pub(super) fn skill_card(
         .flex_wrap()
         .gap(gpui::px(6.3))
         .child(chip(tr(src_key), src_tint, false, None));
-    if let Some(ok) = signed {
-        chips = chips.child(if ok {
-            chip(
-                tr("market.skill.signed_ok"),
-                Some(0x5db87a),
-                false,
-                Some("shield"),
-            )
-        } else {
-            chip(
-                tr("market.skill.signed_warn"),
-                Some(0xe8993a),
-                false,
-                Some("shield"),
-            )
-        });
+    // 对齐官网：只有安全结论（keen benign）才挂绿盾，无标记/风险不展示
+    if let Some(true) = signed {
+        chips = chips.child(chip(
+            tr("market.skill.signed_ok"),
+            Some(0x5db87a),
+            false,
+            Some("shield"),
+        ));
     }
 
     // 名 + 版本
