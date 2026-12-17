@@ -23,15 +23,15 @@ export default function (pi: ExtensionAPI) {
   pi.registerTool({
     name: "schedule_task",
     label: "计划任务",
-    description: `创建或查看 PF 计划任务（两种类型：kind=agent 到点启动新 agent 会话执行指令；kind=script 到点直接运行一个本地脚本，不开会话）。
+    description: `创建或查看计划任务，kind=agent agent任务；kind=script 脚本任务。
 
-add（创建，仅周期任务，不支持一次性）：
-- unit=minute（每 interval 分钟）/ hourly（每小时第 minute 分）/ daily / weekly（配 weekdays，1-7 周一=1）/ monthly（配 month_day）；daily/weekly/monthly 默认 09:00，可用 hour/minute 调整。
-- kind=agent（默认）：需要 prompt——到点启动的新会话的完整指令：新会话看不到当前对话，必须自带全部上下文（做什么、在哪做、产出写到哪）。适合需要思考/调用工具的任务。工具档固定 full+（无 allowlist，扩展与 MCP 可用）；可选 ext/MCP 清单在 add 结果的 select 字段回显——若承诺的工具能力超出内置件（如 web_search），立即用 update 传 extensions/mcp 二次选择（二段式，add 不收这两字段）。
-- kind=script：需要 script_path（脚本绝对路径；运行目录=脚本所在目录；支持 exe/com/bat/cmd/ps1/js/py/sh）。适合纯命令任务（备份/清理/蜂鸣/请求接口）；脚本输出记入运行历史，不启动会话、不消耗模型。
-list（查看）：返回全部任务（id/类型/开关/计划/下次触发时刻/最近一次结果）。先 list 拿 id 再 update/delete。
-update（修改）：部分补丁——传了才覆盖，未传保持原值；改周期自动重排下次触发。可改：title/enabled(启停)/prompt/project/tools/thinking/extensions(任务专属扩展清单，候选见 add 结果 select；[] = 一个不挂)/mcp(server 名清单，[] = 全部禁用)/script_path/unit/interval/hour/minute/weekdays/month_day。不支持改 kind（改类型请删除重建）。
-delete（删除）：按 id 删除任务（连带运行历史，不可恢复）。
+add（仅周期无一次性）：
+- unit=minute（每 interval 分钟）/ hourly（每小时第 minute 分）/ daily / weekly（配 weekdays，1-7 周一=1）/ monthly（配 month_day）；daily/weekly/monthly 默认 09:00，可用 hour/minute 调整
+- kind=agent（默认）：需要 prompt——描述该任务的完整指令：做什么、在哪做、产出写到哪。适合需要思考/调用工具的任务。工具档固定 full+，可选 ext/MCP 清单在 add 结果的 select 字段回显——若承诺的工具能力超出内置件（如 web_search），立即用 update 传 extensions/mcp 二次选择（二段式，add 不收这两字段）
+- kind=script：需要 script_path，脚本绝对路径；运行目录=脚本所在目录；支持 exe/com/bat/cmd/ps1/js/py/sh。不启动会话不消耗模型
+list：返回全部任务（id/类型/开关/计划/下次触发时刻/最近一次结果）
+update：部分补丁——传了才覆盖，未传保持原值；改周期自动重排下次触发。可改：title/enabled(启停)/prompt/project/tools/thinking/extensions(任务专属扩展清单，候选见 add 结果 select；[] = 一个不挂)/mcp(server 名清单，[] = 全部禁用)/script_path/unit/interval/hour/minute/weekdays/month_day。不支持改 kind，改类型请删除重建
+delete：按 id 删除任务
 
 任务上限 20 条。`,
     promptSnippet: "计划任务（定时自动运行 agent 会话或本地脚本：创建/查看/修改/删除）",
