@@ -310,7 +310,12 @@ impl Chat {
                             .file_name()
                             .map(|n| n.to_string_lossy().to_string())
                             .unwrap_or_else(|| cwd_key.clone());
-                        entries.push(crate::ProjectEntry { name, path: cwd });
+                        // 当前项目即刚在用：opened_ms 取 now，稳居列表首位
+                        entries.push(crate::ProjectEntry {
+                            name,
+                            path: cwd,
+                            opened_ms: now_ms,
+                        });
                         entries.sort_by(|a, b| project_sort_key(a).cmp(&project_sort_key(b)));
                     }
                 }
@@ -410,15 +415,17 @@ pub(super) fn project_visible(chat: &Chat) -> Vec<usize> {
         .collect()
 }
 
-/// 004 打开项目菜单的列表聚合：30 天窗口内有会话活动的项目（一个 cwd 一行，
-/// 活动时刻不再保留），按项目名字母序输出（后台线程执行）。聚合键走
-/// ws 归一化（Windows 盘符/大小写、正反斜杠差异同项目合并，首见路径上屏）。
+/// 004 打开项目菜单的列表聚合：30 天窗口内有会话活动的项目（一个 cwd 一行），
+/// 按最近打开/活动时刻降序输出（后台线程执行；用户定案：字母序改最后打开
+/// 序）。时刻口径：注册表 last_opened_ms 与会话 mtime 取最大——
+/// 刚聊过的项目即使没重新「打开」也浮上来。聚合键走 ws 归一化（Windows
+/// 盘符/大小写、正反斜杠差异同项目合并，注册表拼写优先上屏）。
 /// 090-5 技能安装目标菜单同款复用。
 pub(super) fn collect_recent_projects(cutoff_ms: i64) -> Vec<crate::ProjectEntry> {
     let mut by_key: std::collections::HashMap<String, crate::ProjectEntry> =
         std::collections::HashMap::new();
     // PF 项目注册表先行：打开项目即注册，零会话也入选（同 30 天窗口；
-    // 目录已删的注册项不再出现）。注册表拼写占坑，下方会话扫描不覆盖
+    // 目录已删的注册项不再出现）。注册表拼写占坑，下方会话扫描只抬时刻
     for r in pi_link::projects::project_records() {
         if r.last_opened_ms < cutoff_ms || !r.path.is_dir() {
             continue;
@@ -427,6 +434,7 @@ pub(super) fn collect_recent_projects(cutoff_ms: i64) -> Vec<crate::ProjectEntry
         by_key.entry(key).or_insert(crate::ProjectEntry {
             name: crate::services::workspace::project_name(&r.path),
             path: r.path.clone(),
+            opened_ms: r.last_opened_ms,
         });
     }
     for s in pi_link::sessions::list_sessions(2000) {
@@ -439,18 +447,36 @@ pub(super) fn collect_recent_projects(cutoff_ms: i64) -> Vec<crate::ProjectEntry
             continue;
         }
         let key = crate::services::workspace::same_ws_key(&s.cwd);
-        if by_key.contains_key(&key) {
-            continue;
+        match by_key.get_mut(&key) {
+            // 已在列（注册表占坑）：会话活动更新则抬高时刻，拼写不动
+            Some(e) => {
+                if ms > e.opened_ms {
+                    e.opened_ms = ms;
+                }
+            }
+            None => {
+                let path = PathBuf::from(&s.cwd);
+                let name = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_else(|| s.cwd.clone());
+                by_key.insert(
+                    key,
+                    crate::ProjectEntry {
+                        name,
+                        path,
+                        opened_ms: ms,
+                    },
+                );
+            }
         }
-        let path = PathBuf::from(&s.cwd);
-        let name = path
-            .file_name()
-            .map(|n| n.to_string_lossy().to_string())
-            .unwrap_or_else(|| s.cwd.clone());
-        by_key.insert(key, crate::ProjectEntry { name, path });
     }
     let mut rows: Vec<crate::ProjectEntry> = by_key.into_values().collect();
-    rows.sort_by(|a, b| project_sort_key(a).cmp(&project_sort_key(b)));
+    rows.sort_by(|a, b| {
+        b.opened_ms
+            .cmp(&a.opened_ms)
+            .then_with(|| project_sort_key(a).cmp(&project_sort_key(b)))
+    });
     rows
 }
 

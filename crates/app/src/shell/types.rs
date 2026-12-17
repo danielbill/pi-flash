@@ -176,11 +176,13 @@ pub(crate) struct ProjectGroup {
     pub opened_ms: i64,
 }
 
-/// 004 打开项目菜单的一行：项目名（目录名）+ 路径。
+/// 004 打开项目菜单的一行：项目名（目录名）+ 路径 + 最近打开时刻
+/// （注册表 last_opened_ms，纯会话扫描的项目取会话 mtime；弹窗按它降序）。
 #[derive(Debug, Clone)]
 pub(crate) struct ProjectEntry {
     pub name: String,
     pub path: PathBuf,
+    pub opened_ms: i64,
 }
 
 /// 伪标签（draft 首条消息乐观上侧栏）：pi 还没落盘、没有真实 SessionInfo

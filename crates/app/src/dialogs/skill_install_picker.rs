@@ -287,7 +287,12 @@ impl Chat {
                             .file_name()
                             .map(|n| n.to_string_lossy().to_string())
                             .unwrap_or_else(|| cwd_key.clone());
-                        entries.push(crate::ProjectEntry { name, path: cwd });
+                        // 当前项目即刚在用：opened_ms 取 now，稳居列表首位
+                        entries.push(crate::ProjectEntry {
+                            name,
+                            path: cwd,
+                            opened_ms: now_ms,
+                        });
                         entries.sort_by(|a, b| {
                             super::project_picker::project_sort_key(a)
                                 .cmp(&super::project_picker::project_sort_key(b))
