@@ -120,6 +120,8 @@ assets! {
     "icons/spark.svg",
     "icons/trash.svg",
     "icons/check.svg",
+    // 090-5 技能市场安全徽标：lucide shield（对齐 skillhub.cn 官网的「安全」盾牌）
+    "icons/shield.svg",
     // 031 输入面板右键菜单：lucide undo-2 / redo-2（撤销/恢复）
     "icons/undo-2.svg",
     "icons/redo-2.svg",

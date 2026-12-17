@@ -258,6 +258,9 @@ pub mod sp {
     /// 链接图标 0.78rem + 文字 0.32rem 间距 + 项间 0.8rem
     pub const LINK_ICON: f32 = 14.;
     pub const LINK_GAP: f32 = 5.76;
+    /// 090-5 安全徽标（shield icon + 文案）：icon 尺寸 / icon-文字间隙
+    pub const BADGE_ICON: f32 = 12.;
+    pub const BADGE_ICON_GAP: f32 = 4.;
     pub const LINK_ITEM_GAP: f32 = 14.4;
     /// 命令条内距 0.55 / 0.6 / 0.72rem、行内 gap 0.55rem、code 行高 1.35
     pub const INSTALL_PAD_Y: f32 = 9.9;

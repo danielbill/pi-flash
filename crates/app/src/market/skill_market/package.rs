@@ -95,12 +95,21 @@ pub(super) fn skill_card(
             )
     };
 
-    // 徽标行：[skill]（accent 描边款）+ 来源 + 验签
-    fn chip(text: &str, tint: Option<u32>, accent: bool) -> AnyElement {
+    // 徽标行：来源 + 安检（shield icon + 文案，对齐 skillhub.cn 官网）
+    fn chip(
+        text: &str,
+        tint: Option<u32>,
+        accent: bool,
+        icon_name: Option<&'static str>,
+    ) -> AnyElement {
         let (border, bg, fg) = d::badge_colors(if accent { Some("skill") } else { None });
+        // tinted 优先；icon 同色（盾牌跟文字一体，同 skillhub.cn）
+        let tinted = tint.or(if accent { Some(d::ACCENT) } else { None });
+        let fg_final = tinted.unwrap_or(fg);
         let mut c = gpui::div()
             .flex()
             .items_center()
+            .gap(gpui::px(sp::BADGE_ICON_GAP))
             .px(gpui::px(sp::BADGE_PAD_X))
             .py(gpui::px(sp::BADGE_PAD_Y))
             .border_1()
@@ -108,12 +117,13 @@ pub(super) fn skill_card(
             .text_size(gpui::px(px18::BADGE_FS))
             .line_height(gpui::px(sp::BADGE_LINE_H))
             .font_family(d::MONO)
-            .text_color(fg)
+            .text_color(gpui::rgb(fg_final))
+            .when_some(icon_name, |d, n| {
+                d.child(crate::ui::icon(n, sp::BADGE_ICON, fg_final))
+            })
             .child(SharedString::from(text.to_string()));
-        if let Some(t) = tint.or(if accent { Some(d::ACCENT) } else { None }) {
-            c = c
-                .bg(gpui::rgba(crate::appearance::theme::rgba_a(t, 0.16)))
-                .text_color(gpui::rgb(t));
+        if let Some(t) = tinted {
+            c = c.bg(gpui::rgba(crate::appearance::theme::rgba_a(t, 0.16)));
         } else {
             c = c.when(!accent, |s| s.bg(bg));
         }
@@ -125,12 +135,22 @@ pub(super) fn skill_card(
         .flex()
         .flex_wrap()
         .gap(gpui::px(6.3))
-        .child(chip(tr(src_key), src_tint, false));
+        .child(chip(tr(src_key), src_tint, false, None));
     if let Some(ok) = signed {
         chips = chips.child(if ok {
-            chip(tr("market.skill.signed_ok"), Some(0x5db87a), false)
+            chip(
+                tr("market.skill.signed_ok"),
+                Some(0x5db87a),
+                false,
+                Some("shield"),
+            )
         } else {
-            chip(tr("market.skill.signed_warn"), Some(0xe8993a), false)
+            chip(
+                tr("market.skill.signed_warn"),
+                Some(0xe8993a),
+                false,
+                Some("shield"),
+            )
         });
     }
 
