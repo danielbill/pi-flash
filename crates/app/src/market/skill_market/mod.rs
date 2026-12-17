@@ -34,7 +34,6 @@ use pi_link::market::skillhub::Entry;
 use crate::Chat;
 
 /// 「最近更新」条目数（040-1 同款）。
-pub(crate) const RECENT_N: usize = 8;
 /// 页码上限（数据面 total 有噪声时防页码条爆炸）。
 pub(crate) const MAX_PAGES: usize = 20;
 /// 打字去抖（040-1 同款 160ms）。
@@ -129,7 +128,6 @@ pub(crate) struct SkillState {
     pub(crate) sort_open: bool,
     pub(crate) source_open: bool,
     pub(crate) entries: Vec<Entry>,
-    pub(crate) recent: Vec<Entry>,
     pub(crate) total: usize,
     pub(crate) page: usize,
     pub(crate) loading: bool,
@@ -164,7 +162,6 @@ impl Default for SkillState {
             sort_open: false,
             source_open: false,
             entries: Vec::new(),
-            recent: Vec::new(),
             total: 0,
             page: 1,
             loading: false,
@@ -212,26 +209,6 @@ impl SkillState {
             / pi_link::market::skillhub::PAGE_SIZE)
             .min(MAX_PAGES)
             .max(1)
-    }
-}
-
-/// 时间戳文案：ms → 「10m ago / 3h ago / 2d ago」（040-1 同口径，秒级粒度
-/// 不够新鲜感的场景这里是目录页，够用）。
-pub(crate) fn ago_label(ms: i64) -> String {
-    if ms <= 0 {
-        return String::new();
-    }
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0);
-    let mins = ((now - ms) / 60_000).max(0);
-    if mins < 60 {
-        format!("{mins}m ago")
-    } else if mins < 60 * 24 {
-        format!("{}h ago", mins / 60)
-    } else {
-        format!("{}d ago", mins / (60 * 24))
     }
 }
 
@@ -371,20 +348,5 @@ mod tests {
         assert_eq!(st.total_pages(), 2);
         st.total = usize::MAX / 2;
         assert_eq!(st.total_pages(), MAX_PAGES);
-    }
-
-    #[test]
-    fn ago_label_buckets() {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_millis() as i64;
-        assert_eq!(ago_label(now - 5 * 60_000), "5m ago");
-        assert_eq!(ago_label(now - 3 * 3_600_000), "3h ago");
-        assert_eq!(ago_label(now - 2 * 86_400_000), "2d ago");
-        assert_eq!(ago_label(0), "");
-        assert_eq!(ago_label(-1), "");
-        // 未来时间戳不炸（钳 0）
-        assert_eq!(ago_label(now + 60_000), "0m ago");
     }
 }

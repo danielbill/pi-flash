@@ -1,74 +1,13 @@
-//! SkillHub 技能市场——「最近更新」条、index 卡分段外壳（090-5）。
+//! SkillHub 技能市场——index 卡分段外壳（090-5）。
 //! 全部尺寸/颜色引用 040-1 的 design 字面量层；分段外壳走 `market::shell`
 //! 公共件（几何共享、色板注入）。分段防整页重排的理由见 040-1 §3.5。
 
 use gpui::prelude::*;
-use gpui::{AnyElement, IntoElement, MouseButton, SharedString, Styled};
+use gpui::{AnyElement, IntoElement, SharedString, Styled};
 
 use super::super::pi_native_market::design::{self as d, Metrics, px18, sp};
-use super::{Chat, ago_label, desc_of};
 use crate::i18n::tr;
-use pi_link::market::skillhub::Entry;
 
-/// 「最近更新」小卡（点击开 homepage；无 homepage 不给指针态）。
-fn recent_item(e: &Entry, ago: &str, weak: &gpui::WeakEntity<Chat>) -> AnyElement {
-    let w = weak.clone();
-    let mut it = gpui::div()
-        .id(SharedString::from(format!("skill-recent-{}", e.slug)))
-        .min_w_0()
-        .flex()
-        .flex_col()
-        .gap(gpui::px(sp::RECENT_ROW_GAP))
-        .p(gpui::px(sp::RECENT_PAD))
-        .border_1()
-        .border_color(d::line())
-        .hover(|s| s.border_color(d::accent_alpha(0.42)).bg(d::tint()));
-    if !e.homepage.is_empty() {
-        it = it.cursor_pointer().on_mouse_down(MouseButton::Left, {
-            let url = e.homepage.clone();
-            move |_, _, cx| {
-                let url = url.clone();
-                let _ = w.update(cx, |_, _| crate::services::shell_open::open_url(&url));
-            }
-        });
-    }
-    it = it
-        // 名称：mono 700 / 单行省略
-        .child(
-            gpui::div()
-                .min_w_0()
-                .overflow_hidden()
-                .text_ellipsis()
-                .font_family(d::MONO)
-                .font_weight(gpui::FontWeight::BOLD)
-                .text_size(gpui::px(px18::BTN_FS))
-                .text_color(d::text())
-                .child(SharedString::from(e.slug.clone())),
-        )
-        // 摘要：衬线单行省略
-        .child(
-            gpui::div()
-                .min_w_0()
-                .overflow_hidden()
-                .text_ellipsis()
-                .font_family(d::SERIF)
-                .text_size(gpui::px(13.5))
-                .text_color(d::muted())
-                .child(SharedString::from(desc_of(e))),
-        )
-        // 时间：mono 小号大写 + accent
-        .child(
-            gpui::div()
-                .font_family(d::MONO)
-                .text_size(gpui::px(px18::T12SMALL))
-                .text_color(gpui::rgb(d::ACCENT))
-                .child(SharedString::from(ago.to_uppercase())),
-        );
-    it.into_any_element()
-}
-
-/// 卡片头（标题件 + 可选右端件）。标题由调用方构造（本页标题是中文，
-/// 不走 040-1 的 `spaced` 大写模拟）。
 fn card_header(title: AnyElement, right: Option<AnyElement>, m: &Metrics) -> AnyElement {
     crate::market::shell::card_header(title, right, m, d::line())
 }
@@ -81,74 +20,6 @@ fn centered(inner: gpui::Div, m: &Metrics) -> gpui::Div {
 /// 段外壳：两侧描边 + 面板底；`top/bottom` = 首/末段补边。
 fn slice_shell(m: &Metrics, top: bool, bottom: bool) -> gpui::Div {
     crate::market::shell::slice_shell(m, top, bottom, d::panel(), d::line())
-}
-
-/// ① 「最近更新」整块（含外壳内距与段间 1rem 间隙）。
-pub(super) fn recent_block(
-    recent: &[Entry],
-    weak: &gpui::WeakEntity<Chat>,
-    loading: bool,
-    m: &Metrics,
-) -> AnyElement {
-    let mut items: Vec<AnyElement> = recent
-        .iter()
-        .map(|e| recent_item(e, &ago_label(e.updated_at), weak))
-        .collect();
-    // 首屏未回包：四条骨架（与真卡同高，避免跳版）
-    if items.is_empty() && loading {
-        items = (0..4)
-            .map(|i| {
-                gpui::div()
-                    .id(SharedString::from(format!("skill-recent-skel-{i}")))
-                    .h(gpui::px(d::recent_item_h()))
-                    .w_full()
-                    .border_1()
-                    .border_color(d::line())
-                    .into_any_element()
-            })
-            .collect();
-    }
-
-    let cols = if m.narrow { 1 } else { 4 };
-    let mut list = gpui::div().flex().flex_col().gap(gpui::px(sp::RECENT_GAP));
-    let mut it = items.into_iter();
-    loop {
-        let mut row = gpui::div().flex().gap(gpui::px(sp::RECENT_GAP)).w_full();
-        let mut filled = 0;
-        for _ in 0..cols {
-            match it.next() {
-                Some(el) => {
-                    filled += 1;
-                    row = row.child(gpui::div().flex_1().min_w_0().child(el));
-                }
-                // 末行不足四列：补空位，保持网格列宽不被拉宽
-                None => row = row.child(gpui::div().flex_1().min_w_0()),
-            }
-        }
-        if filled == 0 {
-            break;
-        }
-        list = list.child(row);
-    }
-
-    let card = gpui::div()
-        .w(gpui::px(m.shell_inner_w()))
-        .flex()
-        .flex_col()
-        .border_1()
-        .border_color(d::line())
-        .bg(d::panel())
-        .child(card_header(
-            header_title(tr("market.skill.recent"), None),
-            None,
-            m,
-        ))
-        .child(gpui::div().p(gpui::px(m.card_pad_head)).child(list));
-
-    centered(card, m)
-        .pt(gpui::px(m.shell_pad))
-        .pb(gpui::px(sp::BLOCK_GAP))
-        .into_any_element()
 }
 
 /// 标题件：mono + accent 斜杠副题（原型 `标题 <i>/ 副题</i>` 的移植）。

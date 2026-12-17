@@ -8,7 +8,7 @@ use gpui::{AnyElement, IntoElement, MouseButton, SharedString, Styled};
 use super::super::pi_native_market::design::{self as d, Metrics, px18, sp};
 use super::{Chat, desc_of};
 use crate::i18n::tr;
-use pi_link::market::skillhub::{Entry, format_downloads, score_pct};
+use pi_link::market::skillhub::Entry;
 
 /// 来源徽标：(标签, 着色)。official=官方(sage 绿) / enterprise=企业(sunkissed
 /// 黄) / 其余=社区（无底色描边款）。颜色取 pi.dev 徽标三色档。
@@ -168,18 +168,14 @@ pub(super) fn skill_card(
         meta = meta.child(SharedString::from(author));
     }
     if e.downloads > 0 {
-        meta = meta.child(SharedString::from(format_downloads(e.downloads)));
-    }
-    let ago = super::ago_label(e.updated_at);
-    if !ago.is_empty() {
-        meta = meta.child(SharedString::from(ago));
-    }
-    if e.score > 0. {
+        // 裸数字无语境（090-5 用户）：补「下载」标注
         meta = meta.child(SharedString::from(format!(
-            "SCORE {:.1}",
-            score_pct(e.score)
+            "{} {}",
+            tr("market.skill.dl_label"),
+            crate::market::pi_native_market::thousands(e.downloads as usize)
         )));
     }
+    // 更新时间（API 抓取时间非作者提交时间）与 AI 评分均不展示（090-5 用户裁定）
 
     // 安装盒右端三态：已装 ✓ / 转圈 / [ 安装 ]
     let w = weak.clone();

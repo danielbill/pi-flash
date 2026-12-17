@@ -22,6 +22,7 @@ pub(super) const TABLE: &[(&str, &str, &str, &str)] = &[
     ("market.skill.src_ent", "企业", "企業", "Enterprise"),
     ("market.skill.src_com", "社区", "社區", "Community"),
     ("market.skill.signed_ok", "安全", "安全", "Safe"),
+    ("market.skill.dl_label", "下载", "下載", "downloads"),
     ("market.skill.sort_dl", "最多安装", "最多安裝", "Most installs"),
     ("market.skill.sort_recent", "最近更新", "最近更新", "Recently updated"),
     ("market.skill.sort_score", "评分最高", "評分最高", "Top rated"),

@@ -14,7 +14,7 @@ use crate::PanelTab;
 use crate::i18n::tr;
 use crate::ui::TextInput;
 
-use super::{FILTER_DEBOUNCE_MS, RECENT_N, SkillSort, SkillSource};
+use super::{FILTER_DEBOUNCE_MS, SkillSort, SkillSource};
 
 impl Chat {
     /// 打开「Skillhub 技能市场」标准页（菜单项、自动化动作都走这里）。
@@ -220,7 +220,7 @@ impl Chat {
         cx.notify();
     }
 
-    /// 拉一页 + 第一页带「最近更新」；落地后后台补双引擎安全扫描
+    /// 拉一页；落地后后台补双引擎安全扫描
     /// （50 条 ≈ 3-6s，整批到齐刷一次——等高卡逐批上屏会跳版）。
     fn skill_fetch(&mut self, page: usize, cx: &mut gpui::Context<Self>) {
         let st = &mut self.aux.market.skill;
@@ -232,7 +232,6 @@ impl Chat {
         let gen_ix = st.gen_ix;
         let query = st.query.clone();
         let sort = st.sort.server_key().map(|s| s.to_string());
-        let want_recent = page == 1;
         cx.notify();
         cx.spawn(async move |this, cx| {
             let fetched = cx
@@ -240,15 +239,10 @@ impl Chat {
                 .spawn(async move {
                     let (total, page) =
                         skillhub::search(&query, sort.as_deref().unwrap_or("downloads"), page)?;
-                    let recent = if want_recent {
-                        skillhub::search_recent(RECENT_N).unwrap_or_default()
-                    } else {
-                        Vec::new()
-                    };
-                    Ok::<_, String>((total, page, recent))
+                    Ok::<_, String>((total, page))
                 })
                 .await;
-            let (total, entries, recent) = match fetched {
+            let (total, entries) = match fetched {
                 Ok(v) => v,
                 Err(e) => {
                     let _ = this.update(cx, |c, cx| c.skill_fail(gen_ix, e, cx));
@@ -256,7 +250,7 @@ impl Chat {
                 }
             };
             let ok = this
-                .update(cx, |c, cx| c.skill_land(gen_ix, total, entries, recent, cx))
+                .update(cx, |c, cx| c.skill_land(gen_ix, total, entries, cx))
                 .is_ok();
             if !ok {
                 return;
@@ -303,7 +297,6 @@ impl Chat {
         gen_ix: u64,
         total: usize,
         entries: Vec<skillhub::Entry>,
-        recent: Vec<skillhub::Entry>,
         cx: &mut gpui::Context<Self>,
     ) {
         if gen_ix != self.aux.market.skill.gen_ix {
@@ -314,9 +307,6 @@ impl Chat {
         st.error = None;
         st.total = total;
         st.entries = entries;
-        if !recent.is_empty() {
-            st.recent = recent;
-        }
         cx.notify();
     }
 

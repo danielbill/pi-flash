@@ -6,9 +6,7 @@ use gpui::{AnyElement, IntoElement, Styled};
 
 use super::super::pi_native_market::design::{self as d, Metrics};
 use super::Chat;
-use super::card::{
-    empty_line, error_banner, index_head, pager_block, recent_block, row_shell, row_slice,
-};
+use super::card::{empty_line, error_banner, index_head, pager_block, row_shell, row_slice};
 use super::controls::{BarModel, action_bar, pager};
 use crate::i18n::tr;
 
@@ -33,13 +31,12 @@ pub(crate) fn page(
         st.visible().into_iter().cloned().collect();
     let cols = if m.narrow { 1 } else { 2 };
     let rows = visible.len().div_ceil(cols).max(1);
-    // 分段：0 = 最近更新；1 = 头+工具栏；2..2+rows = 卡行；末项 = 页码条
-    let items = 2 + rows + 1;
+    // 分段：0 = 头+工具栏；1..1+rows = 卡行；末项 = 页码条
+    let items = 1 + rows + 1;
     if st.list.item_count() != items {
         st.list.reset(items);
     }
 
-    let recent_src = st.recent.clone();
     let loading = st.loading;
     let error = st.error.clone();
     let empty_text: &'static str = if loading {
@@ -69,9 +66,6 @@ pub(crate) fn page(
     let m_c = m;
     let list = gpui::list(st.list.clone(), move |ix, _w, _cx| {
         if ix == 0 {
-            return recent_block(&recent_src, &weak_c, loading, &m_c);
-        }
-        if ix == 1 {
             let banner = error.as_ref().map(|e| error_banner(e));
             return index_head(
                 action_bar(bar.clone(), &weak_c, &m_c),
@@ -86,7 +80,7 @@ pub(crate) fn page(
         if ix == 1 + rows + 1 {
             return pager_block(pager(&weak_c, page_ix, total_pages, &m_c), &m_c);
         }
-        let r = ix - 2;
+        let r = ix - 1;
         let mut row = row_shell(&m_c);
         if visible.is_empty() {
             row = row.child(empty_line(empty_text, loading));
