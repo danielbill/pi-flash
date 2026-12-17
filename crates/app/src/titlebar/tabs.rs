@@ -101,6 +101,14 @@ pub(super) fn tab_strip(chat: &mut Chat, cx: &mut gpui::Context<Chat>) -> gpui::
                 Some("puzzle"),
                 ContentView::PfMarket,
             ),
+            // 090-5 SkillHub 技能市场（icon = 已注册魔法棒）
+            crate::PanelTab::SkillMarket => (
+                tr("market.skillhub.tab").into(),
+                None,
+                false,
+                Some("wand"),
+                ContentView::SkillMarket,
+            ),
             // 046 任务管理页（psp 控制栏「任务」钮打开）
             crate::PanelTab::Tasks => (
                 tr("task.manager").into(),

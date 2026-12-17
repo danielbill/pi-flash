@@ -89,6 +89,7 @@ fn content_view_str(v: crate::ContentView) -> &'static str {
         crate::ContentView::File => "file",
         crate::ContentView::PiNativeMarket => "pi-native-market",
         crate::ContentView::PfMarket => "pf-market",
+        crate::ContentView::SkillMarket => "skill-market",
         crate::ContentView::Tasks => "tasks",
         crate::ContentView::Search => "search",
         crate::ContentView::SessionSearch => "session_search",

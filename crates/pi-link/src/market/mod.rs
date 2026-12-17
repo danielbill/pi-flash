@@ -15,6 +15,7 @@
 
 pub mod pf_scan;
 pub mod pi_ext_market;
+pub mod skillhub;
 
 use std::io::Read;
 use std::sync::OnceLock;

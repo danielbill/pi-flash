@@ -70,7 +70,7 @@ const TINT_A: f32 = 0.020;
 /// 类型徽标四色（extension/skill/theme/prompt）
 const SUCCESS: u32 = 0x5db87a;
 const WARNING: u32 = 0xe8993a;
-const ERROR: u32 = 0xe8704f;
+pub const ERROR: u32 = 0xe8704f;
 
 /// npm / github / report 三个链接图标色 = `--muted`
 pub fn muted() -> Rgba {

@@ -17,6 +17,7 @@ pub(crate) mod pf_installed;
 pub(crate) mod pf_market;
 pub(crate) mod pi_native_market;
 pub(crate) mod shell;
+pub(crate) mod skill_market;
 
 /// 市场域状态簇（挂 `Chat.aux`）。
 #[derive(Default)]
@@ -25,4 +26,6 @@ pub(crate) struct MarketUi {
     pub(crate) native: pi_native_market::NativeState,
     /// PF 插件市场页状态（090-4）
     pub(crate) pf: pf_market::PfState,
+    /// SkillHub 技能市场页状态（090-5）
+    pub(crate) skill: skill_market::SkillState,
 }

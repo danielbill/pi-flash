@@ -61,6 +61,8 @@ pub(super) fn dispatch(
                 "pi-native-market" => chat.open_pi_native_market(cx),
                 // 090-4：PF 插件市场同口径（建输入框 + 重读台账）
                 "pf-market" => chat.open_pf_market(cx),
+                // 090-5：SkillHub 技能市场同口径（建输入框 + 拉首页）
+                "skill-market" => chat.open_skill_market(cx),
                 "search" => chat.open_project_search(cx),
                 other => return Err(bad(format!("未知内容视图: {other:?}"))),
             }
@@ -80,6 +82,7 @@ pub(super) fn dispatch(
                     ContentView::File => "file",
                     ContentView::PiNativeMarket => "pi-native-market",
                     ContentView::PfMarket => "pf-market",
+                    ContentView::SkillMarket => "skill-market",
                     ContentView::Tasks => "tasks",
                     ContentView::Search => "search",
                     ContentView::SessionSearch => "session_search",

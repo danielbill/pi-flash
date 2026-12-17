@@ -83,6 +83,16 @@ impl Chat {
                 .is_some_and(|i| i.read(cx).focus_handle_in(cx).is_focused(window))
         {
             // 040-1：原生市场搜索框持焦不回收
+        } else if self.layout.content_view == crate::ContentView::SkillMarket
+            && self
+                .aux
+                .market
+                .skill
+                .input
+                .as_ref()
+                .is_some_and(|i| i.read(cx).focus_handle_in(cx).is_focused(window))
+        {
+            // 090-5：SkillHub 市场搜索框持焦不回收（同 040-1）
         } else if self
             .ws
             .git_commit_input

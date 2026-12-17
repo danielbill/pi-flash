@@ -115,6 +115,8 @@ pub(crate) enum ContentView {
     PiNativeMarket,
     /// 090-4 PF 插件市场 tab（PanelTab::PfMarket；内置索引 + 台账）
     PfMarket,
+    /// 090-5 SkillHub 技能市场 tab（PanelTab::SkillMarket；v2 原型移植）
+    SkillMarket,
     /// 046 任务管理页（PanelTab::Tasks；psp 控制栏「任务」钮打开；
     /// 页头横向【任务】【日志】双 tab，2026-11-15 拍板改内容区页签载体）
     Tasks,
@@ -346,6 +348,8 @@ pub(crate) enum PanelTab {
     PiNativeMarket,
     /// 090-4 PF 插件市场（内置索引 + 台账；菜单-三横按钮打开）
     PfMarket,
+    /// 090-5 SkillHub 技能市场（api.skillhub.cn；菜单-三横按钮打开）
+    SkillMarket,
     /// 046 任务管理页（psp 控制栏「任务」钮打开；内容区页签载体）
     Tasks,
     /// 083 项目搜索（单例 tab；Ctrl+L / 文件树「搜索文件」打开，Zed ProjectSearchView 同位）
@@ -392,6 +396,7 @@ pub(crate) enum TabKey {
     File(PathBuf),
     PiNativeMarket,
     PfMarket,
+    SkillMarket,
     Tasks,
     Search,
     SessionSearch,
@@ -408,6 +413,7 @@ impl PanelTab {
             PanelTab::File(p) => TabKey::File(p.clone()),
             PanelTab::PiNativeMarket => TabKey::PiNativeMarket,
             PanelTab::PfMarket => TabKey::PfMarket,
+            PanelTab::SkillMarket => TabKey::SkillMarket,
             PanelTab::Tasks => TabKey::Tasks,
             PanelTab::Search => TabKey::Search,
             PanelTab::GitDiff => TabKey::GitDiff,
@@ -442,6 +448,7 @@ impl PanelTab {
             PanelTab::File(_) => ContentView::File,
             PanelTab::PiNativeMarket => ContentView::PiNativeMarket,
             PanelTab::PfMarket => ContentView::PfMarket,
+            PanelTab::SkillMarket => ContentView::SkillMarket,
             PanelTab::Tasks => ContentView::Tasks,
             PanelTab::Search => ContentView::Search,
             PanelTab::GitDiff => ContentView::GitDiff,
@@ -459,6 +466,7 @@ impl PanelTab {
             PanelTab::File(_) => to == ContentView::File,
             PanelTab::PiNativeMarket => to == ContentView::PiNativeMarket,
             PanelTab::PfMarket => to == ContentView::PfMarket,
+            PanelTab::SkillMarket => to == ContentView::SkillMarket,
             PanelTab::Tasks => to == ContentView::Tasks,
             PanelTab::Search => to == ContentView::Search,
             PanelTab::GitDiff => to == ContentView::GitDiff,

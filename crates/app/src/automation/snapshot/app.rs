@@ -208,6 +208,7 @@ pub(super) fn app_surface(chat: &Chat, window: &gpui::Window, cx: &Context<Chat>
                 }
                 crate::PanelTab::PiNativeMarket => json!({"kind": "pi-native-market"}),
                 crate::PanelTab::PfMarket => json!({"kind": "pf-market"}),
+                crate::PanelTab::SkillMarket => json!({"kind": "skill-market"}),
                 crate::PanelTab::Tasks => json!({"kind": "tasks"}),
                 crate::PanelTab::Search => json!({"kind": "search"}),
                 crate::PanelTab::GitDiff => json!({"kind": "git-diff"}),

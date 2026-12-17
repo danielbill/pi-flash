@@ -127,6 +127,7 @@ impl Chat {
             Some(PanelTab::PiNativeMarket) => ContentView::PiNativeMarket,
             Some(PanelTab::Tasks) => ContentView::Tasks,
             Some(PanelTab::PfMarket) => ContentView::PfMarket,
+            Some(PanelTab::SkillMarket) => ContentView::SkillMarket,
             Some(PanelTab::Search) => ContentView::Search,
             Some(PanelTab::GitDiff) => ContentView::GitDiff,
             Some(PanelTab::SessionSearch) => ContentView::SessionSearch,

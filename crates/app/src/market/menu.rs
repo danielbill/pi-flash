@@ -64,6 +64,22 @@ pub(crate) fn menu_layer(
             let _ = weak_pf.update(cx, |c, cx| c.open_pf_market(cx));
         }),
     );
+    // 090-5 SkillHub 技能市场（主线功能，常驻菜单；icon = 已注册魔法棒）
+    let weak_skill = weak.clone();
+    card = card.child(
+        crate::function_panel::psp_overlays::menu_item_sized(
+            "market-menu-skill",
+            "wand",
+            12.,
+            tr("market.skillhub.tab"),
+            false,
+            false,
+        )
+        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+            cx.stop_propagation();
+            let _ = weak_skill.update(cx, |c, cx| c.open_skill_market(cx));
+        }),
+    );
     // 插件 topbar_menu 条目（契约 v2.5，eb6）：读各插件清单自动生成，
     // 零插件名（宿主不认识订阅者，红线）。点击语义与 status_bar tab 同构
     // （按 panels[].dock 解释形态）；禁用插件不出条目。
