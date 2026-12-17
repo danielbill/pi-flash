@@ -17,7 +17,6 @@ pub(super) const TABLE: &[(&str, &str, &str, &str)] = &[
     ("market.skill.loading", "加载中…", "加載中…", "Loading…"),
     ("market.skill.empty", "没有匹配的技能。", "沒有符合的技能。", "No skills match this filter."),
     ("market.skill.retry_hint", "加载失败，点重试再来一次。", "加載失敗，點重試再來一次。", "Failed to load. Hit Retry."),
-    ("market.skill.chip_skill", "skill", "skill", "skill"),
     ("market.skill.src_all", "全部来源", "全部來源", "All sources"),
     ("market.skill.src_official", "官方", "官方", "Official"),
     ("market.skill.src_ent", "企业", "企業", "Enterprise"),

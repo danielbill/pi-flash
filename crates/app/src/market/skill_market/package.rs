@@ -121,12 +121,11 @@ pub(super) fn skill_card(
     }
 
     let (src_key, src_tint) = source_chip(e);
-    let mut chips = gpui::div()
+    let chips = gpui::div()
         .flex()
         .flex_wrap()
         .gap(gpui::px(6.3))
-        .child(chip(tr("market.skill.chip_skill"), None, true));
-    chips = chips.child(chip(tr(src_key), src_tint, false));
+        .child(chip(tr(src_key), src_tint, false));
     if let Some(ok) = signed {
         chips = chips.child(if ok {
             chip(tr("market.skill.signed_ok"), Some(0x5db87a), false)
@@ -168,43 +167,6 @@ pub(super) fn skill_card(
             "SCORE {:.1}",
             score_pct(e.score)
         )));
-    }
-
-    // 链接行：homepage（有才给，不挂死链）
-    let mut links = gpui::div()
-        .flex()
-        .items_center()
-        .gap(gpui::px(sp::LINK_ITEM_GAP));
-    if !e.homepage.is_empty() {
-        let w = weak.clone();
-        let url = e.homepage.clone();
-        links = links.child(
-            gpui::div()
-                .id(SharedString::from(format!("skill-link-{}", e.slug)))
-                .flex()
-                .items_center()
-                .gap(gpui::px(sp::LINK_GAP))
-                .cursor_pointer()
-                .text_size(gpui::px(px18::META_FS))
-                .line_height(gpui::px(px18::META_FS))
-                .font_family(d::MONO)
-                .text_color(d::muted())
-                .hover(|mut s| {
-                    let st = s.text.get_or_insert_with(Default::default);
-                    st.color = Some(gpui::rgb(d::ACCENT).into());
-                    st.underline = Some(gpui::UnderlineStyle {
-                        thickness: gpui::px(1.),
-                        color: Some(gpui::rgb(d::ACCENT).into()),
-                        ..Default::default()
-                    });
-                    s
-                })
-                .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                    let url = url.clone();
-                    let _ = w.update(cx, |_, _| crate::services::shell_open::open_url(&url));
-                })
-                .child(SharedString::from("skillhub.cn")),
-        );
     }
 
     // 安装盒右端三态：已装 ✓ / 转圈 / [ 安装 ]
@@ -290,7 +252,6 @@ pub(super) fn skill_card(
         )
         .child(meta)
         .child(chips)
-        .child(links)
         // 弹性占位：安装盒贴卡片底
         .child(gpui::div().flex_1())
         .child(
@@ -396,6 +357,9 @@ fn name_link(e: &Entry, weak: &gpui::WeakEntity<Chat>) -> AnyElement {
         .overflow_hidden()
         .text_ellipsis()
         .cursor_pointer()
+        // 常显 1px 下划线（040-1 卡名同款）
+        .text_decoration_1()
+        .text_decoration_color(d::accent_alpha(0.55))
         .font_family(d::MONO)
         .font_weight(gpui::FontWeight::BOLD)
         .text_size(gpui::px(px18::NAME_FS))
@@ -417,16 +381,6 @@ fn name_link(e: &Entry, weak: &gpui::WeakEntity<Chat>) -> AnyElement {
         })
         .child(SharedString::from(e.slug.clone()));
     line = line.child(name_el);
-    if !e.version.is_empty() {
-        line = line.child(
-            gpui::div()
-                .flex_shrink_0()
-                .font_family(d::MONO)
-                .text_size(gpui::px(px18::META_FS))
-                .text_color(d::muted())
-                .child(SharedString::from(format!("v{}", e.version))),
-        );
-    }
     line.into_any_element()
 }
 
