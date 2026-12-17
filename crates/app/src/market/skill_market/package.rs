@@ -105,7 +105,7 @@ pub(super) fn skill_card(
         let (border, bg, fg) = d::badge_colors(if accent { Some("skill") } else { None });
         // tinted 优先；icon 同色（盾牌跟文字一体，同 skillhub.cn）
         let tinted = tint.or(if accent { Some(d::ACCENT) } else { None });
-        let fg_final = tinted.unwrap_or(fg);
+        let fg_final: u32 = tinted.unwrap_or_else(|| fg.into());
         let mut c = gpui::div()
             .flex()
             .items_center()
