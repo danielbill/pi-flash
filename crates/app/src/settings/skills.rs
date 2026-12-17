@@ -264,6 +264,7 @@ pub(crate) fn mc_skills_view(
                             let mut trash = div()
                                 .id("skill-delete")
                                 .size(px(28.))
+                                .mr(px(15.))
                                 .flex()
                                 .items_center()
                                 .justify_center()
