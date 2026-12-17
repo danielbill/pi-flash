@@ -121,7 +121,7 @@ pub(super) fn skill_card(
     }
 
     let (src_key, src_tint) = source_chip(e);
-    let chips = gpui::div()
+    let mut chips = gpui::div()
         .flex()
         .flex_wrap()
         .gap(gpui::px(6.3))
