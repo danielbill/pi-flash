@@ -9,9 +9,11 @@ pub(crate) mod ask_card;
 pub(crate) mod ext_ui;
 mod project_picker;
 mod provider_picker;
+mod skill_install_picker;
 
 use project_picker::render_project_picker;
 use provider_picker::render_provider_picker;
+use skill_install_picker::render_skill_install_picker;
 
 use std::path::PathBuf;
 
@@ -65,6 +67,11 @@ pub(crate) fn render_dialogs(
     }
     if let Some(Dialog::ImagePreview { image }) = chat.dlg.dialog.as_ref() {
         root = root.child(render_image_preview(chat, weak, image, t));
+    }
+    if let Some(Dialog::SkillInstallPicker { input, scroll, .. }) = chat.dlg.dialog.as_ref() {
+        root = root.child(render_skill_install_picker(
+            chat, weak, input, scroll, t, cx,
+        ));
     }
     if let Some(Dialog::SessionInfo { kind }) = chat.dlg.dialog.as_ref() {
         root = root.child(crate::top_panels::session_info_dialog(

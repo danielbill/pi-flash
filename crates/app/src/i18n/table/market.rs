@@ -28,6 +28,8 @@ pub(super) const TABLE: &[(&str, &str, &str, &str)] = &[
     ("market.skill.sort_score", "评分最高", "評分最高", "Top rated"),
     ("market.skill.sort_name", "名称", "名稱", "Name"),
     ("market.skill.no_skill_md", "包里没有 SKILL.md，已拒绝安装", "包裡沒有 SKILL.md，已拒絕安裝", "No SKILL.md in package; install rejected"),
+    ("market.skill.inst_global", "全局", "全域", "Global"),
+    ("market.skill.inst_cancel", "取消", "取消", "Cancel"),
     // 040-1 Pi 原生扩展市场（pi.dev Package Catalog 移植；页面文案照抄设计稿英文，只收需跟随界面的词）
     ("market.native_tab", "Pi Dev 扩展社区", "Pi Dev 擴展社区", "Pi Dev Packages"),
     ("market.pf.tab", "Pi-Flash 插件", "Pi-Flash 外掛", "Pi-Flash Plugins"),

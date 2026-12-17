@@ -255,16 +255,23 @@ pub(crate) fn install_target(slug: &str) -> (std::path::PathBuf, std::path::Path
     (root.clone(), root.join(slug))
 }
 
-/// 扫已装技能（目录名 = slug；目录不存在 = 空集）。
-fn scan_installed() -> HashSet<String> {
-    let (root, _) = install_target("");
+/// 扫已装技能（目录名 = slug；目录不存在 = 空集）：全局 agent-dir skills
+/// + 当前项目的 `.pi/skills` / `.agents/skills`（090-5 项目安装同口径）。
+fn scan_installed(cwd: Option<&std::path::Path>) -> HashSet<String> {
+    let mut roots = vec![pi_link::config::agent_dir().join("skills")];
+    if let Some(cwd) = cwd {
+        roots.push(cwd.join(".pi").join("skills"));
+        roots.push(cwd.join(".agents").join("skills"));
+    }
     let mut out = HashSet::new();
-    if let Ok(rd) = std::fs::read_dir(&root) {
-        for p in rd.flatten() {
-            if p.path().join("SKILL.md").is_file()
-                && let Some(n) = p.file_name().to_str()
-            {
-                out.insert(n.to_string());
+    for root in roots {
+        if let Ok(rd) = std::fs::read_dir(&root) {
+            for p in rd.flatten() {
+                if p.path().join("SKILL.md").is_file()
+                    && let Some(n) = p.file_name().to_str()
+                {
+                    out.insert(n.to_string());
+                }
             }
         }
     }

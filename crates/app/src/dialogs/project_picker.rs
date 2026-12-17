@@ -398,7 +398,8 @@ impl Chat {
 
 /// 004 打开项目菜单的可见项目行（`project_hits` 下标；搜索词过滤）。渲染
 /// 与键盘导航（move/activate/默认选中）共用这一口径，防两处过滤漂移。
-fn project_visible(chat: &Chat) -> Vec<usize> {
+/// 090-5 技能安装目标菜单同款口径共用。
+pub(super) fn project_visible(chat: &Chat) -> Vec<usize> {
     let needle = chat.psp.project_filter.trim().to_lowercase();
     chat.psp
         .project_hits
@@ -412,7 +413,8 @@ fn project_visible(chat: &Chat) -> Vec<usize> {
 /// 004 打开项目菜单的列表聚合：30 天窗口内有会话活动的项目（一个 cwd 一行，
 /// 活动时刻不再保留），按项目名字母序输出（后台线程执行）。聚合键走
 /// ws 归一化（Windows 盘符/大小写、正反斜杠差异同项目合并，首见路径上屏）。
-fn collect_recent_projects(cutoff_ms: i64) -> Vec<crate::ProjectEntry> {
+/// 090-5 技能安装目标菜单同款复用。
+pub(super) fn collect_recent_projects(cutoff_ms: i64) -> Vec<crate::ProjectEntry> {
     let mut by_key: std::collections::HashMap<String, crate::ProjectEntry> =
         std::collections::HashMap::new();
     // PF 项目注册表先行：打开项目即注册，零会话也入选（同 30 天窗口；
@@ -453,7 +455,7 @@ fn collect_recent_projects(cutoff_ms: i64) -> Vec<crate::ProjectEntry> {
 }
 
 /// 字母序排序键：名字不分大小写，路径做稳定次序。
-fn project_sort_key(p: &crate::ProjectEntry) -> (String, String) {
+pub(super) fn project_sort_key(p: &crate::ProjectEntry) -> (String, String) {
     (
         p.name.to_lowercase(),
         p.path.to_string_lossy().to_lowercase(),

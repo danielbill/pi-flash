@@ -89,7 +89,7 @@ impl Chat {
             return;
         }
         self.aux.market.skill.loaded_once = true;
-        self.aux.market.skill.installed = super::scan_installed();
+        self.aux.market.skill.installed = super::scan_installed(self.ws.cwd.as_deref());
         self.skill_reload(cx);
     }
 
@@ -174,36 +174,44 @@ impl Chat {
         cx.notify();
     }
 
-    /// 「安装」= 真安装：下载 zip → 解压到全局技能目录 `<slug>/`。
-    /// 全局单飞（`pending` 占位）；成功进已装集，失败挂错误横条。
+    /// 「安装」入口：先弹安装目标菜单（【全局】默认选中，可选项目，底部
+    /// 确认栏——用户定稿）；确认后才真装（`skill_install_to`）。全局单飞。
     pub(crate) fn skill_install(&mut self, slug: String, cx: &mut gpui::Context<Self>) {
         if self.aux.market.skill.pending.is_some() {
             return;
         }
+        self.open_skill_install_picker(slug, cx);
+    }
+
+    /// 确认安装目标后真装：下载 zip → 解压到 `target_root/<slug>/`。
+    /// 全局单飞（`pending` 占位）；成功重扫已装集，失败挂错误横条。
+    pub(crate) fn skill_install_to(
+        &mut self,
+        slug: String,
+        target_root: std::path::PathBuf,
+        cx: &mut gpui::Context<Self>,
+    ) {
         self.aux.market.skill.pending = Some(slug.clone());
         cx.notify();
         cx.spawn(async move |this, cx| {
             let slug_bg = slug.clone();
             let done = cx
                 .background_executor()
-                .spawn(async move { skill_install_blocking(&slug_bg) })
+                .spawn(async move { skill_install_blocking(&slug_bg, &target_root) })
                 .await;
-            let _ = this.update(cx, |c, cx| c.skill_install_land(slug, done, cx));
+            let _ = this.update(cx, |c, cx| c.skill_install_land(done, cx));
         })
         .detach();
     }
 
-    fn skill_install_land(
-        &mut self,
-        slug: String,
-        result: Result<(), String>,
-        cx: &mut gpui::Context<Self>,
-    ) {
+    fn skill_install_land(&mut self, result: Result<(), String>, cx: &mut gpui::Context<Self>) {
         self.aux.market.skill.pending = None;
         match result {
             Ok(()) => {
                 self.aux.market.skill.error = None;
-                self.aux.market.skill.installed.insert(slug);
+                // 全量重扫（全局 + 当前项目 .pi/.agents skills）：项目安装
+                // 也可能落在当前项目，insert 单条会误标装到别项目的技能
+                self.aux.market.skill.installed = super::scan_installed(self.ws.cwd.as_deref());
             }
             Err(e) => {
                 self.aux.market.skill.error = Some(e);
@@ -330,10 +338,9 @@ impl Chat {
 /// 安装阻塞段（后台线程跑）：下载 zip → 解压到 `agent_dir/skills/<slug>/`。
 /// zip 根 = 技能根（SKILL.md 在顶层）；重装 = 先清目标再解。
 /// 解压后校验 SKILL.md 存在，防把杂物目录当技能。
-fn skill_install_blocking(slug: &str) -> Result<(), String> {
+fn skill_install_blocking(slug: &str, target_root: &std::path::Path) -> Result<(), String> {
     let bytes = skillhub::download_zip(slug)?;
-    let (_, target) = super::install_target(slug);
-    unzip_skill(&bytes, &target)
+    unzip_skill(&bytes, &target_root.join(slug))
 }
 
 /// zip 解压（zip crate 的 `extract` 自带路径清洗防 zip-slip）。
