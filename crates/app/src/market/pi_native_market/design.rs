@@ -226,6 +226,19 @@ pub mod sp {
     /// 下拉箭头视觉尺寸 1.5rem，右侧偏移 = 13 − 0.4375rem(7.875)
     pub const CARET: f32 = 27.;
     pub const CARET_INSET: f32 = 5.125;
+    /// select 箭头右侧隙（CARET_INSET 之外再让一点，pi.dev 复刻真值）
+    pub const CARET_GAP: f32 = 7.56;
+    /// 下拉弹层最小宽 / 上下内距（pi.dev 复刻真值，090-5 与 040-1 共用）
+    pub const MENU_MIN_W: f32 = 180.;
+    pub const MENU_PAD_Y: f32 = 4.;
+    /// 040-1 action-bar 同源真值（存量裸值收常量，090-5 引用）
+    pub const BAR_FIELD_PL: f32 = 9.;
+    pub const SEL_W_SORT: f32 = 216.;
+    pub const SEL_W_SOURCE: f32 = 234.;
+    pub const BAR_BTN_GAP: f32 = 9.9;
+    pub const BRACKET_PAD: f32 = 4.6;
+    pub const ROW_PAD_Y: f32 = 7.;
+    pub const PAGER_BTN_GAP: f32 = 6.3;
     /// 工具栏按钮内距 0.85rem
     pub const BTN_PAD_X: f32 = 15.3;
     /// 包卡预览列 / 预览内距

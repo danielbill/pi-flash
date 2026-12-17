@@ -44,7 +44,7 @@ pub(super) fn action_bar(st: BarModel, weak: &gpui::WeakEntity<Chat>, m: &Metric
             .border_1()
             .border_color(d::line())
             .bg(d::panel_soft())
-            .pl(gpui::px(9.))
+            .pl(gpui::px(sp::BAR_FIELD_PL))
             .pr(gpui::px(sp::CONTROL_PAD_X))
             .child(gpui::div().flex_1().min_w_0().child(ix.clone()))
             .into_any_element(),
@@ -62,115 +62,117 @@ pub(super) fn action_bar(st: BarModel, weak: &gpui::WeakEntity<Chat>, m: &Metric
         .flex_col()
         .child(input);
 
-    let sort_col = gpui::div()
-        .w(gpui::px(216.))
-        .flex_col()
-        .child(if st.sort_guard.is_none() {
-            select_box(SkillSort::label(st.sort))
-        } else {
-            crate::ui::dropdown(
-                "skill-sort-dd",
-                st.sort_guard.as_ref().expect("guard ensured on open"),
-                st.sort_open,
-                {
-                    let weak = weak.clone();
-                    move |_, cx| {
-                        let _ = weak.update(cx, |c, cx| {
-                            c.aux.market.skill.sort_open = !c.aux.market.skill.sort_open;
-                            c.aux.market.skill.source_open = false;
-                            cx.notify();
-                        });
-                    }
-                },
-                {
-                    let weak = weak.clone();
-                    move |_, cx| {
-                        let _ = weak.update(cx, |c, cx| {
-                            c.aux.market.skill.sort_open = false;
-                            cx.notify();
-                        });
-                    }
-                },
-                select_box(SkillSort::label(st.sort)),
-                {
-                    let weak = weak.clone();
-                    let cur = st.sort;
-                    move || {
-                        let mut menu = menu_shell();
-                        for s in SORTS {
-                            let w = weak.clone();
-                            menu = menu.child(dropdown_row(
-                                format!("skill-sort-{s:?}"),
-                                s.label(),
-                                s == cur,
-                                move |cx| {
-                                    let _ = w.update(cx, |c, cx| c.skill_set_sort(s, cx));
-                                },
-                            ));
+    let sort_col =
+        gpui::div()
+            .w(gpui::px(sp::SEL_W_SORT))
+            .flex_col()
+            .child(if st.sort_guard.is_none() {
+                select_box(SkillSort::label(st.sort))
+            } else {
+                crate::ui::dropdown(
+                    "skill-sort-dd",
+                    st.sort_guard.as_ref().expect("guard ensured on open"),
+                    st.sort_open,
+                    {
+                        let weak = weak.clone();
+                        move |_, cx| {
+                            let _ = weak.update(cx, |c, cx| {
+                                c.aux.market.skill.sort_open = !c.aux.market.skill.sort_open;
+                                c.aux.market.skill.source_open = false;
+                                cx.notify();
+                            });
                         }
-                        menu.into_any_element()
-                    }
-                },
-            )
-        });
+                    },
+                    {
+                        let weak = weak.clone();
+                        move |_, cx| {
+                            let _ = weak.update(cx, |c, cx| {
+                                c.aux.market.skill.sort_open = false;
+                                cx.notify();
+                            });
+                        }
+                    },
+                    select_box(SkillSort::label(st.sort)),
+                    {
+                        let weak = weak.clone();
+                        let cur = st.sort;
+                        move || {
+                            let mut menu = menu_shell();
+                            for s in SORTS {
+                                let w = weak.clone();
+                                menu = menu.child(dropdown_row(
+                                    format!("skill-sort-{s:?}"),
+                                    s.label(),
+                                    s == cur,
+                                    move |cx| {
+                                        let _ = w.update(cx, |c, cx| c.skill_set_sort(s, cx));
+                                    },
+                                ));
+                            }
+                            menu.into_any_element()
+                        }
+                    },
+                )
+            });
 
-    let source_col = gpui::div()
-        .w(gpui::px(234.))
-        .flex_col()
-        .child(if st.source_guard.is_none() {
-            select_box(SkillSource::label(st.source))
-        } else {
-            crate::ui::dropdown(
-                "skill-source-dd",
-                st.source_guard.as_ref().expect("guard ensured on open"),
-                st.source_open,
-                {
-                    let weak = weak.clone();
-                    move |_, cx| {
-                        let _ = weak.update(cx, |c, cx| {
-                            c.aux.market.skill.source_open = !c.aux.market.skill.source_open;
-                            c.aux.market.skill.sort_open = false;
-                            cx.notify();
-                        });
-                    }
-                },
-                {
-                    let weak = weak.clone();
-                    move |_, cx| {
-                        let _ = weak.update(cx, |c, cx| {
-                            c.aux.market.skill.source_open = false;
-                            cx.notify();
-                        });
-                    }
-                },
-                select_box(SkillSource::label(st.source)),
-                {
-                    let weak = weak.clone();
-                    let cur = st.source;
-                    move || {
-                        let mut menu = menu_shell();
-                        for s in SOURCES {
-                            let w = weak.clone();
-                            menu = menu.child(dropdown_row(
-                                format!("skill-source-{s:?}"),
-                                s.label(),
-                                s == cur,
-                                move |cx| {
-                                    let _ = w.update(cx, |c, cx| c.skill_set_source(s, cx));
-                                },
-                            ));
+    let source_col =
+        gpui::div()
+            .w(gpui::px(sp::SEL_W_SOURCE))
+            .flex_col()
+            .child(if st.source_guard.is_none() {
+                select_box(SkillSource::label(st.source))
+            } else {
+                crate::ui::dropdown(
+                    "skill-source-dd",
+                    st.source_guard.as_ref().expect("guard ensured on open"),
+                    st.source_open,
+                    {
+                        let weak = weak.clone();
+                        move |_, cx| {
+                            let _ = weak.update(cx, |c, cx| {
+                                c.aux.market.skill.source_open = !c.aux.market.skill.source_open;
+                                c.aux.market.skill.sort_open = false;
+                                cx.notify();
+                            });
                         }
-                        menu.into_any_element()
-                    }
-                },
-            )
-        });
+                    },
+                    {
+                        let weak = weak.clone();
+                        move |_, cx| {
+                            let _ = weak.update(cx, |c, cx| {
+                                c.aux.market.skill.source_open = false;
+                                cx.notify();
+                            });
+                        }
+                    },
+                    select_box(SkillSource::label(st.source)),
+                    {
+                        let weak = weak.clone();
+                        let cur = st.source;
+                        move || {
+                            let mut menu = menu_shell();
+                            for s in SOURCES {
+                                let w = weak.clone();
+                                menu = menu.child(dropdown_row(
+                                    format!("skill-source-{s:?}"),
+                                    s.label(),
+                                    s == cur,
+                                    move |cx| {
+                                        let _ = w.update(cx, |c, cx| c.skill_set_source(s, cx));
+                                    },
+                                ));
+                            }
+                            menu.into_any_element()
+                        }
+                    },
+                )
+            });
 
     // 按钮组：SEARCH（提交）/ 重试（清空重拉，兼错误态的恢复路径）
     let buttons = gpui::div()
         .flex()
         .items_end()
-        .gap(gpui::px(9.9))
+        .gap(gpui::px(sp::BAR_BTN_GAP))
         .child(bracket_button("skill-search", "SEARCH", {
             let weak = weak.clone();
             move |cx| {
@@ -187,7 +189,7 @@ pub(super) fn action_bar(st: BarModel, weak: &gpui::WeakEntity<Chat>, m: &Metric
             }
         }));
 
-    if m.stacked_bar {
+    let bar = if m.stacked_bar {
         gpui::div()
             .w_full()
             .flex()
@@ -197,7 +199,6 @@ pub(super) fn action_bar(st: BarModel, weak: &gpui::WeakEntity<Chat>, m: &Metric
             .child(sort_col)
             .child(source_col)
             .child(buttons)
-            .into_any_element()
     } else {
         gpui::div()
             .w_full()
@@ -208,8 +209,8 @@ pub(super) fn action_bar(st: BarModel, weak: &gpui::WeakEntity<Chat>, m: &Metric
             .child(sort_col)
             .child(source_col)
             .child(buttons)
-            .into_any_element()
-    }
+    };
+    bar.into_any_element()
 }
 
 /// 下拉触发块（040-1 `.select-control` 复刻：44 高 / mono / 右侧箭头）。
@@ -221,7 +222,7 @@ fn select_box(text: &str) -> AnyElement {
         .flex()
         .items_center()
         .pl(gpui::px(sp::CONTROL_PAD_X))
-        .pr(gpui::px(sp::CONTROL_PAD_X + sp::CARET + 7.56))
+        .pr(gpui::px(sp::CONTROL_PAD_X + sp::CARET + sp::CARET_GAP))
         .border_1()
         .border_color(d::line())
         .bg(d::panel_soft())
@@ -246,10 +247,10 @@ fn select_box(text: &str) -> AnyElement {
 /// 下拉弹层外壳（深色面板 + 1px 描边）。
 fn menu_shell() -> gpui::Div {
     gpui::div()
-        .min_w(gpui::px(180.))
+        .min_w(gpui::px(sp::MENU_MIN_W))
         .flex()
         .flex_col()
-        .py(gpui::px(4.))
+        .py(gpui::px(sp::MENU_PAD_Y))
         .border_1()
         .border_color(d::line())
         .bg(d::panel())
@@ -283,14 +284,14 @@ fn bracket_button(
         .on_mouse_down(MouseButton::Left, move |_, _, cx| on_click(cx))
         .child(
             gpui::div()
-                .pr(gpui::px(4.6))
+                .pr(gpui::px(sp::BRACKET_PAD))
                 .text_color(gpui::rgb(d::ACCENT))
                 .child(SharedString::from("[")),
         )
         .child(SharedString::from(text.to_string()))
         .child(
             gpui::div()
-                .pl(gpui::px(4.6))
+                .pl(gpui::px(sp::BRACKET_PAD))
                 .text_color(gpui::rgb(d::ACCENT))
                 .child(SharedString::from("]")),
         )
@@ -308,7 +309,7 @@ fn dropdown_row(
         .id(SharedString::from(id))
         .w_full()
         .px(gpui::px(sp::CONTROL_PAD_X))
-        .py(gpui::px(7.))
+        .py(gpui::px(sp::ROW_PAD_Y))
         .flex()
         .items_center()
         .cursor_pointer()
@@ -337,7 +338,7 @@ pub(super) fn pager(
     let mut pages = gpui::div()
         .flex()
         .items_center()
-        .gap(gpui::px(6.3))
+        .gap(gpui::px(sp::PAGER_BTN_GAP))
         .flex_wrap();
     for b in page_window(page, total_pages) {
         match b {
