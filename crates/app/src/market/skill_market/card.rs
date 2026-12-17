@@ -91,6 +91,8 @@ pub(super) fn index_head(
         body = body.child(b);
     }
 
+    // 顶部留白：040-1 由「最近发布」段的 pt(shell_pad) 提供；本页已删该段
+    // （090-5），顶部 padding 补在此处，与 pi.dev 页首留白一致
     centered(
         slice_shell(m, true, false)
             .child(card_header(
@@ -101,6 +103,7 @@ pub(super) fn index_head(
             .child(body),
         m,
     )
+    .pt(gpui::px(m.shell_pad))
     .into_any_element()
 }
 
