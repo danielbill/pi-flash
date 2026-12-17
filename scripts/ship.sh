@@ -54,7 +54,7 @@ for a in $MODULE_UPLOAD; do MODULE_ASSETS+=("dist/${a}"); done
 echo "==> 1/3 发版提交 + tag"
 FILES=(crates/app/Cargo.toml npm/package.json Cargo.lock docs/CHANGELOG.md docs/CHANGELOG_EN.md)
 git add "${FILES[@]}"
-git commit -m "release v${VERSION}" -- "${FILES[@]}"
+PI_FLASH_RELEASE=1 git commit -m "release v${VERSION}" -- "${FILES[@]}"  # 发版收编 CHANGELOG，pre-commit 禁区守卫按此 env 放行（c85044b9 钩子）
 git tag "v${VERSION}"
 
 echo "==> 2/3 推送 main + tags（直连失败自动走 SSH over 443，AGENTS.md 铁律；两路都断才停）"
