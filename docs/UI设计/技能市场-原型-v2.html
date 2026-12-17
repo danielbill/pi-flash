@@ -1,0 +1,467 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>pi-flash · 技能市场 v2（pi.dev Packages 语言 · SkillHub）</title>
+<!--
+  技能市场 · v2 原型 —— 按「仿-pi.dev-Packages-页面设计」的视觉系统重做（该目录为视觉契约：
+  radius 0 全直角 · JetBrains Mono 排版 · 潮汐蓝 accent · 方格预览框 · 命令安装盒 · 直角分页钮）。
+  数据面 = 腾讯 SkillHub（api.skillhub.cn Open API）。
+
+  与 v1（老单排设计）的原则差异：
+  1. 只有一个动作：安装 → 转圈 → ✓。市场页不做卸载 / 更新 / 启停开关，已装技能的管理在技能面板侧。
+  2. 无「未安装/已安装」分段；全量列表 + 搜索/分类/排序，与 pi.dev Packages 行为一致。
+  3. 安全信息沿用 meta-chip 语言克制上卡：[skill] 类型 chip + 官方/企业/社区来源 chip + 验签 chip；
+     TRACE 评分放 meta 行（mono 数字），不再用大色块评分条。
+  4. 卡片底部安装盒照搬 pi.dev：`$ skillhub add <slug>` 命令 + 右侧安装钮（PF 实装时直连
+     /api/v1/download 解包落盘，命令仅为来源说明）。
+-->
+<style>
+/* 字体：复用仿-pi.dev 目录下随导出的 JetBrains Mono */
+@font-face { font-family: "JetBrains Mono"; src: url("仿-pi.dev-Packages-页面设计/assets/fonts/jetbrains-mono-latin-400-normal.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "JetBrains Mono"; src: url("仿-pi.dev-Packages-页面设计/assets/fonts/jetbrains-mono-latin-500-normal.woff2") format("woff2"); font-weight: 500; font-display: swap; }
+@font-face { font-family: "JetBrains Mono"; src: url("仿-pi.dev-Packages-页面设计/assets/fonts/jetbrains-mono-latin-700-normal.woff2") format("woff2"); font-weight: 700; font-display: swap; }
+
+/* ===================== 令牌（dark 默认 / light 跟随导出契约） ===================== */
+:root {
+  color-scheme: dark;
+  --color-parchment:#dacbc2; --color-moonstone:#ebe7e4; --color-driftwood:#5c5752;
+  --color-evening-blue:#252f3d; --color-terracotta:#844f3b; --color-terracotta-light:#b86b52;
+  --color-sunkissed:#e1b06e; --color-sage:#a3a473; --color-tidal-blue:#4b607c;
+  --color-accent-blue:#6a9fcc; --color-success:#5db87a; --color-warning:#e8993a; --color-error:#e8704f;
+  --color-warm-black:#13110f; --color-warm-40:#5c5650; --color-warm-30:#8b847d;
+  --color-warm-white:#f3f2f0; --color-cool-white:#f0f2f3;
+  --bg-deep:#0d1116; --bg-canvas:#161d27; --panel:#212730; --panel-soft:#252f3d;
+  --line:#49505980; --line-strong:#757d8975;
+  --text:#ebe7e4; --copy:#ebe7e4bf; --muted:#9fa4abad; --muted-strong:#d5d8dbcc;
+  --accent:#6a9fcc; --thread-blue:#4b607c;
+  --page-grid-minor:hsl(218 60% 80% / .009375); --page-grid-major:hsl(218 60% 80% / .02625);
+  --surface-tint:#ffffff05; --control-background:#ffffff04; --control-background-hover:#ffffff09;
+  --focus-ring:#6a9fccb8;
+  --accent-border-hover:#6a9fcc6b; --accent-underline-muted:#6a9fcc38;
+  --accent-surface-soft:#6a9fcc13; --accent-fill-soft:#6a9fcc33; --accent-border-strong:#6a9fcc66; --accent-border-active:#6a9fcc80;
+  --install-box-shadow:rgba(0,0,0,.35);
+  --mono:"JetBrains Mono",ui-monospace,Consolas,monospace;
+  --ui:"Segoe UI","Microsoft YaHei UI","PingFang SC",sans-serif;
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg-deep:var(--color-parchment); --bg-canvas:var(--color-moonstone); --panel:#f4f2f0; --panel-soft:#eef1f3;
+  --line:#8b847d59; --line-strong:#5c575240;
+  --text:#252f3d; --copy:#384251; --muted:#5c5752c4; --muted-strong:#394352;
+  --accent:#4b607c; --thread-blue:#4b607c;
+  --page-grid-minor:#252f3d08; --page-grid-major:#252f3d12;
+  --surface-tint:#252f3d0d; --control-background:#252f3d08; --control-background-hover:#252f3d10;
+  --focus-ring:#4b607c80;
+  --accent-border-hover:#4b607c59; --accent-underline-muted:#4b607c3d;
+  --accent-surface-soft:#4b607c10; --accent-fill-soft:#4b607c21; --accent-border-strong:#4b607c57; --accent-border-active:#4b607c73;
+  --install-box-shadow:rgba(37,47,61,.18);
+}
+
+/* ===================== 页面底座 ===================== */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { font-family: var(--ui); color: var(--text); background: var(--bg-deep);
+  background-image:
+    linear-gradient(var(--page-grid-minor) 1px, transparent 1px),
+    linear-gradient(90deg, var(--page-grid-minor) 1px, transparent 1px),
+    linear-gradient(var(--page-grid-major) 1px, transparent 1px),
+    linear-gradient(90deg, var(--page-grid-major) 1px, transparent 1px);
+  background-size: 20px 20px, 20px 20px, 100px 100px, 100px 100px;
+  -webkit-font-smoothing: antialiased; }
+
+.content-shell { width: min(100%, 82.5rem); margin: 0 auto; padding: 1.6rem 2rem 4rem;
+  display: grid; gap: 1rem; }
+
+/* ===================== 卡片容器 ===================== */
+.content-card { border: 1px solid var(--line); border-radius: 0; background: var(--panel);
+  background-image: linear-gradient(180deg, var(--surface-tint), transparent 40%); }
+.content-card-header { display: flex; align-items: baseline; gap: .8rem; padding: .85rem 1.1rem .7rem;
+  border-bottom: 1px solid var(--line); }
+.content-card-title { font-family: var(--mono); font-size: .72rem; font-weight: 500;
+  letter-spacing: .14em; text-transform: uppercase; color: var(--muted-strong); }
+.content-card-title i { font-style: normal; color: var(--accent); }
+.content-card-actions { margin-left: auto; }
+.content-card-body { padding: .9rem 1.1rem 1.05rem; display: grid; gap: .9rem; }
+.content-description { font-size: .84rem; color: var(--copy); }
+.content-description code { font-family: var(--mono); font-size: .9em; color: var(--text); }
+
+.content-grid { display: grid; grid-template-columns: repeat(var(--cols, 1), minmax(0, 1fr)); gap: var(--gap, 1rem); }
+
+/* ===================== 最近更新（四列快条） ===================== */
+.recent-item { min-width: 0; border: 1px solid var(--line); padding: .72rem; display: grid; gap: .24rem;
+  color: var(--text); text-decoration: none; cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease; }
+.recent-item:hover, .recent-item:focus-visible { border-color: var(--accent-border-hover); background: var(--surface-tint); }
+.recent-item strong { min-width: 0; overflow: hidden; font-family: var(--mono); font-size: .72rem;
+  font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+.recent-item span { min-width: 0; overflow: hidden; color: var(--muted); font-size: .75rem;
+  line-height: 1.35; text-overflow: ellipsis; white-space: nowrap; }
+.recent-item small { color: var(--accent); font-family: var(--mono); font-size: .62rem;
+  letter-spacing: .08em; text-transform: uppercase; }
+
+/* ===================== 动作条（搜索 / 分类 / 排序 / 搜索钮） ===================== */
+.action-bar { display: grid; grid-template-columns: minmax(0, 1fr) 12rem 13rem auto;
+  gap: .7rem; align-items: center; }
+.action-bar-field { min-width: 0; width: 100%; display: grid; gap: .4rem; }
+.action-bar-field > .field-label { color: var(--muted); font-family: var(--mono); font-size: .62rem;
+  letter-spacing: .1em; text-transform: uppercase; }
+.text-control, .select-control { width: 100%; min-height: 40px; padding: 0 .7rem;
+  border: 1px solid var(--line-strong); border-radius: 0; background: var(--control-background);
+  color: var(--text); font-family: var(--mono); font-size: .74rem; outline: none; }
+.text-control::placeholder { color: var(--muted); }
+.text-control:focus-visible, .select-control:focus-visible { border-color: var(--accent-border-active);
+  outline: 1px solid var(--focus-ring); outline-offset: 0; }
+.select-shell { position: relative; display: block; }
+.select-control { appearance: none; padding-right: 2rem; cursor: pointer; }
+.select-caret { position: absolute; right: .55rem; top: 50%; width: 1rem; height: 1rem;
+  transform: translateY(-50%); color: var(--muted); pointer-events: none; }
+.action-bar-actions { display: flex; gap: .6rem; }
+
+.action-button { font-family: var(--mono); font-variant-ligatures: none; }
+.action-bar-button { min-height: 40px; padding: 0 1rem; border: 1px solid var(--accent-border-active);
+  background: var(--accent-surface-soft); color: var(--accent); font-family: var(--mono);
+  font-size: .7rem; letter-spacing: .08em; text-transform: uppercase; cursor: pointer; border-radius: 0; }
+.action-bar-button:hover { background: var(--accent-fill-soft); color: var(--text); }
+.link-button { font-family: var(--mono); font-size: .7rem; letter-spacing: .08em; text-transform: uppercase;
+  color: var(--muted-strong); background: transparent; border: 0; cursor: pointer; white-space: nowrap; }
+.link-button::before { content: "["; margin-right: .55ch; color: var(--accent); }
+.link-button::after { content: "]"; margin-left: .55ch; color: var(--accent); }
+.link-button:hover { color: var(--text); }
+
+/* ===================== 技能卡片（双列网格） ===================== */
+.packages-grid { align-items: stretch; }
+.skill-card { height: 100%; min-height: 0; display: grid; grid-template-columns: minmax(7.2rem, 28%) minmax(0, 1fr);
+  border: 1px solid var(--line); background: var(--panel);
+  transition: border-color 140ms ease, background 140ms ease; }
+.skill-card:hover { border-color: var(--accent-border-hover); background: var(--panel); background-image: linear-gradient(180deg, var(--surface-tint), transparent 40%); }
+
+.skill-card-preview { min-width: 0; min-height: 0; overflow: hidden; contain: paint;
+  border-right: 1px solid var(--line); background: var(--control-background); padding: .72rem;
+  display: flex; align-items: center; justify-content: center; }
+.preview-frame { position: relative; flex: 0 1 8.8rem; width: 100%; max-width: 8.8rem; aspect-ratio: 16 / 10;
+  overflow: hidden; border: 1px solid var(--line);
+  background:
+    linear-gradient(90deg, var(--line) 0 1px, transparent 1px) 0 0 / .8rem .8rem,
+    linear-gradient(0deg, var(--line) 0 1px, transparent 1px) 0 0 / .8rem .8rem,
+    var(--panel-soft);
+  padding: .55rem; display: grid; align-content: end; gap: .32rem; }
+.preview-frame > span { height: 1px; background: var(--muted); opacity: .7; }
+.preview-frame > span:nth-child(1) { width: 74%; background: var(--accent); }
+.preview-frame > span:nth-child(2) { width: 46%; }
+.preview-frame > span:nth-child(3) { width: 61%; }
+
+.skill-card-body { min-height: 100%; padding: clamp(.85rem, 1.4vw, 1.05rem); display: flex;
+  flex-direction: column; gap: .55rem; }
+.skill-name { margin: 0; color: var(--text); font-family: var(--mono); font-size: .86rem;
+  font-weight: 700; line-height: 1.35; word-break: break-word; }
+.skill-name .ver { color: var(--muted); font-weight: 400; font-size: .72rem; margin-left: .4rem; }
+.skill-desc { min-height: 2.6em; margin: 0; color: var(--copy); font-size: .84rem; line-height: 1.45;
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.skill-meta { display: flex; flex-wrap: wrap; gap: .42rem .75rem; color: var(--muted);
+  font-family: var(--mono); font-size: .68rem; }
+.skill-meta .trace { color: var(--muted-strong); }
+.skill-meta .trace.hi { color: var(--color-success); }
+.skill-meta .trace.lo { color: var(--color-warning); }
+
+/* meta-chip：pi.dev 徽标语言（uppercase mono 直角） */
+.chips { display: flex; flex-wrap: wrap; gap: .35rem; }
+.chip { display: inline-flex; align-items: center; gap: .25rem; padding: .14rem .5rem;
+  border: 1px solid var(--line); background: transparent; color: var(--muted-strong);
+  font-family: var(--mono); font-size: .622222rem; line-height: 1.25; letter-spacing: .08em; text-transform: uppercase; }
+.chip svg { width: .72rem; height: .72rem; }
+.chip[data-type="skill"] { border-color: rgb(from var(--accent) r g b / .52);
+  background: rgb(from var(--accent) r g b / .14); color: var(--accent); }
+.chip[data-src="official"] { border-color: rgb(from var(--color-sage) r g b / .6);
+  background: rgb(from var(--color-sage) r g b / .14); color: var(--color-sage); }
+.chip[data-src="vendor"] { border-color: rgb(from var(--color-sunkissed) r g b / .5);
+  background: rgb(from var(--color-sunkissed) r g b / .12); color: var(--color-sunkissed); }
+.chip[data-sign="ok"] { border-color: rgb(from var(--color-success) r g b / .52);
+  background: rgb(from var(--color-success) r g b / .14); color: var(--color-success); }
+.chip[data-sign="warn"] { border-color: rgb(from var(--color-warning) r g b / .5);
+  background: rgb(from var(--color-warning) r g b / .12); color: var(--color-warning); }
+
+.skill-links { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem .8rem; }
+.skill-links a { display: inline-flex; align-items: center; gap: .32rem; color: var(--muted);
+  font-family: var(--mono); font-size: .68rem; line-height: 1; text-decoration: none; cursor: pointer; }
+.skill-links a:hover, .skill-links a:focus-visible { color: var(--accent);
+  text-decoration: underline; text-underline-offset: .14em; }
+.skill-links svg { width: .78rem; height: .78rem; flex: none; }
+
+/* 安装盒：pi.dev 同款（mono 命令 + 右侧动作钮），只有安装→✓ 一个动作 */
+.packages-install { min-width: 0; margin-top: auto; padding: .55rem .6rem .55rem .72rem;
+  border: 1px solid var(--line-strong); border-radius: 0; background: var(--panel);
+  box-shadow: 0 4px 20px 0 var(--install-box-shadow); display: flex; align-items: center;
+  justify-content: space-between; gap: .55rem; }
+.packages-install code { min-width: 0; overflow-x: auto; color: var(--text); font-family: var(--mono);
+  font-size: .72rem; line-height: 1.35; white-space: nowrap; scrollbar-width: none; }
+.packages-install code::-webkit-scrollbar { display: none; }
+.packages-install .prefix { color: var(--muted); }
+.install-btn { min-width: 4.4rem; min-height: 1.85rem; padding: .28rem .6rem; border-radius: 0;
+  border: 1px solid var(--accent-border-active); background: var(--accent-surface-soft); color: var(--accent);
+  font-family: var(--mono); font-size: .66rem; letter-spacing: .08em; line-height: 1; cursor: pointer;
+  white-space: nowrap; text-transform: uppercase; display: inline-flex; align-items: center; justify-content: center; gap: .35rem; }
+.install-btn:hover { background: var(--accent-fill-soft); color: var(--text); }
+.install-btn .spinner { width: .7rem; height: .7rem; border-radius: 50%;
+  border: 1px solid var(--line-strong); border-top-color: var(--accent);
+  animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.install-btn.done { border-color: rgb(from var(--color-success) r g b / .5);
+  background: rgb(from var(--color-success) r g b / .12); color: var(--color-success); cursor: default; }
+.install-btn.done:hover { background: rgb(from var(--color-success) r g b / .12); color: var(--color-success); }
+
+/* ===================== 分页（直角 mono） ===================== */
+.pagination { display: flex; align-items: center; justify-content: space-between; gap: .8rem;
+  border-top: 1px solid var(--line); padding-top: .9rem; }
+.pagination-pages { min-width: 0; display: flex; align-items: center; justify-content: center;
+  flex-wrap: wrap; gap: .35rem; }
+.pagination-link, .pagination-page, .pagination-ellipsis { border: 1px solid var(--line);
+  min-width: 2.15rem; min-height: 2.15rem; padding: .5rem .62rem; display: inline-flex;
+  align-items: center; justify-content: center; color: var(--muted-strong); font-family: var(--mono);
+  font-size: .7rem; line-height: 1; text-decoration: none; }
+.pagination-link { min-width: 6.8rem; cursor: pointer; background: transparent; }
+.pagination-link:hover, .pagination-page:hover { border-color: var(--accent-border-hover);
+  color: var(--text); background: var(--control-background-hover); cursor: pointer; background-color: transparent; }
+.pagination-link.is-disabled { color: rgb(from var(--muted-strong) r g b / .36); pointer-events: none; }
+.pagination-page.is-active { border-color: var(--accent-border-hover); color: var(--text);
+  background: var(--control-background-hover); pointer-events: none; }
+.pagination-ellipsis { border-color: transparent; color: var(--muted); pointer-events: none; }
+
+/* 离线/错误横条（沿用 security-card 的左条纹语言） */
+.state-banner { position: relative; border: 1px solid var(--line); background: var(--panel);
+  padding: .8rem 1rem; display: flex; align-items: center; gap: .6rem;
+  font-family: var(--mono); font-size: .7rem; color: var(--muted-strong); }
+.state-banner::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 2px;
+  background: var(--banner-accent, var(--color-warning)); opacity: .82; pointer-events: none; }
+.state-banner svg { width: .85rem; height: .85rem; flex: none; }
+.state-banner .spacer { flex: 1; }
+.state-banner.err { --banner-accent: var(--color-error); }
+
+/* ===================== 响应式 ===================== */
+@media (max-width: 1023px) {
+  .action-bar { grid-template-columns: 1fr; }
+  .content-grid[data-grid="recent"] { --cols: 2; }
+}
+@media (max-width: 767px) {
+  .skill-card { grid-template-columns: 1fr; }
+  .skill-card-preview { min-height: 5.8rem; border-right: 0; border-bottom: 1px solid var(--line); }
+  .content-grid[data-grid="recent"] { --cols: 1; }
+  .content-shell { padding: 1rem 1rem 3rem; }
+}
+</style>
+</head>
+<body>
+
+<div class="content-shell">
+
+  <section class="content-card">
+    <header class="content-card-header">
+      <h2 class="content-card-title">最近更新 <i>/ recently</i></h2>
+      <div class="content-card-actions"></div>
+    </header>
+    <div class="content-card-body">
+      <div class="content-grid" data-grid="recent" style="--cols:4;--gap:.75rem" id="recentGrid"></div>
+    </div>
+  </section>
+
+  <section class="content-card">
+    <header class="content-card-header">
+      <h2 class="content-card-title">数据来源 · skillhub.cn <i>/ tencent skillhub · 已验签优先</i></h2>
+      <div class="content-card-actions"><span class="skill-meta" style="padding:0"><span id="countEl">1-24 / 87,421</span></span></div>
+    </header>
+    <div class="content-card-body">
+
+      <form class="action-bar" onsubmit="return false">
+        <label class="action-bar-field">
+          <input class="text-control" type="search" name="name" placeholder="搜索技能…" autocomplete="off" id="searchInput"/>
+        </label>
+        <label class="action-bar-field">
+          <span class="select-shell">
+            <select name="category" class="select-control" id="catSelect">
+              <option value="">全部分类</option>
+              <option value="编码开发">编码开发</option>
+              <option value="办公文档">办公文档</option>
+              <option value="数据分析">数据分析</option>
+              <option value="金融行情">金融行情</option>
+              <option value="搜索研究">搜索研究</option>
+            </select>
+            <svg class="select-caret" viewBox="0 0 20 20" aria-hidden="true"><path fill="currentColor" d="M5.5 7.5 10 12l4.5-4.5H5.5Z"/></svg>
+          </span>
+        </label>
+        <label class="action-bar-field">
+          <span class="select-shell">
+            <select name="sort" class="select-control" id="sortSelect">
+              <option value="downloads" selected>最多安装</option>
+              <option value="trace">TRACE 评分</option>
+              <option value="recent">最近更新</option>
+              <option value="name">A–Z</option>
+            </select>
+            <svg class="select-caret" viewBox="0 0 20 20" aria-hidden="true"><path fill="currentColor" d="M5.5 7.5 10 12l4.5-4.5H5.5Z"/></svg>
+          </span>
+        </label>
+        <div class="action-bar-actions">
+          <button type="submit" class="action-button action-bar-button">Search</button>
+          <button type="button" class="link-button" id="resetBtn">重试</button>
+        </div>
+      </form>
+
+      <div class="state-banner" id="netBanner" hidden>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3.5 21 20H3L12 3.5Z"/><path d="M12 9.5v4.5M12 16.6v.1"/></svg>
+        <span>网络不可用，显示本地缓存快照（12:30 更新）—— 点搜索栏旁「重试」重新拉取</span>
+      </div>
+
+      <div class="content-grid packages-grid" style="--cols:2" id="skillGrid"></div>
+
+      <nav class="pagination" aria-label="技能分页">
+        <button class="pagination-link is-disabled">← 上一页</button>
+        <div class="pagination-pages">
+          <span class="pagination-page is-active" aria-current="page">1</span>
+          <button class="pagination-page">2</button>
+          <button class="pagination-page">3</button>
+          <span class="pagination-ellipsis" aria-hidden="true">…</span>
+          <button class="pagination-page">875</button>
+        </div>
+        <button class="pagination-link">下一页 →</button>
+      </nav>
+    </div>
+  </section>
+</div>
+
+<script>
+"use strict";
+/* 演示数据：12 条，铺满官方/企业/社区、已验签/未签名、高/低 TRACE 各种状态 */
+const SKILLS = [
+  { slug:"find-skill-skillhub", ver:"v1.0.2", src:"official", sign:"ok", trace:98.6, dl:"43.4K", ago:"3d", cat:"编码开发", author:"SkillHub 官方",
+    desc:"SkillHub 官方技能发现助手：按任务描述自动检索、比价、推荐最合适的技能组合，支持按项目语境过滤。" },
+  { slug:"deep-research", ver:"v2.3.1", src:"official", sign:"ok", trace:97.2, dl:"128.7K", ago:"1d", cat:"搜索研究", author:"SkillHub 官方",
+    desc:"多轮搜索 + 交叉验证的深度研究技能，产出带引用来源的研究简报，适合技术选型与行业调研。" },
+  { slug:"excel-report-pro", ver:"v4.1.0", src:"vendor", sign:"ok", trace:95.8, dl:"89.2K", ago:"6h", cat:"办公文档", author:"腾讯云生态",
+    desc:"企业级 Excel 报表生成：模板渲染、公式计算、图表嵌入、多 sheet 汇总，支持 xlsx 直出。" },
+  { slug:"web-search-pro", ver:"v2.0.9", src:"vendor", sign:"ok", trace:96.9, dl:"98.1K", ago:"3h", cat:"搜索研究", author:"腾讯云生态",
+    desc:"多引擎聚合搜索：信源评分、去重合并、时效过滤，返回带引用的结果集。" },
+  { slug:"stock-fundamentals", ver:"v3.0.1", src:"vendor", sign:"ok", trace:96.4, dl:"52.3K", ago:"12h", cat:"金融行情", author:"腾讯云生态",
+    desc:"A股/港股基本面查询：财务三表、估值分位、股东变动，数据带时间戳标注。" },
+  { slug:"youtube-api-skill", ver:"v1.4.3", src:"community", sign:"ok", trace:91.4, dl:"26.1K", ago:"2d", cat:"搜索研究", author:"@ytdb-dev",
+    desc:"YouTube 数据接口技能：频道/视频元信息、字幕抓取、播放量趋势查询。" },
+  { slug:"pdf-extract", ver:"v0.9.7", src:"community", sign:"warn", trace:88.1, dl:"15.8K", ago:"5d", cat:"办公文档", author:"@pdf-tools",
+    desc:"PDF 解析与结构化抽取：表格还原、公式识别、双语对照，输出 Markdown。" },
+  { slug:"paper-reading", ver:"v1.8.0", src:"community", sign:"ok", trace:93.0, dl:"31.5K", ago:"1d", cat:"搜索研究", author:"@paperlab",
+    desc:"论文精读技能：方法拆解、实验复现要点、审稿视角批注，支持 arXiv 链接直读。" },
+  { slug:"commit-lint", ver:"v2.2.2", src:"community", sign:"warn", trace:90.2, dl:"9.7K", ago:"4d", cat:"编码开发", author:"@lintguild",
+    desc:"提交信息规范检查与生成：Conventional Commits 自动补全、scope 建议、changelog 联动。" },
+  { slug:"figma-to-code", ver:"v5.6.0", src:"vendor", sign:"ok", trace:94.5, dl:"76.4K", ago:"8h", cat:"编码开发", author:"腾讯云生态",
+    desc:"Figma 设计稿转前端代码：组件识别、设计令牌映射、响应式断点还原。" },
+  { slug:"ppt-generator", ver:"v3.7.4", src:"vendor", sign:"ok", trace:93.8, dl:"64.9K", ago:"1d", cat:"办公文档", author:"腾讯云生态",
+    desc:"大纲转 PPT：版式推荐、图表占位、演讲者备注，输出可编辑 pptx。" },
+  { slug:"excel-formula", ver:"v1.1.6", src:"community", sign:"warn", trace:87.3, dl:"7.2K", ago:"6d", cat:"数据分析", author:"@sheetwizard",
+    desc:"Excel 公式专家：按描述生成公式、解释复杂嵌套、定位 #REF 错误。" },
+];
+
+const RECENT = [
+  ["deep-research","多轮搜索 + 交叉验证，产出带引用的研究简报","10m ago"],
+  ["excel-report-pro","模板渲染、公式计算、图表嵌入的报表直出","26m ago"],
+  ["paper-reading","arXiv 直读，方法拆解与审稿视角批注","41m ago"],
+  ["figma-to-code","设计稿转前端代码，设计令牌映射","1h ago"],
+  ["web-search-pro","多引擎聚合，信源评分与时效过滤","2h ago"],
+  ["ppt-generator","大纲转 PPT，输出可编辑 pptx","2h ago"],
+  ["stock-fundamentals","财务三表、估值分位、股东变动","3h ago"],
+  ["pdf-extract","表格还原、公式识别、双语对照","4h ago"],
+];
+
+const ICON_FILE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 4h9l5 5v11a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Z"/><path d="M14 4v5h5"/></svg>';
+const ICON_EXT  = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14 4h6v6M20 4l-8.5 8.5"/><path d="M19 13.5V19a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5.5"/></svg>';
+const ICON_EYE  = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3"/></svg>';
+
+function chipSkill()  { return '<span class="chip" data-type="skill">skill</span>'; }
+function chipSrc(s)   { return s === "official" ? '<span class="chip" data-src="official">官方</span>'
+                        : s === "vendor"   ? '<span class="chip" data-src="vendor">企业</span>'
+                        :                    '<span class="chip">社区</span>'; }
+function chipSign(s)  { return s === "ok"
+  ? '<span class="chip" data-sign="ok"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M5 13l4 4L19 7"/></svg>已验签</span>'
+  : '<span class="chip" data-sign="warn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 4 21 19H3L12 4Z"/><path d="M12 10v4M12 16.8v.2"/></svg>未签名</span>'; }
+function traceCls(t)  { return t >= 95 ? "trace hi" : (t < 90 ? "trace lo" : "trace"); }
+
+function cardHtml(s) {
+  return `<article class="skill-card" data-search="${(s.slug + " " + s.desc + " " + s.author + " " + s.cat).toLowerCase()}" data-dl="${s.dl}" data-trace="${s.trace}" data-ago="${s.ago}" data-name="${s.slug}">
+    <div class="skill-card-preview" aria-hidden="true">
+      <div class="preview-frame"><span></span><span></span><span></span></div>
+    </div>
+    <div class="skill-card-body">
+      <h3 class="skill-name">${s.slug}<span class="ver">${s.ver}</span></h3>
+      <p class="skill-desc">${s.desc}</p>
+      <div class="skill-meta">
+        <span>${s.author}</span><span>${s.dl}/mo</span><span>${s.ago}</span>
+        <span class="${traceCls(s.trace)}">TRACE ${s.trace}</span><span>${s.cat}</span>
+      </div>
+      <div class="chips">${chipSkill()}${chipSrc(s.src)}${chipSign(s.sign)}</div>
+      <div class="skill-links">
+        <a title="预览 SKILL.md 全文与文件清单（装前审计）">${ICON_FILE} SKILL.md</a>
+        <a title="打开 skillhub.cn 来源页">${ICON_EXT} skillhub.cn</a>
+      </div>
+      <div class="packages-install">
+        <code><span class="prefix">$</span> skillhub add ${s.slug}</code>
+        <button type="button" class="install-btn" data-install>安装</button>
+      </div>
+    </div>
+  </article>`;
+}
+
+/* 最近更新 */
+document.getElementById("recentGrid").innerHTML = RECENT.map(([n, d, t]) =>
+  `<a class="recent-item"><strong>${n}</strong><span>${d}</span><small>${t}</small></a>`).join("");
+
+/* 全部技能 + 过滤/排序/计数 */
+const grid = document.getElementById("skillGrid");
+const countEl = document.getElementById("countEl");
+grid.innerHTML = SKILLS.map(cardHtml).join("");
+
+function apply() {
+  const q = document.getElementById("searchInput").value.trim().toLowerCase();
+  const cat = document.getElementById("catSelect").value;
+  const sort = document.getElementById("sortSelect").value;
+  const cards = Array.from(grid.querySelectorAll(".skill-card"));
+  let shown = 0;
+  cards.forEach(c => {
+    const okQ = !q || c.dataset.search.includes(q);
+    const okCat = !cat || c.dataset.search.includes(cat.toLowerCase());
+    const ok = okQ && okCat;
+    c.style.display = ok ? "" : "none";
+    if (ok) shown++;
+  });
+  const key = {
+    downloads: c => parseFloat(c.dataset.dl) || parseFloat(c.dataset.dl.replace("K","")) || 0,
+    trace: c => parseFloat(c.dataset.trace),
+    recent: c => parseFloat(c.dataset.ago) || 0,
+    name: c => c.dataset.name,
+  }[sort];
+  cards.sort((a, b) => sort === "name" ? key(a).localeCompare(key(b)) : key(b) - key(a))
+       .forEach(c => grid.appendChild(c));
+  countEl.textContent = `1-${shown} / 87,421`;
+}
+document.getElementById("searchInput").addEventListener("input", apply);
+document.getElementById("catSelect").addEventListener("change", apply);
+document.getElementById("sortSelect").addEventListener("change", apply);
+document.getElementById("resetBtn").addEventListener("click", () => {
+  document.getElementById("searchInput").value = "";
+  document.getElementById("catSelect").value = "";
+  document.getElementById("sortSelect").value = "downloads";
+  apply();
+});
+
+/* 安装：唯一的动作 —— 转圈 → ✓（不再有更新/卸载/启停） */
+grid.addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-install]");
+  if (!btn || btn.classList.contains("done") || btn.dataset.busy) return;
+  btn.dataset.busy = "1";
+  btn.innerHTML = '<span class="spinner"></span>';
+  setTimeout(() => {
+    delete btn.dataset.busy;
+    btn.classList.add("done");
+    btn.innerHTML = '✓ 已装';
+  }, 900);
+});
+
+/* 主题切换（预览用：控制台改 documentElement.dataset.theme 即可，页面上不占位） */
+</script>
+</body>
+</html>

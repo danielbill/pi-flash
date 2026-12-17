@@ -1,0 +1,702 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>pi-flash · 技能市场（SkillHub）v1 原型</title>
+<!--
+  技能市场 · v1 原型 —— 数据面 = 腾讯 SkillHub（api.skillhub.cn，Open API）。
+  设计语言沿用「Pi扩展市场-原型.html v29」同一套 mist/one-dark 令牌与单列卡片骨架。
+
+  本页的三个差异化决策（相对 skills.sh 的裸装）：
+  1. 安全三件套上卡：TRACE 评分 chip + 验签 chip（✓已验签 / ⚠未签名）+ 官方/企业来源徽标
+     —— SkillHub 的评测/签名 API 数据直接展示，装前可见，不进详情页才能看。
+  2. 预览后安装：卡片「预览」打开 SKILL.md + 文件树 + 评分维度弹窗，审完再装
+     —— 对应 API：/skills/{slug}/files、/file?path=SKILL.md、/evaluation。
+  3. 安装即解包落盘：下载 zip（/api/v1/download?slug=）→ 校验签名 → 解到 pi skills 目录；
+     卡片右下按钮态 = [安装] → 转圈 → ✓已装（已装卡 = 启停开关 + 卸载）。
+
+  卡片信息组织（自上而下）：
+    名称 + 版本chip + 来源徽标 ｜ 已装→启停开关
+    描述（两行截断）
+    作者 · 下载量 · 更新时间 · 分类
+    预览链接 ｜ spacer ｜ TRACE chip · 验签 chip ｜ 安装/更新/卸载
+-->
+<style>
+/* ===================== 设计系统（mist / one-dark 双主题，同 v29） ===================== */
+:root {
+  --bg: #f4f8f7;          --bg-panel: #e9f0ee;   --bg-hover: #e0eae7;
+  --bg-selected: #d7e4df; --border: #afc4ba;     --chrome: #dfe9e5;
+  --text: #202e2b;        --text-muted: #455f56; --text-dim: #52685f;
+  --text-soft: #8a9d95;   --text-faint: #a3b0aa;
+  --accent: #1e6559;      --accent-hover: #174f46; --accent-contrast: #ffffff;
+  --danger: #c25460;      --danger-hover: #d8626a;
+  --warn: #8a5a13;        --warn-wash: rgba(224,169,98,.16);
+  --accent-wash: rgba(30,101,89,.10);
+  --hairline: rgba(175,196,186,.45);
+  --shadow-card: 0 1px 2px rgba(24,50,42,.05);
+  --shadow-hover: 0 6px 20px rgba(24,50,42,.10);
+  --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
+  --ui: "Segoe UI", "Microsoft YaHei UI", "PingFang SC", sans-serif;
+  --thumb-grid: rgba(30,101,89,.16);
+}
+html[data-theme="dark"] {
+  --bg: #22252b;          --bg-panel: #282c33;   --bg-hover: #343843;
+  --bg-selected: #3b3f4a; --border: #353a45;     --chrome: #23262c;
+  --text: #d7dadf;        --text-muted: #9ea4af; --text-dim: #828996;
+  --text-soft: #767d8a;   --text-faint: #6b7280;
+  --accent: #6189eb;      --accent-hover: #7ba0f0; --accent-contrast: #ffffff;
+  --danger: #df5561;      --danger-hover: #e0666f;
+  --warn: #e0a562;        --warn-wash: rgba(224,169,98,.14);
+  --accent-wash: rgba(97,137,235,.14);
+  --hairline: rgba(53,58,69,.9);
+  --shadow-card: 0 1px 2px rgba(0,0,0,.35);
+  --shadow-hover: 0 8px 24px rgba(0,0,0,.42);
+  --thumb-grid: rgba(97,137,235,.22);
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { font-family: var(--ui); background: #cfd9d5; color: var(--text);
+  padding: 26px 20px 56px; display: flex; flex-direction: column; align-items: center; gap: 20px;
+  -webkit-font-smoothing: antialiased; }
+html[data-theme="dark"] body { background: #14171b; }
+
+.sheet-head { width: 1180px; display: flex; align-items: baseline; gap: 10px; font-size: 12px; color: #3c4a45; }
+html[data-theme="dark"] .sheet-head { color: #8b949e; }
+.sheet-head b { font-size: 13px; font-weight: 600; color: #26332f; }
+html[data-theme="dark"] .sheet-head b { color: #cfd6dd; }
+.sheet-head .spacer { flex: 1; }
+.sheet-head button { font: inherit; font-size: 11px; padding: 4px 10px; border-radius: 6px;
+  border: 1px solid rgba(60,74,69,.35); background: transparent; color: inherit; cursor: pointer; }
+.sheet-head button:hover { background: rgba(255,255,255,.5); }
+html[data-theme="dark"] .sheet-head button:hover { background: rgba(255,255,255,.08); }
+
+/* ===================== 窗口 ===================== */
+.win { width: 1180px; height: 760px; flex: none; background: var(--bg);
+  border-radius: 10px; overflow: hidden; border: 1px solid rgba(0,0,0,.08);
+  box-shadow: 0 24px 60px rgba(20,35,30,.22); display: flex; flex-direction: column;
+  position: relative; }
+.topbar { height: 40px; background: var(--chrome); display: flex; align-items: center; flex: none;
+  border-bottom: 1px solid var(--hairline); }
+.tb-btn { width: 30px; height: 30px; border-radius: 7px; display: grid; place-items: center; color: var(--text-muted); }
+.tb-btn:hover { background: var(--bg-hover); color: var(--text); }
+.tb-btn svg { width: 18px; height: 18px; }
+.tb-left { margin-left: 6px; display: flex; }
+.tb-btn + .tb-btn { margin-left: 4px; }
+.tabs { flex: 1; display: flex; align-items: flex-end; gap: 4px; padding-left: 10px; height: 100%; min-width: 0; }
+.tab { height: 36px; padding: 0 12px; display: flex; align-items: center; gap: 8px;
+  font-size: 12px; color: var(--text-muted); white-space: nowrap; }
+.tab svg { width: 15px; height: 15px; flex: none; }
+.tab.act { background: var(--bg); color: var(--text); font-weight: 600; border: 1px solid var(--hairline);
+  border-bottom-color: var(--bg); border-radius: 9px 9px 0 0; margin-bottom: -1px; height: 37px; }
+.tab .x { opacity: 0; display: grid; place-items: center; }
+.tab.act .x { opacity: .55; }
+.wctrl { display: flex; margin-left: auto; }
+.wctrl div { width: 44px; height: 40px; display: grid; place-items: center; color: var(--text-muted); }
+.wctrl div:hover { background: var(--bg-hover); }
+.wctrl .close:hover { background: #c94a4a; color: #fff; }
+.wctrl svg { width: 10px; height: 10px; }
+
+/* ===================== 页面 ===================== */
+.page { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center;
+  --pad-l: 10px; --list-p: 18px; --pad-r: 26px; }
+.col { flex: 1; min-height: 0; width: 100%; max-width: 1114px;
+  display: flex; flex-direction: column; }
+
+.toolbar { flex: none; display: flex; align-items: center; gap: 8px;
+  padding: 20px var(--pad-r) 15px var(--pad-l); }
+.search { position: relative; width: 340px; flex: none; }
+.search svg.ico { position: absolute; left: 10px; top: 50%; transform: translateY(-50%);
+  width: 14px; height: 14px; color: var(--text-soft); pointer-events: none; }
+.search input { width: 100%; height: 28px; border-radius: 6px; border: 1px solid var(--hairline);
+  background: var(--bg); color: var(--text); font: inherit; font-size: 12px; padding: 0 10px 0 30px; outline: none; }
+.search input::placeholder { color: var(--text-soft); }
+.search input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-wash); }
+
+.select { position: relative; height: 28px; display: flex; align-items: center; gap: 8px;
+  padding: 0 24px 0 10px; border: 1px solid var(--hairline); border-radius: 6px;
+  font-size: 12px; color: var(--text-muted); background: var(--bg); cursor: pointer; user-select: none; }
+.select:hover { color: var(--text); border-color: var(--text-faint); }
+.select > svg.chev { position: absolute; right: 8px; width: 12px; height: 12px; opacity: .7; }
+.select.on { color: var(--text); border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-wash); }
+.select.on > svg.chev { transform: rotate(180deg); }
+.menu { position: absolute; top: calc(100% + 6px); left: 0; min-width: 148px; z-index: 30;
+  display: none; padding: 4px; background: var(--bg); border: 1px solid var(--border);
+  border-radius: 8px; box-shadow: var(--shadow-hover); }
+.menu.open { display: block; }
+.menu button { width: 100%; height: 28px; display: flex; align-items: center; gap: 8px;
+  padding: 0 8px; border: 0; border-radius: 6px; background: transparent; font: inherit;
+  font-size: 12px; color: var(--text-muted); text-align: left; cursor: pointer; white-space: nowrap; }
+.menu button:hover { background: var(--bg-hover); color: var(--text); }
+.menu button.act { background: var(--accent-wash); color: var(--accent); font-weight: 600; }
+.menu button .tick { width: 12px; height: 12px; flex: none; opacity: 0; }
+.menu button.act .tick { opacity: 1; }
+
+.spacer { flex: 1; }
+.seg { display: flex; gap: 2px; padding: 2px; border-radius: 8px; background: var(--bg-panel);
+  border: 1px solid var(--hairline); height: 28px; align-items: center; }
+.seg button { font: inherit; font-size: 11px; height: 24px; padding: 0 8px; border: 0; border-radius: 6px;
+  background: transparent; color: var(--text-muted); cursor: pointer; }
+.seg button:hover { color: var(--text); }
+.seg button.act { background: var(--bg); color: var(--text); font-weight: 600; box-shadow: var(--shadow-card); }
+
+.btn { font: inherit; font-size: 12px; height: 28px; padding: 0 12px; border-radius: 6px;
+  display: inline-flex; align-items: center; gap: 6px; border: 1px solid transparent;
+  cursor: pointer; white-space: nowrap; }
+.btn svg { width: 13px; height: 13px; }
+.btn.primary { background: var(--accent-wash); color: var(--accent); font-weight: 600;
+  border-color: rgba(30,101,89,.32); }
+.btn.primary:hover { background: rgba(30,101,89,.18); border-color: rgba(30,101,89,.45); }
+html[data-theme="dark"] .btn.primary { border-color: rgba(97,137,235,.38); }
+html[data-theme="dark"] .btn.primary:hover { background: rgba(97,137,235,.22);
+  border-color: rgba(97,137,235,.5); }
+.btn.ghost { border-color: var(--hairline); color: var(--text); background: transparent; }
+.btn.ghost:hover { background: var(--bg-hover); }
+.btn.quiet { color: var(--text-dim); background: transparent; }
+.btn[disabled] { opacity: .45; cursor: default; }
+.btn.sm { height: 24px; padding: 0 8px; border-radius: 6px; font-size: 11px; }
+.btn.icon { width: 24px; height: 24px; padding: 0; justify-content: center; }
+.btn.del { border-color: rgba(194,84,96,.35); background: rgba(194,84,96,.06); color: var(--danger); }
+.btn.del:hover { background: rgba(194,84,96,.13); }
+.btn .n { font-variant-numeric: tabular-nums; opacity: .85; }
+
+.summary { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 0 var(--pad-r) 15px var(--pad-l); font-size: 11px; color: var(--text-soft); }
+.summary .s-left { display: flex; align-items: baseline; gap: 10px; }
+.summary .count { color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.summary .dot { width: 2px; height: 2px; border-radius: 50%; background: var(--text-faint); }
+.summary .src { display: inline-flex; align-items: center; gap: 5px; }
+.summary .src svg { width: 12px; height: 12px; }
+
+/* ===================== 单列卡片 ===================== */
+.list { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden;
+  display: flex; flex-direction: column; gap: 8px; padding: 0 var(--list-p) 6px var(--pad-l);
+  scrollbar-gutter: stable; overscroll-behavior: contain; }
+.list::-webkit-scrollbar { width: 8px; }
+.list::-webkit-scrollbar-track { background: transparent; }
+.list::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+.list::-webkit-scrollbar-thumb:hover { background: var(--text-faint); }
+.list::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
+
+.pkg { flex: none; display: grid; grid-template-columns: 88px minmax(0,1fr);
+  align-items: start; gap: 16px;
+  padding: 10px 14px 10px 16px; border: 1px solid var(--hairline); border-radius: 10px;
+  background: var(--bg); box-shadow: var(--shadow-card);
+  transition: border-color .12s ease, box-shadow .12s ease; }
+.pkg:hover { border-color: rgba(30,101,89,.42); box-shadow: var(--shadow-hover); }
+html[data-theme="dark"] .pkg:hover { border-color: rgba(97,137,235,.45); }
+
+/* 技能 tile：格子纸底纹 + 首字母（SkillHub 无缩略图，用 slug 首字母占位） */
+.thumb { width: 88px; height: 72px; border-radius: 7px; border: 1px solid var(--hairline);
+  background:
+    repeating-linear-gradient(0deg, var(--thumb-grid) 0 1px, transparent 1px 12px),
+    repeating-linear-gradient(90deg, var(--thumb-grid) 0 1px, transparent 1px 12px),
+    var(--bg-panel);
+  flex: none; position: relative; overflow: hidden;
+  display: flex; align-items: center; justify-content: center; }
+.thumb .glyph { font-family: var(--mono); font-size: 26px; font-weight: 700; color: var(--accent);
+  opacity: .8; line-height: 1; }
+.thumb::after { content: ""; position: absolute; left: 0; right: 0; bottom: 26%; height: 1px;
+  background: var(--accent); opacity: .5; }
+
+.body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px; }
+.head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.name { font-size: 15px; font-weight: 600; letter-spacing: -.01em; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap; }
+.ver { font-family: var(--mono); font-size: 10px; color: var(--text-faint); padding: 1px 5px;
+  border: 1px solid var(--hairline); border-radius: 4px; flex: none; }
+
+/* 来源徽标：官方 = accent 实底感；企业 = 中性描边；社区不标（meta 里看作者） */
+.src-badge { flex: none; font-size: 10px; font-weight: 600; padding: 1px 6px; border-radius: 4px;
+  letter-spacing: .02em; }
+.src-badge.official { background: var(--accent-wash); color: var(--accent);
+  border: 1px solid rgba(30,101,89,.32); }
+html[data-theme="dark"] .src-badge.official { border-color: rgba(97,137,235,.38); }
+.src-badge.vendor { color: var(--text-dim); border: 1px solid var(--hairline); background: var(--bg-panel); }
+
+/* 已装启停开关：switch::SM 小档 24×14 / knob 8（同 v29） */
+.sw { width: 24px; height: 14px; border-radius: 7px; flex: none;
+  display: flex; align-items: center; background: var(--bg-panel); border: 1px solid var(--border);
+  cursor: pointer; transition: background .12s ease, border-color .12s ease; }
+.sw > i { display: block; width: 8px; height: 8px; border-radius: 50%; background: var(--text-soft);
+  margin-left: 2px; transition: margin-left .12s ease, background .12s ease; }
+.sw.on { background: var(--accent-wash); border-color: var(--accent); }
+.sw.on > i { background: var(--accent); margin-left: 12px; }
+.sw:hover { filter: brightness(1.08); }
+
+.desc { font-size: 12.5px; line-height: 19px; color: var(--text-muted); max-width: 640px;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.meta { display: flex; align-items: center; gap: 10px; font-size: 11.5px; color: var(--text-soft);
+  font-variant-numeric: tabular-nums; }
+.meta b { color: var(--text-dim); font-weight: 600; }
+.meta .sep { width: 2px; height: 2px; border-radius: 50%; background: var(--text-faint); }
+.meta .cat { color: var(--text-soft); }
+
+/* 下段：预览链接 …… spacer …… 安全 chips + 动作 */
+.pkg-bot { display: flex; align-items: center; gap: 8px; }
+.pkg-bot .grow { flex: 1; }
+.links { display: flex; align-items: center; gap: 12px; font-size: 11.5px; color: var(--text-soft); flex: none; }
+.links a { display: inline-flex; align-items: center; gap: 4px; color: inherit; text-decoration: none; cursor: pointer; }
+.links a:hover { color: var(--accent); }
+.links svg { width: 12px; height: 12px; opacity: .85; }
+
+/* 安全 chips：TRACE 评分（≥95 accent / <90 warn）+ 验签（✓ / ⚠未签名） */
+.chip { flex: none; display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 7px;
+  border-radius: 5px; font-size: 10.5px; font-variant-numeric: tabular-nums; }
+.chip svg { width: 11px; height: 11px; }
+.chip.trace { border: 1px solid var(--hairline); color: var(--text-dim); background: var(--bg-panel); }
+.chip.trace.hi { color: var(--accent); border-color: rgba(30,101,89,.32);
+  background: var(--accent-wash); font-weight: 600; }
+html[data-theme="dark"] .chip.trace.hi { border-color: rgba(97,137,235,.38); }
+.chip.trace.lo { color: var(--warn); border-color: rgba(224,169,98,.4); background: var(--warn-wash); }
+.chip.sign.ok { color: var(--accent); }
+.chip.sign.warn { color: var(--warn); background: var(--warn-wash); border-radius: 5px; }
+
+.acts { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex: none; }
+.acts .spinner { width: 11px; height: 11px; border-radius: 50%;
+  border: 1.5px solid var(--hairline); border-top-color: var(--accent);
+  animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* ===================== 预览弹窗（装前审计） ===================== */
+.overlay { position: absolute; inset: 0; z-index: 50; display: none;
+  align-items: center; justify-content: center; background: rgba(10,20,16,.45); }
+.overlay.open { display: flex; }
+.modal { width: 760px; max-height: 620px; display: flex; flex-direction: column;
+  background: var(--bg); border: 1px solid var(--border); border-radius: 10px;
+  box-shadow: var(--shadow-hover); overflow: hidden; }
+.m-head { flex: none; display: flex; align-items: center; gap: 8px; padding: 12px 16px;
+  border-bottom: 1px solid var(--hairline); }
+.m-head .name { font-size: 14px; }
+.m-head .sub { font-size: 11px; color: var(--text-soft); }
+.m-head .x { margin-left: auto; width: 24px; height: 24px; border-radius: 6px; border: 0;
+  background: transparent; color: var(--text-muted); cursor: pointer; display: grid; place-items: center; }
+.m-head .x:hover { background: var(--bg-hover); color: var(--text); }
+.m-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 200px minmax(0,1fr); gap: 0; }
+.m-files { border-right: 1px solid var(--hairline); overflow-y: auto; padding: 10px; }
+.m-files h5 { font-size: 10px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase;
+  color: var(--text-soft); padding: 2px 6px 8px; }
+.f-row { display: flex; align-items: center; gap: 7px; height: 26px; padding: 0 8px;
+  border-radius: 6px; font-size: 12px; color: var(--text-dim); cursor: pointer; }
+.f-row:hover { background: var(--bg-hover); color: var(--text); }
+.f-row.act { background: var(--accent-wash); color: var(--accent); font-weight: 600; }
+.f-row svg { width: 13px; height: 13px; flex: none; opacity: .8; }
+.f-row .sz { margin-left: auto; font-size: 10px; color: var(--text-faint); font-variant-numeric: tabular-nums; }
+.m-main { display: flex; flex-direction: column; min-height: 0; overflow-y: auto; padding: 12px 16px; gap: 12px; }
+.skill-md { font-family: var(--mono); font-size: 11px; line-height: 18px; color: var(--text-dim);
+  background: var(--bg-panel); border: 1px solid var(--hairline); border-radius: 8px;
+  padding: 12px; white-space: pre-wrap; }
+.eval h5 { font-size: 10px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase;
+  color: var(--text-soft); padding-bottom: 8px; }
+.eval .row { display: flex; align-items: center; gap: 10px; padding: 3px 0; font-size: 11.5px; }
+.eval .row .k { width: 64px; color: var(--text-dim); flex: none; }
+.eval .row .bar { flex: 1; height: 6px; border-radius: 3px; background: var(--bg-panel);
+  border: 1px solid var(--hairline); overflow: hidden; }
+.eval .row .bar i { display: block; height: 100%; background: var(--accent); opacity: .75; border-radius: 3px; }
+.eval .row .v { width: 40px; text-align: right; font-variant-numeric: tabular-nums; color: var(--text-dim); flex: none; }
+.sign-line { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--text-dim); }
+.sign-line svg { width: 13px; height: 13px; }
+.sign-line.ok { color: var(--accent); }
+.m-foot { flex: none; display: flex; align-items: center; gap: 8px; padding: 10px 16px;
+  border-top: 1px solid var(--hairline); }
+.m-foot .left { font-size: 11px; color: var(--text-soft); display: flex; align-items: center; gap: 8px; }
+
+/* ===================== 底栏翻页 ===================== */
+.foot { flex: none; display: flex; align-items: center; gap: 8px; height: 44px;
+  padding: 0 var(--pad-r) 0 var(--pad-l);
+  border-top: 1px solid var(--hairline); font-size: 12px; color: var(--text-muted); }
+.pager { font: inherit; font-size: 12px; height: 28px; padding: 0 12px; border-radius: 6px;
+  border: 1px solid var(--hairline); background: transparent; color: var(--text-muted); cursor: pointer; }
+.pager:hover { background: var(--bg-hover); color: var(--text); }
+.pager[disabled] { opacity: .38; cursor: default; }
+.foot .pages { flex: 1; display: flex; align-items: center; justify-content: center; gap: 8px; }
+.pg { font: inherit; font-size: 12px; width: 28px; height: 28px; border-radius: 6px;
+  border: 1px solid var(--hairline); background: transparent; color: var(--text-muted);
+  cursor: pointer; font-variant-numeric: tabular-nums; }
+.pg:hover { background: var(--bg-hover); color: var(--text); }
+.pg.act { background: var(--accent-wash); border-color: var(--accent); color: var(--accent); font-weight: 600; }
+html[data-theme="dark"] .pg.act { color: var(--accent-hover); }
+.foot .dots { color: var(--text-faint); padding: 0 2px; }
+
+.banner { display: flex; align-items: center; gap: 8px; margin: 0 var(--pad-r) 10px var(--pad-l); padding: 7px 10px;
+  border-radius: 7px; font-size: 11px; }
+.banner svg { width: 13px; height: 13px; flex: none; }
+.banner.warn { background: var(--warn-wash); color: var(--warn); }
+.banner.err { background: rgba(194,84,96,.13); color: var(--danger); }
+.banner .grow { flex: 1; }
+
+/* ===================== 状态变体（同 v29 三卡） ===================== */
+.states { width: 1180px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+.card2 { background: var(--bg); border-radius: 10px; border: 1px solid rgba(0,0,0,.08);
+  box-shadow: var(--shadow-card); overflow: hidden; display: flex; flex-direction: column; height: 300px; }
+html[data-theme="dark"] .card2 { border-color: rgba(255,255,255,.08); }
+.card2 h4 { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase;
+  color: var(--text-soft); padding: 12px 14px 10px; border-bottom: 1px solid var(--hairline); }
+.card2 .bodyc { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 10px; gap: 8px; }
+.skel { display: flex; gap: 12px; padding: 12px 10px; border: 1px solid var(--hairline); border-radius: 10px; }
+.skel .bar { background: var(--bg-panel); border-radius: 4px; height: 10px; }
+.skel .stack { flex: 1; display: flex; flex-direction: column; gap: 8px; }
+.empty { flex: 1; display: grid; place-items: center; text-align: center; color: var(--text-soft); font-size: 12px; gap: 6px; }
+.empty .big { font-size: 13px; color: var(--text-dim); font-weight: 600; }
+.mini { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 10px; align-items: center;
+  padding: 10px 12px; border: 1px solid var(--hairline); border-radius: 8px; }
+</style>
+</head>
+<body>
+
+<div class="sheet-head">
+  <b>技能市场（SkillHub）· v1（安全三件套上卡 · 预览后安装 · 数据面 api.skillhub.cn）</b>
+  <span>单列卡片（88 tile + 文本两列）· 安全信息直接上卡：TRACE 评分 / 验签 / 官方·企业徽标 · 点「预览」看 SKILL.md + 评分维度 · 1180×760 · mist</span>
+  <span class="spacer"></span>
+  <button id="themeBtn">切换到 one-dark</button>
+</div>
+
+<div class="win">
+  <div class="topbar">
+    <div class="tb-left">
+      <div class="tb-btn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg></div>
+      <div class="tb-btn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 7h16M4 12h16M4 17h16"/></svg></div>
+    </div>
+    <div class="tabs">
+      <div class="tab"><span>对比一下p</span></div>
+      <div class="tab act">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M5 4h9l5 5v11a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Z"/><path d="M14 4v5h5"/><path d="M8 13h8M8 17h5"/></svg>
+        <span>技能市场</span>
+        <span class="x"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:11px;height:11px"><path d="M6 6l12 12M18 6 6 18"/></svg></span>
+      </div>
+    </div>
+    <div class="wctrl">
+      <div><svg viewBox="0 0 12 12" stroke="currentColor" stroke-width="1.2"><path d="M2 6h8"/></svg></div>
+      <div><svg viewBox="0 0 12 12" stroke="currentColor" stroke-width="1.2"><rect x="2.5" y="2.5" width="7" height="7"/></svg></div>
+      <div class="close"><svg viewBox="0 0 12 12" stroke="currentColor" stroke-width="1.3"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7"/></svg></div>
+    </div>
+  </div>
+
+  <div class="page">
+   <div class="col">
+    <div class="toolbar">
+      <div class="search">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
+        <input placeholder="搜索技能名称或说明">
+      </div>
+      <div class="select" id="catSel">
+        <span id="catLabel">全部分类</span>
+        <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg>
+        <div class="menu" id="catMenu">
+          <button class="act" data-v="全部分类"><svg class="tick" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M5 13l4 4L19 7"/></svg>全部分类</button>
+          <button data-v="编码开发"><svg class="tick" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M5 13l4 4L19 7"/></svg>编码开发</button>
+          <button data-v="办公文档"><svg class="tick" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M5 13l4 4L19 7"/></svg>办公文档</button>
+          <button data-v="数据分析"><svg class="tick" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M5 13l4 4L19 7"/></svg>数据分析</button>
+          <button data-v="金融行情"><svg class="tick" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M5 13l4 4L19 7"/></svg>金融行情</button>
+          <button data-v="搜索研究"><svg class="tick" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M5 13l4 4L19 7"/></svg>搜索研究</button>
+        </div>
+      </div>
+      <div class="select" id="sortSel">
+        <span id="sortLabel">最多下载</span>
+        <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg>
+        <div class="menu" id="sortMenu">
+          <button class="act" data-v="最多下载"><svg class="tick" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M5 13l4 4L19 7"/></svg>最多下载</button>
+          <button data-v="TRACE 评分"><svg class="tick" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M5 13l4 4L19 7"/></svg>TRACE 评分</button>
+          <button data-v="最近更新"><svg class="tick" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M5 13l4 4L19 7"/></svg>最近更新</button>
+          <button data-v="名称 A–Z"><svg class="tick" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M5 13l4 4L19 7"/></svg>名称 A–Z</button>
+        </div>
+      </div>
+      <div class="spacer"></div>
+      <div class="seg"><button class="act">未安装</button><button>已安装</button></div>
+    </div>
+
+    <div class="summary">
+      <span class="s-left">
+        <span class="count">87,421</span><span>个结果</span>
+        <span class="dot"></span>
+        <span class="src">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l7 4v5c0 4.4-3 8.4-7 9-4-.6-7-4.6-7-9V7l7-4Z"/><path d="M9.5 12l1.8 1.8 3.4-3.6"/></svg>
+          数据源 SkillHub · 已验签技能优先展示
+        </span>
+      </span>
+      <span>装前可预览 SKILL.md · 官方 / 企业 / 社区来源已标注</span>
+    </div>
+
+    <div class="list" id="list"></div>
+
+    <div class="foot">
+      <button class="pager" disabled>← 上一页</button>
+      <div class="pages">
+        <button class="pg act">1</button><button class="pg">2</button><button class="pg">3</button>
+        <button class="pg">4</button><button class="pg">5</button><button class="pg">6</button>
+        <span class="dots">…</span><button class="pg">875</button>
+      </div>
+      <button class="pager">下一页 →</button>
+    </div>
+   </div>
+  </div>
+
+  <!-- 预览弹窗：装前审计（SKILL.md + 文件树 + TRACE 维度 + 验签） -->
+  <div class="overlay" id="overlay">
+    <div class="modal">
+      <div class="m-head">
+        <span class="name" id="mName">—</span>
+        <span class="ver" id="mVer">—</span>
+        <span class="sub" id="mSub">—</span>
+        <button class="x" id="mClose"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:12px;height:12px"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+      </div>
+      <div class="m-body">
+        <div class="m-files">
+          <h5>文件（v1.2.0）</h5>
+          <div class="f-row act"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M5 4h9l5 5v11a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Z"/><path d="M14 4v5h5"/></svg>SKILL.md<span class="sz">2.1 KB</span></div>
+          <div class="f-row"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 6h16M4 6v13a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1V6M9 10h6"/></svg>scripts/<span class="sz">3 项</span></div>
+          <div class="f-row"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M5 4h9l5 5v11a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Z"/><path d="M14 4v5h5"/></svg>references.md<span class="sz">8.4 KB</span></div>
+          <div class="f-row"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l2.5 2.5"/></svg>manifest.json<span class="sz">0.6 KB</span></div>
+        </div>
+        <div class="m-main">
+          <div class="skill-md" id="mMd">—</div>
+          <div class="eval">
+            <h5>TRACE 评测维度</h5>
+            <div class="row"><span class="k">安全性</span><div class="bar"><i style="width:98%"></i></div><span class="v">98</span></div>
+            <div class="row"><span class="k">实用性</span><div class="bar"><i style="width:95%"></i></div><span class="v">95</span></div>
+            <div class="row"><span class="k">文档质量</span><div class="bar"><i style="width:92%"></i></div><span class="v">92</span></div>
+            <div class="row"><span class="k">正确性</span><div class="bar"><i style="width:96%"></i></div><span class="v">96</span></div>
+          </div>
+          <div class="sign-line ok">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l7 4v5c0 4.4-3 8.4-7 9-4-.6-7-4.6-7-9V7l7-4Z"/><path d="M9.5 12l1.8 1.8 3.4-3.6"/></svg>
+            签名已验证 · 发布者 SkillHub 官方 · SHA256 校验通过
+          </div>
+        </div>
+      </div>
+      <div class="m-foot">
+        <div class="left"><span>发布 3 天前</span><span class="dot" style="width:2px;height:2px;border-radius:50%;background:var(--text-faint)"></span><span>43,390 次安装</span></div>
+        <span class="spacer"></span>
+        <button class="btn ghost">关闭</button>
+        <button class="btn primary">安装</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="states">
+  <div class="card2">
+    <h4>加载中（骨架 + 分批上屏）</h4>
+    <div class="bodyc">
+      <div class="skel"><div class="bar" style="width:88px;height:72px;border-radius:7px"></div>
+        <div class="stack"><div class="bar" style="width:42%;height:12px"></div><div class="bar" style="width:88%"></div><div class="bar" style="width:64%"></div><div class="bar" style="width:36%"></div></div></div>
+      <div class="skel"><div class="bar" style="width:88px;height:72px;border-radius:7px"></div>
+        <div class="stack"><div class="bar" style="width:34%;height:12px"></div><div class="bar" style="width:80%"></div><div class="bar" style="width:52%"></div><div class="bar" style="width:40%"></div></div></div>
+      <div class="foot" style="border:0;padding:0 4px;margin-top:auto">
+        <span>第 <b>1</b> / 875 页 · 87,421 条</span><div class="spacer"></div>
+        <span style="display:flex;align-items:center;gap:6px"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" style="width:12px;height:12px"><path d="M12 3a9 9 0 1 0 9 9" stroke-linecap="round"/></svg>载入中…</span>
+      </div>
+    </div>
+  </div>
+  <div class="card2">
+    <h4>离线降级（首页快照可用）</h4>
+    <div class="bodyc">
+      <div class="banner warn" style="margin:0">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3.5 21 20H3L12 3.5Z"/><path d="M12 9.5v4.5M12 16.6v.1"/></svg>
+        <span class="grow">网络不可用，显示本地缓存的 50 条</span>
+        <button class="btn ghost sm" style="height:24px">重试</button>
+      </div>
+      <div class="mini"><span style="font-size:12.5px;font-weight:600">deep-research</span><button class="btn primary sm">安装</button></div>
+      <div class="mini"><span style="font-size:12.5px;font-weight:600">excel-report-pro</span><button class="btn primary sm">安装</button></div>
+      <div class="mini"><span style="font-size:12.5px;font-weight:600">paper-reading</span><button class="btn primary sm">安装</button></div>
+    </div>
+  </div>
+  <div class="card2">
+    <h4>空 / 错误</h4>
+    <div class="bodyc" style="gap:12px">
+      <div class="empty">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" style="width:26px;height:26px;opacity:.6"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
+        <div class="big">没有匹配的技能</div><div>换个关键词，或清空搜索看热门</div>
+      </div>
+      <div class="banner err" style="margin:0">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v6M12 16.6v.1"/></svg>
+        <span class="grow">加载失败：api.skillhub.cn 连接超时</span>
+        <button class="btn ghost sm" style="height:24px">重试</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+// 演示数据（12 条，状态齐全：未装 / 已装 / 可更新 / 未签名 / 官方 / 企业）
+const POOL = [
+  ['find-skill-skillhub','v1.0.2','official','SkillHub 官方技能发现助手：按任务描述自动检索、比价、推荐最合适的技能组合。','43.4K','3 天前','编码开发',98.6,'sign',46],
+  ['deep-research','v2.3.1','official','多轮搜索 + 交叉验证的深度研究技能，产出带引用来源的研究简报，适合技术选型与行业调研。','128.7K','1 天前','搜索研究',97.2,'sign',742],
+  ['excel-report-pro','v4.1.0','vendor','企业级 Excel 报表生成：模板渲染、公式计算、图表嵌入、多 sheet 汇总，支持 xlsx 直出。','89.2K','6 小时前','办公文档',95.8,'sign',301],
+  ['youtube-api-skill','v1.4.3','community','YouTube 数据接口技能：频道/视频元信息、字幕抓取、播放量趋势查询。','26.1K','2 天前','搜索研究',91.4,'nosign',122],
+  ['pdf-extract','v0.9.7','community','PDF 解析与结构化抽取：表格还原、公式识别、双语对照，输出 Markdown。','15.8K','5 天前','办公文档',88.1,'nosign',67],
+  ['stock-fundamentals','v3.0.1','vendor','A股/港股基本面查询：财务三表、估值分位、股东变动，数据带时间戳标注。','52.3K','12 小时前','金融行情',96.4,'sign',189],
+  ['paper-reading','v1.8.0','community','论文精读技能：方法拆解、实验复现要点、审稿视角批注，支持 arXiv 链接直读。','31.5K','1 天前','搜索研究',93.0,'sign',156],
+  ['commit-lint','v2.2.2','community','提交信息规范检查与生成：Conventional Commits 自动补全、scope 建议、changelog 联动。','9.7K','4 天前','编码开发',90.2,'nosign',45],
+  ['figma-to-code','v5.6.0','vendor','Figma 设计稿转前端代码：组件识别、设计令牌映射、响应式断点还原。','76.4K','8 小时前','编码开发',94.5,'sign',233],
+  ['ppt-generator','v3.7.4','vendor','大纲转 PPT：版式推荐、图表占位、演讲者备注，输出可编辑 pptx。','64.9K','昨天','办公文档',93.8,'sign',178],
+  ['web-search-pro','v2.0.9','vendor','多引擎聚合搜索：信源评分、去重合并、时效过滤，返回带引用的结果集。','98.1K','3 小时前','搜索研究',96.9,'sign',412],
+  ['excel-formula','v1.1.6','community','Excel 公式专家：按描述生成公式、解释复杂嵌套、定位 #REF 错误。','7.2K','6 天前','数据分析',87.3,'nosign',38],
+];
+// state: '' 未装 / 'installed' 已装 / 'update' 可更新
+const STATE = ['', '', '', '', '', 'installed', '', 'update', '', '', '', ''];
+
+const TRASH = '<button class="btn ghost icon" title="卸载"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M9 3h6l1 2h4v2H4V5h4l1-2Zm-3 6h12l-1 12H7L6 9Z"/></svg></button>';
+const swOn = '<span class="sw on" title="启用/停用"><i></i></span>';
+const swOff = '<span class="sw" title="启用/停用"><i></i></span>';
+
+const ICON_EYE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3"/></svg>';
+const ICON_VERS = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="9" r="2.5"/><path d="M6 8.5v7M18 11.5c0 3-3 3.5-6 3.5"/></svg>';
+const ICON_OK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 13l4 4L19 7"/></svg>';
+const ICON_WARN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 4 21 19H3L12 4Z"/><path d="M12 10v4M12 16.8v.2"/></svg>';
+
+function traceChip(score) {
+  const cls = score >= 95 ? 'trace hi' : (score < 90 ? 'trace lo' : 'trace');
+  return `<span class="chip ${cls}" title="TRACE 评测总分（SkillHub 评测体系）">TRACE ${score}</span>`;
+}
+function signChip(sign) {
+  return sign === 'sign'
+    ? `<span class="chip sign ok" title="SkillHub 签名验证通过">${ICON_OK}已验签</span>`
+    : `<span class="chip sign warn" title="该技能未签名，安装前建议先预览内容">${ICON_WARN}未签名</span>`;
+}
+function srcBadge(src) {
+  if (src === 'official') return '<span class="src-badge official">官方</span>';
+  if (src === 'vendor') return '<span class="src-badge vendor">企业</span>';
+  return '';
+}
+
+function cardHtml(i) {
+  const [name, ver, src, desc, dl, ago, cat, score, sign, files] = POOL[i];
+  const state = STATE[i];
+  const initial = name[0].toUpperCase();
+  const srcBadgeHtml = srcBadge(src);
+  const badge = src === 'community' ? '<span class="src-badge vendor">社区</span>' : srcBadgeHtml;
+
+  let acts = '';
+  let sw = '';
+  if (state === '') {
+    acts = `<button class="btn primary sm" data-act="install">安装</button>`;
+  } else {
+    sw = state === 'installed' ? swOn : swOn; // 已装卡都显示开关（这里演示均为启用态）
+    acts = TRASH + (state === 'update' ? '<button class="btn ghost sm" data-act="update">更新</button>' : '');
+  }
+  return `<div class="pkg">
+    <div class="thumb"><span class="glyph">${initial}</span></div>
+    <div class="body">
+      <div class="head">
+        <span class="name">${name}</span>
+        <span class="ver">${ver}</span>
+        ${badge}
+        <span class="spacer"></span>
+        ${sw}
+      </div>
+      <div class="desc">${desc}</div>
+      <div class="meta">
+        <b>${src === 'official' ? 'SkillHub 官方' : (src === 'vendor' ? '腾讯云生态' : '@' + name.split('-')[0] + '-dev')}</b>
+        <span class="sep"></span><span><b>${dl}</b> 次安装</span>
+        <span class="sep"></span><span>${ago}更新</span>
+        <span class="sep"></span><span class="cat">${cat}</span>
+        <span class="sep"></span><span class="cat">${files} 个文件</span>
+      </div>
+      <div class="pkg-bot">
+        <div class="links">
+          <a data-act="preview" title="预览 SKILL.md 与文件树（装前审计）">${ICON_EYE}预览</a>
+          <a title="版本历史与差异">${ICON_VERS}版本</a>
+        </div>
+        <span class="grow"></span>
+        ${traceChip(score)}
+        ${signChip(sign)}
+        <div class="acts">${acts}</div>
+      </div>
+    </div>
+  </div>`;
+}
+
+const list = document.getElementById('list');
+list.innerHTML = Array.from({ length: 12 }, (_, i) => cardHtml(i)).join('');
+list.querySelectorAll('.sw').forEach(sw => sw.addEventListener('click', () => sw.classList.toggle('on')));
+
+// 安装/更新按钮演示：转圈 → ✓已装
+list.addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-act]');
+  if (!btn || btn.dataset.busy) return;
+  btn.dataset.busy = '1';
+  btn.innerHTML = '<span class="spinner"></span>';
+  setTimeout(() => {
+    delete btn.dataset.busy;
+    btn.disabled = true;
+    btn.innerHTML = '✓';
+  }, 900);
+});
+
+// 预览弹窗：点「预览」打开，×/遮罩/ESC 关闭
+const overlay = document.getElementById('overlay');
+function openModal(i) {
+  const [name, ver, src, desc, dl, ago, cat, score, sign, files] = POOL[i];
+  document.getElementById('mName').textContent = name;
+  document.getElementById('mVer').textContent = ver;
+  document.getElementById('mSub').textContent =
+    (src === 'official' ? 'SkillHub 官方' : src === 'vendor' ? '企业发布' : '社区技能') + ' · ' + cat;
+  document.getElementById('mMd').textContent =
+`---
+name: ${name}
+description: ${desc.slice(0, 38)}…
+---
+
+# ${name}
+
+## 何时使用
+- 用户任务涉及「${cat}」且需要可复用的固定流程时
+
+## 步骤
+1. 读取任务参数，校验输入合法性
+2. 调用 scripts/ 内置脚本执行主流程
+3. 按输出模板汇总结论，标注数据来源与时间戳
+
+## 注意
+- 产出必须带来源引用；失败时降级为手动步骤并明确告知。`;
+  overlay.classList.add('open');
+}
+list.querySelectorAll('[data-act="preview"]').forEach((a, idx) =>
+  a.addEventListener('click', () => openModal(idx)));
+document.getElementById('mClose').addEventListener('click', () => overlay.classList.remove('open'));
+overlay.addEventListener('click', (e) => { if (e.target === overlay) overlay.classList.remove('open'); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') overlay.classList.remove('open'); });
+
+// 两个下拉：分类 / 排序（点开收起，选项写回，点外部 / ESC 收起）
+function bindSelect(selId, menuId, labelId) {
+  const sel = document.getElementById(selId), menu = document.getElementById(menuId),
+        label = document.getElementById(labelId);
+  sel.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const open = !menu.classList.contains('open');
+    closeAllMenus();
+    menu.classList.toggle('open', open);
+    sel.classList.toggle('on', open);
+  });
+  menu.querySelectorAll('button').forEach(b => b.addEventListener('click', (e) => {
+    e.stopPropagation();
+    menu.querySelectorAll('button').forEach(x => x.classList.remove('act'));
+    b.classList.add('act');
+    label.textContent = b.dataset.v;
+    closeAllMenus();
+  }));
+}
+function closeAllMenus() {
+  document.querySelectorAll('.menu.open').forEach(m => m.classList.remove('open'));
+  document.querySelectorAll('.select.on').forEach(s => s.classList.remove('on'));
+}
+bindSelect('catSel', 'catMenu', 'catLabel');
+bindSelect('sortSel', 'sortMenu', 'sortLabel');
+document.addEventListener('click', closeAllMenus);
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeAllMenus(); });
+
+// 工具栏分段：未安装 / 已安装
+document.querySelectorAll('.seg button').forEach(b => b.addEventListener('click', () => {
+  document.querySelectorAll('.seg button').forEach(x => x.classList.remove('act'));
+  b.classList.add('act');
+}));
+
+const btn = document.getElementById('themeBtn');
+btn.addEventListener('click', () => {
+  const dark = document.documentElement.dataset.theme === 'dark';
+  document.documentElement.dataset.theme = dark ? '' : 'dark';
+  btn.textContent = dark ? '切换到 one-dark' : '切换到 mist';
+});
+</script>
+</body>
+</html>
