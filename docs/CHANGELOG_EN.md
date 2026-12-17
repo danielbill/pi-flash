@@ -2,6 +2,43 @@
 
 All notable changes to released versions live here; see `docs/CHANGELOG规范.md` for the format.
 
+## [0.10.3] - 2026-12-17
+
+Highlights of this update:
+Skillhub skill market + CSV/TSV table view + streaming first-packet watchdog + unified default model
+
+0. A new Skillhub page in the skill market: browse/search skill cards, click a card name to open its skillhub.cn detail page, safety badges aligned with the official site (green shield "safe"); before installing, pick a target (global by default / a specific project), and installed skills can be deleted right from the skill detail page (to the recycle bin);
+1. CSV/TSV/PSV/SSV table view (026): CSV-class files get a one-click table preview in the editor, aligned with Zed's tabular_data_preview data layer;
+2. Streaming first-packet watchdog: when the first packet is slow to arrive during model peak hours (~40s of zero events observed), the UI no longer waits blankly — a one-time Toast from 45s plus a yellow secondary line on the waiting row with a live seconds counter; a watchdog abort also leaves a mark at turn end (yellow box + unread dot on inactive sessions), no more "silent disconnects";
+3. Unified default model (042-3): the star in the model panel now writes pi settings.json (defaultProvider/defaultModel) directly — PF and pi share one source of truth.
+
+### Install & Update
+
+```bash
+npm install -g pi-flash@latest   # same command for first install and updates
+pi-flash
+```
+
+Requires Node.js ≥ 22.19. Alternatively, download the zip portable build, unzip and double-click `pi-flash.exe`. Windows x64 only.
+
+### New
+- Skillhub skill market (090-5): a third pane in the extension market — a skill card feed with search; card names are always underlined and clickable, opening the skillhub.cn/skills/{slug} detail page; safety badges aligned with the official site — green shield icon + "safe" / "risky", with the green shield only for keen-verified risk-free cards; [Install] first opens a target picker (global selected by default + registered projects selectable + confirm bar), installing into .agents/skills; the "installed" scope now covers all registered projects (a selection is backfilled if installed in any project); the skill detail header gains a delete button (same styling, placed left of the toggle) — the confirm dialog names the skill directory, and deletion goes to the recycle bin; card info aligned with pi.dev — the "last updated" row and AI score are gone, download counts show full figures, and the top padding of the page is calibrated. (6b114f4d, a6bfc549, d67d79f5, c1ff9bc6, 757e44ac, 79a21793, aadc15db, 9f8a58ff, bdf8fc92, 4d81e47f)
+- CSV/TSV/PSV/SSV table view (026): a table preview in the editor, aligned with Zed's tabular_data_preview data layer + gpui-component Table; CSV-class files switch to a table with one click. (88c949fb, 568e9f07)
+- Streaming first-packet watchdog (095-1): with ~40s of zero events at model peak, the UI showed nothing; now a one-time Toast past 45s + a yellow secondary line on the waiting row (live seconds counter); prompt-only — no abort, no resend (aborting while queued loses your spot), dismissed on first packet / turn end. (98e9e063)
+- Watchdog abort leaves a trace (095-1): a watchdog fire used to be a 3s toast only, gone after switching away and back — it read as a "silent disconnect"; now a yellow box marks the end of the turn (styled like the truncated box) and an inactive session lights an unread dot in the psp. (0b84d0ad)
+- Unified default model (042-3): the model-panel star now writes pi settings.json (defaultProvider/defaultModel); the app-settings models section is retired — PF and pi share one default model. (c27c9d17)
+
+### Bug fixes
+- Input text_color override not taking effect: body run color now uses base_color. (52001c30)
+- Provider missing from the model panel after installing/toggling an extension package: the extension provider directory is re-scanned on install/toggle, no restart needed. (84540a8a)
+- Skill-market card name rendered blank: with text_ellipsis missing nowrap, GPUI computed the text width as 0. (9147d8f7)
+- Skill-market pagination segment index out of bounds: 1+rows+1 never matched; the correct bound is 1+rows. (9ad6f376)
+
+### Improvements
+- Background-task idle-loop governance, round 6: receipts aligned with zcode, first idle strike now block + terminate, finishing_work system prompt restored; idle/polling block reasons now only state what is forbidden (no explanations). (aaeea694, 6eabda4f, fe35c82b)
+- Extension version visibility: the new-session extension update card carries the current version on the left and the new version before ↑ on the right (npm/PF dual pipelines); git-source update cards get the current version; the extension detail title row shows the version. (884a65cf, 86ee7871, edb1362a)
+- UI details: system-message / task-log file cards font size 11→9; topbar system-messages panel empty state centered; the new-session page no longer shows the context usage ring (an always-empty ring was pure placeholder); settings dialog left nav widened 160→190 (English "Config Files" was wrapping). (6832b993, 0b7fcb3f, f624fcdf, b5a13976)
+- schedule_task tool description slimmed down (behavior unchanged), fewer tokens per turn. (1f40f708)
 ## [0.10.2] - 2026-12-15
 
 Highlights of this update:
