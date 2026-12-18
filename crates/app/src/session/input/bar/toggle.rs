@@ -238,7 +238,10 @@ pub(crate) fn composer_bar(
                 .size(px(crate::ui::tokens::ib::MD))
                 .rounded(px(crate::ui::tokens::radius::INLINE))
                 .flex()
-                .items_center()
+                // 图标上提 2px（2026-12-18 用户令）：XL 图标视觉重心偏下，
+                // items_start + pt(SP1) 代替居中（20 图标在 28 盒原 pt=4）
+                .items_start()
+                .pt(px(crate::ui::tokens::space::SP1))
                 .justify_center()
                 .cursor_pointer()
                 .text_color(rgb(if active { t.accent } else { t.text_muted }))
@@ -288,8 +291,11 @@ pub(crate) fn composer_bar(
                 .id("send")
                 .flex_shrink_0()
                 .mr(px(2.)) // 右边距=栏padding10+2=12（与下边距对齐）
-                .mt(px(-13.))
-                .mb(px(5.)) // 行高守恒：36-13+5=28 与行内 pill 齐平，行高不被撑高
+                // 态分化（2026-12-18 用户令）：停止态保持下=右对齐不动；
+                // 发送态下移 2px（视觉略偏高）。两态都行高守恒 28：
+                // 36-13+5=28 / 36-11+3=28
+                .mt(px(if running { -13. } else { -11. }))
+                .mb(px(if running { 5. } else { 3. }))
                 .size(px(36.)) // 发送/停止共用直径（用户微调处）
                 .rounded(if running { px(9.) } else { px(18.) })
                 .flex()
