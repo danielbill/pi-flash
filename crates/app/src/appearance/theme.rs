@@ -60,6 +60,9 @@ pub const ATTENTION: u32 = 0xfb923c;
 /// Linear RGB channel mix: `wa` = weight of a (0..1). pi-web 的
 /// `color-mix(in srgb, a X%, b)` 等价物（代码块底、strong/marker 混色等）。
 pub fn mix_rgb(a: u32, b: u32, wa: f32) -> u32 {
+    // ⚠️ wa 是**首参 a** 的权重：mix_rgb(a, b, 0.96) = 96% a + 4% b。
+    // 「想混入 4% 的 b」要传 0.96 不是 0.04——已三次踩坑（灰蓝底/隐形底/
+    // 黑块），使用前先读这行。
     let wa = wa.clamp(0., 1.);
     let mix_ch = |sa: u32, sb: u32| -> u32 {
         let v = (sa as f32 * wa + sb as f32 * (1. - wa)).round();
@@ -89,10 +92,11 @@ pub fn rgba_a(rgb24: u32, alpha: f32) -> u32 {
 /// 当阅读底色会混出灰蓝脏色——md 预览从当前主题 bg 就地派生：light 向
 /// 黑混、dark 向白混，step = 混色比例。
 pub fn bg_step(t: &Theme, step: f32) -> u32 {
+    // mix_rgb 的 wa 是首参权重：bg 要占 (1 - step)，暗/亮端色占 step
     if t.dark {
-        mix_rgb(t.bg, 0xffffff, step)
+        mix_rgb(t.bg, 0xffffff, 1.0 - step)
     } else {
-        mix_rgb(t.bg, 0x000000, step)
+        mix_rgb(t.bg, 0x000000, 1.0 - step)
     }
 }
 

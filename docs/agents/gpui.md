@@ -602,3 +602,7 @@ failed`。句柄/线程数全程不变，只切项目不开 diff 不漏。
   0 高度占位在 overdraw > 0 的列表里等于关掉虚拟化；
 - 验收口径：`pif-ui snapshot git` 的 `diff.list_items == diff.rows`（039
   case #13）+ 切项目循环私有内存不台阶增长（`tmp/memtest/cycle.sh` 范式）。
+
+## mix_rgb 的 wa 是首参权重：「混入 4%」要传 0.96（2026-12-19，md 预览色阶三连翻车）
+
+`appearance/theme.rs` 的 `mix_rgb(a, b, wa)`：`wa` 是**首参 a 的权重**（`a*wa + b*(1-wa)`），不是「混入 b 的比例」。语义读反的症状依次是：底色几乎隐形（0.92 误当「92% 面板色」）、色阶方向颠倒、亮色主题下直接出 96% 纯黑块（md 预览 code/quote 底色全黑不可读，pf-9e2b6150 → 修复见 bg_step）。派生类 helper（如 `bg_step(t, step)`）内部必须写 `1.0 - step`；任何新调色代码用 mix 前先读函数头警告注释。
