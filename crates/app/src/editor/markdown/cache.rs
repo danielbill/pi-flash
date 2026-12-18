@@ -192,15 +192,3 @@ pub(super) fn render_oversize(src: &str, t: &Theme) -> AnyElement {
         )
         .into_any_element()
 }
-
-/// 渲染列钳制的 flex 段（gpui 0.2.2 无带参 flex_grow，直写 style 精修）：
-/// basis 0 + 指定 grow 占比 + shrink 0；min_w 用作窄面板下的保底钳制。
-pub(crate) fn flex_span(grow: f32, min_w: Option<f32>) -> gpui::Div {
-    let mut d = div().flex_basis(px(0.));
-    d.style().flex_grow = Some(grow);
-    d.style().flex_shrink = Some(0.);
-    if let Some(w) = min_w {
-        d = d.min_w(px(w));
-    }
-    d
-}
