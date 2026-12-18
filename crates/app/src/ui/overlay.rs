@@ -146,16 +146,15 @@ pub fn confirm(
 }
 
 /// 锚定鼠标的确认弹层（危险高频动作专用，文件树/编辑区「删除」在用）:
-/// 卡片贴鼠标弹出——【取消】【确认】钮行贴卡顶、**取消钮中心正对鼠标**
-/// （2026-12 用户令：下意识连点必落取消，确认必须挪鼠标）；卡体其余
-/// 任意处按下 = 取消，卡外按下 = 层 dismiss = 取消；贴近视口右/下缘时
-/// 整卡夹回界内，任何落点都安全。Enter 同取消（删除确认的键盘安全默
-/// 认；居中版 [`confirm`] 仍 Enter=确认）。`anchor = None`（自动化等无
-/// 真实鼠标路径）退化居中走 [`confirm`]。两钮不走 `ui::button`（其
-/// on_mouse_down 不拦冒泡，卡体取消会随后赶到）——改用 `ui::button_base`
-/// 自挂 stop_propagation，确认钮永不被卡体取消吞掉（不依赖父子派发序）。
-/// 按钮行左对齐是对规范 §153「弹窗按钮右对齐」的故意偏离：行贴卡顶时
-/// 取消必须在光标落点上。
+/// 文字在上、【取消】【确认】钮行贴卡底（视觉与居中版同序），**取消钮
+/// 中心正对鼠标**（2026-12 用户令：下意识连点必落取消，确认必须挪鼠
+/// 标）；卡体其余任意处按下 = 取消，卡外按下 = 层 dismiss = 取消；贴
+/// 近视口边缘时整卡夹回界内，任何落点都安全。Enter 同取消（删除确认
+/// 的键盘安全默认；居中版 [`confirm`] 仍 Enter=确认）。`anchor = None`
+/// （自动化等无真实鼠标路径）退化居中走 [`confirm`]。两钮不走
+/// `ui::button`（其 on_mouse_down 不拦冒泡）——改用 `ui::button_base`
+/// 自挂 stop_propagation（不依赖父子派发序）。钮行左对齐是对规范
+/// §153「弹窗按钮右对齐」的故意偏离：取消必须在光标落点上。
 pub fn confirm_anchored(
     anchor: Option<(f32, f32)>,
     vp: (f32, f32),
@@ -167,14 +166,16 @@ pub fn confirm_anchored(
     let Some((ax, ay)) = anchor else {
         return confirm(focus, message, on_cancel, on_confirm);
     };
-    // 取消钮中心 ≈ 卡内 (40, 28)（p14 + Md 钮 h28/px12），反推卡左上角
-    // 后夹回视口；卡内容宽 max_w 380、高约 90–130，按上界余量夹。
+    // 取消钮中心：距卡左 ≈ 40（p14 + 半钮宽）；距卡底 = 28（p14 + 半钮
+    // 高 h28）**固定**——文字区高度可变，锚定卡底才免估高：用 bottom 定
+    // 位让卡向上展开，卡底边 = ay + 28，钮位与卡高无关、精确对鼠标。
     const OFF_X: f32 = 40.;
     const OFF_Y: f32 = 28.;
     const EST_W: f32 = 396.;
-    const EST_H: f32 = 140.;
+    // 贴顶夹回用的估高上界（文字 ≤3 行：p28 + 钮行 28 + gap12 + 行高17×3 ≈ 121）
+    const EST_H: f32 = 150.;
     let left = (ax - OFF_X).clamp(8., (vp.0 - 8. - EST_W).max(8.));
-    let top = (ay - OFF_Y).clamp(8., (vp.1 - 8. - EST_H).max(8.));
+    let bottom = (vp.1 - ay - OFF_Y).clamp(8., (vp.1 - 8. - EST_H).max(8.));
     let t = crate::appearance::theme::theme();
     let cancel_click = on_cancel.clone();
     let confirm_click = on_confirm.clone();
@@ -210,7 +211,7 @@ pub fn confirm_anchored(
             div()
                 .absolute()
                 .left(px(left))
-                .top(px(top))
+                .bottom(px(bottom))
                 .min_w(px(300.))
                 .max_w(px(380.))
                 .p(px(14.))
@@ -227,16 +228,16 @@ pub fn confirm_anchored(
                 .on_mouse_down(MouseButton::Left, move |_, w, cx| card_cancel(w, cx))
                 .child(
                     div()
+                        .text_size(crate::appearance::ui_size(12.5))
+                        .text_color(rgb(t.text))
+                        .child(message.into()),
+                )
+                .child(
+                    div()
                         .flex()
                         .gap(px(6.))
                         .child(cancel_btn)
                         .child(confirm_btn),
-                )
-                .child(
-                    div()
-                        .text_size(crate::appearance::ui_size(12.5))
-                        .text_color(rgb(t.text))
-                        .child(message.into()),
                 ),
         )
         .into_any_element()
