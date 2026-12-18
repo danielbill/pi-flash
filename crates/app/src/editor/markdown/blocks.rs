@@ -271,22 +271,26 @@ pub(crate) fn render_block(
         MdBlock::Heading { level, runs } => {
             let doc = doc_mode();
             let spec = active_md_spec();
-            // 文档模式 = Zed/GitHub 尺度（h1/h2 放大 + 底部分隔线）；聊天区
-            // 维持 pi-web 标题规则（h1 1.16em …）
+            // 文档模式 = Obsidian 默认主题标题阶梯（doc_size_for_level，asar
+            // 提取）；聊天区维持 pi-web 标题规则（h1 1.16em …）
             let size = if doc {
                 doc_size_for_level(*level, spec.size)
             } else {
                 size_for_level(*level)
             };
             // pi-web 标题规则：h1/h2/h4-h6 = var(--text)（引用块内也是），
-            // h3 = color-mix(text 88%, muted)
-            let color = if *level == 3 {
+            // h3 = color-mix(text 88%, muted)；文档模式 = Obsidian（--h*-color
+            // 默认继承正文全色，只靠字号/字重分层）
+            let color = if !doc && *level == 3 {
                 crate::appearance::theme::mix_rgb(t.text, t.text_muted, 0.88)
             } else {
                 t.text
             };
             let text_size = if doc { size } else { spec.size + (size - BASE) };
-            let underlined = doc && (*level <= 2);
+            // 标题行高（Obsidian --h1/h2-line-height 1.2、--h3 1.3，asar 提取；
+            // 原 1.35 偏松显矮）；Obsidian 标题无底部分隔线，去掉原
+            // Zed/GitHub 形制的 h1/h2 border-b
+            let head_lh = if doc && *level <= 2 { 1.2 } else { 1.3 };
             div()
                 .w_full()
                 .font_weight(if doc && *level == 1 {
@@ -295,17 +299,12 @@ pub(crate) fn render_block(
                     FontWeight::SEMIBOLD
                 })
                 .text_size(px(text_size))
-                .line_height(relative(1.35))
-                .when(underlined, |d| {
-                    d.pb(px(if *level == 1 { 7. } else { 5. }))
-                        .border_b_1()
-                        .border_color(gpui::rgba(crate::appearance::theme::border_alpha(t, 0x55)))
-                })
+                .line_height(relative(head_lh))
                 .child(runs_element(
                     runs,
                     t,
                     size,
-                    1.35,
+                    head_lh,
                     color,
                     FontWeight::SEMIBOLD,
                 ))
@@ -319,22 +318,39 @@ pub(crate) fn render_block(
                 render_code_block(lang, code, t, streaming).into_any_element()
             }
         }
-        MdBlock::Quote { blocks } => div()
-            .w_full()
-            .border_l_3()
-            .border_color(rgb(crate::appearance::theme::mix_rgb(
-                t.border,
-                t.text_muted,
-                0.75,
-            )))
-            .rounded_r(px(6.))
-            .bg(rgba(t.bg_subtle))
-            .px(px(11.))
-            .py(px(6.))
-            // pi-web blockquote color: var(--text-muted)——经 color 参数落进
-            // 内部段落的 StyledText（此前容器色被子元素硬编码 text 覆盖）
-            .child(render_blocks(blocks, depth + 1, t, streaming, t.text_muted))
-            .into_any_element(),
+        MdBlock::Quote { blocks } => {
+            if doc_mode() {
+                // 文档模式 = Obsidian 默认主题引用块（--blockquote-*，asar 提
+                // 取）：左侧 2px accent 竖线、背景透明、文字继承全色——原灰色
+                // 填充砖 + muted 字是「不像」的最大单一来源
+                div()
+                    .w_full()
+                    .border_l_2()
+                    .border_color(rgb(t.accent))
+                    .pl(px(14.))
+                    .py(px(2.))
+                    .child(render_blocks(blocks, depth + 1, t, streaming, t.text))
+                    .into_any_element()
+            } else {
+                // 聊天气泡维持 pi-web blockquote：左灰线 + bg-subtle + muted
+                //（pi-web blockquote color: var(--text-muted)——经 color 参数
+                // 落进内部段落的 StyledText）
+                div()
+                    .w_full()
+                    .border_l_3()
+                    .border_color(rgb(crate::appearance::theme::mix_rgb(
+                        t.border,
+                        t.text_muted,
+                        0.75,
+                    )))
+                    .rounded_r(px(6.))
+                    .bg(rgba(t.bg_subtle))
+                    .px(px(11.))
+                    .py(px(6.))
+                    .child(render_blocks(blocks, depth + 1, t, streaming, t.text_muted))
+                    .into_any_element()
+            }
+        }
         MdBlock::ListItem {
             depth: d,
             marker,

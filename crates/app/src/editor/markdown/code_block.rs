@@ -61,7 +61,9 @@ fn code_scroll(hash: u64) -> std::rc::Rc<CodeScroll> {
 /// 圆角框 + 语法高亮 + 横向滚动。
 pub(crate) fn render_code_block_doc(lang: &str, code: &str, t: &Theme) -> gpui::AnyElement {
     let code = code.trim_end_matches('\n');
-    let body_bg = crate::appearance::theme::mix_rgb(t.bg, t.bg_panel, 0.92);
+    // Obsidian 代码块底色 = --background-primary-alt（明显深于正文底）；原
+    // 0.92 混色几乎隐形，提对比到 0.82，圆角对齐 --radius-m 8px 上下取 6
+    let body_bg = crate::appearance::theme::mix_rgb(t.bg, t.bg_panel, 0.82);
     let mut text = String::new();
     let mut highlights: Vec<(std::ops::Range<usize>, HighlightStyle)> = Vec::new();
     for (seg, c) in cached_highlight_segments(code, lang, t.dark).iter() {
@@ -82,12 +84,34 @@ pub(crate) fn render_code_block_doc(lang: &str, code: &str, t: &Theme) -> gpui::
     };
     let hash = hash_str(&format!("doc\0{lang}\0{code}"));
     let scroll = code_scroll(hash);
+    // Obsidian 阅读视图代码块 chrome：右上角复制图标钮（hover 变色），无
+    // 语言标签/边框（--code-background 即底色）；预览版一直可见（聊天区版
+    // 是 header 文本钮，形制不同）
+    let copy_code = code.to_string();
+    let copy_btn = div()
+        .absolute()
+        .top(px(6.))
+        .right(px(8.))
+        .id(SharedString::from(format!("md-code-copy-{hash:016x}")))
+        .cursor_pointer()
+        .rounded(px(5.))
+        .p(px(4.))
+        .bg(rgb(crate::appearance::theme::mix_rgb(
+            t.bg, t.bg_panel, 0.6,
+        )))
+        .child(crate::ui::icon_hover_hc(
+            "copy",
+            14.,
+            t.text_muted,
+            Some(t.text),
+        ))
+        .on_mouse_down(gpui::MouseButton::Left, move |_, _, cx| {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy_code.clone()));
+        });
     div()
         .relative()
         .w_full()
-        .border_1()
-        .border_color(rgb(t.border))
-        .rounded(px(8.))
+        .rounded(px(6.))
         .bg(rgb(body_bg))
         .overflow_hidden()
         .child(
@@ -116,6 +140,9 @@ pub(crate) fn render_code_block_doc(lang: &str, code: &str, t: &Theme) -> gpui::
         // 横向滑块：Scrollbar 必须套显式 absolute 细条（用户气泡/导航浮层
         // 的既有配方）——直接挂容器用其自带 Absolute+100% 布局在 gpui 0.2.2
         // 下测不出可见 thumb。内容不超宽时 Scrollbar 自隐藏，无需手动 gate。
+        // 复制钮也画在滚动容器之后：gpui 命中测试取最后绘制者，先画的
+        // absolute 钮会被后画的滚动容器吞掉点击
+        .child(copy_btn)
         .child(
             div()
                 .absolute()

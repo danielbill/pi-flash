@@ -67,13 +67,16 @@ pub(super) fn resolve_relative_image(url: &std::path::Path) -> std::path::PathBu
     url.to_path_buf()
 }
 
-/// 文档模式标题字号（Zed/GitHub 尺度，相对预览正文字号）。
+/// 文档模式标题字号 = Obsidian 默认主题标题阶梯（--h1-size..--h6-size，
+/// 本机 obsidian.asar 提取：1.802/1.602/1.424/1.266/1.125/1.0em；原
+/// Zed/GitHub 尺度 2.05/1.5/1.26/1.1/1.0 层次感不足且 h1 过大致孤字换行）。
 pub(super) fn doc_size_for_level(level: u8, base: f32) -> f32 {
     match level {
-        1 => base * 2.05,
-        2 => base * 1.5,
-        3 => base * 1.26,
-        4 => base * 1.1,
+        1 => base * 1.802,
+        2 => base * 1.602,
+        3 => base * 1.424,
+        4 => base * 1.266,
+        5 => base * 1.125,
         _ => base,
     }
 }
@@ -195,7 +198,7 @@ fn render_doc_item_inner(blocks: &[MdBlock], ix: usize, t: &Theme) -> AnyElement
     };
     // 本块的 mb 不在这里落：非末块由下一条目的 top 取用，末块弃用
     // （文档 pb(40) 兜底）——与整树版"末块 mb 无人消费"一致
-    let mt = block_margins(b).0;
+    let mt = doc_block_margins(b).0;
     let first = ix == 0;
     let last = ix + 1 == blocks.len();
     // 块间距 = max(前块 mb, 本块 mt)——整树版 render_blocks 的合并规则，
@@ -210,7 +213,7 @@ fn render_doc_item_inner(blocks: &[MdBlock], ix: usize, t: &Theme) -> AnyElement
     {
         3.
     } else {
-        block_margins(&blocks[ix - 1]).1.max(mt)
+        doc_block_margins(&blocks[ix - 1]).1.max(mt)
     };
     div()
         .w_full()

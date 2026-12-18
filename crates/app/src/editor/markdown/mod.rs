@@ -219,5 +219,5 @@ use self::cache::{cached_blocks, flex_span, literal_runs, render_oversize, strea
 pub(crate) use self::cache::{hash_bytes, hash_str, md_parse_probe};
 pub(crate) use self::runs::highlight;
 use self::runs::{
-    block_margins, render_blocks, runs_element, runs_text, size_for_level, sized_text,
+    doc_block_margins, render_blocks, runs_element, runs_text, size_for_level, sized_text,
 };

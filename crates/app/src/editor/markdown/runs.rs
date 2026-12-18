@@ -197,6 +197,26 @@ pub(super) fn block_margins(b: &MdBlock) -> (f32, f32) {
     }
 }
 
+/// 文档模式块间距 = Obsidian 阅读节奏（--p-spacing 1rem、
+/// --heading-spacing = p-spacing × 2.5，本机 asar 提取；原 pi-web 块间距
+/// 8px 级偏紧，是预览「壱息感不足」的主因之一）。聊天气泡继续用
+/// [`block_margins`]。
+pub(super) fn doc_block_margins(b: &MdBlock) -> (f32, f32) {
+    match b {
+        // 标题上方 2.5rem、下方回落 1rem（文档首块的 mt 由入口 pt(26) 叠加）
+        MdBlock::Heading { .. } => (40., 16.),
+        MdBlock::Paragraph { .. } => (0., 16.),
+        MdBlock::Code { .. } | MdBlock::Mermaid { .. } => (16., 16.),
+        MdBlock::Quote { .. } => (16., 16.),
+        // 列表内部节奏（li gap 3px）不变，只抬容器外距
+        MdBlock::ListItem { .. } => (8., 10.),
+        MdBlock::Table { .. } => (16., 16.),
+        MdBlock::Image { .. } => (16., 16.),
+        MdBlock::Math { .. } => (16., 16.),
+        MdBlock::Rule => (24., 24.),
+    }
+}
+
 pub(super) fn render_blocks(
     blocks: &[MdBlock],
     depth: usize,
