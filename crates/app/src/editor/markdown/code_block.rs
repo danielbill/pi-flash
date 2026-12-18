@@ -90,18 +90,18 @@ pub(crate) fn render_code_block_doc(lang: &str, code: &str, t: &Theme) -> gpui::
     let copy_code = code.to_string();
     let copy_btn = div()
         .absolute()
-        .top(px(6.))
-        .right(px(8.))
+        .top(px(crate::ui::tokens::space::SP3))
+        .right(px(crate::ui::tokens::space::SP4))
         .id(SharedString::from(format!("md-code-copy-{hash:016x}")))
         .cursor_pointer()
-        .rounded(px(5.))
-        .p(px(4.))
+        .rounded(px(crate::ui::tokens::radius::INLINE))
+        .p(px(crate::ui::tokens::space::SP2))
         .bg(rgb(crate::appearance::theme::mix_rgb(
             t.bg, t.bg_panel, 0.6,
         )))
         .child(crate::ui::icon_hover_hc(
             "copy",
-            14.,
+            crate::ui::tokens::icon::SM,
             t.text_muted,
             Some(t.text),
         ))
