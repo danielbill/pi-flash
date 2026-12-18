@@ -318,15 +318,15 @@ pub(crate) fn render_block(
         }
         MdBlock::Quote { blocks } => {
             if doc_mode() {
-                // 文档模式 = Obsidian 默认主题引用块（--blockquote-*）：左
-                // 侧 2px accent 竖线 + 主题 bg_subtle 微底色 + 文字全色——
-                // 用户 Obsidian 实测引用块有淡填充（非纯透明），层次介
-                // 于正文与代码块之间
+                // 文档模式 = Obsidian 引用块：左侧 2px accent 竖线 + 页面
+                // 底同色相降明度的淡底（用户主题实测 delta ≈ -3%，介于正
+                // 文与代码块之间；不用 bg_subtle——各主题 tint 色相独立，
+                // 紫灰页面上会发绿发脏）+ 文字全色
                 div()
                     .w_full()
                     .border_l_2()
                     .border_color(rgb(t.accent))
-                    .bg(rgba(t.bg_subtle))
+                    .bg(rgb(crate::appearance::theme::bg_step(t, 0.03)))
                     .pl(px(14.))
                     .py(px(2.))
                     .child(render_blocks(blocks, depth + 1, t, streaming, t.text))

@@ -81,6 +81,21 @@ pub fn rgba_a(rgb24: u32, alpha: f32) -> u32 {
     ((rgb24 & 0xffffff) << 8) | a
 }
 
+/// Obsidian 式背景色阶派生（obsidian.asar 提取机制：--code-background /
+/// blockquote 底色都是页面底（--background-primary）**同色相低幅度降明
+/// 度**的 base 阶梯——base-00 #fff → base-10 #fafafa（-1.6%）→ base-20
+/// #f6f6f6（-2.4%），只动明度不动色相）。PF 主题没有这组阶梯定义，面板
+/// 色 bg_panel / bg_subtle 色相独立于页面底（侧栏/淡墨 tint），直接拿来
+/// 当阅读底色会混出灰蓝脏色——md 预览从当前主题 bg 就地派生：light 向
+/// 黑混、dark 向白混，step = 混色比例。
+pub fn bg_step(t: &Theme, step: f32) -> u32 {
+    if t.dark {
+        mix_rgb(t.bg, 0xffffff, step)
+    } else {
+        mix_rgb(t.bg, 0x000000, step)
+    }
+}
+
 /// token 分析块 7 大类的固定类别色（系统提示词面板比例长条 + 信息块色点）。
 /// 中饱和中亮度：mist/default 浅底与 dark 深底下都可读；与主题 accent 无关
 /// （类别色要跨主题稳定，同一类永远同一颜色）。
