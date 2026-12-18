@@ -129,6 +129,11 @@ pub(crate) fn boot() {
             eprintln!("[startup] migrate: {line}");
         }
     }
+    // 防休眠（ZCode keepAwakeWhileRunning parity）：设置已开 → 主进程即刻持
+    // ES_CONTINUOUS|ES_SYSTEM_REQUIRED 请求，不等设置页首次开关（同 ZCode
+    // reconcile 启动语义）。off = 零 API 调用幂等。主线程调用（ES_CONTINUOUS
+    // 挂调用线程，主线程 = 进程生命周期最长线程）。
+    crate::services::keep_awake::set_enabled(crate::services::workspace::keep_awake());
 }
 
 // ---------------------------------------------------------------------------

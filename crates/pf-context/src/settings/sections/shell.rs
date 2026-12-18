@@ -47,6 +47,10 @@ pub struct Shell {
     /// "cmd"（pi-web parity 旧行为，doskey 历史不落盘）。非法值 validate 清掉。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub terminal_shell: Option<String>,
+    /// 防休眠（ZCode keepAwakeWhileRunning parity）：on = 运行期间阻止系统闲置
+    /// 休眠（ES_CONTINUOUS|ES_SYSTEM_REQUIRED；防不了合盖/手动睡眠）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub keep_awake: Option<bool>,
 }
 
 impl Section for Shell {
@@ -67,13 +71,19 @@ impl Section for Shell {
             .get("terminal_shell")
             .and_then(|v| v.as_str())
             .map(|s| s.to_string());
-        if autohide_icons.is_none() && sound.is_none() && terminal_shell.is_none() {
+        let keep_awake = map.get("keep_awake").and_then(|v| v.as_bool());
+        if autohide_icons.is_none()
+            && sound.is_none()
+            && terminal_shell.is_none()
+            && keep_awake.is_none()
+        {
             return None;
         }
         Some(Self {
             autohide_icons,
             sound,
             terminal_shell,
+            keep_awake,
         })
     }
 
@@ -86,6 +96,9 @@ impl Section for Shell {
         }
         if let Some(v) = &self.terminal_shell {
             map.insert("terminal_shell".into(), serde_json::Value::from(v.as_str()));
+        }
+        if let Some(v) = self.keep_awake {
+            map.insert("keep_awake".into(), serde_json::Value::from(v));
         }
     }
 }

@@ -69,6 +69,13 @@ pub(super) const TABLE: &[(&str, &str, &str, &str)] = &[
     ("settings.no_matching_fonts", "无匹配字体", "無符合字型", "No matching fonts"),
     ("settings.notification_sound", "提示音", "提示音", "Notification sound"),
     ("settings.sound_hint", "agent 运行结束播放系统提示音", "agent 執行結束播放系統提示音", "Play a system sound when the agent run finishes"),
+    ("settings.keep_awake_title", "防休眠", "防休眠", "Keep awake"),
+    (
+        "settings.keep_awake_hint",
+        "pi-flash 运行期间阻止系统闲置休眠（防不了合盖/手动睡眠）",
+        "pi-flash 執行期間阻止系統閒置休眠（防不了合蓋/手動睡眠）",
+        "Prevent idle sleep while pi-flash is running (lid close / manual sleep still applies)",
+    ),
     ("settings.load_time_window", "加载时间窗口", "載入時間範圍", "Load time window"),
     ("settings.load_window_hint", "加载最近几天内活跃的会话", "載入最近幾天內活躍的會話", "Load sessions active within the window"),
     ("settings.session_display_count", "会话显示数", "會話顯示數", "Session display count"),

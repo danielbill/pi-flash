@@ -72,6 +72,9 @@ pub struct AppSettings {
     pub send_mode: Option<String>,
     /// 终端窗口默认 shell——"powershell"（默认）/ "cmd"（设置-其他「终端窗口」）
     pub terminal_shell: Option<String>,
+    /// 防休眠（设置-其他「防休眠」）：on = 运行期间阻止系统闲置休眠
+    /// （ZCode keepAwakeWhileRunning parity；防不了合盖/手动睡眠）
+    pub keep_awake: Option<bool>,
     /// 044-0 模块设置（兼容视图字段）：当前生效值恒 Some（真源 = hub
     /// `subagents` section，写入口在 subagent_prefs）
     pub subagent_capacity: Option<u64>,
@@ -112,6 +115,7 @@ pub fn app_settings() -> AppSettings {
         chat_content_width: c.content_width,
         send_mode: c.send_mode.clone(),
         terminal_shell: sh.terminal_shell.clone(),
+        keep_awake: sh.keep_awake,
         subagent_capacity: Some(sub.capacity),
         subagent_enabled: Some(sub.enabled),
     }
@@ -182,11 +186,13 @@ pub fn save_app_settings(s: &AppSettings) {
     if cur.autohide_icons != s.autohide_icons
         || cur.sound != s.sound
         || cur.terminal_shell != s.terminal_shell
+        || cur.keep_awake != s.keep_awake
     {
         st.set::<Shell>(|sh| {
             sh.autohide_icons = s.autohide_icons;
             sh.sound = s.sound;
             sh.terminal_shell = s.terminal_shell.clone();
+            sh.keep_awake = s.keep_awake;
         });
     }
 }
@@ -236,6 +242,19 @@ pub fn terminal_shell_pref() -> &'static str {
 pub fn save_terminal_shell(pref: &str) {
     let mut s = app_settings();
     s.terminal_shell = Some(pref.to_string());
+    save_app_settings(&s);
+}
+
+/// 防休眠开关读取（设置-其他「防休眠」；默认 off——显式开启才阻止休眠）。
+pub fn keep_awake() -> bool {
+    app_settings().keep_awake.unwrap_or(false)
+}
+
+/// 防休眠开关写入（设置页 switch；API 生效由调用方同步调
+/// `services::keep_awake::set_enabled`——本函数只落盘）。
+pub fn save_keep_awake(on: bool) {
+    let mut s = app_settings();
+    s.keep_awake = Some(on);
     save_app_settings(&s);
 }
 

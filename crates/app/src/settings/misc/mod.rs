@@ -121,6 +121,30 @@ pub(crate) fn mc_misc_view(_chat: &mut Chat, weak: &gpui::WeakEntity<Chat>) -> g
         t,
     ));
 
+    // 防休眠 switch（ZCode keepAwakeWhileRunning parity）：on = 运行期间阻止
+    // 系统闲置休眠（防不了合盖/手动睡眠）。置于「提示音」上方（同为系统行为）
+    let awake_on = crate::services::workspace::keep_awake();
+    col = col.child(set_row(
+        tr("settings.keep_awake_title"),
+        tr("settings.keep_awake_hint"),
+        switch(
+            "misc-keep-awake",
+            awake_on,
+            {
+                let weak = weak.clone();
+                move |on, cx| {
+                    let _ = weak.update(cx, |_c, cx| {
+                        crate::services::workspace::save_keep_awake(on);
+                        crate::services::keep_awake::set_enabled(on);
+                        cx.notify();
+                    });
+                }
+            },
+            t,
+        ),
+        t,
+    ));
+
     // 提示音 switch（v60 从界面页挪入）
     let sound_on = crate::services::workspace::load_sound_pref();
     col = col.child(set_row(
