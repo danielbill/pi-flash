@@ -145,6 +145,103 @@ pub fn confirm(
         .into_any_element()
 }
 
+/// 锚定鼠标的确认弹层（危险高频动作专用，文件树/编辑区「删除」在用）:
+/// 卡片贴鼠标弹出——【取消】【确认】钮行贴卡顶、**取消钮中心正对鼠标**
+/// （2026-12 用户令：下意识连点必落取消，确认必须挪鼠标）；卡体其余
+/// 任意处按下 = 取消，卡外按下 = 层 dismiss = 取消；贴近视口右/下缘时
+/// 整卡夹回界内，任何落点都安全。Enter 同取消（删除确认的键盘安全默
+/// 认；居中版 [`confirm`] 仍 Enter=确认）。`anchor = None`（自动化等无
+/// 真实鼠标路径）退化居中走 [`confirm`]。两钮不走 `ui::button`（其
+/// on_mouse_down 不拦冒泡，卡体取消会随后赶到）——改用 `ui::button_base`
+/// 自挂 stop_propagation，确认钮永不被卡体取消吞掉（不依赖父子派发序）。
+/// 按钮行左对齐是对规范 §153「弹窗按钮右对齐」的故意偏离：行贴卡顶时
+/// 取消必须在光标落点上。
+pub fn confirm_anchored(
+    anchor: Option<(f32, f32)>,
+    vp: (f32, f32),
+    focus: &FocusHandle,
+    message: impl Into<SharedString>,
+    on_cancel: impl Fn(&mut Window, &mut App) + Clone + 'static,
+    on_confirm: impl Fn(&mut Window, &mut App) + Clone + 'static,
+) -> AnyElement {
+    let Some((ax, ay)) = anchor else {
+        return confirm(focus, message, on_cancel, on_confirm);
+    };
+    // 取消钮中心 ≈ 卡内 (40, 28)（p14 + Md 钮 h28/px12），反推卡左上角
+    // 后夹回视口；卡内容宽 max_w 380、高约 90–130，按上界余量夹。
+    const OFF_X: f32 = 40.;
+    const OFF_Y: f32 = 28.;
+    const EST_W: f32 = 396.;
+    const EST_H: f32 = 140.;
+    let left = (ax - OFF_X).clamp(8., (vp.0 - 8. - EST_W).max(8.));
+    let top = (ay - OFF_Y).clamp(8., (vp.1 - 8. - EST_H).max(8.));
+    let t = crate::appearance::theme::theme();
+    let cancel_click = on_cancel.clone();
+    let confirm_click = on_confirm.clone();
+    let card_cancel = on_cancel.clone();
+    let enter_cancel = on_cancel.clone();
+    let cancel_btn = crate::ui::button_base(
+        "confirm-cancel",
+        crate::ui::BtnSize::Md,
+        crate::ui::BtnVariant::Secondary,
+    )
+    .child(crate::i18n::tr("action.cancel"))
+    .on_mouse_down(MouseButton::Left, move |_, w, cx| {
+        cx.stop_propagation();
+        cancel_click(w, cx);
+    });
+    let confirm_btn = crate::ui::button_base(
+        "confirm-ok",
+        crate::ui::BtnSize::Md,
+        crate::ui::BtnVariant::Danger,
+    )
+    .child(crate::i18n::tr("action.confirm"))
+    .on_mouse_down(MouseButton::Left, move |_, w, cx| {
+        cx.stop_propagation();
+        confirm_click(w, cx);
+    });
+    layer(false, Some(focus), on_cancel)
+        .on_key_down(move |ev: &gpui::KeyDownEvent, w, cx| {
+            if ev.keystroke.key == "enter" {
+                enter_cancel(w, cx);
+            }
+        })
+        .child(
+            div()
+                .absolute()
+                .left(px(left))
+                .top(px(top))
+                .min_w(px(300.))
+                .max_w(px(380.))
+                .p(px(14.))
+                .bg(rgb(t.bg))
+                .border_1()
+                .border_color(rgba(crate::appearance::theme::danger_alpha(t, 0x73)))
+                .rounded(px(10.))
+                .shadow_lg()
+                .flex()
+                .flex_col()
+                .gap(px(12.))
+                // 卡体按下 = 取消（两钮自拦冒泡不受影响）——不套
+                // stop_click：「下意识连点」落卡内任何非钮处都是取消
+                .on_mouse_down(MouseButton::Left, move |_, w, cx| card_cancel(w, cx))
+                .child(
+                    div()
+                        .flex()
+                        .gap(px(6.))
+                        .child(cancel_btn)
+                        .child(confirm_btn),
+                )
+                .child(
+                    div()
+                        .text_size(crate::appearance::ui_size(12.5))
+                        .text_color(rgb(t.text))
+                        .child(message.into()),
+                ),
+        )
+        .into_any_element()
+}
+
 /// 规则 5：× 关闭钮。2026-12 用户令：几何同标题栏窗口控制钮标准
 /// （28×28、r CTRL(6)、icon LG 18，见 titlebar.rs WC_BTN），但 hover
 /// 不加红——中性 bg_hover + 提亮，供各弹窗右上角用。

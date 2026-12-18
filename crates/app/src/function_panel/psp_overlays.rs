@@ -118,6 +118,8 @@ pub(crate) fn psp_overlays(
         el = el.child(tree_delete_confirm(
             &paths,
             dirty_count,
+            chat.dlg.tree_confirm_anchor,
+            vp,
             &chat.dlg.dialog_focus,
             cx,
         ));

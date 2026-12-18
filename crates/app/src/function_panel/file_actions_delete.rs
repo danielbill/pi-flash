@@ -10,8 +10,15 @@ impl Chat {
     /// `disjoint_effective_entries_excluding_roots` 语义——动作对象集
     /// （[`Chat::tree_effective_sel`]，合并规则见 selection.rs）先剪掉被
     /// 标记祖先目录覆盖的子孙（删父已连带），再剔除项目根。右键折叠保证
-    /// 集合非空；兜底落菜单槽路径。
-    pub(crate) fn confirm_tree_delete_from_slot(&mut self, slot: PathBuf, cx: &mut Context<Self>) {
+    /// 集合非空；兜底落菜单槽路径。`anchor` = 触发时鼠标视口坐标（菜单
+    /// 项接线里抓 `window.mouse_position()`，确认浮层贴鼠标弹）；自动化
+    /// 等无鼠标路径传 None。
+    pub(crate) fn confirm_tree_delete_from_slot(
+        &mut self,
+        slot: PathBuf,
+        anchor: Option<(f32, f32)>,
+        cx: &mut Context<Self>,
+    ) {
         let mut targets = self.tree_effective_sel();
         // 「不可删的根」= 树根（2026-12-02 解绑：树上唯一整根是 tree_root）
         if let Some(root) = self.ws.tree_root.as_deref() {
@@ -21,15 +28,21 @@ impl Chat {
         if targets.is_empty() {
             targets.push(slot);
         }
-        self.confirm_tree_delete(targets, cx);
+        self.confirm_tree_delete(targets, anchor, cx);
     }
 
-    /// 「删除」第一步：挂统一确认浮层（overlay::confirm，居中）。单条入口
-    /// （自动化 op / psp 文件行）直接给定集合。
-    pub(crate) fn confirm_tree_delete(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+    /// 「删除」第一步：挂确认浮层（有锚点贴鼠标弹 + 取消钮正对光标，
+    /// 无锚点居中）。单条入口（自动化 op / psp 文件行）直接给定集合。
+    pub(crate) fn confirm_tree_delete(
+        &mut self,
+        paths: Vec<PathBuf>,
+        anchor: Option<(f32, f32)>,
+        cx: &mut Context<Self>,
+    ) {
         self.dlg.tree_menu = None;
         self.dlg.editor_menu = None;
         self.dlg.tree_confirm_del = Some(paths);
+        self.dlg.tree_confirm_anchor = anchor;
         cx.notify();
     }
 
@@ -43,6 +56,7 @@ impl Chat {
             return;
         };
         self.dlg.tree_confirm_del = None;
+        self.dlg.tree_confirm_anchor = None;
         for path in paths {
             self.tree_delete_commit(&path, cx);
         }

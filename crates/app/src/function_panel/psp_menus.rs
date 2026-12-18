@@ -122,17 +122,12 @@ pub(crate) fn editor_menu_layer(
                     move |c, cx| c.open_file_rename(path.clone(), false, true, cx)
                 },
             )),
-            crate::editor::kind::MenuAction::Delete => card.child(editor_item(
-                &weak,
-                "edm-del",
-                "trash",
-                tr("action.delete"),
-                true,
-                {
+            crate::editor::kind::MenuAction::Delete => {
+                card.child(editor_delete_item(&weak, "edm-del", tr("action.delete"), {
                     let path = path.clone();
-                    move |c, cx| c.confirm_tree_delete(vec![path.clone()], cx)
-                },
-            )),
+                    move |c, anchor, cx| c.confirm_tree_delete(vec![path.clone()], Some(anchor), cx)
+                }))
+            }
         };
     }
     layer.child(card).into_any_element()
@@ -324,6 +319,34 @@ fn editor_item(
         cx.stop_propagation();
         let _ = weak.update(cx, |c, cx| {
             apply(c, cx);
+            c.dlg.editor_menu = None;
+            cx.notify();
+        });
+    })
+}
+
+/// 编辑菜单删除项专用接线（tree_delete_item 同款）：先抓鼠标坐标作
+/// 确认浮层锚点（贴鼠标弹、取消钮正对光标），再走删除动作收编辑菜单。
+fn editor_delete_item(
+    weak: &gpui::WeakEntity<Chat>,
+    id: &str,
+    label: &str,
+    apply: impl Fn(&mut Chat, (f32, f32), &mut gpui::Context<Chat>) + 'static,
+) -> gpui::Stateful<gpui::Div> {
+    let weak = weak.clone();
+    menu_item(
+        SharedString::from(id.to_string()),
+        "trash",
+        label,
+        true,
+        false,
+    )
+    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+        cx.stop_propagation();
+        let mp = window.mouse_position();
+        let anchor = (f32::from(mp.x), f32::from(mp.y));
+        let _ = weak.update(cx, |c, cx| {
+            apply(c, anchor, cx);
             c.dlg.editor_menu = None;
             cx.notify();
         });

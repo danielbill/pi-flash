@@ -213,6 +213,7 @@ impl Chat {
                 status_mgr_menu: None,
                 tab_menu: None,
                 tree_confirm_del: None,
+                tree_confirm_anchor: None,
                 tree_del_error: None,
                 tree_deleting: Vec::new(),
                 status_toast: None,

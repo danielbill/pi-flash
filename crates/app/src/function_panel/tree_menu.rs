@@ -125,17 +125,17 @@ pub(crate) fn tree_menu_layer(
                             move |c, cx| c.open_file_rename(path.clone(), true, false, cx)
                         },
                     ))
-                    .child(tree_item(
+                    .child(tree_delete_item(
                         &weak,
                         "ftm-dir-del",
-                        "trash",
                         tr("action.delete"),
-                        true,
                         {
                             let path = path.clone();
                             // 021 多选：删除对象 = 合并规则剪枝后的整组
                             //（Zed disjoint_effective_entries 同款）
-                            move |c, cx| c.confirm_tree_delete_from_slot(path.clone(), cx)
+                            move |c, anchor, cx| {
+                                c.confirm_tree_delete_from_slot(path.clone(), Some(anchor), cx)
+                            }
                         },
                     ));
             }
@@ -281,16 +281,16 @@ pub(crate) fn tree_menu_layer(
                         move |c, cx| c.open_file_rename(path.clone(), false, false, cx)
                     },
                 ))
-                .child(tree_item(
+                .child(tree_delete_item(
                     &weak,
                     "ftm-file-del",
-                    "trash",
                     tr("action.delete"),
-                    true,
                     {
                         let path = path.clone();
                         // 021 多选：删除对象 = 合并规则剪枝后的整组（同目录菜单）
-                        move |c, cx| c.confirm_tree_delete_from_slot(path.clone(), cx)
+                        move |c, anchor, cx| {
+                            c.confirm_tree_delete_from_slot(path.clone(), Some(anchor), cx)
+                        }
                     },
                 ));
         }
@@ -303,6 +303,37 @@ pub(crate) fn tree_menu_layer(
 }
 
 /// 菜单项公共接线：点击 = 应用动作 + 收菜单（同 psp 菜单项语义）。
+/// 删除项专用接线（tree_exec_item 同款独立接线）：on_mouse_down 第二参
+/// 是 `&mut Window`，先抓 `window.mouse_position()` 作确认浮层锚点——
+/// 确认弹层贴鼠标弹、取消钮正对光标（2026-12 用户令：下意识连点必落
+/// 取消）；tree_item 的 apply 收不到 window，删除是唯一需要鼠标坐标的
+/// 菜单动作。
+fn tree_delete_item(
+    weak: &gpui::WeakEntity<Chat>,
+    id: &str,
+    label: &str,
+    apply: impl Fn(&mut Chat, (f32, f32), &mut gpui::Context<Chat>) + 'static,
+) -> gpui::Stateful<gpui::Div> {
+    let weak = weak.clone();
+    menu_item(
+        SharedString::from(id.to_string()),
+        "trash",
+        label,
+        true,
+        false,
+    )
+    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+        cx.stop_propagation();
+        let mp = window.mouse_position();
+        let anchor = (f32::from(mp.x), f32::from(mp.y));
+        let _ = weak.update(cx, |c, cx| {
+            apply(c, anchor, cx);
+            c.dlg.tree_menu = None;
+            cx.notify();
+        });
+    })
+}
+
 fn tree_item(
     weak: &gpui::WeakEntity<Chat>,
     id: &str,

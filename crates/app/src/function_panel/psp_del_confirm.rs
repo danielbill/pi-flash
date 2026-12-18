@@ -61,12 +61,16 @@ pub(crate) fn tree_del_error_layer(
         .into_any_element()
 }
 
-/// 删除确认：统一 overlay::confirm（自动居中 + 取消/确认两键）。021 多选：
+/// 删除确认：锚定鼠标的 overlay::confirm_anchored——贴鼠标弹、取消钮
+/// 正对光标、卡体按下=取消（2026-12 用户令：下意识连点必落取消，确认
+/// 必须挪鼠标）；`anchor=None`（自动化等无鼠标路径）退化居中。021 多选：
 /// `paths` = 待删集合（单条 = 单元素），N≥2 走计数文案（Zed
 /// build_removal_prompt 对多选同款一条提示盖全组）。
 pub(crate) fn tree_delete_confirm(
     paths: &[std::path::PathBuf],
     dirty_count: usize,
+    anchor: Option<(f32, f32)>,
+    vp: (f32, f32),
     focus: &gpui::FocusHandle,
     cx: &mut gpui::Context<Chat>,
 ) -> gpui::AnyElement {
@@ -93,12 +97,15 @@ pub(crate) fn tree_delete_confirm(
         ),
         (_, false) => crate::i18n::tf("tree.delete_confirm_multi", &[("n", n.to_string())]),
     };
-    crate::ui::overlay::confirm(
+    crate::ui::overlay::confirm_anchored(
+        anchor,
+        vp,
         focus,
         message,
         move |_w, cx| {
             let _ = weak_cancel.update(cx, |c, cx| {
                 c.dlg.tree_confirm_del = None;
+                c.dlg.tree_confirm_anchor = None;
                 cx.notify();
             });
         },

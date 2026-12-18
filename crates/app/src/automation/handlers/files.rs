@@ -160,7 +160,7 @@ pub(super) fn dispatch(
                 return Err(not_found(format!("文件不存在: {}", path.display())));
             }
             chat.tree_right_select(&path);
-            chat.confirm_tree_delete_from_slot(path, cx);
+            chat.confirm_tree_delete_from_slot(path, None, cx);
             ok()
         }
         // 删除确认浮层的「确认」（与确认按钮同一方法）：清槽 + 投递后台
