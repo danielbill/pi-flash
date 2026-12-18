@@ -220,22 +220,19 @@ fn render_doc_item_inner(blocks: &[MdBlock], ix: usize, t: &Theme) -> AnyElement
         .flex()
         .pt(px(top))
         .when(last, |d| d.pb(px(40.)))
-        .child(flex_span(4., Some(20.)))
-        // 内容段必须显式 min_w(0)：flex 项的自动最小尺寸 = min-content，而
-        // gpui 的文本在 MinContent 下不折行（wrap_width = None，单行宽度），
-        // 于是 92% 段被撑到整段单行宽、正文永远不回行（右缘溢出）。min_w(0)
-        // 后段宽 = 字面 92/100 容器宽，StyledText 拿到 definite 宽自然折行
+        // 宽度固化（用户拍板）：左右各 40px 固定 padding、内容占满中间，
+        // 不再跟随 92/4/4 两侧留白带比例 + 会话内容宽度滑杆
+        //（chat_content_width）——阅读列宽稳定，不受聊天面板设置拖拽
+        .px(px(40.))
         .child(
-            flex_span(92., None)
+            div()
+                // flex 项自动最小尺寸 = min-content，gpui 文本在 MinContent
+                // 下不折行（wrap_width = None，单行宽度）——min_w(0) 后段宽
+                // = 容器宽，StyledText 拿到 definite 宽自然折行
                 .min_w(px(0.))
-                // 列宽封顶 = 会话内容宽度（设置-界面「会话内容宽度」滑杆，与
-                // 消息列/composer 同源同值）：面板宽于该值时 grow 饱和被 max_w
-                // 钳制、富余空间回流两侧留白带——阅读列与聊天列同心（Obsidian
-                // 可读行宽同型）；面板窄于该值时 92/4/4 比例照旧不受影响
-                .max_w(px(crate::services::workspace::chat_content_width()))
+                .flex_1()
                 .child(render_block(b, 1, t, false, t.text)),
         )
-        .child(flex_span(4., Some(20.)))
         .into_any_element()
 }
 

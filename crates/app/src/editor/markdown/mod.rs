@@ -215,7 +215,7 @@ mod runs;
 
 #[cfg(test)]
 use self::cache::parse_events;
-use self::cache::{cached_blocks, flex_span, literal_runs, render_oversize, stream_gate_blocks};
+use self::cache::{cached_blocks, literal_runs, render_oversize, stream_gate_blocks};
 pub(crate) use self::cache::{hash_bytes, hash_str, md_parse_probe};
 pub(crate) use self::runs::highlight;
 use self::runs::{
