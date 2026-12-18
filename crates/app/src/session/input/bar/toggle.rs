@@ -234,7 +234,7 @@ pub(crate) fn composer_bar(
                 .id("voice-input")
                 .flex_shrink_0()
                 // §5.2 图标按钮口径：方形槽 ib::MD、圆角 radius::INLINE、
-                // 内图标 icon::LG（18 与同排 attach-image 方钮同尺寸）
+                // 内图标 icon::XL（2026-12-18 用户令：比其他行内钮大一号）
                 .size(px(crate::ui::tokens::ib::MD))
                 .rounded(px(crate::ui::tokens::radius::INLINE))
                 .flex()
@@ -274,7 +274,7 @@ pub(crate) fn composer_bar(
                 )
                 .child(icon(
                     if active { "mic-audio-lines" } else { "mic" },
-                    crate::ui::tokens::icon::LG,
+                    crate::ui::tokens::icon::XL,
                     if active { t.accent } else { t.text_muted },
                 )),
         );
