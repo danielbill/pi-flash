@@ -291,23 +291,21 @@ pub(crate) fn render_block(
             // 原 1.35 偏松显矮）；Obsidian 标题无底部分隔线，去掉原
             // Zed/GitHub 形制的 h1/h2 border-b
             let head_lh = if doc && *level <= 2 { 1.2 } else { 1.3 };
+            // 字重对齐 Obsidian（--h1-weight 700 / h2-h6 600，asar 提取）。
+            // 注意容器 font_weight 传不进 runs（gpui 限制，见 base_style 注
+            // 释），runs_element 必须显式同传——此前 runs 固定 SEMIBOLD，
+            // h1 实际渲染 600 偏细
+            let head_weight = if doc && *level == 1 {
+                FontWeight::BOLD
+            } else {
+                FontWeight::SEMIBOLD
+            };
             div()
                 .w_full()
-                .font_weight(if doc && *level == 1 {
-                    FontWeight::BOLD
-                } else {
-                    FontWeight::SEMIBOLD
-                })
+                .font_weight(head_weight)
                 .text_size(px(text_size))
                 .line_height(relative(head_lh))
-                .child(runs_element(
-                    runs,
-                    t,
-                    size,
-                    head_lh,
-                    color,
-                    FontWeight::SEMIBOLD,
-                ))
+                .child(runs_element(runs, t, size, head_lh, color, head_weight))
                 .into_any_element()
         }
         MdBlock::Paragraph { runs } => paragraph_element(runs, t, color),
@@ -320,13 +318,15 @@ pub(crate) fn render_block(
         }
         MdBlock::Quote { blocks } => {
             if doc_mode() {
-                // 文档模式 = Obsidian 默认主题引用块（--blockquote-*，asar 提
-                // 取）：左侧 2px accent 竖线、背景透明、文字继承全色——原灰色
-                // 填充砖 + muted 字是「不像」的最大单一来源
+                // 文档模式 = Obsidian 默认主题引用块（--blockquote-*）：左
+                // 侧 2px accent 竖线 + 主题 bg_subtle 微底色 + 文字全色——
+                // 用户 Obsidian 实测引用块有淡填充（非纯透明），层次介
+                // 于正文与代码块之间
                 div()
                     .w_full()
                     .border_l_2()
                     .border_color(rgb(t.accent))
+                    .bg(rgba(t.bg_subtle))
                     .pl(px(14.))
                     .py(px(2.))
                     .child(render_blocks(blocks, depth + 1, t, streaming, t.text))

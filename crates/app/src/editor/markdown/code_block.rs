@@ -61,9 +61,10 @@ fn code_scroll(hash: u64) -> std::rc::Rc<CodeScroll> {
 /// 圆角框 + 语法高亮 + 横向滚动。
 pub(crate) fn render_code_block_doc(lang: &str, code: &str, t: &Theme) -> gpui::AnyElement {
     let code = code.trim_end_matches('\n');
-    // Obsidian 代码块底色 = --background-primary-alt（明显深于正文底）；原
-    // 0.92 混色几乎隐形，提对比到 0.82，圆角对齐 --radius-m 8px 上下取 6
-    let body_bg = crate::appearance::theme::mix_rgb(t.bg, t.bg_panel, 0.82);
+    // Obsidian 代码块底色 = --background-primary-alt（主题原生面板色，明
+    // 显深于正文底；mix 语义是首参权重，mix(bg, panel, 0.82) 实际 82% 是
+    // 页面底色，肉眼不可见——直接用 bg_panel）
+    let body_bg = t.bg_panel;
     let mut text = String::new();
     let mut highlights: Vec<(std::ops::Range<usize>, HighlightStyle)> = Vec::new();
     for (seg, c) in cached_highlight_segments(code, lang, t.dark).iter() {
@@ -96,9 +97,7 @@ pub(crate) fn render_code_block_doc(lang: &str, code: &str, t: &Theme) -> gpui::
         .cursor_pointer()
         .rounded(px(crate::ui::tokens::radius::INLINE))
         .p(px(crate::ui::tokens::space::SP2))
-        .bg(rgb(crate::appearance::theme::mix_rgb(
-            t.bg, t.bg_panel, 0.6,
-        )))
+        .bg(rgba(crate::appearance::theme::rgba_a(t.bg, 0.8)))
         .child(crate::ui::icon_hover_hc(
             "copy",
             crate::ui::tokens::icon::SM,
