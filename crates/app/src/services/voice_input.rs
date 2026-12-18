@@ -13,20 +13,13 @@
 
 use std::sync::OnceLock;
 
-/// 检测结果快照（OnceLock 缓存）。
-pub(crate) struct VoiceInputAvail {
-    /// 五信号 + 附加全绿：输入面板露出 mic 钮
-    pub available: bool,
-    /// Win10 1709+（16299–19045）：旧听写 scratchpad，UI/体验降级
-    pub win10_legacy: bool,
-    /// 在线语音识别未开（软信号：按 Win+H 系统自弹 consent 引导，属预期，
-    /// 不作为隐藏入口的门槛——见设计文档「入口与交互」）
-    pub online_speech_off: bool,
-}
-
-pub(crate) fn detect() -> &'static VoiceInputAvail {
-    static CACHE: OnceLock<VoiceInputAvail> = OnceLock::new();
-    CACHE.get_or_init(detect_now)
+/// 检测结果直接给 bool（OnceLock 缓存）。曾带 win10_legacy /
+/// online_speech_off 两个信息字段，无消费者（YAGNI 已删）：Win10 降级
+/// 只是体验差异、在线识别未开系统自弹 consent 引导，都不影响入口，
+/// 需要时再加回。
+pub(crate) fn detect() -> bool {
+    static CACHE: OnceLock<bool> = OnceLock::new();
+    *CACHE.get_or_init(detect_now)
 }
 
 // ---------------------------------------------------------------------------
@@ -42,12 +35,8 @@ pub(crate) fn send_win_h() {
 pub(crate) fn send_win_h() {}
 
 #[cfg(not(windows))]
-fn detect_now() -> VoiceInputAvail {
-    VoiceInputAvail {
-        available: false,
-        win10_legacy: false,
-        online_speech_off: false,
-    }
+fn detect_now() -> bool {
+    false
 }
 
 // ---------------------------------------------------------------------------
@@ -55,42 +44,30 @@ fn detect_now() -> VoiceInputAvail {
 // ---------------------------------------------------------------------------
 
 #[cfg(windows)]
-fn detect_now() -> VoiceInputAvail {
-    let (os_gate, win10_legacy) = os_gate();
-    let n_edition_ok = n_edition_ok();
-    let online_speech_off = online_speech_on().map(|on| !on).unwrap_or(true);
-    let avail = os_gate
+fn detect_now() -> bool {
+    // 五信号 + 附加（版本门/组件锚点/麦克风权限/语言支持 + N 版 Media
+    // Foundation + 提权拦截）。在线识别开关（OnlineSpeechPrivacy）是软
+    // 信号——未开时按 Win+H 系统自弹 consent 引导，属预期，不拦入口。
+    os_gate()
         && component_anchor()
         && mic_allowed()
         && lang_supported_installed()
-        && n_edition_ok
-        && !elevated();
-    VoiceInputAvail {
-        available: avail,
-        win10_legacy: avail && win10_legacy,
-        online_speech_off: avail && online_speech_off,
-    }
+        && n_edition_ok()
+        && !elevated()
 }
 
 /// 版本门：HKLM CurrentVersion!CurrentBuildNumber。
-/// Win11 ≥22000 → Voice Typing；Win10 16299–19045 → 旧听写；其余 → 无。
+/// Win11 ≥22000 → Voice Typing；Win10 16299–19045 → 旧听写降级可用；
+/// 其余 → 无。
 #[cfg(windows)]
-fn os_gate() -> (bool, bool) {
-    let Some(build) = reg_read_string(
+fn os_gate() -> bool {
+    reg_read_string(
         hklm(),
         r"SOFTWARE\Microsoft\Windows NT\CurrentVersion",
         "CurrentBuildNumber",
     )
-    .and_then(|s| s.trim().parse::<u32>().ok()) else {
-        return (false, false);
-    };
-    if build >= 22_000 {
-        (true, false)
-    } else if (16_299..=19_045).contains(&build) {
-        (true, true)
-    } else {
-        (false, false)
-    }
+    .and_then(|s| s.trim().parse::<u32>().ok())
+    .is_some_and(|b| b >= 22_000 || (16_299..=19_045).contains(&b))
 }
 
 /// 组件锚点：%WINDIR%\SystemApps\*\TextInputHost.exe（voice typing UI 宿主，
@@ -125,18 +102,6 @@ fn mic_allowed() -> bool {
         "Value",
     )
     .is_some_and(|v| v.trim().eq_ignore_ascii_case("Allow"))
-}
-
-/// 在线语音识别开关：OnlineSpeechPrivacy!HasAccepted == 1。新装机键缺失
-/// = 默认关（26H2 实测）；关着时按 Win+H 系统自弹引导，属预期。
-#[cfg(windows)]
-fn online_speech_on() -> Option<bool> {
-    reg_read_u32(
-        hkcu(),
-        r"Software\Microsoft\Speech_OneCore\Settings\OnlineSpeechPrivacy",
-        "HasAccepted",
-    )
-    .map(|v| v == 1)
 }
 
 /// 语言支持：用户已装载语言（Control Panel\International\User Profile 子键
@@ -248,33 +213,6 @@ fn reg_read_string(
         len *= 2;
     }
     None
-}
-
-/// 读 REG_DWORD。
-#[cfg(windows)]
-fn reg_read_u32(
-    hkey: windows::Win32::System::Registry::HKEY,
-    subkey: &str,
-    value: &str,
-) -> Option<u32> {
-    use windows::Win32::System::Registry::{REG_VALUE_TYPE, RRF_RT_REG_DWORD, RegGetValueW};
-
-    let (subkey_w, value_w) = (to_wide(subkey), to_wide(value));
-    let mut out: u32 = 0;
-    let mut len: u32 = 4;
-    let mut ty = REG_VALUE_TYPE(0);
-    let err = unsafe {
-        RegGetValueW(
-            hkey,
-            windows::core::PCWSTR(subkey_w.as_ptr()),
-            windows::core::PCWSTR(value_w.as_ptr()),
-            RRF_RT_REG_DWORD,
-            Some(std::ptr::addr_of_mut!(ty)),
-            Some(std::ptr::addr_of_mut!(out).cast()),
-            Some(&mut len),
-        )
-    };
-    err.is_ok().then_some(out)
 }
 
 /// 枚举子键名（RegEnumKeyExW 逐个直到 ERROR_NO_MORE_ITEMS=259）。

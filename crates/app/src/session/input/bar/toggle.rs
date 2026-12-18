@@ -227,7 +227,7 @@ pub(crate) fn composer_bar(
     // 发键那一刻的前台焦点，顺序不能反（设计文档前置 spike 之一）。在线
     // 识别未开时按 Win+H 系统自弹 consent 引导，属预期。
     #[cfg(windows)]
-    if !task_form && !locked && crate::services::voice_input::detect().available {
+    if !task_form && !locked && crate::services::voice_input::detect() {
         let active = chat.composer.voice_typing_active;
         right = right.child(
             div()
