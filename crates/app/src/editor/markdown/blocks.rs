@@ -387,12 +387,11 @@ pub(crate) fn render_block(
                 // 不随外层标题字号复利放大
                 .text_size(px(spec.size))
                 .line_height(relative(1.7))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(rgb(crate::appearance::theme::mix_rgb(
-                    t.accent,
-                    t.text_muted,
-                    0.72,
-                )));
+                // marker 样式 = Obsidian 默认 app.css：ol/ul li::marker 只设
+                // color: var(--list-marker-color)（= text-faint，asar 提取），
+                // 无字重规则 = 正常粗细；accent 渗色/SEMIBOLD 均为臆造，
+                // 用户拍板去之
+                .text_color(rgb(t.text_faint));
             let marker_el: AnyElement = match task {
                 // c12: 任务项 marker = 14px 复选框（选中 = accent 10% 淡底 +
                 // 55% 边框 + accent 对勾，pi-web :checked 规则）；top:0.35em
@@ -443,11 +442,9 @@ pub(crate) fn render_block(
                             .mt(px(((first_line - dot) / 2.).max(0.)))
                             .size(px(dot))
                             .rounded(px(dot / 2.))
-                            .bg(rgb(crate::appearance::theme::mix_rgb(
-                                t.accent,
-                                t.text_muted,
-                                0.72,
-                            ))),
+                            // 圆点色 = --list-marker-color = text-faint（同上，
+                            // --list-bullet-border: none，无 accent）
+                            .bg(rgb(t.text_faint)),
                     )
                     .into_any_element()
                 }
@@ -455,18 +452,21 @@ pub(crate) fn render_block(
                     .child(SharedString::from(marker.clone()))
                     .into_any_element(),
             };
-            // 文档态缩进 = Obsidian --list-indent 2.25em/层（asar 提取）：
-            // 顶层列表整层也缩进（用户截图：编号离页面左缘明显有空隙），
-            // 嵌套每层再叠 2.25em；聊天态维持 pi-web 22px/层（顶层贴边，
+            // 文档态缩进 = Obsidian .markdown-rendered ol/ul{padding-inline-
+            // start: 0} + li{margin-inline-start: var(--list-indent) 2.25em}
+            // （asar 提取）：文字列起点 = (d+1)×2.25em，嵌套每层再叠；marker
+            // 是 outside，贴文字列左缘——槽叠进缩进带内 = pl = 总缩进 - 槽宽，
+            // 槽右缘钉在缩进位置。聊天态维持 pi-web 22px/层（顶层贴边，
             // 气泡内空间小，不跟 Obsidian）
-            let layer_indent = if doc_mode() {
-                (spec.size * 2.25).max(40.)
+            let li_pl = if doc_mode() {
+                let indent_total = (spec.size * 2.25).max(40.);
+                ((*d as f32 + 1.) * indent_total - slot_w).max(0.)
             } else {
-                22.
+                *d as f32 * 22.
             };
             div()
                 .flex()
-                .pl(px((*d as f32 + 1.) * layer_indent))
+                .pl(px(li_pl))
                 .child(marker_el)
                 .child(
                     div()
