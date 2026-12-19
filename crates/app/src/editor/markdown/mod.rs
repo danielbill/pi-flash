@@ -3,7 +3,7 @@
 //! structure). Streaming-friendly: whole-message re-render.
 //!
 //! pi-web 规格（app/globals.css + MermaidBlock.tsx CodeBlock）：
-//! - 正文 14px / line-height 1.7；块间距 = CSS margin 折叠 max(mb, mt)，
+//! - 正文 14px / line-height 1.5（--line-height-normal）；块间距 = CSS margin 折叠 max(mb, mt)，
 //!   末块不挂 mb（p:last-child 同效）
 //! - 标题 600 字重、h1 1.16em / h2 1.08em / h3 0.98em 88% 混色
 //! - strong = 700 + 88% 混 accent；em = muted；marker = accent 72% 混 muted

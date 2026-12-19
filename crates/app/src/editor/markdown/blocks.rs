@@ -150,7 +150,7 @@ fn render_table(head: &[Vec<Run>], rows: &[Vec<Vec<Run>>], t: &Theme) -> gpui::A
                     cell,
                     t,
                     BASE,
-                    1.7,
+                    1.5,
                     crate::appearance::theme::mix_rgb(t.text, t.text_muted, 0.88),
                     FontWeight::SEMIBOLD,
                 ))
@@ -178,7 +178,7 @@ fn render_table(head: &[Vec<Run>], rows: &[Vec<Vec<Run>>], t: &Theme) -> gpui::A
                 }
                 if let Some(cell) = row.get(ci) {
                     cell_el =
-                        cell_el.child(sized_text(cell, t, 13., 1.7, t.text, FontWeight::NORMAL));
+                        cell_el.child(sized_text(cell, t, 13., 1.5, t.text, FontWeight::NORMAL));
                 }
                 line = line.child(cell_el);
             }
@@ -216,7 +216,9 @@ fn paragraph_element(runs: &[Run], t: &Theme, color: u32) -> AnyElement {
         .iter()
         .any(|r| matches!(r.style, Style::Code | Style::Math | Style::DisplayMath));
     if !rich {
-        return sized_text(runs, t, BASE, 1.7, color, FontWeight::NORMAL);
+        // 行距 = --line-height-normal 1.5（asar 提取；原 1.7 是臆造值，
+        // 用户实测与 Obsidian 行距差一档，整页发松）
+        return sized_text(runs, t, BASE, 1.5, color, FontWeight::NORMAL);
     }
     let flush = |row: gpui::Div, tr: &mut Vec<Run>, t: &Theme, color: u32| -> gpui::Div {
         if !tr.is_empty() {
@@ -225,7 +227,7 @@ fn paragraph_element(runs: &[Run], t: &Theme, color: u32) -> AnyElement {
                 &taken,
                 t,
                 BASE,
-                1.7,
+                1.5,
                 color,
                 FontWeight::NORMAL,
             )));
@@ -287,10 +289,15 @@ pub(crate) fn render_block(
                 t.text
             };
             let text_size = if doc { size } else { spec.size + (size - BASE) };
-            // 标题行高（Obsidian --h1/h2-line-height 1.2、--h3 1.3，asar 提取；
-            // 原 1.35 偏松显矮）；Obsidian 标题无底部分隔线，去掉原
-            // Zed/GitHub 形制的 h1/h2 border-b
-            let head_lh = if doc && *level <= 2 { 1.2 } else { 1.3 };
+            // 标题行高（Obsidian h1/h2 1.2、h3 1.3、h4 1.4、h5/h6 1.5，
+            // asar 提取；原 1.35 偏松显矮）；Obsidian 标题无底部分隔线，
+            // 去掉原 Zed/GitHub 形制的 h1/h2 border-b
+            let head_lh = match level {
+                1 | 2 => 1.2,
+                3 => 1.3,
+                4 => 1.4,
+                _ => 1.5,
+            };
             // 字重对齐 Obsidian（--h1-weight 700 / h2-h6 600，asar 提取）。
             // 注意容器 font_weight 传不进 runs（gpui 限制，见 base_style 注
             // 释），runs_element 必须显式同传——此前 runs 固定 SEMIBOLD，
@@ -367,11 +374,12 @@ pub(crate) fn render_block(
             // 出内容缘
             // items_start（非 center）：pi-web outside marker 与内容第一行
             // 对齐——多行 item 时圆点/勾选框必须钉在首行，垂直居中会漂到
-            // 整条 item 中间；行盒 = 1.7×字号，文本 marker（"1."）行盒同高
+            // 整条 item 中间；行盒 = 1.5×字号（--line-height-normal），文本
+            // marker（"1."）行盒同高
             // 自然落首行
             let spec = active_md_spec();
             // 槽宽 em 相对（GitHub ol{padding-left:2em} / Obsidian 同制）：
-            // 24px 是 1.7em@14 的设计稿基准值，floor 保小字号不缩。em 制后
+            // 24px 是 1.7em@14 的历史设计稿基准值，floor 保小字号不缩。em 制后
             // 圆点/勾选框/编号共用同一槽宽，两类列表正文列恒一致
             let slot_w = (spec.size * 1.7).max(24.);
             let slot = div()
@@ -386,7 +394,7 @@ pub(crate) fn render_block(
                 // 字体大小设置.md「list mark = 设置值」；绝对差换算下
                 // 不随外层标题字号复利放大
                 .text_size(px(spec.size))
-                .line_height(relative(1.7))
+                .line_height(relative(1.5))
                 // marker 样式 = Obsidian 默认 app.css：ol/ul li::marker 只设
                 // color: var(--list-marker-color)（= text-faint，asar 提取），
                 // 无字重规则 = 正常粗细；accent 渗色/SEMIBOLD 均为臆造，
@@ -436,7 +444,7 @@ pub(crate) fn render_block(
                 // 圆点同为定值不随字号），预览/会话观感一致
                 None if marker == "•" => {
                     let dot = ((0.45 * spec.size).round()).min(6.);
-                    let first_line = 1.7 * spec.size;
+                    let first_line = 1.5 * spec.size;
                     slot.child(
                         div()
                             .mt(px(((first_line - dot) / 2.).max(0.)))
@@ -472,8 +480,7 @@ pub(crate) fn render_block(
                     div()
                         .flex_1()
                         .min_w_0()
-                        .child(paragraph_element(runs, t, t.text)),
-                )
+                        .child(paragraph_element(runs, t, t.text)),                )
                 .into_any_element()
         }
         MdBlock::Table { head, rows } => render_table(head, rows, t).into_any_element(),
