@@ -743,3 +743,47 @@ fn table_guard_leaves_fenced_code_alone() {
         std::borrow::Cow::Borrowed(_)
     ));
 }
+
+/// 引用块边界（用户笔记 PCB高阶技术格局 复现）：围栏代码块之后的
+/// h2 + ordered list 不允许被吞进前文 Quote（一旦吞入，整段会套上
+/// 引用块的灰底 + accent 竖线，用户看到的「标题缩进编号列 + 莫名灰底」
+/// 即此）。Quote 必须在第 6 行单行引用后立刻闭合。
+#[test]
+fn quote_boundary_after_fence_and_heading_list() {
+    let src = concat!(
+        "# 标题\n\n",
+        "> 数据口径：单行引用。\n\n",
+        "```\n高阶PCB技术格局\n│\n├── 深南电路\n```\n\n",
+        "## 读图要点\n\n",
+        "1. **台系通吃前两级**：HDI前五4家台湾\n",
+        "2. **鹏鼎唯一横跨**：HDI前五\n",
+        "3. **广合的位置**：HDI→SLP过渡带\n",
+    );
+    let blocks = parse(src);
+    // 顶层块序列：Heading(1) Quote Code Heading(2) ListItem×3 —— 不许有
+    // Quote 把 Heading/ListItem 吞进去
+    let kinds: Vec<&str> = blocks
+        .iter()
+        .map(|b| match b {
+            MdBlock::Heading { .. } => "heading",
+            MdBlock::Quote { .. } => "quote",
+            MdBlock::Code { .. } => "code",
+            MdBlock::ListItem { .. } => "li",
+            _ => "other",
+        })
+        .collect();
+    assert_eq!(
+        kinds,
+        vec!["heading", "quote", "code", "heading", "li", "li", "li"]
+    );
+    // Quote 内部只有单行段落，不许有 li
+    match &blocks[1] {
+        MdBlock::Quote { blocks: inner } => {
+            assert!(
+                inner.iter().all(|b| matches!(b, MdBlock::Paragraph { .. })),
+                "quote 内混入非段落块: {kinds:?}"
+            );
+        }
+        _ => panic!("第二个块应为 Quote"),
+    }
+}

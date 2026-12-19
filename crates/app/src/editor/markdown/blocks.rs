@@ -318,14 +318,14 @@ pub(crate) fn render_block(
         }
         MdBlock::Quote { blocks } => {
             if doc_mode() {
-                // 文档模式 = Obsidian 引用块（用户主题实测）：左侧 3px
-                // accent 竖线（--blockquote-border-thickness，用户主题
-                // 3px）+ 页面底同族淡底（bg_step 灰阶掺 accent）+ 文字全色
+                // 文档模式 = Obsidian 引用块（AnuPpuccin theme.css 实测）：
+                // 透明底！只有左侧 3px accent 竖线（
+                // --blockquote-border-thickness，用户主题 3px）+ padding；
+                // 「紫味」来自页面底色本身，引用块不再叠底色
                 div()
                     .w_full()
                     .border_l_3()
                     .border_color(rgb(t.accent))
-                    .bg(rgb(crate::appearance::theme::bg_step(t, 0.03)))
                     .pl(px(14.))
                     .py(px(2.))
                     .child(render_blocks(blocks, depth + 1, t, streaming, t.text))
