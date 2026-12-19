@@ -142,7 +142,9 @@ test("系统提示节：加回 finishing_work，文案对齐 zcode Finishing wor
 	assert.match(text, /avoid stopping while work the user asked for is still owed/);
 	assert.match(text, /suspend-with-alarm/, "pi 后台任务挂起语义");
 	assert.match(text, /wake notification already includes the last 50 lines/);
+	assert.match(text, /Don't repeatedly check a running task's output/);
 	assert.doesNotMatch(text, /One look at a running task's output/);
+	assert.doesNotMatch(text, /\b(minute|seconds?|60s)\b/i, "查看间隔不外露给模型");
 	assert.match(text, /wake|notification/i);
 	assert.doesNotMatch(text, /teaching note|tick/i);
 	// 幂等：同一 event 重调文本不变（pi sections diff 零成本）
@@ -264,8 +266,9 @@ test("tool_call 钩子：有后台任务在跑时 sleep 拦文案只教结束回
 	}
 });
 
-test("tool_call 钩子：读在跑任务输出算轮询，首次即 block+terminate（回执已附尾巴，不再给首查额度）", async () => {
+test("tool_call 钩子：运行中查看输出有 1 分钟间隔锁（首查放行，1 分钟内再查停，满 1 分钟放行）", async () => {
 	const { dir, cleanup } = makeTmpDir();
+	const realNow = Date.now;
 	try {
 		const fake = mountFakePi();
 		const hook = fake.hooks.get("tool_call");
@@ -276,20 +279,41 @@ test("tool_call 钩子：读在跑任务输出算轮询，首次即 block+termin
 			cwd: dir,
 			sessionFile: join(dir, "sess.jsonl"),
 		});
-		const pollCmd = { toolName: "bash", input: { command: `tail -3 "${join(dir, `${taskId}.out`)}"` } };
+		const outPath = join(dir, `${taskId}.out`);
+		const pollCmd = { toolName: "bash", input: { command: `tail -3 "${outPath}"` } };
+		const readOut = { toolName: "read", input: { path: outPath, offset: 1, limit: 30 } };
+
+		let now = realNow();
+		Date.now = () => now;
+		assert.equal(hook(pollCmd, ctx), undefined, "第一次查看放行");
 		const blocked = hook(pollCmd, ctx) as { block?: boolean; reason?: string; terminate?: boolean };
-		assert.equal(blocked?.block, true, "运行中读输出即轮询，首击就拦");
+		assert.equal(blocked?.block, true, "1 分钟内再次查看被拦");
 		assert.equal(blocked?.terminate, true);
 		assert.equal(blocked.reason, "Blocked: polling a running task's output is not allowed.");
-		assert.doesNotMatch(blocked.reason ?? "", /turn|tick|note/i);
+		assert.doesNotMatch(blocked.reason ?? "", /minute|second|60|turn|tick|note/i, "不暴露间隔/不教学");
+
+		// bash 与 read 共用同一把锁
+		const blockedRead = hook(readOut, ctx) as { block?: boolean };
+		assert.equal(blockedRead?.block, true, "read 与 bash 共用锁");
+
+		now += 59_999;
+		const stillBlocked = hook(pollCmd, ctx) as { block?: boolean };
+		assert.equal(stillBlocked?.block, true, "差 1ms 仍拦");
+		now += 1;
+		assert.equal(hook(readOut, ctx), undefined, "满 1 分钟放行");
+		const blockedAgain = hook(pollCmd, ctx) as { block?: boolean };
+		assert.equal(blockedAgain?.block, true, "放行后重新计时");
+
+		Date.now = realNow;
 		fake.runner.stop(taskId);
 		await waitFor(() => fake.runner.registry.runningCount() === 0);
 	} finally {
+		Date.now = realNow;
 		cleanup();
 	}
 });
 
-test("tool_call 钩子：read 读在跑任务输出同封（read 盲区，会话 01a28b35）：首次即停", async () => {
+test("tool_call 钩子：read 读在跑任务输出共用间隔锁（首查放行，1 分钟内再查停）", async () => {
 	const { dir, cleanup } = makeTmpDir();
 	try {
 		const fake = mountFakePi();
@@ -303,8 +327,9 @@ test("tool_call 钩子：read 读在跑任务输出同封（read 盲区，会话
 		});
 		const outPath = join(dir, `${taskId}.out`);
 		const readOut = { toolName: "read", input: { path: outPath, offset: 1, limit: 30 } };
+		assert.equal(hook(readOut, ctx), undefined, "首次 read 输出放行");
 		const blocked = hook(readOut, ctx) as { block?: boolean; reason?: string; terminate?: boolean };
-		assert.equal(blocked?.block, true, "运行中 read 输出首击就拦");
+		assert.equal(blocked?.block, true, "1 分钟内再 read 被拦");
 		assert.equal(blocked?.terminate, true);
 		assert.equal(blocked.reason, "Blocked: polling a running task's output is not allowed.");
 

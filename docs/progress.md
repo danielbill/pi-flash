@@ -858,3 +858,8 @@
 
 - **拍板**：用户追问「提示信息呢？诱导 agent 查看的文案改了嘛？」——#27 关了首查闸，但 `backgroundReceipt` 还写 `To check interim output, use the read tool on that file path.`，与轮询闸直接矛盾。
 - **落地**：`tools.ts` 回执末句改为 `You will be notified when it completes, with the last 50 lines of output.`；`bash_bg_task` 描述同步「finished output (last 50 lines) is delivered in its completion notification」；测试与 README / 095-1 / 095-2 决策 #28 同步。
+
+## 2026-12-19 fix(pf-taskrunner)：运行中查看输出改为每任务 1 分钟间隔锁
+
+- **拍板**：一刀切不合理（用户要看/排错/长驻任务），但「只允许一次」也不接受——要杜绝反复检查进度的坏毛病；用户提议按 1 分钟间隔锁，且不告诉 agent 间隔。
+- **落地**：`constants.ts` 加 `OUTPUT_VIEW_LOCK_MS = 60_000`；`index.ts` 在 `tool_call` 钩子用 `lastOutputViewAt`（Map）做每任务查看锁：首查放行，距上次不足 60s 再查 `block + terminate`（`noopStopReason("poll")` 不变、不暴露秒数），满 60s 放行并刷新；bash 轮询与 `read` 输出共用锁，任务结算清理；`finishing-work.ts` 改为「不要反复查看运行中任务输出，重复查看会被拦」。测试覆盖首查放行/1 分钟内拦/差 1ms 拦/满 1 分钟放行/放行后重新计时/bash 与 read 共用锁；文档 095-1 / 095-2 决策 #29 / README 同步。

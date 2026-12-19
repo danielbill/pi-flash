@@ -21,6 +21,10 @@ export const OUTPUT_TAIL_MAX_BYTES = 256 * 1024;
 export const RECEIPT_TAIL_LINES = 50;
 export const RECEIPT_TAIL_MAX_BYTES = 64 * 1024;
 
+/** 运行中任务输出查看间隔锁（2026-12-19 用户拍板）：同一任务首次查看放行，
+ * 之后每隔 1 分钟才再放行一次；间隔不外露给模型（禁止文案不写秒数）。 */
+export const OUTPUT_VIEW_LOCK_MS = 60_000;
+
 /** 运行中 `updated` 行的最小落盘间隔（签名去重之上再压一层，台账恒 KB 级）。 */
 export const UPDATED_MIN_INTERVAL_MS = 2000;
 

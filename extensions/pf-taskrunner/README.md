@@ -67,7 +67,7 @@ bash 的 until 循环（会被自动转后台），并明确禁止「拆成小 s
 |---|---|---|
 | sleep 闸 | 首顶层元素是裸 `sleep N`，N ≥ 25 → block | **完全相同**（阈值/放行面/文案结构均照抄） |
 | bash 接管 | 前台等待默认 15s 后转后台（非拦截） | `auto_on_timeout` 等价物：到位就转后台，模型零感知 |
-| 空转闸 | 等待语境（有 running 任务）下，无信息增益单条命令（echo/true/pwd/date/短 sleep/exit…）或读在跑任务输出（带 taskId）→ **首次命中即 `block + terminate` 停模型**，无教学注 | 比 zcode 多一道硬停（zcode 实录同模型不空转；本仓模型顽固，不教学直接停） |
+| 空转闸 | 等待语境（有 running 任务）下，无信息增益单条命令（echo/true/pwd/date/短 sleep/exit…）→ 首击即 `block + terminate`；读在跑任务输出（bash 带 taskId 或 `read` 输出文件）有 1 分钟间隔锁：首查放行，1 分钟内再查即 `block + terminate`（间隔不告诉模型） | 比 zcode 多一道硬停（zcode 实录同模型不空转；本仓模型顽固，不教学直接停） |
 
 **两个数不能混**（2026-12-06 两轮复盘，真机各栽一次）：
 
@@ -80,7 +80,7 @@ bash 的 until 循环（会被自动转后台），并明确禁止「拆成小 s
   里 `bash capture.py`（**不带 timeout**）照样阻塞几分钟，闸根本没参手——这条
   死路是「参数级闸只能拦声明，拦不住模型不写参数」的最终证据。
 
-**空转闸（2026-12-16 定稿：不教学，命中即停模型）**：等待语境下 `classifyNoopTick` / `classifyRunningOutputPoll` 任一命中 → `{block: true, reason, terminate: true}`，首次即停，不再先教两次、不再按会话计梯子（旧 `NoopTickTracker`/`NOOP_TICK_BLOCK_AT`/教学注全删）。无 running 任务时的 echo 是正常输出，放行；`ls`/`grep`/`cat`/`git status` 等产生外部状态信息的命令与混了真工作的命令永不判。
+**空转闸（2026-12-16 定稿：不教学，命中即停模型；2026-12-19 查看间隔锁）**：等待语境下 `classifyNoopTick` 命中 → `{block: true, reason, terminate: true}`，首次即停，不再先教两次、不再按会话计梯子。读运行中任务输出（`classifyRunningOutputPoll` / `classifyRunningOutputRead`）不再是首击即停，而是每任务 1 分钟间隔锁：首次查看放行，距上次不足 1 分钟再查 `block + terminate`，满 1 分钟放行；同一任务 bash 与 read 共用锁，结算清理且读全量不受限；间隔不告知模型（禁止文案不含秒数）。无 running 任务时的 echo 是正常输出，放行；`ls`/`grep`/`git status` 等产生外部状态信息的命令与混了真工作的命令永不判。
 
 ## 收尾/结束回合系统提示节（`finishing_work`，对齐 zcode）
 

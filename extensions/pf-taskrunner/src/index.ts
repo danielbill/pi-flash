@@ -19,7 +19,7 @@
 
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
-import { DEFAULT_TASK_TIMEOUT_MS, EXTENSION_GRACE_MS } from "./constants.ts";
+import { DEFAULT_TASK_TIMEOUT_MS, EXTENSION_GRACE_MS, OUTPUT_VIEW_LOCK_MS } from "./constants.ts";
 import { registerBashOverride, type BashOverrideSdk } from "./bash-override.ts";
 import { TaskRunner } from "./runner.ts";
 import { isPosixShell, resolveShell } from "./shell.ts";
@@ -155,8 +155,19 @@ export default function pfTaskrunner(pi: ExtensionAPI): void {
 	let notifyStarted: ((snap: TaskSnapshot) => void) | null = null;
 	let notifyExtended: ((snap: TaskSnapshot) => void) | null = null;
 	let bashOverrideDone = false;
+	/** 运行中任务输出查看锁：taskId → 上次放行时间。首次放行，之后距上次
+	 * 不足 OUTPUT_VIEW_LOCK_MS 的查看一律 block + terminate（决策 #29）。
+	 * 间隔不告诉模型；任务结算即清。 */
+	const lastOutputViewAt = new Map<string, number>();
+	const allowOutputView = (taskId: string, now = Date.now()): boolean => {
+		const last = lastOutputViewAt.get(taskId);
+		if (last !== undefined && now - last < OUTPUT_VIEW_LOCK_MS) return false;
+		lastOutputViewAt.set(taskId, now);
+		return true;
+	};
 	const runner = new TaskRunner({
 		onSettled: (snap) => {
+			lastOutputViewAt.delete(snap.taskId);
 			notifySettled?.(snap);
 		},
 		// 095-2 决策 #16：变化点主动注入快照（派发 = 0→N 可见变化；session_start
@@ -238,8 +249,9 @@ export default function pfTaskrunner(pi: ExtensionAPI): void {
 	// zcode 实录（同模型无空转闸也从不空转）证明教学不是关键；教学注与长拦截
 	// 文案只是等待期上下文噪声（docs/模块设计/095-1 §4.5）。
 	// 2026-12-19：结算/超时唤醒回执已直接附末 50 行输出（readReceiptTail），
-	// 模型不再需要自己偷看；首查额度已撤，运行中任何 tail/cat/read 输出
-	// 首次即 block + terminate（决策 #26/#27）。
+	// 模型不需要自己偷看；但正常诊断/用户要求时看一次仍合理，所以不是一刀切：
+	// 运行中查看同一任务输出有 1 分钟间隔锁（首查放行，1 分钟内再查 block +
+	// terminate；间隔不告诉模型，决策 #29），任务结算后读全量不受限。
 	pi.on("tool_call", (event) => {
 		if (event.toolName === "bash") {
 			const command = (event.input as { command?: unknown } | undefined)?.command;
@@ -259,14 +271,17 @@ export default function pfTaskrunner(pi: ExtensionAPI): void {
 			// 无等待语境的 echo（正常输出/脚本片段）不是空转，不拦。
 			if (running.length === 0) return;
 			const tick = classifyNoopTick(command, { posixShell: posix });
-			const pollTaskId = tick ? null : classifyRunningOutputPoll(command, running, { posixShell: posix });
-			if (!tick && !pollTaskId) return;
-			// 空转/轮询命中：不教学，直接 block + terminate 停止模型（结束本回合，等唤醒）。
-			return { block: true, reason: noopStopReason(pollTaskId ? "poll" : "no-op"), terminate: true };
+			if (tick) {
+				// 空转命中：不教学，直接 block + terminate 停止模型（结束本回合，等唤醒）。
+				return { block: true, reason: noopStopReason("no-op"), terminate: true };
+			}
+			const pollTaskId = classifyRunningOutputPoll(command, running, { posixShell: posix });
+			if (!pollTaskId) return;
+			if (allowOutputView(pollTaskId)) return;
+			return { block: true, reason: noopStopReason("poll"), terminate: true };
 		}
 		// read 同封底（2026-12-18 会话 01a28b35：bash 闸拦得住，read 读在跑
-		// 任务 .out 泄漏 3 次）：运行中读输出文件也算轮询，首次即停；唤醒
-		// 回执自会带末 50 行输出（#26），不必自己 read。
+		// 任务 .out 泄漏 3 次）：与 bash 轮询共用同一把查看间隔锁。
 		if (event.toolName === "read") {
 			const running = runner.registry.running();
 			if (running.length === 0) return;
@@ -274,6 +289,7 @@ export default function pfTaskrunner(pi: ExtensionAPI): void {
 			if (typeof path !== "string") return;
 			const pollTaskId = classifyRunningOutputRead(path, running);
 			if (!pollTaskId) return;
+			if (allowOutputView(pollTaskId)) return;
 			return { block: true, reason: noopStopReason("poll"), terminate: true };
 		}
 	});
