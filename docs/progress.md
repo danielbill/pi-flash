@@ -873,3 +873,8 @@
 
 - **拍板**：用户追问「内容为空为什么还让 agent 再读一次」——`completionContent` 的 `Read the output file above for the tail.` 回退句只会在空/缺失输出时触发，纯冗余。
 - **落地**：`notify.ts` 去掉该回退，无 tail 时只保留 `Output: <path>`；`test/notify.test.ts` 改为断言无 `Read the output file` 且保留路径；095-2 决策 #31。
+
+## 2026-12-19 fix(pf-taskrunner)：空输出明示 (no output)
+
+- **拍板**：用户追问「输出为空为什么不告诉 agent”；采纳建议：结算回执无 tail 时补 `(no output)`，超时延长唤醒补 `(no output so far)`。
+- **落地**：`notify.ts` 两个 content 的 tailBlock 在 outputPath 存在且 tail 为 null 时输出上述行；测试断言同步；095-2 决策 #32。

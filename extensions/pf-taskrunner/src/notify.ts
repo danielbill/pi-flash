@@ -44,9 +44,13 @@ export function completionContent(snap: TaskSnapshot, tail?: string | null): str
 		snap.durationMs > snap.timeoutMs
 			? ` Your ${fmtDuration(snap.timeoutMs)} timeout estimate was short (it ran ${fmtDuration(snap.durationMs)}); budget more next time.`
 			: "";
-	// 2026-12-19：尾巴直接进回执；无尾巴（空输出/文件缺失）时什么都不补，
-	// 不再叫模型去读一个空文件（用户追问：内容为空为何还让 agent 再读一次）。
-	const tailBlock = tail ? `\nLast ${RECEIPT_TAIL_LINES} lines of output:\n${tail}` : "";
+	// 2026-12-19：尾巴直接进回执；无尾巴（空输出/文件缺失）时明说 '(no output)'，
+	// 不让 agent 疑惑或去读空文件（用户追问：输出为空为什么不告诉 agent）。
+	const tailBlock = snap.outputPath
+		? tail
+			? `\nLast ${RECEIPT_TAIL_LINES} lines of output:\n${tail}`
+			: "\n(no output)"
+		: "";
 	return `Background task ${snap.taskId} ${snap.status}${exit}${dur}.${capNote}${estimateNote}${out}${tailBlock}`;
 }
 
@@ -71,8 +75,12 @@ export function extensionContent(snap: TaskSnapshot, now: number = Date.now(), t
 	const elapsed = Math.max(0, now - snap.startedAt);
 	const out = snap.outputPath ? `\nOutput: ${snap.outputPath}` : "";
 	// 超时唤醒正是要判断「卡死还是继续等」：把当前输出尾巴直接送到眼前，
-	// 不必为看一眼而发 tail/cat 轮询。
-	const tailBlock = tail ? `\nLast ${RECEIPT_TAIL_LINES} lines of output so far:\n${tail}` : "";
+	// 不必为看一眼而发 tail/cat 轮询；空输出明说 '(no output so far)'。
+	const tailBlock = snap.outputPath
+		? tail
+			? `\nLast ${RECEIPT_TAIL_LINES} lines of output so far:\n${tail}`
+			: "\n(no output so far)"
+		: "";
 	return (
 		`Background task ${snap.taskId} is still running: your ${fmtDuration(declared)} timeout estimate expired, so it was auto-extended once to a ${fmtDuration(cap)} hard cap (${fmtDuration(elapsed)} elapsed).` +
 		` That expiry only means the estimate was low — do not stop it just for that; it will very likely finish before the cap.` +

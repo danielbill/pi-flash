@@ -82,7 +82,7 @@ test("结算文案：带输出尾巴时直接附在回执里；空/缺失不叫�
 	const noTail = completionContent(snap({ status: "completed", exitCode: 0, durationMs: 1200 }), null);
 	assert.doesNotMatch(noTail, /Read the output file/);
 	assert.doesNotMatch(noTail, /Last 50 lines of output/);
-	assert.match(noTail, /Output: \/tmp\/out\.txt$/, "仍保留输出文件路径");
+	assert.match(noTail, /Output: \/tmp\/out\.txt\n\(no output\)$/);
 });
 
 test("延长时间唤醒文案：说清已自动延长 + 明禁 stop 重派 + 结束回合是最省力选项", () => {
@@ -100,7 +100,7 @@ test("延长时间唤醒文案：说清已自动延长 + 明禁 stop 重派 + �
 	assert.match(text, /rerun it bounded \(e\.g\. `timeout 60 <cmd>`\)/);
 	// 护栏 1：结束回合是最省力选项
 	assert.match(text, /nothing to answer here, you will be woken when it settles/);
-	assert.match(text, /\/tmp\/out\.txt/);
+	assert.match(text, /Output: \/tmp\/out\.txt\n\(no output so far\)$/);
 	const withTail = extensionContent(snap({ timeoutMs: 120_000, capMs: 600_000, startedAt: 1_000_000 }), 1_120_000, "waiting on download");
 	assert.match(withTail, /Last 50 lines of output so far:\nwaiting on download$/);
 });
