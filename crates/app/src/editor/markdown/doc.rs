@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::appearance::theme::Theme;
-use gpui::{AnyElement, ClickEvent, div, px, rgb};
+use gpui::{AnyElement, div, px, rgb};
 use std::path::PathBuf;
 
 /// 预览区 click（进源码）与拖拽手势的分界：down→up 位移不超过
@@ -296,8 +296,6 @@ pub(crate) fn render_preview_body(
     let base = abs.parent().map(|p| p.to_path_buf());
     let blocks_for_list = blocks.clone();
     let weak_preview = weak.clone();
-    let weak_click = weak.clone();
-    let click_path = path.to_path_buf();
     div()
         .id("md-preview")
         .relative()
@@ -312,35 +310,10 @@ pub(crate) fn render_preview_body(
         .flex()
         .flex_col()
         .bg(rgb(t.bg))
-        // 点预览区 = 进源码编辑（2026-10-16 用户拍板，Obsidian 同型）。流程
-        // 与 eye 按钮同款：只改 md_source + pending_focus_file（渲染帧消费
-        // 聚焦编辑器 + sync_live_decorations 对账）。挂 on_click（mouse-up）
-        // 而非 on_mouse_down：预览内链接在 mouse-up 才发，按下即切会把整棵
-        // 元素树换掉、链接点击丢失。链接与路径 code 块在自己 handler 里
-        // stop_propagation 不落此处（渲染器与聊天区共用，聊天无祖先点击
-        // 监听，行为不变）。
-        // **拖拽不切**：gpui 的 on_click 只要 down/up 都落在 hitbox 就发
-        // （div.rs 的 DRAG_THRESHOLD 只管 drag_listener 拖放，不拦
-        // click），按住拖动的手势 mouse-up 也被当成「点击」把整棵树换成
-        // 源码——预览正文是自绘 StyledText（无选区机制），用户在预览里
-        // 唯一的划选尝试落空后还被甩进源码态，观感即「选中文字 ctrl-c
-        // 复制不了」。所以 down→up 位移超过 CLICK_MAX_DRAG 视为拖拽，留
-        // 在预览态；genuine click（位移 ≤ 阈值）才进源码，Obsidian 阅读
-        // 视图同型（点一下才进编辑）。预览正文可选可复制是独立缺口
-        // （自绘渲染器无选区机制），不在本处
-        .on_click(move |ev, _, cx| {
-            let ClickEvent::Mouse(m) = ev else { return };
-            if !click_within_drag(m.down.position, m.up.position) {
-                return;
-            }
-            let _ = weak_click.update(cx, |c, cx| {
-                if let Some(ft) = c.ws.file_cache.get_mut(&click_path) {
-                    ft.md_source = true;
-                }
-                c.ws.pending_focus_file = Some(click_path.clone());
-                cx.notify();
-            });
-        })
+        // 2026-12-19 用户拍板：点预览区不再切回源码（进编辑改走 eye
+        // 按钮或双击 Ctrl）。原 on_click 切源码逻辑（含拖拽/真点区分
+        // click_within_drag）连同 weak_click 一并删除；链接与路径 code
+        // 块自身 handler 不受影响。
         // 082 三期：预览键盘滚动（绑定见 main.rs MdPreview 上下文）。
         // 方向键 = 3 行步进，翻页 = 85% 视口；Home/End 到首/尾
         .on_action(cx.listener(|this, _: &crate::PreviewUp, window, cx| {
