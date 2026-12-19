@@ -437,7 +437,8 @@ impl DirectWriteState {
                 continue;
             };
             let requested = font_weight.0 as i32;
-            let simulations = if requested >= 600 && font_face.GetWeight().0 < requested {
+            let simulations =
+                if requested >= 600 && unsafe { font_face.GetWeight().0 } < requested {
                 DWRITE_FONT_SIMULATIONS_BOLD
             } else {
                 DWRITE_FONT_SIMULATIONS_NONE
