@@ -357,7 +357,7 @@ mod tests {
         let mut buf = std::io::Cursor::new(Vec::new());
         {
             let mut w = zip::ZipWriter::new(&mut buf);
-            let opt: zip::write::FileOptions<'_, ()> = zip::write::FileOptions::default();
+            let opt = zip::write::SimpleFileOptions::default();
             for (name, body) in files {
                 w.start_file(*name, opt.clone()).unwrap();
                 std::io::Write::write_all(&mut w, body.as_bytes()).unwrap();
