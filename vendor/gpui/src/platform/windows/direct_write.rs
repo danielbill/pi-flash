@@ -32,6 +32,9 @@ struct FontInfo {
     features: IDWriteTypography,
     fallbacks: Option<IDWriteFontFallback>,
     is_system_font: bool,
+    /// 家族无真实 Bold 时：用 Regular 基础 face 排版 + 栅格期自绘合成粗体
+    /// （仿 Skia/Chromium fake bold，见 synthetic_bold_radius）
+    synthetic_bold: bool,
 }
 
 pub(crate) struct DirectWriteTextSystem(RwLock<DirectWriteState>);
@@ -74,6 +77,94 @@ struct FontIdentifier {
     /// Regular 与合成粗体必须分开缓存：此前键相同，两种 face 互相顶掉
     /// （谁后插入谁赢）→ 标题粗体整段变回 Regular（用户实测）
     simulations: i32,
+}
+
+/// 在家族里找无仿真的基础 face（用于合成粗体：排版按 Regular 走）
+fn find_regular_face(
+    fontset: &IDWriteFontSet,
+    family_name: &str,
+    font_style: FontStyle,
+) -> Option<IDWriteFontFace3> {
+    let list = unsafe {
+        fontset
+            .GetMatchingFonts(
+                &HSTRING::from(family_name),
+                DWRITE_FONT_WEIGHT_NORMAL,
+                DWRITE_FONT_STRETCH_NORMAL,
+                font_style.into(),
+            )
+            .log_err()?
+    };
+    let count = unsafe { list.GetFontCount() };
+    for index in 0..count {
+        let Some(face_ref) = (unsafe { list.GetFontFaceReference(index).log_err() }) else {
+            continue;
+        };
+        let Some(face) = (unsafe { face_ref.CreateFontFace().log_err() }) else {
+            continue;
+        };
+        let sims = unsafe { face.GetSimulations().0 } as i32;
+        if sims & DWRITE_FONT_SIMULATIONS_BOLD.0 as i32 == 0 {
+            return Some(face);
+        }
+    }
+    None
+}
+
+/// Skia/Chromium fake bold 的等效膨化半径（设备像素）。
+/// Skia 的 stroke-and-fill 描边宽度按字号插值（SkTextFormatParams.h：
+/// em<=9px 时 em/24，>=36px 时 em/32，中间线性），半径 = 半个描边宽；
+/// 16 方向 max-dilate 比真实描边略弱，再乘 1.1 补偿。
+fn synthetic_bold_radius(font_size: Pixels, scale_factor: f32) -> f32 {
+    let em = font_size.0 * scale_factor;
+    let t = ((em - 9.0) / 27.0).clamp(0.0, 1.0);
+    let rel = (1.0 / 24.0) + t * (1.0 / 32.0 - 1.0 / 24.0);
+    em * rel * 0.55
+}
+
+/// 对 A8 alpha 位图做亚像素圆盘膨胀（max of bilinear samples）：模拟
+/// Skia stroke-and-fill fake bold 的外扩效果。
+fn dilate_alpha(src: &[u8], width: usize, height: usize, radius: f32) -> Vec<u8> {
+    const DIRS: usize = 16;
+    let mut offsets = [(0.0f32, 0.0f32); DIRS];
+    for (i, off) in offsets.iter_mut().enumerate() {
+        let ang = std::f32::consts::TAU * i as f32 / DIRS as f32;
+        *off = (radius * ang.cos(), radius * ang.sin());
+    }
+    let sample = |x: f32, y: f32| -> f32 {
+        if x < 0.0 || y < 0.0 || x > (width as f32 - 1.0) || y > (height as f32 - 1.0) {
+            return 0.0;
+        }
+        let x0 = x.floor() as usize;
+        let y0 = y.floor() as usize;
+        let x1 = (x0 + 1).min(width - 1);
+        let y1 = (y0 + 1).min(height - 1);
+        let fx = x - x0 as f32;
+        let fy = y - y0 as f32;
+        let s = |xx: usize, yy: usize| src[yy * width + xx] as f32;
+        s(x0, y0) * (1.0 - fx) * (1.0 - fy)
+            + s(x1, y0) * fx * (1.0 - fy)
+            + s(x0, y1) * (1.0 - fx) * fy
+            + s(x1, y1) * fx * fy
+    };
+    let mut out = vec![0u8; width * height];
+    for y in 0..height {
+        for x in 0..width {
+            let mut best = src[y * width + x] as f32;
+            if best < 255.0 {
+                let xf = x as f32;
+                let yf = y as f32;
+                for (dx, dy) in offsets.iter() {
+                    let v = sample(xf + dx, yf + dy);
+                    if v > best {
+                        best = v;
+                    }
+                }
+            }
+            out[y * width + x] = best.round().clamp(0.0, 255.0) as u8;
+        }
+    }
+    out
 }
 
 /// vendor 补丁（pi-flash-t2hb）：`ix` 钳到 `text.len()` 内、再回退到最近的
@@ -444,21 +535,47 @@ impl DirectWriteState {
                 continue;
             };
             let requested = font_weight.0 as i32;
-            let simulations =
-                if requested >= 600 && unsafe { font_face.GetWeight().0 } < requested {
-                DWRITE_FONT_SIMULATIONS_BOLD
-            } else {
-                DWRITE_FONT_SIMULATIONS_NONE
-            };
-            let font_face = if simulations == DWRITE_FONT_SIMULATIONS_BOLD {
-                (unsafe { font_face_ref.CreateFontFaceWithSimulations(simulations).log_err() })
-                    .unwrap_or(font_face)
-            } else {
-                font_face
-            };
-            let Some(identifier) = get_font_identifier(&font_face, &self.components.locale) else {
+            // PF patch：DWrite 的 GetMatchingFonts 对缺 Bold 的家族（霞鹜文楷
+            // 轻便版只有 Regular）会直接返回带 DWRITE_FONT_SIMULATIONS_BOLD
+            // 的“仿真粗体 face”。实测它的加粗量不到 Chromium/Skia fake
+            // bold 的一半，还会把字距撑胖，和 Obsidian 观感差一截。
+            // 改为：取 Regular 基础 face 排版（字距与常规一致），标记
+            // synthetic_bold，栅格化后自行按 Skia 公式做 alpha 膨化。
+            let mut font_face = font_face;
+            let mut synthetic_bold = false;
+            let already_simulated = (unsafe { font_face.GetSimulations().0 } as i32
+                & DWRITE_FONT_SIMULATIONS_BOLD.0 as i32)
+                != 0;
+            if requested >= 600 && already_simulated {
+                if let Some(regular_face) = find_regular_face(&fontset, family_name, font_style) {
+                    font_face = regular_face;
+                    synthetic_bold = true;
+                }
+            }
+            if !synthetic_bold {
+                let simulations =
+                    if requested >= 600 && unsafe { font_face.GetWeight().0 } < requested {
+                        DWRITE_FONT_SIMULATIONS_BOLD
+                    } else {
+                        DWRITE_FONT_SIMULATIONS_NONE
+                    };
+                if simulations == DWRITE_FONT_SIMULATIONS_BOLD {
+                    if let Some(f) = unsafe {
+                        font_face_ref.CreateFontFaceWithSimulations(simulations).log_err()
+                    } {
+                        font_face = f;
+                    }
+                }
+            }
+            let Some(mut identifier) = get_font_identifier(&font_face, &self.components.locale)
+            else {
                 continue;
             };
+            if synthetic_bold {
+                // 与 Regular 区分 FontId/缓存键，并让 DrawGlyphRun 能把布局输出
+                // 的 Regular glyph run 映射回这个合成粗体 FontId
+                identifier.simulations |= DWRITE_FONT_SIMULATIONS_BOLD.0 as i32;
+            }
             let Some(direct_write_features) =
                 (unsafe { self.generate_font_features(font_features).log_err() })
             else {
@@ -473,6 +590,7 @@ impl DirectWriteState {
                 features: direct_write_features,
                 fallbacks,
                 is_system_font,
+                synthetic_bold,
             };
             let font_id = FontId(self.fonts.len());
             self.fonts.push(font_info);
@@ -838,11 +956,18 @@ impl DirectWriteState {
                 size: size(0.into(), 0.into()),
             })
         } else {
+            let mut pad = 0i32;
+            if !params.is_emoji && self.fonts[params.font_id.0].synthetic_bold {
+                let r = synthetic_bold_radius(params.font_size, params.scale_factor);
+                if r > 0.0 {
+                    pad = r.ceil() as i32 + 1;
+                }
+            }
             Ok(Bounds {
-                origin: point(bounds.left.into(), bounds.top.into()),
+                origin: point((bounds.left - pad).into(), (bounds.top - pad).into()),
                 size: size(
-                    (bounds.right - bounds.left).into(),
-                    (bounds.bottom - bounds.top).into(),
+                    (bounds.right - bounds.left + 2 * pad).into(),
+                    (bounds.bottom - bounds.top + 2 * pad).into(),
                 ),
             })
         }
@@ -892,21 +1017,51 @@ impl DirectWriteState {
         params: &RenderGlyphParams,
         glyph_bounds: Bounds<DevicePixels>,
     ) -> Result<Vec<u8>> {
-        let mut bitmap_data =
-            vec![0u8; glyph_bounds.size.width.0 as usize * glyph_bounds.size.height.0 as usize];
+        let out_w = glyph_bounds.size.width.0 as usize;
+        let out_h = glyph_bounds.size.height.0 as usize;
+        let mut bitmap_data = vec![0u8; out_w * out_h];
 
         let glyph_analysis = self.create_glyph_run_analysis(params)?;
-        unsafe {
-            glyph_analysis.CreateAlphaTexture(
-                DWRITE_TEXTURE_ALIASED_1x1,
-                &RECT {
-                    left: glyph_bounds.origin.x.0,
-                    top: glyph_bounds.origin.y.0,
-                    right: glyph_bounds.size.width.0 + glyph_bounds.origin.x.0,
-                    bottom: glyph_bounds.size.height.0 + glyph_bounds.origin.y.0,
-                },
-                &mut bitmap_data,
-            )?;
+        let tight = unsafe { glyph_analysis.GetAlphaTextureBounds(DWRITE_TEXTURE_ALIASED_1x1)? };
+        if tight.right > tight.left && tight.bottom > tight.top {
+            let tw = (tight.right - tight.left) as usize;
+            let th = (tight.bottom - tight.top) as usize;
+            let mut tight_data = vec![0u8; tw * th];
+            unsafe {
+                glyph_analysis.CreateAlphaTexture(
+                    DWRITE_TEXTURE_ALIASED_1x1,
+                    &RECT {
+                        left: tight.left,
+                        top: tight.top,
+                        right: tight.right,
+                        bottom: tight.bottom,
+                    },
+                    &mut tight_data,
+                )?;
+            }
+            let ox = tight.left - glyph_bounds.origin.x.0;
+            let oy = tight.top - glyph_bounds.origin.y.0;
+            for row in 0..th as i32 {
+                let dy = oy + row;
+                if dy < 0 || dy >= out_h as i32 {
+                    continue;
+                }
+                for col in 0..tw as i32 {
+                    let dx = ox + col;
+                    if dx < 0 || dx >= out_w as i32 {
+                        continue;
+                    }
+                    bitmap_data[dy as usize * out_w + dx as usize] =
+                        tight_data[row as usize * tw + col as usize];
+                }
+            }
+        }
+
+        if !params.is_emoji && self.fonts[params.font_id.0].synthetic_bold {
+            let r = synthetic_bold_radius(params.font_size, params.scale_factor);
+            if r > 0.0 {
+                bitmap_data = dilate_alpha(&bitmap_data, out_w, out_h, r);
+            }
         }
 
         Ok(bitmap_data)
@@ -1557,7 +1712,7 @@ impl IDWriteTextRenderer_Impl for TextRenderer_Impl {
                     && info.identifier.style == font_identifier.style)
                     .then_some(rid)
             });
-            if let Some(rid) = simulated {
+            let picked = if let Some(rid) = simulated {
                 rid
             } else if let Some(id) = context
                 .text_system
@@ -1567,7 +1722,8 @@ impl IDWriteTextRenderer_Impl for TextRenderer_Impl {
                 *id
             } else {
                 context.text_system.select_font(&font_struct)
-            }
+            };
+            picked
         };
 
         let glyph_ids = unsafe { std::slice::from_raw_parts(glyphrun.glyphIndices, glyph_count) };
