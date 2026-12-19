@@ -203,8 +203,12 @@ pub(super) fn block_margins(b: &MdBlock) -> (f32, f32) {
 /// [`block_margins`]。
 pub(super) fn doc_block_margins(b: &MdBlock) -> (f32, f32) {
     match b {
-        // 标题上方 2.5rem、下方回落 1rem（文档首块的 mt 由入口 pt(26) 叠加）
-        MdBlock::Heading { .. } => (40., 16.),
+        // 标题上方 2.5rem、下方 23px（文档首块的 mt 由入口 pt(26) 叠加）。
+        // 23 = 像素实测对齐 Obsidian：用户截图（同为霞鹜文楷 轻便版正文）量得
+        // 标题 ink 底 → 下一行 ink 顶 = 1.566em（Obsidian LP 空源行 1.5em 行高
+        // + 行盒 lead），PF mb 16 时只有 1.24em 偏紧（用户比图）；补 6.9 CSS px
+        // （@ markdown_font 20+doc 隐藏 +1，1.5x 屏量）→ 23
+        MdBlock::Heading { .. } => (40., 23.),
         MdBlock::Paragraph { .. } => (0., 16.),
         MdBlock::Code { .. } | MdBlock::Mermaid { .. } => (16., 16.),
         MdBlock::Quote { .. } => (16., 16.),
