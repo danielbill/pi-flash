@@ -16,7 +16,15 @@ impl Chat {
             return None;
         }
         let path = self.active_file_path()?;
-        let ed = self.ws.file_cache.get(&path)?.editor.clone()?;
+        let ft = self.ws.file_cache.get(&path)?;
+        // 非源码态（md 预览 / csv 表格视图）编辑器元素不在渲染树里：句柄
+        // 若仍持焦就是悬空焦点。白名单放行会让逐帧仲裁永不回收 → 焦点
+        // 留在已卸载的编辑器句柄上（md 预览容器拿不到焦点，键事件从根
+        // 派发丢 ContentTabs 上下文，双击 Ctrl 预览→源码因此失效）。
+        if !ft.md_source {
+            return None;
+        }
+        let ed = ft.editor.clone()?;
         let st = ed.read(cx);
         let handle = st.focus_handle(cx);
         // 搜索面板（Ctrl+F）输入框持焦同样不回收——它不是编辑器本体的
