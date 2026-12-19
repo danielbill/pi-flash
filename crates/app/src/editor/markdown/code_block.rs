@@ -61,10 +61,10 @@ fn code_scroll(hash: u64) -> std::rc::Rc<CodeScroll> {
 /// 圆角框 + 语法高亮 + 横向滚动。
 pub(crate) fn render_code_block_doc(lang: &str, code: &str, t: &Theme) -> gpui::AnyElement {
     let code = code.trim_end_matches('\n');
-    // Obsidian 代码块底色 = --code-background = --background-primary-alt
-    //（页面底同色相降明度的 base 阶梯，用户主题实测 delta ≈ -4%）；不
-    // 用 bg_panel（面板色相独立，混出灰蓝）
-    let body_bg = crate::appearance::theme::bg_step(t, 0.04);
+    // Obsidian 代码块底色 = --code-background = --background-secondary-alt
+    //（AnuPpuccin = --ctp-crust，LATTE 实测 #dce0e8 = t.bg_hover）；
+    // 不做自造色阶（bg_step 降明度配不出 crust 的蓝紫调，用户对比驳回）
+    let body_bg = crate::appearance::theme::md_code_bg(t);
     let mut text = String::new();
     let mut highlights: Vec<(std::ops::Range<usize>, HighlightStyle)> = Vec::new();
     for (seg, c) in cached_highlight_segments(code, lang, t.dark).iter() {

@@ -325,14 +325,14 @@ pub(crate) fn render_block(
         }
         MdBlock::Quote { blocks } => {
             if doc_mode() {
-                // 文档模式 = Obsidian 引用块：左侧 3px accent 竖线 + 页面
-                // 底同族淡底（bg_step 灰阶掺 accent）+ 文字全色（用户拍板
-                // 保留淡底；AnuPpuccin 虽透明，但用户观感优先）
+                // 文档模式 = Obsidian 引用块：左侧 3px accent 竖线 + 文字全色。
+                // 底色 = --blockquote-background-color = 主题 crust 50% 叠 base
+                // （md_quote_bg，LATTE 实测 #e5e8ee；用户拍板保留 Obsidian 淡底）
                 div()
                     .w_full()
                     .border_l_3()
                     .border_color(rgb(t.accent))
-                    .bg(rgb(crate::appearance::theme::bg_step(t, 0.03)))
+                    .bg(rgb(crate::appearance::theme::md_quote_bg(t)))
                     .pl(px(14.))
                     .py(px(2.))
                     .child(render_blocks(blocks, depth + 1, t, streaming, t.text))

@@ -84,21 +84,32 @@ pub fn rgba_a(rgb24: u32, alpha: f32) -> u32 {
     ((rgb24 & 0xffffff) << 8) | a
 }
 
-/// Obsidian 式背景色阶派生（obsidian.asar 提取机制：--code-background /
-/// blockquote 底色都是页面底（--background-primary）**同色相低幅度降明
-/// 度**的 base 阶梯——base-00 #fff → base-10 #fafafa（-1.6%）→ base-20
-/// #f6f6f6（-2.4%），只动明度不动色相）。PF 主题没有这组阶梯定义，面板
-/// 色 bg_panel / bg_subtle 色相独立于页面底（侧栏/淡墨 tint），直接拿来
-/// 当阅读底色会混出灰蓝脏色——md 预览从当前主题 bg 就地派生：light 向
-/// 黑混、dark 向白混，step = 混色比例。
-pub fn bg_step(t: &Theme, step: f32) -> u32 {
-    // Obsidian ctp 家族的阶梯 = 底色自身降明度（色相不变，紫味保留）
-    // + 轻渗 accent。旧实现从中性灰掺色——灰底会把主题底色的紫味
-    // 洗掉，用户实测「发灰、紫色没掺进去」。mix_rgb 首参权重：
-    // step=0.04 → bg 占 0.96；再渗 4% accent 补足 crust 级紫调。
-    let dark_end = if t.dark { 0xffffff } else { 0x000000 };
-    let stepped = mix_rgb(t.bg, dark_end, 1.0 - step);
-    mix_rgb(stepped, t.accent, 0.96)
+/// Obsidian 代码块底 = `--code-background` = `--background-secondary-alt`；
+/// AnuPpuccin/Catppuccin 下就是 `--ctp-crust`（LATTE.bg_hover = #dce0e8
+/// = crust，用户 Obsidian 截图逐像素采样实测）。浅色主题 bg_hover 恰是
+/// 同族深一档的 crust 位；深色主题 bg_hover 是 hover 偏亮（方向反），
+/// 改用 bg_panel（比 base 更低一档，同 Obsidian 深色 crust 方向）。
+pub fn md_code_bg(t: &Theme) -> u32 {
+    if t.dark {
+        t.bg_panel
+    } else {
+        t.bg_hover
+    }
+}
+
+/// Obsidian 引用块底 = `--blockquote-background-color`：AnuPpuccin 定义为
+/// `rgba(var(--ctp-crust), 0.5)`——crust 以 50% 叠在页面底（base）上。
+/// 浏览器按 alpha=128/255 整数混色并截断：
+/// #dce0e8@0.5 over #eff1f5 = rgb(229,232,238) = #e5e8ee（用户截图实测）。
+/// 不能用 bg_step 自造色阶：crust 相对 base 蓝通道抬得更快（B-R 6→12），
+/// 降明度+渗 accent 永远配不出这个蓝紫调（用户“取不到人家配色”根因）。
+pub fn md_quote_bg(t: &Theme) -> u32 {
+    let crust = md_code_bg(t);
+    let mix = |a: u32, b: u32| -> u32 { (a * 128 + b * 127) / 255 };
+    let bg = t.bg;
+    (mix((crust >> 16) & 0xff, (bg >> 16) & 0xff) << 16)
+        | (mix((crust >> 8) & 0xff, (bg >> 8) & 0xff) << 8)
+        | mix(crust & 0xff, bg & 0xff)
 }
 
 /// token 分析块 7 大类的固定类别色（系统提示词面板比例长条 + 信息块色点）。
@@ -546,6 +557,13 @@ mod tests {
         assert!((subtle.g - 1.0).abs() < 1e-3);
         assert!((subtle.b - 1.0).abs() < 1e-3);
         assert!((subtle.a - 0.0784).abs() < 1e-3);
+    }
+
+    #[test]
+    fn md_block_bg_matches_obsidian_anuppuccin_latte() {
+        // 用户 Obsidian 截图逐像素采样：代码块 #dce0e8、引用块 #e5e8ee
+        assert_eq!(md_code_bg(&LATTE), 0xdce0e8);
+        assert_eq!(md_quote_bg(&LATTE), 0xe5e8ee);
     }
 
     #[test]
