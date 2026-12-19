@@ -262,26 +262,31 @@ test("tool_call 钩子：有后台任务在跑时 sleep 拦文案只教结束回
 	}
 });
 
-test("tool_call 钩子：读在跑任务输出算轮询，首击即 block+terminate（会话 01a27bd0 实录）", async () => {
+test("tool_call 钩子：读在跑任务输出算轮询；每 agent run 允许查一次，重复轮询才 block+terminate", async () => {
 	const { dir, cleanup } = makeTmpDir();
 	try {
 		const fake = mountFakePi();
 		const hook = fake.hooks.get("tool_call");
+		const agentStart = fake.hooks.get("agent_start");
 		assert.ok(hook);
+		assert.ok(agentStart);
 		const ctx = ctxOf(dir);
 		const { taskId } = fake.runner.start({
 			command: nodeDelayedEcho("slow", 30_000),
 			cwd: dir,
 			sessionFile: join(dir, "sess.jsonl"),
 		});
-		const blocked = hook(
-			{ toolName: "bash", input: { command: `tail -3 "${join(dir, `${taskId}.out`)}"` } },
-			ctx,
-		) as { block?: boolean; reason?: string; terminate?: boolean };
-		assert.equal(blocked?.block, true);
+		const pollCmd = { toolName: "bash", input: { command: `tail -3 "${join(dir, `${taskId}.out`)}"` } };
+		// 2026-12-19 用户指出的矛盾：超时唤醒后要看输出才能判断是否卡死 → 首次放行
+		assert.equal(hook(pollCmd, ctx), undefined, "本 run 首次查看输出放行");
+		const blocked = hook(pollCmd, ctx) as { block?: boolean; reason?: string; terminate?: boolean };
+		assert.equal(blocked?.block, true, "同一任务重复轮询才拦");
 		assert.equal(blocked?.terminate, true);
 		assert.equal(blocked.reason, "Blocked: polling a running task's output is not allowed.");
 		assert.doesNotMatch(blocked.reason ?? "", /turn|tick|note/i);
+		// 新 agent run（超时唤醒/用户新指令）重新给一次查看机会
+		agentStart(undefined);
+		assert.equal(hook(pollCmd, ctx), undefined, "新 run 重置查看额度");
 		fake.runner.stop(taskId);
 		await waitFor(() => fake.runner.registry.runningCount() === 0);
 	} finally {
@@ -289,12 +294,14 @@ test("tool_call 钩子：读在跑任务输出算轮询，首击即 block+termin
 	}
 });
 
-test("tool_call 钩子：read 读在跑任务输出同封（read 盲区，会话 01a28b35 泄漏 3 次）", async () => {
+test("tool_call 钩子：read 读在跑任务输出同封（read 盲区，会话 01a28b35）：首次放行，重复才停", async () => {
 	const { dir, cleanup } = makeTmpDir();
 	try {
 		const fake = mountFakePi();
 		const hook = fake.hooks.get("tool_call");
+		const agentStart = fake.hooks.get("agent_start");
 		assert.ok(hook);
+		assert.ok(agentStart);
 		const ctx = ctxOf(dir);
 		const { taskId } = fake.runner.start({
 			command: nodeDelayedEcho("slow", 30_000),
@@ -302,17 +309,17 @@ test("tool_call 钩子：read 读在跑任务输出同封（read 盲区，会话
 			sessionFile: join(dir, "sess.jsonl"),
 		});
 		const outPath = join(dir, `${taskId}.out`);
-		const blocked = hook({ toolName: "read", input: { path: outPath, offset: 1, limit: 30 } }, ctx) as {
-			block?: boolean;
-			reason?: string;
-			terminate?: boolean;
-		};
-		assert.equal(blocked?.block, true, "read 盲区已封：运行中读 .out 即轮询");
+		const readOut = { toolName: "read", input: { path: outPath, offset: 1, limit: 30 } };
+		assert.equal(hook(readOut, ctx), undefined, "本 run 首次 read 输出放行（诊断需要）");
+		const blocked = hook(readOut, ctx) as { block?: boolean; reason?: string; terminate?: boolean };
+		assert.equal(blocked?.block, true, "同 run 重复 read 输出才拦");
 		assert.equal(blocked?.terminate, true);
 		assert.equal(blocked.reason, "Blocked: polling a running task's output is not allowed.");
 
-		// 普通文件放行；任务结算后同一路径放行（读完整结果是合法工作）
+		// 普通文件放行；另起 agent run 重新给一次；任务结算后同一路径放行
 		assert.equal(hook({ toolName: "read", input: { path: join(dir, "src", "main.ts") } }, ctx), undefined);
+		agentStart(undefined);
+		assert.equal(hook(readOut, ctx), undefined, "新 run 重置查看额度");
 		fake.runner.stop(taskId);
 		await waitFor(() => fake.runner.registry.runningCount() === 0);
 		assert.equal(hook({ toolName: "read", input: { path: outPath } }, ctx), undefined, "结算后读全量结果放行");

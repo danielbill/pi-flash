@@ -837,3 +837,8 @@
 - **背景**：会话 01a28b35（6h obsidian 渲染对齐）分析——bash 空转闸 8 拦全生效且拦后零对抗，但 read 读运行中任务 `.out` 泄漏 3 次（闸只拦 bash）。分析固化 `scripts/analyze-session-waits.mjs`。
 - **落地**：`noop-wait.ts` 新增 `classifyRunningOutputRead`（路径含运行中 taskId 即轮询）；`index.ts` tool_call 钩子加 `read` 臂，命中即 `{block, reason, terminate:true}` 不教学直接停；任务结算后同路径放行（读完整结果合法）。附带发现 1 次 `sleep 1` 漏网属完成通知竞态（任务已退出 running() 已空），毫秒窗口不修。
 - **验证**：taskrunner 全量重跑确认；095-2 决策 #24。
+
+## 2026-12-19 fix(pf-taskrunner)：轮询闸放宽为「每 agent run 一次查看额度」
+
+- **矛盾**：`task-extended` 唤醒要求模型判断任务卡死还是继续等、回执也写明可 read interim output，但 poll 闸把 `cat/read` 输出一律 block+terminate（会话 01a28e3a 5m 下载超时后检查输出被拦）。用户指出「超时后换了人也会去检查脚本输出」。
+- **落地**：`index.ts` 增加 `peekedTasks`（`agent_start` 清空）——同一运行中任务每个 agent run 首次 bash/read 查输出放行，同 run 重复轮询才 block+terminate；`finishing-work.ts` 同步改为「看一次判断卡死可以，不要反复轮询」；测试覆盖首次放行/重复拦截/新 run 重置；095-2 决策 #25。
