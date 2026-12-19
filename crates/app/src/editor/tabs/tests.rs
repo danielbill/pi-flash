@@ -112,3 +112,24 @@ fn eviction_victim_picks_oldest_clean_file() {
     // 空 tab 带 → None
     assert_eq!(eviction_victim(&[], &dirty), None);
 }
+
+/// Ctrl+←/→ 目标页计算（082 视图切换，纯函数锁）：边界不环绕，最左回
+/// 会话 tab、最右 no-op。Observer/Task 页签同用 Chat 视图但激活位在
+/// 自由区，按自由 tab 计（左邻 = 会话 tab）。
+#[test]
+fn cycle_tab_target_walks_neighbors_without_wrap() {
+    use super::cycle_tab_target;
+
+    // 会话 tab：右 = 自由区第一颗；左 = no-op
+    assert_eq!(cycle_tab_target(None, 1, 3), Some(Some(0)));
+    assert_eq!(cycle_tab_target(None, -1, 3), None);
+    // 自由区：中间逐格、最左回会话、最右 no-op
+    assert_eq!(cycle_tab_target(Some(1), 1, 4), Some(Some(2)));
+    assert_eq!(cycle_tab_target(Some(1), -1, 4), Some(Some(0)));
+    assert_eq!(cycle_tab_target(Some(0), -1, 4), Some(None));
+    assert_eq!(cycle_tab_target(Some(3), 1, 4), None);
+    // 单自由 tab（Observer/Task）：左邻照常 = 会话 tab
+    assert_eq!(cycle_tab_target(Some(0), -1, 1), Some(None));
+    // 空自由区：会话 tab 左 no-op
+    assert_eq!(cycle_tab_target(None, -1, 0), None);
+}

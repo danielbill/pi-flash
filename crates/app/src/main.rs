@@ -332,13 +332,13 @@ fn main() {
                 //（Zed ToggleFocus 单向：查询框 Esc 保留 PF 关面板语义）
                 KeyBinding::new("alt-enter", SearchOpenExcerpt, Some("SearchResults")),
                 // 082 四期（Zed Pane 模式，替代三期无上下文版）：双绑定锚定——
-                // Some("ContentTabs") 命中内容区任意后代焦点（终端/预览/中性
-                // 锚点，同 gpui 前缀匹配 keymap/context.rs:253）；Some("Input")
-                // 同深度后注册抢组件词移动（composer 内也切，082 二期语义；
-                // 文件编辑器本体例外——body.rs 分流退回词移动，P0 Zed 对齐，
-                // 082 二期「编辑器内也切」对编辑器废止）。模态是根的子、不在
-                // content-col 子树 → 路径无该上下文 → 模态内词移动不受影响
-                // （天然隔离，Zed RunModal 反向可参）。终端跳词仍走
+                // Some("ContentTabs") 命中内容区任意后代焦点（终端/编辑器/
+                // 预览/中性锚点，同 gpui 前缀匹配 keymap/context.rs:253）；
+                // Some("Input") 同深度后注册抢组件词移动（composer/编辑器
+                // 源态内也切——全局键，焦点在 editor 里不得失效）。模态是根
+                // 的子、不在 content-col 子树 → 路径无该上下文 → 模态内词移动
+                // 不受影响（天然隔离，Zed RunModal 反向可参）；编辑器搜索面板
+                // 仍在 body.rs 分流退回词移动。终端跳词仍走
                 // Ctrl+Shift+←/→（修饰符精确匹配不互斥）
                 KeyBinding::new("ctrl-left", ViewLeft, Some("ContentTabs")),
                 KeyBinding::new("ctrl-left", ViewLeft, Some("Input")),

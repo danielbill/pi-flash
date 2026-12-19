@@ -626,6 +626,10 @@ impl Chat {
             Some(rt) => self.switch_pool_rt(rt, cx),
             None if !key.is_empty() => self.open_session(PathBuf::from(&key), false, cx),
             None => {
+                // 无 primary（空档/新会话草稿）：清自由区激活位——固定段
+                // 高亮判据是「chat 前台 && 无激活位」，不清则内容已回会话
+                // 页、tab 不亮（Ctrl+← 报障同源）
+                self.ws.active_panel_tab = None;
                 self.set_content_view(crate::ContentView::Chat);
                 cx.notify();
             }

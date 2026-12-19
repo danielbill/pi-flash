@@ -282,26 +282,21 @@ pub(super) fn root_shell(
         }))
         // 082 四期视图切换 Ctrl+←/→ 分流（绑定见 main.rs：锚定
         // "ContentTabs" 上下文 + Input 同深度后注册双绑定，内容区任意
-        // 焦点命中、终端/输入框原键位一律截断）：模态/弹层、编辑器搜索
-        // 面板与编辑器本体三处退回组件词移动（模态不在 content-col 子树，
-        // 绑定本就不命中，guard 防未来结构变化）。P0 Zed 对齐：编辑器
-        // 本体 Ctrl+←/→ = 词移动（082 二期「编辑器内也切 tab」废止），
-        // 其余（composer/终端/预览/中性锚点）仍切 tab；边界 = no-op 死键
+        // 焦点命中、终端/输入框原键位一律截断）：全局快捷键——文件编辑器
+        // 本体与 composer/终端/预览/中性锚点一律切 tab（用户口径：ctrl+<>
+        // 全局，焦点在 editor 里不得失效）。仅模态/弹层与编辑器搜索面板
+        // 退回组件词移动（模态不在 content-col 子树，绑定本就不命中，
+        // guard 防未来结构变化；搜索框是单行输入，查词打字时 Ctrl+←/→
+        // 仍是跳词）；边界 = no-op 死键
         .on_action(cx.listener(|this, _: &ViewLeft, window, cx| {
-            if this.modal_layer_open()
-                || this.editor_search_panel_focused(window, cx)
-                || this.file_editor_body_focused(window, cx)
-            {
+            if this.modal_layer_open() || this.editor_search_panel_focused(window, cx) {
                 window.dispatch_action(Box::new(gpui_component::input::MoveToPreviousWord), cx);
             } else {
                 this.cycle_content_tab(-1, window, cx);
             }
         }))
         .on_action(cx.listener(|this, _: &ViewRight, window, cx| {
-            if this.modal_layer_open()
-                || this.editor_search_panel_focused(window, cx)
-                || this.file_editor_body_focused(window, cx)
-            {
+            if this.modal_layer_open() || this.editor_search_panel_focused(window, cx) {
                 window.dispatch_action(Box::new(gpui_component::input::MoveToNextWord), cx);
             } else {
                 this.cycle_content_tab(1, window, cx);
