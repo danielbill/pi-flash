@@ -4,6 +4,13 @@
 > 与 `docs/agents/*.md`。`待复验` 条目 = 当前待跑的手工清单。2026-11-11 全文压缩：过程
 > 叙事与返工史删去，需要时查 git 历史。
 
+## 已修（2026-12-19）——md 编辑器退格删全角括号崩进程（crash-1797691024）
+
+- 现象：编辑 `OpenRouter Harness Top 20 10-11月.md` 标题行 `## 深度结论（手工填写）`，退格删尾部全角括号 `）` 即崩，两连复现；普通编辑模式（wysiwyg 未启用）也崩。
+- 根因：vendored gpui-component `input/state.rs` `push_history` 用 `text.slice(range)` 取旧文，ropey 只收字符边界索引；编辑本体 `RopeExt::replace` 内部先 clip 消毒（静默裁剪）而 push_history 拿原始区间去 slice——坏偏移区间（utf16 往返 / IME marked / 脏光标携带，可落进多字节字符中间）装上 `）` 的 3 字节中间即 panic；且替换后光标用原始 range.start 写回，坏偏移自我延续。panic 点 stack 含 tree_sitter_json 符号（Windows 符号化噪音）。
+- 修法：vendor patch——`InputState::clip_range_to_boundaries`（start=Left/end=Right，与 replace 内部裁剪同口径）+ 两个编辑入口（replace_text_in_range / replace_and_mark_text_in_range）与公开选区入口（set_selected_range* / move_to / select_to / IME 组合串 caret 落点）全量消毒，脏偏移不再进任何 ropey 切片或 tree-sitter InputEdit；光标在首次编辑即自愈。升级复核点已标（`clip_range_to_boundaries` 函数头）。完整机制与入口清单见 `docs/agents/gpui.md` 同日条目。
+- 验证：`cargo test -p app --test vendor_input_backspace`（6 用例：脏光标退格整字删 / 半坏选区 / set_selected_range 钳制 / set_cursor_offset 钳制 / 标题行连续退格回归 / 纯 ASCII 不回归）；修复前 `backspace_at_mid_char_deletes_whole_char` 在 push_history panic。
+
 ## 已修（2026-12-16）——装完扩展包 Provider 不进模型面板（扫链只在启动跑一次）
 
 - 根因：`spawn_ext_catalog_sweep` 只在启动 pump 调一次且读启动时包快照；

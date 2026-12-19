@@ -614,3 +614,14 @@ gpui Windows 文本栈 `platform/windows/direct_write.rs` 的 `GetMatchingFonts`
 **后续坑（用户实测标题仍不粗，二修）**：光换 `FontInfo.font_face` 不够——① `DrawGlyphRun` 拿布局输出的 glyphrun face（DWrite 按家族常规 face 排）去 `font_id_by_identifier` 查表，再按表里 FontId 栅格化；② 表键 `FontIdentifier{postscript,weight,style}` 对 Regular 与合成粗体完全相同，谁后建谁顶掉谁 → 粗体被 Regular 覆盖。修法：`FontIdentifier` 加 `simulations` 位（合成粗体单独缓存）；`Layout_line` 把每个 FontRun 的 utf16 区间→FontId 存进 `RendererContext.run_ranges`，`DrawGlyphRun` 用 `desc.textPosition` 找回原始 FontId，若该 FontInfo 带合成粗体位且底层字体一致（排除 fallback 字形）就直接用它栅格化。升级 gpui 时此两处 patch 需重放（对照 `docs/agents/engineering.md` 补丁方式）。
 
 **三修（终态）：DWrite 仿真粗体仍太弱，改自绘 alpha 膨化**。实测 DWrite `CreateFontFaceWithSimulations(BOLD)` 对霞鹜文楷轻便版墨量只 +16%，且字距被撑胖（Obsidian/Chromium 同字号 +60% 墨量、字距不变）。最终方案：请求 ≥600 且 `GetMatchingFonts` 返回的 face 带 `DWRITE_FONT_SIMULATIONS_BOLD` 时，用 `find_regular_face` 取家族 Regular 基础 face 排版（`identifier.simulations` 置 BOLD 位区分 FontId/缓存，旧 `run_ranges` 映射把布局的 Regular glyph run 指回它），`FontInfo.synthetic_bold=true`；`raster_bounds` 扩边，`rasterize_monochrome` 栅格后在 A8 alpha 上跑 `dilate_alpha`（16 方向双线性采样取 max，半径按 Skia `SkTextFormatParams.h` 描边插值：em≤9px 取 em/24、≥36px 取 em/32、中间线性，×0.55）。实测 PF h2 墨量 7675 vs Chromium 7790（-1.5%），字距与 Regular 一致。不要退回 DWrite 仿真分支。
+
+## 编辑器字节区间必须钳字符边界：ropey 切片炸点与入口消毒清单（2026-12-19，crash-1797691024）
+
+vendored gpui-component `input/state.rs` 的 `push_history` 用 `text.slice(range)` 取旧文——ropey 2.0 beta **只收字符边界索引**，区间落进多字节字符（全角括号/汉字）中间即 `byte index is not on a char boundary` panic，不可 unwind 直接崩进程（用户 md 标题行 `## 深度结论（手工填写）` 退格删 `）` 两连崩，wysiwyg 未启用也崩）。不对称根因：编辑本体 `RopeExt::replace` 内部先 `clip_offset(start,Left)..clip_offset(end,Right)` 消毒（静默裁剪），而 push_history 拿**未消毒的原始区间**去 slice（炸）；且替换后的光标 `new_offset = range.start + len` 用原始 start——坏区间会把光标写脏，下次退格再炸（自我延续）。
+
+**修法（vendor 钉版 patch，升级复核点已标注）**：`InputState::clip_range_to_boundaries`（start=Left floor / end=Right ceil，与 RopeExt::replace 同口径；空选区落字符中间展开为整字区间 floor..ceil）+ 全入口消毒：
+- `replace_text_in_range` / `replace_and_mark_text_in_range`：入口先归位 selected_range，再消毒计算出的 range（utf16 往返 / IME marked 也可能带脏）——下游 autoclose 平移 / sync_chain / push_history / new_offset / highlighter（tree-sitter InputEdit）/ 完成触发全用消毒后区间；
+- 公开选区入口 `set_selected_range` / `set_selected_range_reversed` / `set_cursor_offset`→`move_to` / `select_to`：一律钳边界；
+- IME 组合串 caret 落点（3090 区段）同钳。
+
+**教训**：①字节区间跨函数传递时，「消费方各自消毒」不如「生产入口统一消毒」——replace 与 push_history 拿同一区间的不同口径就是本次事故；②vendor 里凡是 `text.slice/chars_at` 接 `selected_range`/IME/utf16 来源的偏移，默认它是脏的；③测试放 app 侧 `tests/vendor_input_backspace.rs`（vendor 无测试基建，workspace 排除），公开 API `set_selected_range` 造脏光标 + `replace` 走真实管线。

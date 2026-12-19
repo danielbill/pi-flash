@@ -1411,11 +1411,13 @@ impl InputState {
     /// inline rename: files select the stem, directories the whole name —
     /// Zed project_panel rename_impl parity).
     pub fn set_selected_range(&mut self, range: Range<usize>, cx: &mut Context<Self>) {
-        let end = range.end.min(self.text.len());
-        let start = range.start.min(end);
+        // pi-flash patch（crash-1797691024）：公开入口统一钳到字符边界——
+        // 字符中间的脏光标是后续退格 push_history 切片 panic 的直接燃料。
+        let range = self.clip_range_to_boundaries(range);
+        let start = range.start;
         // pi-flash patch：光标移出自动补入括号对即失效追踪（同 move_to）
         self.autoclose_invalidate_outside(start);
-        self.selected_range = (start..end).into();
+        self.selected_range = range.into();
         self.selection_reversed = false;
         cx.notify();
     }
@@ -1425,11 +1427,12 @@ impl InputState {
     /// 全选态要露出名称头部的改名框用（PF select_all_on_focus：光标落
     /// 最前而非最后，2026-10-13）。
     pub fn set_selected_range_reversed(&mut self, range: Range<usize>, cx: &mut Context<Self>) {
-        let end = range.end.min(self.text.len());
-        let start = range.start.min(end);
+        // pi-flash patch（crash-1797691024）：同 set_selected_range 钳边界。
+        let range = self.clip_range_to_boundaries(range);
+        let start = range.start;
         // pi-flash patch：光标移出自动补入括号对即失效追踪（同 move_to）
         self.autoclose_invalidate_outside(start);
-        self.selected_range = (start..end).into();
+        self.selected_range = range.into();
         self.selection_reversed = true;
         cx.notify();
     }
@@ -2342,6 +2345,20 @@ impl InputState {
         }
     }
 
+    /// pi-flash patch（真实崩溃 crash-1797691024，2026-12-15）：字节区间钳到
+    /// 字符边界。来源多样的区间（utf16 往返、IME marked、携带的脏光标）
+    /// 可能落进多字节字符中间——ropey 切片只收边界索引，裸 slice 即 panic。
+    /// start=Left（floor）/ end=Right（ceil）与 `RopeExt::replace` 内部裁剪
+    /// 同口径，保证 push_history 的 old_text 与实删区间恒相等；空选区落在
+    /// 字符中间时展开为该字符区间（floor..ceil），退格即整字删除。
+    /// 升级复核点（vendor 重新时需重贴）。
+    fn clip_range_to_boundaries(&self, range: Range<usize>) -> Range<usize> {
+        let len = self.text.len();
+        let start = range.start.min(len);
+        let end = range.end.max(start).min(len);
+        self.text.clip_offset(start, Bias::Left)..self.text.clip_offset(end, Bias::Right)
+    }
+
     fn push_history(&mut self, text: &Rope, range: &Range<usize>, new_text: &str) {
         if self.history.ignore {
             return;
@@ -2539,7 +2556,11 @@ impl InputState {
     ///
     /// Ensure the offset use self.next_boundary or self.previous_boundary to get the correct offset.
     pub(crate) fn select_to(&mut self, offset: usize, cx: &mut Context<Self>) {
-        let offset = offset.clamp(0, self.text.len());
+        // pi-flash patch（crash-1797691024）：选区头钳回字符边界（鼠标/
+        // 换算来源的中间偏移不让落进选区）。
+        let offset = self
+            .text
+            .clip_offset(offset.clamp(0, self.text.len()), Bias::Left);
         if self.selection_reversed {
             self.selected_range.start = offset
         } else {
@@ -2953,6 +2974,13 @@ impl EntityInputHandler for InputState {
 
         self.pause_blink_cursor(cx);
 
+        // pi-flash patch（crash-1797691024）：脏光标先归位字符边界——下游
+        // try_type_assist 与本体管线都直接吃 selected_range，多字节字符中间
+        // 的裸偏移进 ropey 切片即 panic（退格删全角括号两连崩）。
+        self.selected_range = self
+            .clip_range_to_boundaries(self.selected_range.into())
+            .into();
+
         let range = range_utf16
             .as_ref()
             .map(|range_utf16| self.range_from_utf16(range_utf16))
@@ -2961,11 +2989,14 @@ impl EntityInputHandler for InputState {
                 self.range_from_utf16(&range)
             }))
             .unwrap_or(self.selected_range.into());
+        // pi-flash patch（crash-1797691024）：区间同口径消毒——utf16 往返/
+        // IME marked 也可能带进字符中间偏移；此后 replace/autoclose 平移/
+        // sync_chain/push_history/new_offset/highlighter 全用消毒后区间，
+        // 脏偏移不再进任何 ropey 切片或 tree-sitter InputEdit。
+        let range = self.clip_range_to_boundaries(range);
 
         let old_text = self.text.clone();
         self.text.replace(range.clone(), new_text);
-
-        // pi-flash patch（对齐 zed）：autoclose 追踪随编辑平移/失效——对内
         // 编辑平移闭合符（含贴闭合符插入），触及括号本体或范围外编辑即失效
         self.autoclosed_pair = match self.autoclosed_pair {
             Some(pair) => {
@@ -3053,6 +3084,9 @@ impl EntityInputHandler for InputState {
                 self.range_from_utf16(&range)
             }))
             .unwrap_or(self.selected_range.into());
+        // pi-flash patch（crash-1797691024）：区间消毒（同 replace_text_in_range）
+        // ——IME marked / utf16 往返的字符中间偏移不进管线。
+        let range = self.clip_range_to_boundaries(range);
 
         let old_text = self.text.clone();
         self.text.replace(range.clone(), new_text);
@@ -3095,7 +3129,9 @@ impl EntityInputHandler for InputState {
                     let end = (new_range.end + range.start)
                         .min(self.text.len())
                         .max(start);
-                    start..end
+                    // pi-flash patch（crash-1797691024）：组合串 caret 落点
+                    // 也钳回字符边界（utf16 往返可能落进多字节字符）。
+                    self.clip_range_to_boundaries(start..end)
                 })
                 .unwrap_or_else(|| range.start + new_text.len()..range.start + new_text.len())
                 .into();

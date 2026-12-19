@@ -3,7 +3,7 @@ use sum_tree::Bias;
 
 use crate::input::{
     InputState, MoveDown, MoveEnd, MoveHome, MoveLeft, MovePageDown, MovePageUp, MoveRight,
-    MoveToEnd, MoveToNextWord, MoveToPreviousWord, MoveToStart, MoveUp,
+    MoveToEnd, MoveToNextWord, MoveToPreviousWord, MoveToStart, MoveUp, RopeExt,
 };
 
 impl InputState {
@@ -39,7 +39,11 @@ impl InputState {
     ///
     /// Ensure the offset use self.next_boundary or self.previous_boundary to get the correct offset.
     pub(crate) fn move_to(&mut self, offset: usize, cx: &mut Context<Self>) {
-        let offset = offset.clamp(0, self.text.len());
+        // pi-flash patch（crash-1797691024）：跳转/换算入口的中间偏移钳回
+        // 字符边界（set_cursor_offset 全走这里）。
+        let offset = self
+            .text
+            .clip_offset(offset.clamp(0, self.text.len()), Bias::Left);
         // pi-flash patch（对齐 zed）：光标移出自动补入括号对即失效追踪——
         // 键盘移动与鼠标点击都汇经本方法（zed region 仅在选区处于对内时
         // 参与输入辅助）
