@@ -378,26 +378,32 @@ pub(crate) fn render_block(
             // marker（"1."）行盒同高
             // 自然落首行
             let spec = active_md_spec();
+            let is_bullet = task.is_none() && marker == "•";
             // 槽宽 em 相对（GitHub ol{padding-left:2em} / Obsidian 同制）：
             // 24px 是 1.7em@14 的历史设计稿基准值，floor 保小字号不缩。em 制后
             // 圆点/勾选框/编号共用同一槽宽，两类列表正文列恒一致
             let slot_w = (spec.size * 1.7).max(24.);
+            // 测试对比 Obsidian 截图量得（相对文字列左缘）：
+            //   编号 ink 右缘 = -0.49em；圆点 ink = [-0.96em, -0.68em]
+            // 槽右缘 = 文字列，pr 扣掉字形尾白后：圆点 0.61em、编号 0.2em，
+            // 圆点与编号右缘同列、落在编号 glyph 跨度内（用户红框对齐），
+            // 原来两类共用 0.25em → 圆点跑到编号右边 0.26em 处错位
+            let slot_pr = if doc_mode() {
+                if is_bullet {
+                    spec.size * 0.61
+                } else {
+                    spec.size * 0.2
+                }
+            } else {
+                (spec.size * 0.5).max(6.)
+            };
             let slot = div()
                 .w(px(slot_w))
                 .flex_shrink_0()
                 .flex()
                 .items_start()
                 .justify_end() // marker 靠槽右缘：句点列准，数字向左延展
-                // marker 右缘到文字列：Obsidian 结构 = li content 2.25em（
-                // list-indent）+ collapse-indicator padding-inline-end 2em 推
-                // 文字列到 2.5em → 编号-文字 gap = 0.25em、圆点-文字 0.5em；
-                // 槽右缘 = list-indent，槽 pr = 0.25em 后两者与 Obsidian 全部
-                // 吻合。聊天态维持 0.5em（pi-web 形制）
-                .pr(px(if doc_mode() {
-                    spec.size * 0.25
-                } else {
-                    (spec.size * 0.5).max(6.)
-                }))
+                .pr(px(slot_pr))
                 // 字体大小设置.md「list mark = 设置值」；绝对差换算下
                 // 不随外层标题字号复利放大
                 .text_size(px(spec.size))
@@ -467,15 +473,15 @@ pub(crate) fn render_block(
                     .child(SharedString::from(marker.clone()))
                     .into_any_element(),
             };
-            // 文档态缩进 = Obsidian .markdown-rendered ol/ul{padding-inline-
-            // start: 0} + li{margin-inline-start: var(--list-indent) 2.25em}
-            // （asar 提取）：文字列起点 = (d+1)×2.25em，嵌套每层再叠；marker
-            // 是 outside，贴文字列左缘——槽叠进缩进带内 = pl = 总缩进 - 槽宽，
-            // 槽右缘钉在缩进位置。聊天态维持 pi-web 22px/层（顶层贴边，
-            // 气泡内空间小，不跟 Obsidian）
+            // 文档态缩进：对照用户 Obsidian 截图量得（标题 ink 左缘→列表
+            // 文字 ink 左缘 = 1.8em）：顶层文字列 = 1.8em（不是 2.25em），
+            // 嵌套每层再叠 2.25em（--list-indent）；槽叠进缩进带 = pl = 总
+            // 缩进 - 槽宽，槽右缘钉在文字列。聊天态维持 pi-web 22px/层
+            // （顶层贴边，气泡内空间小，不跟 Obsidian）
             let li_pl = if doc_mode() {
-                let indent_total = (spec.size * 2.25).max(40.);
-                ((*d as f32 + 1.) * indent_total - slot_w).max(0.)
+                let indent_total =
+                    spec.size * 1.8 + *d as f32 * spec.size * 2.25;
+                (indent_total - slot_w).max(0.)
             } else {
                 *d as f32 * 22.
             };
