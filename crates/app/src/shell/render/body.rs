@@ -302,6 +302,12 @@ pub(super) fn root_shell(
                 this.cycle_content_tab(1, window, cx);
             }
         }))
+        // 双击 Ctrl 切 edit/preview（绑定见 main.rs，锚定 "ContentTabs"）：
+        // 每次单独 Ctrl 轻敲动作派发一次，双击窗口判定与切换在
+        // Chat::on_ctrl_tap（editor/tabs.rs）；非双态文件/非 File 视图空转
+        .on_action(cx.listener(|this, _: &ToggleEditPreview, _window, cx| {
+            this.on_ctrl_tap(cx);
+        }))
         // 消息划选 Ctrl+C 分流（绑定在 main.rs："Input" 深度后注册抢占
         // 组件 ctrl-c→input::Copy——gpui 键盘派发绑定先于 on_key_down
         // 监听器，纯监听器够不到 composer 焦点场景）。P0 修复：消息选区

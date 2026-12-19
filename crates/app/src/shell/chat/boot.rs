@@ -137,6 +137,7 @@ impl Chat {
                 nav_hover_turn: None,
                 nav_flyout_list: gpui::ListState::new(0, gpui::ListAlignment::Top, px(1000.)),
                 tabs_scroll: gpui::ScrollHandle::new(),
+                last_ctrl_tap: None,
             },
             composer: ComposerUi {
                 input: String::new(),

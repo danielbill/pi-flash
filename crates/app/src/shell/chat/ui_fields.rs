@@ -516,4 +516,6 @@ pub(crate) struct LayoutUi {
     /// 必须跨帧复用（每帧 new = 滚动位全丢，见 docs/agents/gpui.md）
     pub(crate) tabs_scroll: gpui::ScrollHandle,
     pub(crate) focus: FocusHandle,
+    /// 双击 Ctrl 上次轻敲时刻（editor/tabs.rs on_ctrl_tap 双击窗口判定）
+    pub(crate) last_ctrl_tap: Option<std::time::Instant>,
 }

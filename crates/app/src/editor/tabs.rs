@@ -19,6 +19,22 @@ fn shifted_active(a: usize, from: usize, to: usize) -> usize {
     }
 }
 
+/// 双击 Ctrl 判定窗口（毫秒）：两次完整 Ctrl 轻敲的间隔不超过该值算双击
+const CTRL_DOUBLE_TAP_MS: u128 = 400;
+
+/// 双击 Ctrl 状态推进（纯函数，供单测）：输入上次轻敲时刻与本次时刻，
+/// 返回 (本次是否构成双击, 下次记录的时刻)。间隔超窗按第一次重记；
+/// 双击命中后清零记录，避免「三击」立刻又切回去。
+fn ctrl_tap_step(
+    last: Option<std::time::Instant>,
+    now: std::time::Instant,
+) -> (bool, Option<std::time::Instant>) {
+    match last {
+        Some(prev) if now.duration_since(prev).as_millis() <= CTRL_DOUBLE_TAP_MS => (true, None),
+        _ => (false, Some(now)),
+    }
+}
+
 /// Ctrl+←/→ 目标页计算（纯函数，供单测）：cur = None 表示固定段会话
 /// tab，Some(ix) = 自由区下标；len = 自由区长度。返回 None = 边界 no-op
 /// （不环绕，浏览器同语义），Some(None) = 切回会话 tab，Some(Some(ix))
@@ -51,6 +67,43 @@ impl Chat {
                 PanelTab::File(p) => Some(p.clone()),
                 _ => None,
             })
+    }
+
+    /// 双击 Ctrl 状态推进（动作绑定见 main.rs，锚定 "ContentTabs"）：
+    /// 每次单独 Ctrl 轻敲派发一次 ToggleEditPreview 进这里，双击窗口
+    /// （CTRL_DOUBLE_TAP_MS）内第二敲才切换 edit/preview。
+    pub(crate) fn on_ctrl_tap(&mut self, cx: &mut Context<Self>) {
+        let (hit, next) = ctrl_tap_step(self.layout.last_ctrl_tap, std::time::Instant::now());
+        self.layout.last_ctrl_tap = next;
+        if hit {
+            self.toggle_active_file_view_mode(cx);
+        }
+    }
+
+    /// 当前文件 tab 切源码/预览双态（双击 Ctrl；与 eye 按钮同语义）：
+    /// File 视图 + 当时激活的文件 tab + kind 支持双态（md/csv 表格）才
+    /// 生效；切回源码态即把焦点交还编辑器（pending_focus_file，渲染帧
+    /// 消费），切预览态由焦点仲裁下一帧交给预览容器。
+    pub(crate) fn toggle_active_file_view_mode(&mut self, cx: &mut Context<Self>) {
+        if self.layout.content_view != ContentView::File {
+            return;
+        }
+        let Some(path) = self.active_file_path() else {
+            return;
+        };
+        if !crate::editor::kind::kind_of(&path).supports_view_mode() {
+            return;
+        }
+        let Some(ft) = self.ws.file_cache.get_mut(&path) else {
+            return;
+        };
+        let to_source = !ft.md_source;
+        ft.md_source = to_source;
+        if to_source {
+            // 切到源码态即聚焦编辑器（渲染帧消费）
+            self.ws.pending_focus_file = Some(path);
+        }
+        cx.notify();
     }
 
     /// 激活内容区 tab。023 的「选中标签挪到标签流首位」MRU 行为已按 082

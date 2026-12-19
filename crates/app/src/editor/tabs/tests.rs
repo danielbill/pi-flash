@@ -1,6 +1,32 @@
 //! tabs 域测试外移（激活跟随移动 / 快照瞬态映射）。
 
+use super::ctrl_tap_step;
 use super::shifted_active;
+
+/// 双击 Ctrl 判定：窗口内第二敲命中并清零记录（防三击立刻切回）；
+/// 超窗按第一次重记；连续四次敲 = 两次双击（两次切换）。
+#[test]
+fn ctrl_tap_step_double_tap_window() {
+    use std::time::{Duration, Instant};
+    let t0 = Instant::now();
+    // 首次轻敲：未命中，记录 t0
+    let (hit, last) = ctrl_tap_step(None, t0);
+    assert!(!hit);
+    assert_eq!(last, Some(t0));
+    // 400ms 内第二敲（含边界）：命中，记录清空
+    let (hit, last) = ctrl_tap_step(last, t0 + Duration::from_millis(400));
+    assert!(hit);
+    assert_eq!(last, None);
+    // 清零后再敲 = 新一轮首次
+    let (hit, last) = ctrl_tap_step(last, t0 + Duration::from_millis(410));
+    assert!(!hit);
+    assert_eq!(last, Some(t0 + Duration::from_millis(410)));
+    // 超窗（401ms）：不算双击，重记为首次
+    let t1 = t0 + Duration::from_secs(5);
+    let (hit, last) = ctrl_tap_step(Some(t1), t1 + Duration::from_millis(401));
+    assert!(!hit);
+    assert_eq!(last, Some(t1 + Duration::from_millis(401)));
+}
 
 /// 换位平移穷举：[t0..t4] 里枚举全部 (from, to, a)，用「模拟序列
 /// remove/insert 后查同元素下标」做 oracle 对照。

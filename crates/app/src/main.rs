@@ -110,7 +110,8 @@ actions!(
         PreviewHome,
         PreviewEnd,
         PlanFocusNext,
-        SearchOpenExcerpt
+        SearchOpenExcerpt,
+        ToggleEditPreview
     ]
 );
 use crate::appearance::theme::theme as T;
@@ -344,6 +345,15 @@ fn main() {
                 KeyBinding::new("ctrl-left", ViewLeft, Some("Input")),
                 KeyBinding::new("ctrl-right", ViewRight, Some("ContentTabs")),
                 KeyBinding::new("ctrl-right", ViewRight, Some("Input")),
+                // 双击 Ctrl 切 edit/preview（md/csv 等 supports_view_mode 的
+                // 文件 tab）：gpui 对「单独 Ctrl 轻敲」在抬键且期间未按其他
+                // 键时合成 key="control" 的 keystroke（window.rs dispatch_
+                // key_event），每次轻敲派发一次本动作，双击窗口判定在
+                // Chat::on_ctrl_tap（editor/tabs.rs）。锚定 "ContentTabs"
+                // 内容区：模态/弹层不在该子树内不命中（不会误触），内容区
+                // 任意焦点（编辑器/预览/表格/终端/中性锚点）均可触发，
+                // 非双态文件由 handler 自然空转。
+                KeyBinding::new("control", ToggleEditPreview, Some("ContentTabs")),
                 // 082 三期 md 预览滚动（MdPreview 上下文 = 预览容器持焦时
                 // 生效；组件未占这些键——Input/List 上下文的同名键互不干扰）
                 KeyBinding::new("up", PreviewUp, Some("MdPreview")),
