@@ -237,21 +237,9 @@ export default function pfTaskrunner(pi: ExtensionAPI): void {
 	// 一旦命中就 blocked + terminate 直接停掉本回合——不教学、不数梯子。
 	// zcode 实录（同模型无空转闸也从不空转）证明教学不是关键；教学注与长拦截
 	// 文案只是等待期上下文噪声（docs/模块设计/095-1 §4.5）。
-	// 运行中任务输出每 agent run 允许查看一次（2026-12-19 用户指出的矛盾）：
-	// task-extended 唤醒明确要求模型判断「卡死还是继续等」，看了输出才能判断；
-	// 回执也写了「可用 read 查看 interim output」。但反复 tail/cat 当填空仍是轮询
-	// → 同一任务第二次轮询 block + terminate。新 agent run（超时唤醒/用户新指令）
-	// 重新获得一次查看机会。
-	const peekedTasks = new Set<string>();
-	pi.on("agent_start", () => peekedTasks.clear());
-	const isRepeatedPoll = (taskId: string): boolean => {
-		if (!peekedTasks.has(taskId)) {
-			peekedTasks.add(taskId);
-			return false;
-		}
-		return true;
-	};
-
+	// 2026-12-19：结算/超时唤醒回执已直接附末 50 行输出（readReceiptTail），
+	// 模型不再需要自己偷看；首查额度已撤，运行中任何 tail/cat/read 输出
+	// 首次即 block + terminate（决策 #26/#27）。
 	pi.on("tool_call", (event) => {
 		if (event.toolName === "bash") {
 			const command = (event.input as { command?: unknown } | undefined)?.command;
@@ -273,13 +261,12 @@ export default function pfTaskrunner(pi: ExtensionAPI): void {
 			const tick = classifyNoopTick(command, { posixShell: posix });
 			const pollTaskId = tick ? null : classifyRunningOutputPoll(command, running, { posixShell: posix });
 			if (!tick && !pollTaskId) return;
-			if (pollTaskId && !isRepeatedPoll(pollTaskId)) return;
-			// 空转/重复轮询命中：不教学，直接 block + terminate 停止模型（结束本回合，等唤醒）。
+			// 空转/轮询命中：不教学，直接 block + terminate 停止模型（结束本回合，等唤醒）。
 			return { block: true, reason: noopStopReason(pollTaskId ? "poll" : "no-op"), terminate: true };
 		}
 		// read 同封底（2026-12-18 会话 01a28b35：bash 闸拦得住，read 读在跑
-		// 任务 .out 泄漏 3 次）：运行中读输出文件也算轮询；首次查看放行（见
-		// peekedTasks），同 run 再读即停。
+		// 任务 .out 泄漏 3 次）：运行中读输出文件也算轮询，首次即停；唤醒
+		// 回执自会带末 50 行输出（#26），不必自己 read。
 		if (event.toolName === "read") {
 			const running = runner.registry.running();
 			if (running.length === 0) return;
@@ -287,7 +274,6 @@ export default function pfTaskrunner(pi: ExtensionAPI): void {
 			if (typeof path !== "string") return;
 			const pollTaskId = classifyRunningOutputRead(path, running);
 			if (!pollTaskId) return;
-			if (!isRepeatedPoll(pollTaskId)) return;
 			return { block: true, reason: noopStopReason("poll"), terminate: true };
 		}
 	});

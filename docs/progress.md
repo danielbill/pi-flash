@@ -848,3 +848,8 @@
 - **动因**：用户抓到助手测试时也发 `sleep 8; tail -25` 想看后台任务输出（被轮询闸拦），追问「那为什么不改为直接把脚本输出后面 50 行回执呢？」——模型等任务时本能想看尾巴，把尾巴直接送进唤醒回执就不必轮询。
 - **落地**：`constants.ts` 加 `RECEIPT_TAIL_LINES = 50` / `RECEIPT_TAIL_MAX_BYTES = 64KB`；`output.ts` 新增 `readReceiptTail`（`readTail` 截末 50 行，字节截断首行加 `…`）；`notify.ts` `completionContent` / `extensionContent` 增加可选 `tail`，结算回执 `Last 50 lines of output:`、超时延长唤醒 `Last 50 lines of output so far:`；`index.ts` 两类唤醒发送前读尾巴传入。保留 `Output: <path>`；无尾巴回退旧 `Read the output file above for the tail.`。
 - **测试**：taskrunner 全量通过；095-2 决策 #26。
+
+## 2026-12-19 fix(pf-taskrunner)：撤销首查额度，轮询首击即停
+
+- **拍板**：用户令「那个限一次的闸门就不用开了」——#26 回执已附末 50 行输出，模型无需自己偷看。
+- **落地**：`index.ts` 删 `peekedTasks`/`isRepeatedPoll`/`agent_start` 重置，运行中 bash `tail/cat` 和 `read` 输出文件首击即 `{block, reason: "Blocked: polling a running task's output is not allowed.", terminate:true}`；`finishing-work.ts` 改为「唤醒通知已带末 50 行，不要用 tail/cat/read 偷看」；测试同步（首次即停、普通文件与结算后放行）；095-2 决策 #27。
