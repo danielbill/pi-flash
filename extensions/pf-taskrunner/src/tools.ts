@@ -22,7 +22,7 @@
 
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 
-import { DEFAULT_TASK_TIMEOUT_MS /* 【实验 2026-12-11】MAX_QUERY_ROWS 随 list 注销暂不引用 */ } from "./constants.ts";
+import { DEFAULT_TASK_TIMEOUT_MS, RECEIPT_TAIL_LINES /* 【实验 2026-12-11】MAX_QUERY_ROWS 随 list 注销暂不引用 */ } from "./constants.ts";
 import type { TaskRunner } from "./runner.ts";
 import { isTerminalStatus, type TaskSnapshot } from "./types.ts";
 
@@ -102,7 +102,7 @@ export function buildToolDefs(runner: TaskRunner): ToolDef[] {
 		label: "Bash BG Task",
 		// 【实验 2026-12-11】description 收成 stop-only，原文见下方注释
 		description:
-			"Stop one task that bash moved to the background (taskId required) and its whole process tree — the task is marked stopped before the kill. Every task exit is pushed to you automatically and finished output is read from the output file.",
+			"Stop one task that bash moved to the background (taskId required) and its whole process tree — the task is marked stopped before the kill. Every task exit is pushed to you automatically and finished output (last 50 lines) is delivered in its completion notification.",
 		/* —— 【实验 2026-12-11】原双 action 描述，回退时还原 ——
 		description:
 			"Two actions on tasks that bash moved to the background. action=list: status, elapsed, exit code, output size — the 20 most recent tasks; pass running_only=1 to list only still-running tasks. action=stop: stop one task (taskId required) and its whole process tree — the task is marked stopped before the kill (so a natural exit cannot win the race); finished tasks are a no-op. The list is an in-memory snapshot, microsecond-cheap, but it is still polling if you call it in a loop; wait for the notification instead. The latest running set arrives as a `<running_tasks>` message whenever it changes — rely on that message for liveness instead of calling list; use list for terminal states and history only.",
@@ -193,12 +193,13 @@ export function toolNames(): string[] {
 }
 
 /**
- * 转后台回执（2026-12-16 用户拍板：对齐 zcode）。
+ * 转后台回执（2026-12-16 对齐 zcode；2026-12-19 改掉诱导查看文案）。
  *
  * zcode 原文只给四件事：后台任务 id、输出文件路径、完成时必然通知、
- * 中途要看就 Read 那个文件。没有长段教学/禁令——2026-12-15 会话 01a27bd0
- * 复盘确认同模型在 zcode 里看完这类回执就自己发纯文本收尾；我们这边的
- * 长段「end your turn / no-op」话术反而是空转轮的上下文噪声。
+ * 中途要看就 Read 那个文件。但 PF 的轮询闸禁止运行中 tail/cat/read 输出
+ * （首击即停，决策 #27），且完成/超时唤醒回执直接附末 50 行（决策 #26）
+ * ——所以末句不再叫模型用 read 查 interim output，改为告知唤醒会带尾巴。
+ * 没有长段教学/禁令（zcode 实录：同模型看完短回执就自己发纯文本收尾）。
  * PF 专有信息只剩两行：timeout 软预估口径（模型下次写 timeout 的参照）
  * 和转后台前已产出的尾巴。
  */
@@ -220,7 +221,7 @@ export function backgroundReceipt(
 	opts: { timeoutMs?: number; tail?: string; foregroundSeconds?: number } = {},
 ): ToolTextResult {
 	const lines = [
-		`Command running in background with ID: ${snap.taskId}. Output is being written to: ${snap.outputPath}. You will be notified when it completes. To check interim output, use the read tool on that file path.`,
+		`Command running in background with ID: ${snap.taskId}. Output is being written to: ${snap.outputPath}. You will be notified when it completes, with the last ${RECEIPT_TAIL_LINES} lines of output.`,
 		// 2026-12-13 软预估：回执是模型下次写 timeout 的唯一参照点，必须把
 		// "上限→预估" 说透，否则它会按硬上限理解而写得更保守（120→60→15）。
 		// 三种口径分开写：未声明（无延长）、低于锅盖（到点延一次）、

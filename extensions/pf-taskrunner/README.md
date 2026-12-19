@@ -33,7 +33,7 @@ renderer 全部仍由内置实现负责，我们只接管「等多久」。
   早前每条 `grep`/`sed` 都挂一张「foreground bash 已完成」卡片。
 - **面板标题 = 命令本体**：前台接管不传 `description`，PF 面板回落用 `command`（点击
   看全文），不再是一堆同名「foreground bash」分不清谁是谁。
-- 回执整份换 `backgroundReceipt()`（对齐 zcode：`Command running in background with ID: <id>. Output is being written to: <path>. You will be notified when it completes. To check interim output, use the read tool on that file path.` + PF 的 timeout 行与已产出尾巴），旧长段教学/禁令与 `command:` 行已删。
+- 回执整份换 `backgroundReceipt()`（短回执：`Command running in background with ID: <id>. Output is being written to: <path>. You will be notified when it completes, with the last 50 lines of output.` + PF 的 timeout 行与已产出尾巴；2026-12-19 去掉诱导 read interim 句，唤醒回执自附末 50 行），旧长段教学/禁令与 `command:` 行已删。
 - 应急开关：`PI_FLASH_BASH_BUDGET=0` 不注册覆盖（回落内置 bash）；正数覆盖预算秒数。
 - `run_async` 工具**已删除**（2026-12-06）：后台化是 harness 的内部行为，两个都
   能跑命令的出口只会诱发误选（模型曾把它当等待器用）。
@@ -48,8 +48,7 @@ renderer 全部仍由内置实现负责，我们只接管「等多久」。
 没有 `wait_task`：等待是 runtime 的 promise，不是模型的时间片。给出 wait 工具，
 模型就会把它当 `sleep` 用，阻塞语义原地复活。
 
-没有读输出工具：回执带输出文件路径，模型用自带 `read` 工具读尾巴即可
-（zcode `TaskOutput` DEPRECATED 同向；2026-11-29 用户拍板减工具面）。
+没有读输出工具：完成/超时唤醒回执直接附输出末 50 行（2026-12-19）；完整输出文件路径仍随回执返回，结算后可用自带 `read` 看全部（zcode `TaskOutput` DEPRECATED 同向；2026-11-29 用户拍板减工具面）。
 
 ## 前台 sleep 守卫（照 zcode，T2）
 

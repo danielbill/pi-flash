@@ -36,7 +36,7 @@ test("工具面就是一件（执行交给 bash 接管），刻意没有 wait_* 
 	for (const def of defs) assert.equal(def.exposure, "direct");
 });
 
-test("转后台回执对齐 zcode：id + 输出路径 + 完成通知 + Read 路径（无长段教学）", () => {
+test("转后台回执：id + 输出路径 + 完成通知带末 50 行（不再诱导 read interim）", () => {
 	const { dir, cleanup } = makeTmpDir();
 	try {
 		const { runner, start } = defsFor(dir);
@@ -46,10 +46,11 @@ test("转后台回执对齐 zcode：id + 输出路径 + 完成通知 + Read 路�
 		assert.equal(receipt.isError, undefined);
 		assert.ok(
 			text.startsWith(
-				`Command running in background with ID: ${snap.taskId}. Output is being written to: ${snap.outputPath}. You will be notified when it completes. To check interim output, use the read tool on that file path.`,
+				`Command running in background with ID: ${snap.taskId}. Output is being written to: ${snap.outputPath}. You will be notified when it completes, with the last 50 lines of output.`,
 			),
-			"首句就是 zcode 回执同款",
+			"首句：zcode 短回执但去掉诱导 read interim 的句子",
 		);
+		assert.doesNotMatch(text, /To check interim output|use the read tool on that file path/i);
 		// 旧的长段教学/禁令不再出现（zcode 实录：同模型看完这类回执自己发纯文本收尾）
 		assert.doesNotMatch(text, /wake cannot be missed/i);
 		assert.doesNotMatch(text, /end your turn now/i);

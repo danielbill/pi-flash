@@ -853,3 +853,8 @@
 
 - **拍板**：用户令「那个限一次的闸门就不用开了」——#26 回执已附末 50 行输出，模型无需自己偷看。
 - **落地**：`index.ts` 删 `peekedTasks`/`isRepeatedPoll`/`agent_start` 重置，运行中 bash `tail/cat` 和 `read` 输出文件首击即 `{block, reason: "Blocked: polling a running task's output is not allowed.", terminate:true}`；`finishing-work.ts` 改为「唤醒通知已带末 50 行，不要用 tail/cat/read 偷看」；测试同步（首次即停、普通文件与结算后放行）；095-2 决策 #27。
+
+## 2026-12-19 fix(pf-taskrunner)：转后台回执去掉诱导查看文案
+
+- **拍板**：用户追问「提示信息呢？诱导 agent 查看的文案改了嘛？」——#27 关了首查闸，但 `backgroundReceipt` 还写 `To check interim output, use the read tool on that file path.`，与轮询闸直接矛盾。
+- **落地**：`tools.ts` 回执末句改为 `You will be notified when it completes, with the last 50 lines of output.`；`bash_bg_task` 描述同步「finished output (last 50 lines) is delivered in its completion notification」；测试与 README / 095-1 / 095-2 决策 #28 同步。
