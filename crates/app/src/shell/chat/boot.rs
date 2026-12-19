@@ -165,7 +165,6 @@ impl Chat {
                     std::collections::HashMap::new(),
                 )),
                 plan_marker_hover: false,
-                voice_typing_active: false,
             },
             pool: PoolUi {
                 runtimes: std::collections::HashMap::new(),

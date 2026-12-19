@@ -221,43 +221,33 @@ pub(crate) fn composer_bar(
         .child(crate::PillBtns::tracker(&chat.dlg.pill_btn.thinking)),
     );
     // 061 语音输入（系统 Win+H）：发送钮左侧。五信号检测不过 → 不出
-    //（隐藏 ≠ 屏蔽：用户手动 Win+H 文字照进输入框）。icon 状态**乐观翻转**
-    //（浮条 cloaked UWP 不可探测，不承诺与系统同步）。点击 = 焦点显式设回
-    // 输入框 → 短延迟落稳 → SendInput Win↓ H↓ H↑ Win↑——语音文字打进
-    // 发键那一刻的前台焦点，顺序不能反（设计文档前置 spike 之一）。在线
-    // 识别未开时按 Win+H 系统自弹 consent 引导，属预期。
+    //（隐藏 ≠ 屏蔽：用户手动 Win+H 文字照进输入框）。**不做状态切换**：
+    // 浮条 cloaked UWP 状态检测不到（窗口常驻/rect 恒定/cloak 屏蔽三层
+    // 实测），乐观翻转必然错位——恒常态 mic，开关看系统浮条（2026-12-18
+    // 用户令）。点击 = 焦点显式设回输入框 → 短延迟落稳 → SendInput Win↓
+    // H↓ H↑ Win↑——语音文字打进发键那一刻的前台焦点，顺序不能反（设计
+    // 文档前置 spike 之一）。在线识别未开时按 Win+H 系统自弹 consent 引导，
+    // 属预期。
     #[cfg(windows)]
     if !task_form && !locked && crate::services::voice_input::detect() {
-        let active = chat.composer.voice_typing_active;
         right = right.child(
             div()
                 .id("voice-input")
                 .flex_shrink_0()
                 // §5.2 图标按钮口径：方形槽 ib::MD、圆角 radius::INLINE、
-                // 内图标 icon::XL（2026-12-18 用户令：比其他行内钮大一号）
+                // 内图标 icon::LG（2026-12-18 用户令：XL 回 LG）
                 .size(px(crate::ui::tokens::ib::MD))
                 .rounded(px(crate::ui::tokens::radius::INLINE))
                 .flex()
-                // 图标上提 2px（2026-12-18 用户令）：XL 图标视觉重心偏下，
-                // items_start + pt(SP1) 代替居中（20 图标在 28 盒原 pt=4）
-                .items_start()
-                .pt(px(crate::ui::tokens::space::SP1))
+                .items_center()
                 .justify_center()
                 .cursor_pointer()
-                .text_color(rgb(if active { t.accent } else { t.text_muted }))
-                .hover(move |s| {
-                    s.bg(rgb(t.bg_hover))
-                        .text_color(rgb(if active { t.accent } else { t.text }))
-                })
-                .with_tip(if active {
-                    "composer.mic_tip_active"
-                } else {
-                    "composer.mic_tip"
-                })
+                .text_color(rgb(t.text_muted))
+                .hover(move |s| s.bg(rgb(t.bg_hover)).text_color(rgb(t.text)))
+                .with_tip("composer.mic_tip")
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, _: &gpui::MouseDownEvent, window, cx| {
-                        this.composer.voice_typing_active = !this.composer.voice_typing_active;
                         // 焦点先落稳（gpui focus 下一帧生效），延迟后再发键
                         if let Some(c) = this.composer.composer.as_ref() {
                             window.focus(&c.read(cx).focus_handle_in(cx));
@@ -275,11 +265,7 @@ pub(crate) fn composer_bar(
                         cx.notify();
                     }),
                 )
-                .child(icon(
-                    if active { "mic-audio-lines" } else { "mic" },
-                    crate::ui::tokens::icon::XL,
-                    if active { t.accent } else { t.text_muted },
-                )),
+                .child(icon("mic", crate::ui::tokens::icon::LG, t.text_muted)),
         );
     }
     // 圆形发送 ↑（运行中变停止：主题色圆角方块+对比色停止块）；用户定位：

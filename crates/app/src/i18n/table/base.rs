@@ -108,9 +108,9 @@ pub(super) const TABLE: &[(&str, &str, &str, &str)] = &[
     ("composer.running_hint", "执行中 · Esc 中止", "執行中 · Esc 中止", "Running · Esc to abort"),
     ("composer.shell_busy", "会话忙，无法执行 shell 命令", "會話忙碌，無法執行 shell 命令", "Session is busy — can't run a shell command"),
     ("composer.shell_empty", "命令为空：! 后面接 shell 命令", "命令為空：! 後面接 shell 命令", "Empty command — type a shell command after !"),
-    // 061 语音输入（系统 Win+H）：mic 钮 tooltip
+    // 061 语音输入（系统 Win+H）：mic 钮 tooltip（不做激活态切换——浮条
+    // 状态探测不到，恒常态 icon）
     ("composer.mic_tip", "语音输入（Win+H）", "語音輸入（Win+H）", "Voice typing (Win+H)"),
-    ("composer.mic_tip_active", "停止语音输入", "停止語音輸入", "Stop voice typing"),
     ("status.compacting", "压缩中…", "壓縮中…", "Compacting…"),
     // zi2s.5 内置斜杠命令（/compact /auto-compact /reload /name /session /mcp /copy /clone）
     ("slash.auto_compact_on", "自动压缩已开启", "自動壓縮已開啟", "Auto-compaction enabled"),
