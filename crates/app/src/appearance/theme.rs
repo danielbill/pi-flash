@@ -92,12 +92,21 @@ pub fn rgba_a(rgb24: u32, alpha: f32) -> u32 {
 /// 当阅读底色会混出灰蓝脏色——md 预览从当前主题 bg 就地派生：light 向
 /// 黑混、dark 向白混，step = 混色比例。
 pub fn bg_step(t: &Theme, step: f32) -> u32 {
-    // mix_rgb 的 wa 是首参权重：bg 要占 (1 - step)，暗/亮端色占 step
-    if t.dark {
-        mix_rgb(t.bg, 0xffffff, 1.0 - step)
-    } else {
-        mix_rgb(t.bg, 0x000000, 1.0 - step)
-    }
+    // Obsidian 第三方主题的 base 阶梯 = 灰阶掺主题色（用户实测措辞「主题
+    // 色渗入灰色」）：灰底保证明度层次，色相由 accent 渗入提供。bg 自身
+    // 饱和度参差（薰衣草 LATTE base 蓝紫极淡，只靠降明度会读作纯灰），
+    // 故从 bg 亮度取中性灰、降明度 step，再统一渗 accent（mix 首参权重
+    // 0.92 = accent 渗入 8%）。
+    let (r, g, b) = (
+        ((t.bg >> 16) & 0xff) as f32,
+        ((t.bg >> 8) & 0xff) as f32,
+        (t.bg & 0xff) as f32,
+    );
+    let lum = (0.299 * r + 0.587 * g + 0.114 * b).round().clamp(0., 255.) as u32;
+    let gray = (lum << 16) | (lum << 8) | lum;
+    let dark_end = if t.dark { 0xffffff } else { 0x000000 };
+    let stepped = mix_rgb(gray, dark_end, 1.0 - step);
+    mix_rgb(stepped, t.accent, 0.92)
 }
 
 /// token 分析块 7 大类的固定类别色（系统提示词面板比例长条 + 信息块色点）。

@@ -78,7 +78,10 @@ pub(crate) fn render_code_block_doc(lang: &str, code: &str, t: &Theme) -> gpui::
     let spec = active_md_spec();
     let base = TextStyle {
         color: rgb(t.text).into(),
-        font_family: MONO_FAMILY.into(),
+        // 代码块字体 = editor 字体槽（用户拍板）：MONO_FAMILY 是 pi-web
+        // 遗留等宽字，与主界面/editor 字体脱节且难看；字号仍取 file 槽
+        // spec.size - 1
+        font_family: spec.family.clone().into(),
         font_size: px(spec.size - 1.).into(),
         line_height: relative(1.6),
         ..Default::default()
@@ -105,6 +108,9 @@ pub(crate) fn render_code_block_doc(lang: &str, code: &str, t: &Theme) -> gpui::
             Some(t.text),
         ))
         .on_mouse_down(gpui::MouseButton::Left, move |_, _, cx| {
+            // 阻断冒泡：预览容器把任何 mouse_down 当「退出预览回源码态」，
+            // 复制是页内动作不应连带退出（链接点击同理但不经这里）
+            cx.stop_propagation();
             cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy_code.clone()));
         });
     div()
