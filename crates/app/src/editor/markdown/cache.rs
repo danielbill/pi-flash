@@ -83,6 +83,89 @@ pub(crate) fn hash_bytes(b: &[u8]) -> u64 {
 /// ——CJK 文本里 `约 ~4.5%`、`5~10 倍` 这类约等/范围号极常见（2026-11-11
 /// 调研 AMD 会话两整句被误标中划线）。借 offset_iter 的 End 区间（恰为
 /// 闭合定界符）数 `~`：单条则把 Start/End 改写成字面 `~`，内容照常。
+/// 流式中间态防护（pulldown LAZY 偏差）：`>` 引用行后紧跟标题/列表/
+/// 围栏/表格且无空行时，pulldown 会把这些块吞进 Quote（CommonMark 的
+/// lazy continuation 只适用段落文本；Chromium/remark 不吞）。AI 逐
+/// token 写文件时这种中间态频繁出现，预览会闪出「竖线贯穿标题列表」
+/// 的假象——预处理在引用行与这些块开头之间插空行，切回正确语义。
+/// 已有空行的不受影响；合法 lazy（段落文本延续）不插，语义不变。
+fn break_lazy_blockquote(src: &str) -> std::borrow::Cow<'_, str> {
+    if !src.contains('>') {
+        return std::borrow::Cow::Borrowed(src);
+    }
+    let mut out = String::with_capacity(src.len() + 16);
+    let mut in_fence: Option<u8> = None;
+    let mut prev_quote = false;
+    let mut changed = false;
+    for line in src.split_inclusive('\n') {
+        let trimmed = line.trim();
+        // 围栏状态：``` 或 ~~~ 开头（围栏内的 > 不算引用）
+        if let Some(fence) = in_fence {
+            if trimmed.starts_with(fence as char) && trimmed.trim_matches(fence as char).is_empty()
+            {
+                in_fence = None;
+            }
+            prev_quote = false;
+            out.push_str(line);
+            continue;
+        }
+        let fence_ch = if trimmed.starts_with("```") {
+            Some(b'`')
+        } else if trimmed.starts_with("~~~") {
+            Some(b'~')
+        } else {
+            None
+        };
+        if let Some(f) = fence_ch {
+            in_fence = Some(f);
+            prev_quote = false;
+            out.push_str(line);
+            continue;
+        }
+        let is_quote = trimmed.starts_with('>');
+        // 引用行后紧跟块级开头（无空行）→ 插空行打断 LAZY
+        if prev_quote && !trimmed.is_empty() && !is_quote && starts_block(trimmed) {
+            out.push('\n');
+            changed = true;
+        }
+        prev_quote = is_quote && !trimmed.is_empty();
+        out.push_str(line);
+    }
+    if changed {
+        std::borrow::Cow::Owned(out)
+    } else {
+        std::borrow::Cow::Borrowed(src)
+    }
+}
+
+/// 块级元素开头（可打断 lazy 段落的语法）：标题 / 有序无序列表 /
+/// 围栏 / 表格 / 主题分隔线。行内文本（含缩进段落延续）不算。
+fn starts_block(trimmed: &str) -> bool {
+    let t = trimmed.trim_start();
+    if t.starts_with('#') || t.starts_with("```") || t.starts_with("~~~") {
+        return true;
+    }
+    // 表格 / 分隔线
+    if t.starts_with('|') {
+        return true;
+    }
+    let dash3 = t.len() >= 3 && t.chars().all(|c| c == '-' || c == ' ');
+    if dash3 {
+        return true;
+    }
+    // 列表：- / * / + / "1." / "1)"
+    let mut ch = t.chars();
+    match ch.next() {
+        Some('-' | '*' | '+') => return ch.next().map_or(false, |c| c == ' '),
+        Some(c) if c.is_ascii_digit() => {
+            let rest = &t[c.len_utf8()..];
+            return rest.starts_with(". ") || rest.starts_with(") ") || rest == "." || rest == ")";
+        }
+        _ => {}
+    }
+    false
+}
+
 pub(in crate::editor::markdown) fn parse_events<'a>(src: &'a str, opts: Options) -> Vec<Event<'a>> {
     use pulldown_cmark::{Tag, TagEnd};
     let mut events: Vec<Event> = Vec::new();
@@ -128,7 +211,8 @@ pub(super) fn cached_blocks(src: &str, html: bool) -> std::rc::Rc<Vec<MdBlock>> 
         opts.insert(Options::ENABLE_YAML_STYLE_METADATA_BLOCKS);
         // v57-2: $…$ / $$…$$ 数学（pi-web remark-math parity）
         opts.insert(Options::ENABLE_MATH);
-        let events = parse_events(src, opts);
+        let guarded = break_lazy_blockquote(src);
+        let events = parse_events(&guarded, opts);
         let parsed = std::rc::Rc::new(parse_blocks(&events, html));
         cache.push_back((key, (src.to_string(), std::rc::Rc::clone(&parsed))));
         while cache.len() > MD_PARSE_CACHE_CAP

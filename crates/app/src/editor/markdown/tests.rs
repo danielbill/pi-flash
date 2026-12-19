@@ -787,3 +787,44 @@ fn quote_boundary_after_fence_and_heading_list() {
         _ => panic!("第二个块应为 Quote"),
     }
 }
+
+/// 流式中间态：引用行后还没输出空行时（AI 逐 token 输出），LAZY
+/// continuation 会把 h2/列表吞进 Quote——用户看到的「灰底+竖线贯穿
+/// 读图要点+列表」即此。最终态（有空行）必须正常闭合。
+#[test]
+fn quote_lazy_continuation_streaming_state() {
+    // 中间态：quote 行与 h2 之间无空行
+    let streaming =
+        "> 数据口径：IC载板=TPCA报告。\n## 读图要点\n1. **台系**：HDI前五\n2. **鹏鼎**：横跨三级\n";
+    let blocks = parse(streaming);
+    let kinds: Vec<&str> = blocks
+        .iter()
+        .map(|b| match b {
+            MdBlock::Heading { .. } => "heading",
+            MdBlock::Quote { .. } => "quote",
+            MdBlock::ListItem { .. } => "li",
+            _ => "other",
+        })
+        .collect();
+    println!("streaming kinds: {kinds:?}");
+    match &blocks[0] {
+        MdBlock::Quote { blocks: inner } => {
+            println!("quote 吞了 {} 个块", inner.len());
+        }
+        _ => {}
+    }
+
+    // 最终态：有空行，必须闭合
+    let final_src = "> 数据口径：IC载板=TPCA报告。\n\n## 读图要点\n\n1. **台系**：HDI前五\n";
+    let blocks = parse(final_src);
+    let kinds: Vec<&str> = blocks
+        .iter()
+        .map(|b| match b {
+            MdBlock::Heading { .. } => "heading",
+            MdBlock::Quote { .. } => "quote",
+            MdBlock::ListItem { .. } => "li",
+            _ => "other",
+        })
+        .collect();
+    assert_eq!(kinds, vec!["quote", "heading", "li"]);
+}
