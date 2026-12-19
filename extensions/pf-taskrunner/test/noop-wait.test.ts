@@ -4,6 +4,7 @@ import { test } from "node:test";
 import {
 	classifyNoopTick,
 	classifyRunningOutputPoll,
+	classifyRunningOutputRead,
 	noopStopReason,
 } from "../src/noop-wait.ts";
 
@@ -97,6 +98,25 @@ test("轮询分类：带在跑任务 taskId 的命令算轮询，不带/无任�
 	assert.equal(poll("echo task-j4bfql-261216070339"), "task-j4bfql-261216070339", "带 taskId 即归类（空转另外自己归 no-op）");
 	assert.equal(classifyRunningOutputPoll("cat task-j4bfql-261216070339.out", running, { posixShell: false }), null, "非 Bash 方言放行");
 	assert.equal(classifyRunningOutputPoll("", running, opts), null);
+});
+
+test("read 轮询分类：路径含在跑任务 taskId 算轮询，否则不算（会话 01a28b35 实录）", () => {
+	const running = [{ taskId: "task-nupyh4-261219061232" }];
+	assert.equal(
+		classifyRunningOutputRead(
+			"C:\\Users\\x\\sess.tasks\\task-nupyh4-261219061232.out",
+			running,
+		),
+		"task-nupyh4-261219061232",
+	);
+	assert.equal(
+		classifyRunningOutputRead("c:/users/x/sess.tasks/TASK-NUPYH4-261219061232.OUT", running),
+		"task-nupyh4-261219061232",
+		"大小写归一",
+	);
+	assert.equal(classifyRunningOutputRead("D:/ai_workspace/pi-flash/src/main.ts", running), null, "普通文件放行");
+	assert.equal(classifyRunningOutputRead("", running), null);
+	assert.equal(classifyRunningOutputRead("task-nupyh4-261219061232.out", []), null, "无等待语境放行");
 });
 
 test("拦截理由：只说禁止什么，不教学不解释", () => {

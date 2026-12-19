@@ -23,7 +23,7 @@ import { DEFAULT_TASK_TIMEOUT_MS, EXTENSION_GRACE_MS } from "./constants.ts";
 import { registerBashOverride, type BashOverrideSdk } from "./bash-override.ts";
 import { TaskRunner } from "./runner.ts";
 import { isPosixShell, resolveShell } from "./shell.ts";
-import { classifyNoopTick, classifyRunningOutputPoll, noopStopReason } from "./noop-wait.ts";
+import { classifyNoopTick, classifyRunningOutputPoll, classifyRunningOutputRead, noopStopReason } from "./noop-wait.ts";
 import { attachFinishingWork } from "./finishing-work.ts";
 import { evaluateForegroundSleep } from "./sleep-guard.ts";
 import { completionContent, extensionContent } from "./notify.ts";
@@ -237,28 +237,40 @@ export default function pfTaskrunner(pi: ExtensionAPI): void {
 	// zcode 实录（同模型无空转闸也从不空转）证明教学不是关键；教学注与长拦截
 	// 文案只是等待期上下文噪声（docs/模块设计/095-1 §4.5）。
 	pi.on("tool_call", (event) => {
-		if (event.toolName !== "bash") return;
-		const command = (event.input as { command?: unknown } | undefined)?.command;
-		if (typeof command !== "string") return;
-		const posix = isPosixShell(resolveShell());
-		const sleepVerdict = evaluateForegroundSleep(command, {
-			posixShell: posix,
-			// bash 接管恒可用（注册失败或应急开关关掉时才有回落）；
-			// 留参数是为了将来执行端口受限时有地方落放行条件。
-			backgroundAvailable: true,
-			// 已有后台任务在跑 → 建议文案改成「结束回合」。旧文案教的 until-loop
-			// 会造出第二个后台「监听器」任务（2026-12-15 会话 01a27bd0 教训）。
-			runningBackgroundTasks: runner.registry.runningCount() > 0,
-		});
-		if (sleepVerdict) return { block: true, reason: sleepVerdict.reason };
-		const running = runner.registry.running();
-		// 无等待语境的 echo（正常输出/脚本片段）不是空转，不拦。
-		if (running.length === 0) return;
-		const tick = classifyNoopTick(command, { posixShell: posix });
-		const pollTaskId = tick ? null : classifyRunningOutputPoll(command, running, { posixShell: posix });
-		if (!tick && !pollTaskId) return;
-		// 空转命中：不教学，直接 block + terminate 停止模型（结束本回合，等唤醒）。
-		return { block: true, reason: noopStopReason(pollTaskId ? "poll" : "no-op"), terminate: true };
+		if (event.toolName === "bash") {
+			const command = (event.input as { command?: unknown } | undefined)?.command;
+			if (typeof command !== "string") return;
+			const posix = isPosixShell(resolveShell());
+			const sleepVerdict = evaluateForegroundSleep(command, {
+				posixShell: posix,
+				// bash 接管恒可用（注册失败或应急开关关掉时才有回落）；
+				// 留参数是为了将来执行端口受限时有地方落放行条件。
+				backgroundAvailable: true,
+				// 已有后台任务在跑 → 建议文案改成「结束回合」。旧文案教的 until-loop
+				// 会造出第二个后台「监听器」任务（2026-12-15 会话 01a27bd0 教训）。
+				runningBackgroundTasks: runner.registry.runningCount() > 0,
+			});
+			if (sleepVerdict) return { block: true, reason: sleepVerdict.reason };
+			const running = runner.registry.running();
+			// 无等待语境的 echo（正常输出/脚本片段）不是空转，不拦。
+			if (running.length === 0) return;
+			const tick = classifyNoopTick(command, { posixShell: posix });
+			const pollTaskId = tick ? null : classifyRunningOutputPoll(command, running, { posixShell: posix });
+			if (!tick && !pollTaskId) return;
+			// 空转命中：不教学，直接 block + terminate 停止模型（结束本回合，等唤醒）。
+			return { block: true, reason: noopStopReason(pollTaskId ? "poll" : "no-op"), terminate: true };
+		}
+		// read 同盲区封堵（2026-12-18 会话 01a28b35：bash 闸拦得住，read 读在跑
+		// 任务 .out 泄漏 3 次）：任务运行中读它的输出文件 = 轮询，同样不教学直接停。
+		if (event.toolName === "read") {
+			const running = runner.registry.running();
+			if (running.length === 0) return;
+			const path = (event.input as { path?: unknown } | undefined)?.path;
+			if (typeof path !== "string") return;
+			const pollTaskId = classifyRunningOutputRead(path, running);
+			if (!pollTaskId) return;
+			return { block: true, reason: noopStopReason("poll"), terminate: true };
+		}
 	});
 
 	// 095-2【<running_tasks> 状态消息】——运行中任务的模型侧任务感知上下文。

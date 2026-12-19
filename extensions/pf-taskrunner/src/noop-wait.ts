@@ -82,6 +82,28 @@ export function classifyRunningOutputPoll(
 	return null;
 }
 
+/**
+ * read 工具的轮询判定：读的路径指向某个**正在运行的任务**的输出文件
+ * （路径含 taskId —— 2026-12-18 会话 01a28b35 实录：bash 闸拦得住，read
+ * 是盲区，3 次泄漏）。与 bash 轮询同一理由：管道还缓冲着，读不到完整
+ * 结果，真正的结果要等结算唤醒；读在跑任务的 .out 是轮询不是工作。
+ * 只认 taskId 子串（分隔符/大小写/绝对相对路径怎么写都命中）。纯函数。
+ */
+export function classifyRunningOutputRead(
+	path: string,
+	running: ReadonlyArray<{ taskId: string }>,
+): string | null {
+	if (typeof path !== "string") return null;
+	const trimmed = path.trim();
+	if (trimmed === "") return null;
+	const hay = trimmed.toLowerCase();
+	for (const task of running) {
+		const id = task.taskId ?? "";
+		if (id && hay.includes(id.toLowerCase())) return id;
+	}
+	return null;
+}
+
 /** 判定一条 bash 命令是否是「空转」。返回命中命令原文（trim 后）或 `null`。纯函数。 */
 export function classifyNoopTick(command: string, opts: NoopTickOptions): string | null {
 	if (!opts.posixShell) return null;

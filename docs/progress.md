@@ -831,3 +831,9 @@
 - **落地**：`tools.ts` `backgroundReceipt` 改为 zcode 单句回执（id/输出路径/完成通知/`read` 路径）+ PF timeout 行 + 已产出尾巴，删 `command:` 行与长段教学；`noop-wait.ts` 删 `NoopTickTracker`/全部教学文案/`NOOP_TICK_BLOCK_AT`，`index.ts` tool_call 钩子等待语境下空转或轮询首次命中即 `{block, reason, terminate:true}`，`bash-override.ts` 删 `annotateNoopTick` 教学注入；新增 `finishing-work.ts` 经 `before_agent_start` 注入 `finishing_work` 节（zcode Finishing work 原文 + pi 挂起语义）。
 - **验证**：`cd extensions/pf-taskrunner && node --test test/*.test.ts` 全绿（149 tests / 143 pass / 6 skip / 0 fail）。
 - **文档**：095-1 §4.5、095-2 决策 #23、README。
+
+## 2026-12-19 fix(pf-taskrunner)：read 盲区封堵（轮询闸补最后一洞）
+
+- **背景**：会话 01a28b35（6h obsidian 渲染对齐）分析——bash 空转闸 8 拦全生效且拦后零对抗，但 read 读运行中任务 `.out` 泄漏 3 次（闸只拦 bash）。分析固化 `scripts/analyze-session-waits.mjs`。
+- **落地**：`noop-wait.ts` 新增 `classifyRunningOutputRead`（路径含运行中 taskId 即轮询）；`index.ts` tool_call 钩子加 `read` 臂，命中即 `{block, reason, terminate:true}` 不教学直接停；任务结算后同路径放行（读完整结果合法）。附带发现 1 次 `sleep 1` 漏网属完成通知竞态（任务已退出 running() 已空），毫秒窗口不修。
+- **验证**：taskrunner 全量重跑确认；095-2 决策 #24。

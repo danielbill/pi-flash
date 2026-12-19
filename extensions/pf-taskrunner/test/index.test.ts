@@ -289,6 +289,38 @@ test("tool_call 钩子：读在跑任务输出算轮询，首击即 block+termin
 	}
 });
 
+test("tool_call 钩子：read 读在跑任务输出同封（read 盲区，会话 01a28b35 泄漏 3 次）", async () => {
+	const { dir, cleanup } = makeTmpDir();
+	try {
+		const fake = mountFakePi();
+		const hook = fake.hooks.get("tool_call");
+		assert.ok(hook);
+		const ctx = ctxOf(dir);
+		const { taskId } = fake.runner.start({
+			command: nodeDelayedEcho("slow", 30_000),
+			cwd: dir,
+			sessionFile: join(dir, "sess.jsonl"),
+		});
+		const outPath = join(dir, `${taskId}.out`);
+		const blocked = hook({ toolName: "read", input: { path: outPath, offset: 1, limit: 30 } }, ctx) as {
+			block?: boolean;
+			reason?: string;
+			terminate?: boolean;
+		};
+		assert.equal(blocked?.block, true, "read 盲区已封：运行中读 .out 即轮询");
+		assert.equal(blocked?.terminate, true);
+		assert.equal(blocked.reason, "Blocked: polling a running task's output is not allowed.");
+
+		// 普通文件放行；任务结算后同一路径放行（读完整结果是合法工作）
+		assert.equal(hook({ toolName: "read", input: { path: join(dir, "src", "main.ts") } }, ctx), undefined);
+		fake.runner.stop(taskId);
+		await waitFor(() => fake.runner.registry.runningCount() === 0);
+		assert.equal(hook({ toolName: "read", input: { path: outPath } }, ctx), undefined, "结算后读全量结果放行");
+	} finally {
+		cleanup();
+	}
+});
+
 test("tool_call 钩子：cmd 方言放行（until 不可用）", () => {
 	const prev = process.env.PF_TASKRUNNER_SHELL;
 	process.env.PF_TASKRUNNER_SHELL = "C:\\Windows\\System32\\cmd.exe";

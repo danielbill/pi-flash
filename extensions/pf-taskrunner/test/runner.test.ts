@@ -285,11 +285,15 @@ test("防抖：宽限内 exit → 按正常完成结算，不发延长唤醒（2
 		let extendedCount = 0;
 		const runner = new TaskRunner({
 			defaultTimeoutMs: 600,
-			extensionGraceMs: 300,
+			// 宽限窗要留足裕量：全量并行跑测试时 spawn+定时器抖动可把 250ms 命令
+			// 的退出推到 450ms 之后（真延长 → capMs 盖戳 → 本测试误报），
+			// 300ms 窗口实测两次误报；1500ms 后 jitter 需 >1.4s 才破。happy path
+			// 不变慢：退出即结算，宽限 timer 随结算取消。
+			extensionGraceMs: 1500,
 			onExtended: () => (extendedCount += 1),
 		});
 		runner.ensureSession(join(dir, "sess.jsonl"));
-		// 命令 250ms 退出，预估 150ms、宽限 300ms：实跑落在宽限窗口 [150, 450)
+		// 命令 250ms 退出，预估 150ms、宽限 1500ms：实跑落在宽限窗口 [150, 1650)
 		// 内——旧逻辑必发延长唤醒，新逻辑防抖吃掉这条纯噪音。
 		const snap = runner.start({
 			command: nodeDelayedEcho("grace", 250),
