@@ -378,26 +378,19 @@ pub(crate) fn render_block(
             // marker（"1."）行盒同高
             // 自然落首行
             let spec = active_md_spec();
-            let is_bullet = task.is_none() && marker == "•";
+            let doc = doc_mode();
             // 槽宽 em 相对（GitHub ol{padding-left:2em} / Obsidian 同制）：
             // 24px 是 1.7em@14 的历史设计稿基准值，floor 保小字号不缩。em 制后
             // 圆点/勾选框/编号共用同一槽宽，两类列表正文列恒一致
             let slot_w = (spec.size * 1.7).max(24.);
-            // 测试对比 Obsidian 截图量得（相对文字列左缘）：
-            //   编号 ink 右缘 = -0.49em；圆点 ink = [-0.96em, -0.68em]
-            // 槽右缘 = 文字列，pr 扣掉字形尾白后：圆点 0.61em、编号 0.2em，
-            // 圆点与编号右缘同列、落在编号 glyph 跨度内（用户红框对齐），
-            // 原来两类共用 0.25em → 圆点跑到编号右边 0.26em 处错位
-            let slot_pr = if doc_mode() {
-                if is_bullet {
-                    spec.size * 0.61
-                } else {
-                    spec.size * 0.2
-                }
-            } else {
-                (spec.size * 0.5).max(6.)
-            };
-            let marker_color = if doc_mode() {
+            // 文档态 = Obsidian 列表 marker 是专用列、内容居中（用户拍板
+            // + 截图实测：编号 ink 中心 = 圆点中心 = 文字列左缘 - 0.85em
+            // ≈ 槽宽 1.7em 的一半）：槽 justify_center、pr 0。目测所有
+            // 编号（1. 2. 3.）与圆点在同一竖轴上居中“成列”，不是右对齐
+            // （右对齐时编号和圆点因字形宽窄不同中心错开，用户红框）
+            // 聊天态维持 pi-web：右对齐 + 0.5em 间隙
+            let slot_pr = if doc { 0. } else { (spec.size * 0.5).max(6.) };
+            let marker_color = if doc {
                 // Obsidian 像素实测（用户截图）：marker/圆点 = rgb(108,111,133)
                 // = Catppuccin subtext0；AnuPpuccin 把 --text-faint 重定义为
                 // subtext0（theme.css 3309），不是 asar 默认的 overlay0。
@@ -412,7 +405,8 @@ pub(crate) fn render_block(
                 .flex_shrink_0()
                 .flex()
                 .items_start()
-                .justify_end() // marker 靠槽右缘：句点列准，数字向左延展
+                .when(doc, |b| b.justify_center())
+                .when(!doc, |b| b.justify_end())
                 .pr(px(slot_pr))
                 // 字体大小设置.md「list mark = 设置值」；绝对差换算下
                 // 不随外层标题字号复利放大
