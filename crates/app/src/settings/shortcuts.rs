@@ -2,9 +2,10 @@
 //! 组标题带条数（细线延伸），行内纯文字 + 点线引导，键帽为平面样式
 //! （细边框 + 底部厚边，修饰键浅一档灰）。组标题与行文案的左缘都落在
 //! 原数字列起点（行内 px(2) 内边距处），去掉编号后不额外缩进。键帽来源
-//! 分两类：
+//! 分三类：
 //! - 有 action 的六项：keymap 反查（`highest_precedence_binding_for_action`
 //!   首键，单一事实源，与按钮 tooltip 键位 chip 同源，改绑定自动跟随）；
+//! - 双击 Ctrl（ToggleEditPreview）：手势键，静态画「双击」「Ctrl」两颗键帽；
 //! - Ctrl+←/→ 与 F2：走渲染根按键兜底、**故意没有 action**（None-context
 //!   绑定会把输入框词移动抢掉，见 shell/render.rs），键串静态解析。
 
@@ -14,42 +15,62 @@ use gpui::{Action, AsKeystroke, FontWeight, Keystroke, Window};
 /// 内容列宽（弹窗内容区约 1100，600 居中 = 设计稿比例）。
 const COL_W: f32 = 600.;
 
+/// 行尾键位显示规格：
+/// - Stroke：单键/组合键（keymap 反查或静态解析），None = 无绑定
+/// - DoubleCtrl：双击 Ctrl 手势（两次轻敲，不是 Ctrl+某键），
+///   画两颗键帽不插 `+`
+enum KeyHint {
+    Stroke(Option<Keystroke>),
+    DoubleCtrl,
+}
+
 pub(crate) fn mc_shortcuts_view(window: &Window) -> gpui::AnyElement {
     // 全局：前六项 keymap 反查，后两键走渲染根兜底（无 action，见模块注释）；
     // 说明行只有文件树的「重命名」需要（其余行不写注释说明）
-    let global: Vec<(&str, &str, Option<Keystroke>)> = vec![
+    let global: Vec<(&str, &str, KeyHint)> = vec![
         (
             tr("psp.open_project"),
             "",
-            action_key(&crate::OpenProjectPicker, window),
+            KeyHint::Stroke(action_key(&crate::OpenProjectPicker, window)),
         ),
         (
             tr("psp.new_session"),
             "",
-            action_key(&crate::NewSession, window),
+            KeyHint::Stroke(action_key(&crate::NewSession, window)),
         ),
         (
             tr("psp.search_sessions"),
             "",
-            action_key(&crate::OpenSessionSearch, window),
+            KeyHint::Stroke(action_key(&crate::OpenSessionSearch, window)),
         ),
         (
             tr("shortcuts.search_files"),
             "",
-            action_key(&crate::OpenFileSearch, window),
+            KeyHint::Stroke(action_key(&crate::OpenFileSearch, window)),
         ),
         (
             tr("psp.maximize_session_list"),
             "",
-            action_key(&crate::MaximizeSessionList, window),
+            KeyHint::Stroke(action_key(&crate::MaximizeSessionList, window)),
         ),
-        (tr("shortcuts.view_left"), "", Some(bare_key("ctrl-left"))),
-        (tr("shortcuts.view_right"), "", Some(bare_key("ctrl-right"))),
+        (
+            tr("shortcuts.view_left"),
+            "",
+            KeyHint::Stroke(Some(bare_key("ctrl-left"))),
+        ),
+        (
+            tr("shortcuts.view_right"),
+            "",
+            KeyHint::Stroke(Some(bare_key("ctrl-right"))),
+        ),
     ];
-    let file_tree: Vec<(&str, &str, Option<Keystroke>)> = vec![(
+    // 编辑器：双击 Ctrl 切 edit/preview（绑定见 main.rs ToggleEditPreview）
+    let editor: Vec<(&str, &str, KeyHint)> =
+        vec![(tr("shortcuts.toggle_edit_preview"), "", KeyHint::DoubleCtrl)];
+    let file_tree: Vec<(&str, &str, KeyHint)> = vec![(
         tr("file_tree.rename"),
         tr("shortcuts.rename_hint"),
-        Some(bare_key("f2")),
+        KeyHint::Stroke(Some(bare_key("f2"))),
     )];
 
     // 弹窗 body 是 block 容器（taffy block 不解析流内auto margin），居中
@@ -60,6 +81,7 @@ pub(crate) fn mc_shortcuts_view(window: &Window) -> gpui::AnyElement {
     // 组：组名 + 细线延伸 + 条数；行内标题 + 点线引导，说明行按行可选
     let groups = vec![
         (tr("shortcuts.group_global"), global),
+        (tr("shortcuts.group_editor"), editor),
         (tr("shortcuts.group_file_tree"), file_tree),
     ];
     let mut row_ix = 0usize;
@@ -68,7 +90,7 @@ pub(crate) fn mc_shortcuts_view(window: &Window) -> gpui::AnyElement {
         let last = entries.len().saturating_sub(1);
         for (ri, (title, desc, key)) in entries.into_iter().enumerate() {
             row_ix += 1;
-            col = col.child(index_row(row_ix, title, desc, key.as_ref(), ri != last));
+            col = col.child(index_row(row_ix, title, desc, &key, ri != last));
         }
     }
 
@@ -133,7 +155,7 @@ fn index_row(
     ix: usize,
     title: &str,
     desc: &str,
-    key: Option<&Keystroke>,
+    key: &KeyHint,
     sep_below: bool,
 ) -> gpui::AnyElement {
     let t = T();
@@ -178,8 +200,24 @@ fn index_row(
                 .border_dashed()
                 .border_color(gpui::rgba(crate::appearance::theme::border_alpha(t, 0x99))),
         )
-        .children(key.map(keycaps))
+        .children(Some(keycaps_for(key)))
         .into_any_element()
+}
+
+/// 行尾键位渲染：普通键帽组合，或特殊手势（双击 Ctrl = 两颗键帽无 +）。
+fn keycaps_for(hint: &KeyHint) -> gpui::AnyElement {
+    match hint {
+        KeyHint::Stroke(Some(stroke)) => keycaps(stroke),
+        KeyHint::Stroke(None) => div().into_any_element(),
+        KeyHint::DoubleCtrl => div()
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .flex_shrink_0()
+            .child(keycap(tr("shortcuts.double_tap").to_string(), true))
+            .child(keycap("Ctrl".into(), true))
+            .into_any_element(),
+    }
 }
 
 /// 键帽行：修饰键在前（Ctrl/Alt/Shift/Win），主键收尾，键间 `+`。

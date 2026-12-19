@@ -133,6 +133,8 @@ pub(super) const TABLE: &[(&str, &str, &str, &str)] = &[
     ("settings.restore_title", "启动恢复", "啟動恢復", "Startup restore"),
     // 082 设置「快捷键」页
     ("shortcuts.count", "{n} 条", "{n} 條", "{n} keys"),
+    ("shortcuts.double_tap", "双击", "雙擊", "Double"),
+    ("shortcuts.group_editor", "编辑器", "編輯器", "Editor"),
     ("shortcuts.group_file_tree", "文件树", "檔案樹", "File tree"),
     ("shortcuts.group_global", "全局", "全域", "Global"),
     ("shortcuts.group_markdown", "Markdown 预览", "Markdown 預覽", "Markdown preview"),
@@ -145,6 +147,7 @@ pub(super) const TABLE: &[(&str, &str, &str, &str)] = &[
     ("shortcuts.term_word_jump_left", "跳词向左", "跳詞向左", "Jump word left"),
     ("shortcuts.term_word_jump_right", "跳词向右", "跳詞向右", "Jump word right"),
     ("shortcuts.title", "键盘快捷键", "鍵盤快捷鍵", "Keyboard Shortcuts"),
+    ("shortcuts.toggle_edit_preview", "切换编辑/预览窗口", "切換編輯/預覽視窗", "Toggle edit/preview"),
     ("shortcuts.view_left", "向左切换视图", "向左切換視圖", "Switch view left"),
     ("shortcuts.view_right", "向右切换视图", "向右切換視圖", "Switch view right"),
     ("settings.filter_models", "筛选模型…", "篩選模型…", "Filter models…"),
