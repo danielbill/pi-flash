@@ -129,10 +129,11 @@ export function classifyNoopTick(command: string, opts: NoopTickOptions): string
 	return trimmed;
 }
 
-/** 命中空转时的拦截理由：只陈述「禁止什么」，不教学不解释（2026-12-16 用户拍板）。
+/** 命中空转时的拦截理由：只陈述「禁止什么」，不教学不解释（2026-12-16 用户拍板）；
+ *  轮询为 2026-12-19 用户拍板的简句出路（不暴露间隔）。
  *  效果同计划被否：告知理由后直接停机，模型不再有任何输出。 */
 export function noopStopReason(kind: "no-op" | "poll" = "no-op"): string {
 	return kind === "poll"
-		? "Blocked: polling a running task's output is not allowed."
+		? "Blocked: do not check a running task's output frequently — do real work or just wait."
 		: "Blocked: no-op command is not allowed.";
 }

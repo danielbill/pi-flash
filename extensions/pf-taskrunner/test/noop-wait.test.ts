@@ -119,11 +119,11 @@ test("read 轮询分类：路径含在跑任务 taskId 算轮询，否则不算�
 	assert.equal(classifyRunningOutputRead("task-nupyh4-261219061232.out", []), null, "无等待语境放行");
 });
 
-test("拦截理由：只说禁止什么，不教学不解释", () => {
+test("拦截理由：空转只禁；轮询给简短出路且不暴露间隔", () => {
 	const noop = noopStopReason("no-op");
 	assert.equal(noop, "Blocked: no-op command is not allowed.");
 	assert.doesNotMatch(noop, /turn|END|tick|note|Do real work|because|please/i);
 	const poll = noopStopReason("poll");
-	assert.equal(poll, "Blocked: polling a running task's output is not allowed.");
-	assert.doesNotMatch(poll, /turn|END|tick|note|Do real work|because|please/i);
+	assert.equal(poll, "Blocked: do not check a running task's output frequently — do real work or just wait.");
+	assert.doesNotMatch(poll, /minute|second|\b60\b|tick|note|because|please/i);
 });

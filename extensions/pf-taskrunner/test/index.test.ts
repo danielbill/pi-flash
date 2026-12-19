@@ -142,7 +142,8 @@ test("系统提示节：加回 finishing_work，文案对齐 zcode Finishing wor
 	assert.match(text, /avoid stopping while work the user asked for is still owed/);
 	assert.match(text, /suspend-with-alarm/, "pi 后台任务挂起语义");
 	assert.match(text, /wake notification already includes the last 50 lines/);
-	assert.match(text, /Don't repeatedly check a running task's output/);
+	assert.match(text, /Do not check a running task's output frequently/);
+	assert.match(text, /do real work or just wait/);
 	assert.doesNotMatch(text, /One look at a running task's output/);
 	assert.doesNotMatch(text, /\b(minute|seconds?|60s)\b/i, "查看间隔不外露给模型");
 	assert.match(text, /wake|notification/i);
@@ -289,7 +290,7 @@ test("tool_call 钩子：运行中查看输出有 1 分钟间隔锁（首查放�
 		const blocked = hook(pollCmd, ctx) as { block?: boolean; reason?: string; terminate?: boolean };
 		assert.equal(blocked?.block, true, "1 分钟内再次查看被拦");
 		assert.equal(blocked?.terminate, true);
-		assert.equal(blocked.reason, "Blocked: polling a running task's output is not allowed.");
+		assert.equal(blocked.reason, "Blocked: do not check a running task's output frequently — do real work or just wait.");
 		assert.doesNotMatch(blocked.reason ?? "", /minute|second|60|turn|tick|note/i, "不暴露间隔/不教学");
 
 		// bash 与 read 共用同一把锁
@@ -331,7 +332,7 @@ test("tool_call 钩子：read 读在跑任务输出共用间隔锁（首查放�
 		const blocked = hook(readOut, ctx) as { block?: boolean; reason?: string; terminate?: boolean };
 		assert.equal(blocked?.block, true, "1 分钟内再 read 被拦");
 		assert.equal(blocked?.terminate, true);
-		assert.equal(blocked.reason, "Blocked: polling a running task's output is not allowed.");
+		assert.equal(blocked.reason, "Blocked: do not check a running task's output frequently — do real work or just wait.");
 
 		// 普通文件放行；任务结算后同一路径放行（读完整结果是合法工作）
 		assert.equal(hook({ toolName: "read", input: { path: join(dir, "src", "main.ts") } }, ctx), undefined);
