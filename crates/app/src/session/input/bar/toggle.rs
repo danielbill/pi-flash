@@ -235,7 +235,8 @@ pub(crate) fn composer_bar(
                 .id("voice-input")
                 .flex_shrink_0()
                 // §5.2 图标按钮口径：方形槽 ib::MD、圆角 radius::INLINE、
-                // 内图标 icon::LG（2026-12-18 用户令：XL 回 LG）
+                // 内图标 icon::MD（2026-12-18 用户令：与行内 pill 图标统一，
+                // LG 夹在 pill 中间显大）
                 .size(px(crate::ui::tokens::ib::MD))
                 .rounded(px(crate::ui::tokens::radius::INLINE))
                 .flex()
@@ -265,7 +266,7 @@ pub(crate) fn composer_bar(
                         cx.notify();
                     }),
                 )
-                .child(icon("mic", crate::ui::tokens::icon::LG, t.text_muted)),
+                .child(icon("mic", crate::ui::tokens::icon::MD, t.text_muted)),
         );
     }
     // 圆形发送 ↑（运行中变停止：主题色圆角方块+对比色停止块）；用户定位：
