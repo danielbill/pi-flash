@@ -868,3 +868,8 @@
 
 - **拍板**：用户截图指出拦截提示未改，指定改为「不要频繁查看任务输出，do real work or just wait」。
 - **落地**：`noopStopReason("poll")` → `Blocked: do not check a running task's output frequently — do real work or just wait.`；`finishing_work` 同步同句；不暴露 1 分钟间隔；测试同步；095-2 决策 #30。
+
+## 2026-12-19 fix(pf-taskrunner)：空输出不再补「读输出文件」回退句
+
+- **拍板**：用户追问「内容为空为什么还让 agent 再读一次」——`completionContent` 的 `Read the output file above for the tail.` 回退句只会在空/缺失输出时触发，纯冗余。
+- **落地**：`notify.ts` 去掉该回退，无 tail 时只保留 `Output: <path>`；`test/notify.test.ts` 改为断言无 `Read the output file` 且保留路径；095-2 决策 #31。

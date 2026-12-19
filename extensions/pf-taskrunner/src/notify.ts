@@ -44,10 +44,9 @@ export function completionContent(snap: TaskSnapshot, tail?: string | null): str
 		snap.durationMs > snap.timeoutMs
 			? ` Your ${fmtDuration(snap.timeoutMs)} timeout estimate was short (it ran ${fmtDuration(snap.durationMs)}); budget more next time.`
 			: "";
-	// 【实验 2026-12-11】「bash_bg_task for status」摘掉：工具已无 list。原句：
-	// `Read the output file above for the tail; bash_bg_task for status.`
-	// 2026-12-19：尾巴直接进回执，有 tail 就不再叫模型 read 一遍。
-	const tailBlock = tail ? `\nLast ${RECEIPT_TAIL_LINES} lines of output:\n${tail}` : snap.outputPath ? "\nRead the output file above for the tail." : "";
+	// 2026-12-19：尾巴直接进回执；无尾巴（空输出/文件缺失）时什么都不补，
+	// 不再叫模型去读一个空文件（用户追问：内容为空为何还让 agent 再读一次）。
+	const tailBlock = tail ? `\nLast ${RECEIPT_TAIL_LINES} lines of output:\n${tail}` : "";
 	return `Background task ${snap.taskId} ${snap.status}${exit}${dur}.${capNote}${estimateNote}${out}${tailBlock}`;
 }
 
