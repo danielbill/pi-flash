@@ -112,3 +112,26 @@ fn eviction_victim_picks_oldest_clean_file() {
     // 空 tab 带 → None
     assert_eq!(eviction_victim(&[], &dirty), None);
 }
+
+/// Ctrl+←/→ 目标页计算（082 视图切换，纯函数锁）：边界不环绕，最左回
+/// 会话 tab、最右 no-op。高亮回归路径（2026-12-19 报障：Ctrl+← 切回会
+/// 话 tab 不亮）的定位判据在 cur 计算 =「chat 前台 && 自由区无激活位」，
+/// Observer/Task 页签虽同用 Chat 视图但激活位在自由区，按自由 tab 计。
+#[test]
+fn cycle_tab_target_walks_neighbors_without_wrap() {
+    use super::cycle_tab_target;
+
+    // 会话 tab：右 = 自由区第一颗；左 = no-op
+    assert_eq!(cycle_tab_target(None, 1, 3), Some(Some(0)));
+    assert_eq!(cycle_tab_target(None, -1, 3), None);
+    // 自由区：中间逐格、最左回会话、最右 no-op
+    assert_eq!(cycle_tab_target(Some(1), 1, 3), Some(Some(2)));
+    assert_eq!(cycle_tab_target(Some(1), -1, 3), Some(Some(0)));
+    assert_eq!(cycle_tab_target(Some(0), -1, 3), Some(None));
+    assert_eq!(cycle_tab_target(Some(2), 1, 3), None);
+    // 激活位指向 Observer/Task（Chat 视图自由 tab）：左邻照常 = 会话
+    assert_eq!(cycle_tab_target(Some(0), -1, 1), Some(None));
+    // 空自由区：会话 tab 左右都 no-op（右算出的 Some(0) 由
+    // activate_content_tab 的 None 臂吞掉）
+    assert_eq!(cycle_tab_target(None, -1, 0), None);
+}
