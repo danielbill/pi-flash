@@ -2,6 +2,44 @@
 
 All notable changes to released versions live here; see `docs/CHANGELOG规范.md` for the format.
 
+## [0.10.4] - 2026-12-19
+
+Highlights of this update:
+Markdown preview fully aligned with Obsidian + synthetic bold for fonts without a Bold face + double-Ctrl to switch edit/preview + voice-input mic button
+
+0. Markdown preview (doc mode) rendering is now aligned with the Obsidian default theme: heading size ladder / line height / list indent / ordered & bullet markers / quote blocks / code block backgrounds — every value taken from Obsidian's official CSS; markdown documents now look the same as in Obsidian;
+1. Synthetic bold (gpui/DirectWrite): fonts with only a Regular face, such as LXGW WenKai, used to silently render headings as thin text when bold was requested — bold is now synthesized the Chromium fake-bold way;
+2. Double-Ctrl toggles the current file between edit and preview; the shortcuts page gains an "Editor" group; the md preview no longer enters source on click — use the eye button / double-Ctrl instead;
+3. The input box gains a mic button: clicking triggers Windows system voice typing (Win+H), with transcribed text going straight into the input box; the entry hides automatically when the system doesn't qualify;
+4. Delete-confirmation popups anchor to the mouse cursor with the cancel button right under it — an instinctive second click always lands on cancel;
+5. Settings → Other gains a "prevent sleep" switch: the system is kept awake while tasks run.
+
+### Install & Update
+
+```bash
+npm install -g pi-flash@latest   # same command for first install and updates
+pi-flash
+```
+
+Requires Node.js ≥ 22.19. Alternatively, download the zip portable build, unzip and double-click `pi-flash.exe`. Windows x64 only.
+
+### New
+- Double-Ctrl switches edit/preview: double-tapping Ctrl toggles the current file between edit and preview states; Settings → Shortcuts gains an "Editor" group (switch edit/preview window = double Ctrl); the md preview no longer enters source on click — use the eye button / double Ctrl. (f5812b28, 945629ec, 98d012ea, 2bc841e2)
+- Voice-input mic button (061): a mic button appears left of the send button in the input panel; clicking triggers system voice typing (Win+H) and the transcription lands in the input box as usual; a five-signal check (OS version / speech components / mic permission / online recognition toggle / language support) hides the entry when unmet — hiding ≠ blocking, a manual Win+H still works. (7f3fdb37, 86afbe24, 6629be39, 704a2668, c777d540, 2b6ffbd4)
+- Prevent-sleep switch (002): a new switch under Settings → Other; when on, the system stays awake while tasks run (SetThreadExecutionState) and recovers automatically when they finish. (8bbdc90b)
+
+### Bug fixes
+- Bold headings silently failing for fonts without a Bold face: CJK fonts like LXGW WenKai usually ship Regular only, and DirectWrite's within-family nearest match silently rendered 600/700 weight requests as Regular; when the requested weight is ≥600 and the matched face is lighter, SIMULATIONS_BOLD synthetic bold is now applied (aligned with Chromium fake bold) so heading bold actually takes effect. (5daf3caf, ec7f6d00, be0dd934)
+- Ctrl+← no longer loses the highlight when switching back to a session tab (activation slot cleared); Ctrl+←/→ switches tabs globally again inside the editor. (592aea1f)
+- Background-task read blind spot: reading a running task's .out output via read no longer bypasses the idle-loop gate (previously only bash polling was blocked); a hit means block + terminate, and the same path is allowed again once the task settles. (bcd95b32)
+- md streaming intermediate state: an h2/list right after a quote line without a blank line was swallowed into the quote block (pulldown LAZY continuation deviation); a line break is now inserted, aligned with Chromium. (87015215)
+- Light themes rendered md preview code/quote backgrounds as 96% pure black blocks: mix_rgb weight semantics used backwards — the first parameter's weight was passed inverted. (b3f6c86f)
+
+### Improvements
+- md preview (doc mode) rendering aligned with the Obsidian default theme: heading ladder h1–h6 matches the official 1.802→1.0em scale (the old h1 was so large it wrapped single characters), line height 1.5, list indent 2.25em per level, ordered/bullet markers centered in their dedicated column, quote blocks with a light background + 3px accent bar, code block background aligned with the AnuPpuccin crust tone, heading bottom spacing calibrated against real measurements; preview column width is now fixed (40px padding each side) instead of following the session content-width slider; code blocks gain a copy button in the top-right corner (hover tinted), and copying no longer exits the preview as a side effect. Values come from real measurements of Obsidian's official CSS and the AnuPpuccin theme, applied family-consistently across all themes. (1607da8e, b8901982, a2cb7a21, 035993f2, 9e2b6150, 244abf83, fc881ccd, ff122f1f, 86e97bdb, 52efe8dc, 940d246e, 90db8ba1, aff7602d, 3ff2f9ef, 9285da9f, b0a38cbe, a3a9b7b3, 22288f91)
+- Delete-confirmation popups anchor to the mouse: they pop up at the cursor with the cancel button centered on it, clamped back inside the viewport at edges; Enter = cancel (safe keyboard default). (4ca23b0b, e60721a3)
+- The open-project menu now sorts by most recently opened (previously alphabetical). (8e7305fa)
+- The About page's GitHub Star call-to-action is now filled in for Traditional Chinese and English. (554cd6b1)
 ## [0.10.3] - 2026-12-17
 
 Highlights of this update:
