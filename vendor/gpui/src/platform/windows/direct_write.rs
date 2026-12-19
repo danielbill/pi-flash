@@ -26,6 +26,9 @@ use crate::*;
 struct FontInfo {
     font_family: String,
     font_face: IDWriteFontFace3,
+    /// 该 FontInfo 建立时的标识（含合成粗体位）。DrawGlyphRun 里据此把
+    /// “布局输出的普通 face” 映射回带合成粗体的 FontId。
+    identifier: FontIdentifier,
     features: IDWriteTypography,
     fallbacks: Option<IDWriteFontFallback>,
     is_system_font: bool,
@@ -67,6 +70,10 @@ struct FontIdentifier {
     postscript_name: String,
     weight: i32,
     style: i32,
+    /// DWRITE_FONT_SIMULATIONS 位图（Bit0 = 合成粗体）。同一 postscript 的
+    /// Regular 与合成粗体必须分开缓存：此前键相同，两种 face 互相顶掉
+    /// （谁后插入谁赢）→ 标题粗体整段变回 Regular（用户实测）
+    simulations: i32,
 }
 
 /// vendor 补丁（pi-flash-t2hb）：`ix` 钳到 `text.len()` 内、再回退到最近的
@@ -462,6 +469,7 @@ impl DirectWriteState {
             let font_info = FontInfo {
                 font_family: family_name.to_owned(),
                 font_face,
+                identifier: identifier.clone(),
                 features: direct_write_features,
                 fallbacks,
                 is_system_font,
@@ -680,11 +688,28 @@ impl DirectWriteState {
             }
 
             let mut runs = Vec::new();
+            // 本行每个 FontRun 的 utf16 区间 → FontId。DrawGlyphRun 里拿
+            // desc.textPosition 对区间找回原始 FontId（带合成粗体位），否则
+            // DWrite 布局输出的 glyphrun 只是家族常规 face，靠 identifier
+            // 查表会落到 Regular 上，合成加粗丢失。
+            let mut run_ranges: Vec<(u32, u32, FontId)> = Vec::with_capacity(font_runs.len());
+            {
+                let mut u16off = 0u32;
+                let mut b8off = 0usize;
+                for run in font_runs {
+                    let end = floor_char_boundary(text, b8off + run.len);
+                    let len16 = text[b8off..end].encode_utf16().count() as u32;
+                    run_ranges.push((u16off, len16, run.font_id));
+                    u16off += len16;
+                    b8off = end;
+                }
+            }
             let renderer_context = RendererContext {
                 text_system: self,
                 index_converter: StringIndexConverter::new(text),
                 runs: &mut runs,
                 width: 0.0,
+                run_ranges,
             };
             text_layout.Draw(
                 Some(&renderer_context as *const _ as _),
@@ -1386,6 +1411,8 @@ struct RendererContext<'t, 'a, 'b> {
     index_converter: StringIndexConverter<'a>,
     runs: &'b mut Vec<ShapedRun>,
     width: f32,
+    /// (utf16 起, utf16 长, FontId) —— 每个 FontRun 的区间
+    run_ranges: Vec<(u32, u32, FontId)>,
 }
 
 #[derive(Debug)]
@@ -1510,14 +1537,37 @@ impl IDWriteTextRenderer_Impl for TextRenderer_Impl {
             return Ok(());
         };
 
-        let font_id = if let Some(id) = context
-            .text_system
-            .font_id_by_identifier
-            .get(&font_identifier)
-        {
-            *id
-        } else {
-            context.text_system.select_font(&font_struct)
+        let font_id = {
+            // 优先按布局区间找回原 FontId：合成粗体 FontInfo 的布局输出
+            // 仍是家族常规 face（identifier 不含合成位），查表只能拿到
+            // Regular；若本区间 FontInfo 带合成粗体且底层字体同一（同
+            // postscript/weight/style，排除 fallback 字形）则用它自身。
+            let by_range = context.run_ranges.iter().find_map(|(start, len, id)| {
+                (desc.textPosition >= *start && desc.textPosition < *start + (*len).max(1))
+                    .then_some(*id)
+            });
+            let simulated = by_range.and_then(|rid| {
+                let info = &context.text_system.fonts[rid.0];
+                let bold_sim = (info.identifier.simulations
+                    & DWRITE_FONT_SIMULATIONS_BOLD.0 as i32)
+                    != 0;
+                (bold_sim
+                    && info.identifier.postscript_name == font_identifier.postscript_name
+                    && info.identifier.weight == font_identifier.weight
+                    && info.identifier.style == font_identifier.style)
+                    .then_some(rid)
+            });
+            if let Some(rid) = simulated {
+                rid
+            } else if let Some(id) = context
+                .text_system
+                .font_id_by_identifier
+                .get(&font_identifier)
+            {
+                *id
+            } else {
+                context.text_system.select_font(&font_struct)
+            }
         };
 
         let glyph_ids = unsafe { std::slice::from_raw_parts(glyphrun.glyphIndices, glyph_count) };
@@ -1711,10 +1761,12 @@ fn get_font_identifier_and_font_struct(
     let family_name = get_name(localized_family_name, locale).log_err()?;
     let weight = unsafe { font_face.GetWeight() };
     let style = unsafe { font_face.GetStyle() };
+    let simulations = unsafe { font_face.GetSimulations() };
     let identifier = FontIdentifier {
         postscript_name,
         weight: weight.0,
         style: style.0,
+        simulations: simulations.0 as i32,
     };
     let font_struct = Font {
         family: family_name.into(),
@@ -1731,12 +1783,14 @@ fn get_font_identifier_and_font_struct(
 fn get_font_identifier(font_face: &IDWriteFontFace3, locale: &str) -> Option<FontIdentifier> {
     let weight = unsafe { font_face.GetWeight().0 };
     let style = unsafe { font_face.GetStyle().0 };
+    let simulations = unsafe { font_face.GetSimulations().0 as i32 };
     get_postscript_name(font_face, locale)
         .log_err()
         .map(|postscript_name| FontIdentifier {
             postscript_name,
             weight,
             style,
+            simulations,
         })
 }
 

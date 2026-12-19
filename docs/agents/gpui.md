@@ -609,4 +609,6 @@ failed`。句柄/线程数全程不变，只切项目不开 diff 不漏。
 
 ## DirectWrite 无合成加粗：家族缺 Bold 时 700 静默退 Regular（vendored patch，2026-12-19）
 
-gpui Windows 文本栈 `platform/windows/direct_write.rs` 的 `GetMatchingFonts` 只做家族内字重就近匹配，`CreateFontFace()` 不带仿真——请求 700 而字体家族只有 Regular/Medium（CJK 楷体/手写体普遍如此，如霞鹜文楷）时，粗体**静默失效**，标题细一圈。浏览器内核（Chromium/Obsidian/WebView）会自动合成加粗，观感差异明显。已打 vendored patch：`get_font_id_from_font_collection` 里请求 ≥600 且命中 face 更轻时改用 `CreateFontFaceWithSimulations(DWRITE_FONT_SIMULATIONS_BOLD)`（栅格描边增厚，advance 由同一 face 计算，shaping/raster 一致）。升级 gpui 时此 patch 需重放（对照 `docs/agents/engineering.md` 补丁方式）。
+gpui Windows 文本栈 `platform/windows/direct_write.rs` 的 `GetMatchingFonts` 只做家族内字重就近匹配，`CreateFontFace()` 不带仿真——请求 700 而字体家族只有 Regular/Medium（CJK 楷体/手写体普遍如此，如霞鹜文楷）时，粗体**静默失效**，标题细一圈。浏览器内核（Chromium/Obsidian/WebView）会自动合成加粗，观感差异明显。已打 vendored patch：`get_font_id_from_font_collection` 里请求 ≥600 且命中 face 更轻时改用 `CreateFontFaceWithSimulations(DWRITE_FONT_SIMULATIONS_BOLD)`。
+
+**后续坑（用户实测标题仍不粗，二修）**：光换 `FontInfo.font_face` 不够——① `DrawGlyphRun` 拿布局输出的 glyphrun face（DWrite 按家族常规 face 排）去 `font_id_by_identifier` 查表，再按表里 FontId 栅格化；② 表键 `FontIdentifier{postscript,weight,style}` 对 Regular 与合成粗体完全相同，谁后建谁顶掉谁 → 粗体被 Regular 覆盖。修法：`FontIdentifier` 加 `simulations` 位（合成粗体单独缓存）；`Layout_line` 把每个 FontRun 的 utf16 区间→FontId 存进 `RendererContext.run_ranges`，`DrawGlyphRun` 用 `desc.textPosition` 找回原始 FontId，若该 FontInfo 带合成粗体位且底层字体一致（排除 fallback 字形）就直接用它栅格化。升级 gpui 时此两处 patch 需重放（对照 `docs/agents/engineering.md` 补丁方式）。
