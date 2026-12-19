@@ -606,3 +606,7 @@ failed`。句柄/线程数全程不变，只切项目不开 diff 不漏。
 ## mix_rgb 的 wa 是首参权重：「混入 4%」要传 0.96（2026-12-19，md 预览色阶三连翻车）
 
 `appearance/theme.rs` 的 `mix_rgb(a, b, wa)`：`wa` 是**首参 a 的权重**（`a*wa + b*(1-wa)`），不是「混入 b 的比例」。语义读反的症状依次是：底色几乎隐形（0.92 误当「92% 面板色」）、色阶方向颠倒、亮色主题下直接出 96% 纯黑块（md 预览 code/quote 底色全黑不可读，pf-9e2b6150 → 修复见 bg_step）。派生类 helper（如 `bg_step(t, step)`）内部必须写 `1.0 - step`；任何新调色代码用 mix 前先读函数头警告注释。
+
+## DirectWrite 无合成加粗：家族缺 Bold 时 700 静默退 Regular（vendored patch，2026-12-19）
+
+gpui Windows 文本栈 `platform/windows/direct_write.rs` 的 `GetMatchingFonts` 只做家族内字重就近匹配，`CreateFontFace()` 不带仿真——请求 700 而字体家族只有 Regular/Medium（CJK 楷体/手写体普遍如此，如霞鹜文楷）时，粗体**静默失效**，标题细一圈。浏览器内核（Chromium/Obsidian/WebView）会自动合成加粗，观感差异明显。已打 vendored patch：`get_font_id_from_font_collection` 里请求 ≥600 且命中 face 更轻时改用 `CreateFontFaceWithSimulations(DWRITE_FONT_SIMULATIONS_BOLD)`（栅格描边增厚，advance 由同一 face 计算，shaping/raster 一致）。升级 gpui 时此 patch 需重放（对照 `docs/agents/engineering.md` 补丁方式）。

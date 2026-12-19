@@ -427,8 +427,26 @@ impl DirectWriteState {
             else {
                 continue;
             };
+            // PF patch (vendored gpui，详见 docs/agents/gpui.md)：DirectWrite
+            // GetMatchingFonts 只做家族内字重就近匹配，家族缺 Bold 时请求 600/700
+            // 会静默退回 Regular/Medium——CJK 楷体/手写体系普遍只有
+            // Regular/Medium，标题粗体就失效（Obsidian/Chromium 靠合成加粗）。
+            // 命中 face 比请求轻且请求 ≥600 时挂栅格仿真 = 同款合成加粗行为。
+            // （FontFaceReference 绑定缺 GetWeight，先用普通 face 探重再重建）
             let Some(font_face) = (unsafe { font_face_ref.CreateFontFace().log_err() }) else {
                 continue;
+            };
+            let requested = font_weight.0 as i32;
+            let simulations = if requested >= 600 && font_face.GetWeight().0 < requested {
+                DWRITE_FONT_SIMULATIONS_BOLD
+            } else {
+                DWRITE_FONT_SIMULATIONS_NONE
+            };
+            let font_face = if simulations == DWRITE_FONT_SIMULATIONS_BOLD {
+                (unsafe { font_face_ref.CreateFontFaceWithSimulations(simulations).log_err() })
+                    .unwrap_or(font_face)
+            } else {
+                font_face
             };
             let Some(identifier) = get_font_identifier(&font_face, &self.components.locale) else {
                 continue;
