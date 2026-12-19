@@ -90,11 +90,7 @@ pub fn rgba_a(rgb24: u32, alpha: f32) -> u32 {
 /// 同族深一档的 crust 位；深色主题 bg_hover 是 hover 偏亮（方向反），
 /// 改用 bg_panel（比 base 更低一档，同 Obsidian 深色 crust 方向）。
 pub fn md_code_bg(t: &Theme) -> u32 {
-    if t.dark {
-        t.bg_panel
-    } else {
-        t.bg_hover
-    }
+    if t.dark { t.bg_panel } else { t.bg_hover }
 }
 
 /// Obsidian 引用块底 = `--blockquote-background-color`：AnuPpuccin 定义为

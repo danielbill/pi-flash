@@ -481,8 +481,7 @@ pub(crate) fn render_block(
             // 缩进 - 槽宽，槽右缘钉在文字列。聊天态维持 pi-web 22px/层
             // （顶层贴边，气泡内空间小，不跟 Obsidian）
             let li_pl = if doc_mode() {
-                let indent_total =
-                    spec.size * 1.8 + *d as f32 * spec.size * 2.25;
+                let indent_total = spec.size * 1.8 + *d as f32 * spec.size * 2.25;
                 (indent_total - slot_w).max(0.)
             } else {
                 *d as f32 * 22.
@@ -495,7 +494,8 @@ pub(crate) fn render_block(
                     div()
                         .flex_1()
                         .min_w_0()
-                        .child(paragraph_element(runs, t, t.text)),                )
+                        .child(paragraph_element(runs, t, t.text)),
+                )
                 .into_any_element()
         }
         MdBlock::Table { head, rows } => render_table(head, rows, t).into_any_element(),
