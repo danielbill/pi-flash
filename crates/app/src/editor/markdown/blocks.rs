@@ -397,6 +397,16 @@ pub(crate) fn render_block(
             } else {
                 (spec.size * 0.5).max(6.)
             };
+            let marker_color = if doc_mode() {
+                // Obsidian 像素实测（用户截图）：marker/圆点 = rgb(108,111,133)
+                // = Catppuccin subtext0；AnuPpuccin 把 --text-faint 重定义为
+                // subtext0（theme.css 3309），不是 asar 默认的 overlay0。
+                // LATTE.text_dim 正好是 subtext0；原来用 text_faint（overlay0
+                // 0x9ca0b0）渲染出一片浅灰（用户对比截图）
+                t.text_dim
+            } else {
+                t.text_faint
+            };
             let slot = div()
                 .w(px(slot_w))
                 .flex_shrink_0()
@@ -409,10 +419,9 @@ pub(crate) fn render_block(
                 .text_size(px(spec.size))
                 .line_height(relative(1.5))
                 // marker 样式 = Obsidian 默认 app.css：ol/ul li::marker 只设
-                // color: var(--list-marker-color)（= text-faint，asar 提取），
-                // 无字重规则 = 正常粗细；accent 渗色/SEMIBOLD 均为臆造，
-                // 用户拍板去之
-                .text_color(rgb(t.text_faint));
+                // color: var(--list-marker-color)，无字重规则 = 正常粗细；
+                // accent 渗色/SEMIBOLD 均为臆造，用户拍板去之
+                .text_color(rgb(marker_color));
             let marker_el: AnyElement = match task {
                 // c12: 任务项 marker = 14px 复选框（选中 = accent 10% 淡底 +
                 // 55% 边框 + accent 对勾，pi-web :checked 规则）；top:0.35em
@@ -463,9 +472,8 @@ pub(crate) fn render_block(
                             .mt(px(((first_line - dot) / 2.).max(0.)))
                             .size(px(dot))
                             .rounded(px(dot / 2.))
-                            // 圆点色 = --list-marker-color = text-faint（同上，
-                            // --list-bullet-border: none，无 accent）
-                            .bg(rgb(t.text_faint)),
+                            // 圆点色同上（--list-bullet-border: none，无 accent）
+                            .bg(rgb(marker_color)),
                     )
                     .into_any_element()
                 }
