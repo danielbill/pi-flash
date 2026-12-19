@@ -20,5 +20,9 @@
 		"node": ">=22.19.0"
 	},
 	"license": "GPL-3.0-or-later",
-	"private": true
+	"private": true,
+	"overrides": {
+		"semver": "7.8.6",
+		"minimatch": "11.0.10"
+	}
 }
