@@ -388,9 +388,16 @@ pub(crate) fn render_block(
                 .flex()
                 .items_start()
                 .justify_end() // marker 靠槽右缘：句点列准，数字向左延展
-                // marker 右边到文字的视觉间隙：0.5em 随字号缩放（原固定 4px
-                // 圆点几乎贴字，尤其中文满宽字形，用户反馈太近）
-                .pr(px((spec.size * 0.5).max(6.)))
+                // marker 右边到文字的视觉间隙：圆点/勾选框 0.5em（原固定 4px
+                // 圆点几乎贴字，尤其中文满宽字形，用户反馈太近）；编号文本
+                // marker 0 gap——Obsidian 编号右缘贴文字列（视觉空隙是句点
+                // 字形自带留白，asar 提取 .list-bullet margin -0.8em 同构），
+                // 否则编号整体偏左、ol/ul marker 左缘错位（用户红框）
+                .pr(px(if task.is_some() || marker == "•" {
+                    (spec.size * 0.5).max(6.)
+                } else {
+                    0.
+                }))
                 // 字体大小设置.md「list mark = 设置值」；绝对差换算下
                 // 不随外层标题字号复利放大
                 .text_size(px(spec.size))
