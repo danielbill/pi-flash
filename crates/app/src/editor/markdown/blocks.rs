@@ -455,9 +455,18 @@ pub(crate) fn render_block(
                     .child(SharedString::from(marker.clone()))
                     .into_any_element(),
             };
+            // 文档态缩进 = Obsidian --list-indent 2.25em/层（asar 提取）：
+            // 顶层列表整层也缩进（用户截图：编号离页面左缘明显有空隙），
+            // 嵌套每层再叠 2.25em；聊天态维持 pi-web 22px/层（顶层贴边，
+            // 气泡内空间小，不跟 Obsidian）
+            let layer_indent = if doc_mode() {
+                (spec.size * 2.25).max(40.)
+            } else {
+                22.
+            };
             div()
                 .flex()
-                .pl(px((d * 22) as f32))
+                .pl(px((*d as f32 + 1.) * layer_indent))
                 .child(marker_el)
                 .child(
                     div()
