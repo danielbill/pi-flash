@@ -19,28 +19,6 @@ fn shifted_active(a: usize, from: usize, to: usize) -> usize {
     }
 }
 
-/// Ctrl+←/→ 目标页计算（纯函数，供单测）：cur = None 表示固定段会话
-/// tab，Some(ix) = 自由区下标；len = 自由区长度。返回 None = 边界 no-op
-/// （不环绕，浏览器同语义），Some(None) = 切回会话 tab，Some(Some(ix))
-/// = 切到自由区邻位。
-fn cycle_tab_target(cur: Option<usize>, offset: isize, len: usize) -> Option<Option<usize>> {
-    match cur {
-        // 会话 tab：右 = 自由区第一颗；左 = 空
-        None => (offset > 0).then_some(Some(0)),
-        Some(cur_ix) => {
-            let next = cur_ix as isize + offset;
-            // 自由区最左 → 会话 tab；最右 → 空
-            if next < 0 {
-                Some(None)
-            } else if (next as usize) < len {
-                Some(Some(next as usize))
-            } else {
-                None
-            }
-        }
-    }
-}
-
 impl Chat {
     /// 当前激活的文件 tab 路径。
     pub(crate) fn active_file_path(&self) -> Option<PathBuf> {
@@ -181,35 +159,38 @@ impl Chat {
         window: &mut gpui::Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        // 当前位置：固定段会话 tab = None（chat 前台且自由区无激活位）；
-        // 其余 = active_panel_tab 下标。Observer/Task 页签同用 Chat 视图，
-        // 但激活位在自由区——按自由 tab 计（左邻 = 会话 tab），不能因
-        // content_view == Chat 误判成会话 tab。非会话视图但下标悬空
-        // （理论不可达）按自由区 0 处理
-        let cur = if self.layout.content_view == ContentView::Chat
-            && self.ws.active_panel_tab.is_none()
-        {
+        // 当前位置：会话 tab = None；其余 = active_panel_tab 下标。
+        // 非会话视图但下标悬空（理论不可达）按自由区 0 处理
+        let cur = if self.layout.content_view == ContentView::Chat {
             None
         } else {
             Some(self.ws.active_panel_tab.unwrap_or(0))
         };
-        let target = cycle_tab_target(cur, offset, self.ws.panel_tabs.len());
+        let target = match cur {
+            // 会话 tab：右 = 自由区第一颗；左 = 空
+            None => (offset > 0).then_some(Some(0)),
+            Some(cur_ix) => {
+                let next = cur_ix as isize + offset;
+                // 自由区最左 → 会话 tab；最右 → 空
+                if next < 0 {
+                    Some(None)
+                } else if (next as usize) < self.ws.panel_tabs.len() {
+                    Some(Some(next as usize))
+                } else {
+                    None
+                }
+            }
+        };
         let Some(target) = target else { return false };
         match target {
             Some(ix) => self.activate_content_tab(ix, window, cx),
             None => {
-                // 切回固定段会话 tab = 点击同语义（activate_primary_tab →
-                // switch_pool_rt → switch_to：注意力回 primary、清自由区
-                // 激活位、content_view 归 Chat）。此前只 set_content_view，
-                // active_panel_tab 残留 → 固定段高亮判据
-                // （content_view == Chat && active_panel_tab.is_none()）
-                // 不成立：内容已是会话页、tab 却不亮（Ctrl+← 报障）。
-                let was_chat = self.layout.content_view == ContentView::Chat;
-                self.activate_primary_tab(cx);
-                if !was_chat {
-                    // 视图真变化：焦点收回锚点兜底（下一帧仲裁 Chat 分支
-                    // 回 composer，见 render/focus.rs「回家」；同值早退）
+                let changed = self.layout.content_view != ContentView::Chat;
+                self.set_content_view(ContentView::Chat);
+                if changed {
+                    // 焦点收回锚点；仲裁 Chat 分支随后回 composer
                     window.focus(&self.layout.focus);
+                    cx.notify();
                 }
             }
         }
