@@ -27,6 +27,7 @@ import { classifyNoopTick, classifyRunningOutputPoll, classifyRunningOutputRead,
 import { attachFinishingWork } from "./finishing-work.ts";
 import { evaluateForegroundSleep } from "./sleep-guard.ts";
 import { completionContent, extensionContent } from "./notify.ts";
+import { readReceiptTail } from "./output.ts";
 import {
 	evalRunningTasksMessage,
 	lastSnapshotInBranch,
@@ -466,7 +467,7 @@ export default function pfTaskrunner(pi: ExtensionAPI): void {
 			pi.sendMessage(
 				{
 					customType: TASK_EXTENDED_TYPE,
-					content: extensionContent(snap),
+					content: extensionContent(snap, Date.now(), snap.outputPath ? readReceiptTail(snap.outputPath) : null),
 					display: false,
 					details,
 				},
@@ -495,7 +496,7 @@ export default function pfTaskrunner(pi: ExtensionAPI): void {
 			pi.sendMessage(
 				{
 					customType: TASK_COMPLETION_TYPE,
-					content: completionContent(snap),
+					content: completionContent(snap, snap.outputPath ? readReceiptTail(snap.outputPath) : null),
 					display: false,
 					details,
 				},

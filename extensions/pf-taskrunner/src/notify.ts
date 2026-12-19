@@ -10,11 +10,14 @@
  *   反面（不要 stop 后重跑）与最省力选项（结束回合）都写出来。
  */
 
+import { RECEIPT_TAIL_LINES } from "./constants.ts";
 import { fmtDuration } from "./tools.ts";
 import type { TaskSnapshot } from "./types.ts";
 
-/** 结算正文：终态 + 耗时 + （撞上限时的）硬顶点明 + （估低时的）预估对照。 */
-export function completionContent(snap: TaskSnapshot): string {
+/** 结算正文：终态 + 耗时 + （撞上限时的）硬顶点明 + （估低时的）预估对照。
+ * `tail`（`readReceiptTail` 读的末 50 行）直接附在回执里：模型不用再发
+ * read / sleep+tail 去偷看输出（2026-12-19 用户提议）。 */
+export function completionContent(snap: TaskSnapshot, tail?: string | null): string {
 	const exit = snap.exitCode === undefined || snap.exitCode === null ? "" : ` exit=${snap.exitCode}`;
 	const dur = snap.durationMs === undefined ? "" : ` ${(snap.durationMs / 1000).toFixed(1)}s`;
 	const out = snap.outputPath ? `\nOutput: ${snap.outputPath}` : "";
@@ -43,7 +46,9 @@ export function completionContent(snap: TaskSnapshot): string {
 			: "";
 	// 【实验 2026-12-11】「bash_bg_task for status」摘掉：工具已无 list。原句：
 	// `Read the output file above for the tail; bash_bg_task for status.`
-	return `Background task ${snap.taskId} ${snap.status}${exit}${dur}.${capNote}${estimateNote}${out}\nRead the output file above for the tail.`;
+	// 2026-12-19：尾巴直接进回执，有 tail 就不再叫模型 read 一遍。
+	const tailBlock = tail ? `\nLast ${RECEIPT_TAIL_LINES} lines of output:\n${tail}` : snap.outputPath ? "\nRead the output file above for the tail." : "";
+	return `Background task ${snap.taskId} ${snap.status}${exit}${dur}.${capNote}${estimateNote}${out}${tailBlock}`;
 }
 
 /**
@@ -61,14 +66,17 @@ export function completionContent(snap: TaskSnapshot): string {
  * 为何不报「已产出 N 字节」：管道缓冲下它恒定（会话 01a26f10 从头到尾 38 B），
  * 不是活性信号（决策 #20）——卡死判据只能靠“这条命令在等什么”。
  */
-export function extensionContent(snap: TaskSnapshot, now: number = Date.now()): string {
+export function extensionContent(snap: TaskSnapshot, now: number = Date.now(), tail?: string | null): string {
 	const declared = snap.timeoutMs ?? snap.capMs;
 	const cap = snap.capMs ?? snap.timeoutMs;
 	const elapsed = Math.max(0, now - snap.startedAt);
 	const out = snap.outputPath ? `\nOutput: ${snap.outputPath}` : "";
+	// 超时唤醒正是要判断「卡死还是继续等」：把当前输出尾巴直接送到眼前，
+	// 不必为看一眼而发 tail/cat 轮询。
+	const tailBlock = tail ? `\nLast ${RECEIPT_TAIL_LINES} lines of output so far:\n${tail}` : "";
 	return (
 		`Background task ${snap.taskId} is still running: your ${fmtDuration(declared)} timeout estimate expired, so it was auto-extended once to a ${fmtDuration(cap)} hard cap (${fmtDuration(elapsed)} elapsed).` +
 		` That expiry only means the estimate was low — do not stop it just for that; it will very likely finish before the cap.` +
-		` If you think it is genuinely stuck (a network wait, a file lock, an endless loop), stop it with bash_bg_task stop and rerun it bounded (e.g. \`timeout 60 <cmd>\`); otherwise end your turn — nothing to answer here, you will be woken when it settles.${out}`
+		` If you think it is genuinely stuck (a network wait, a file lock, an endless loop), stop it with bash_bg_task stop and rerun it bounded (e.g. \`timeout 60 <cmd>\`); otherwise end your turn — nothing to answer here, you will be woken when it settles.${out}${tailBlock}`
 	);
 }

@@ -16,6 +16,11 @@ export const OUTPUT_DIR_SUFFIX = ".tasks";
 /** 读输出尾巴的硬上限：内部 tail 摘要单次最多读的字节（大产出走文件，不进上下文）。 */
 export const OUTPUT_TAIL_MAX_BYTES = 256 * 1024;
 
+/** 结算/延长唤醒消息附带的输出尾巴行数与字节上限（2026-12-19：直接回 50 行，
+ * 模型不用再发起 sleep+tail / read 轮询，超时唤醒也能凭尾巴判断卡死还是继续等）。 */
+export const RECEIPT_TAIL_LINES = 50;
+export const RECEIPT_TAIL_MAX_BYTES = 64 * 1024;
+
 /** 运行中 `updated` 行的最小落盘间隔（签名去重之上再压一层，台账恒 KB 级）。 */
 export const UPDATED_MIN_INTERVAL_MS = 2000;
 

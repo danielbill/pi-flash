@@ -391,6 +391,7 @@ test("结算发 task-completion custom message：display:false、appendEntry + t
 		assert.equal(sent.message.customType, "task-completion");
 		assert.equal(sent.message.display, false);
 		assert.match(String(sent.message.content), new RegExp(taskId));
+		assert.match(String(sent.message.content), /Last 50 lines of output:\ndone/);
 		assert.equal((sent.message.details as { taskId: string }).taskId, taskId);
 		assert.deepEqual(sent.options, { triggerTurn: true });
 		const hollow = fake.messages[2];

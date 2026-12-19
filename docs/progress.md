@@ -842,3 +842,9 @@
 
 - **矛盾**：`task-extended` 唤醒要求模型判断任务卡死还是继续等、回执也写明可 read interim output，但 poll 闸把 `cat/read` 输出一律 block+terminate（会话 01a28e3a 5m 下载超时后检查输出被拦）。用户指出「超时后换了人也会去检查脚本输出」。
 - **落地**：`index.ts` 增加 `peekedTasks`（`agent_start` 清空）——同一运行中任务每个 agent run 首次 bash/read 查输出放行，同 run 重复轮询才 block+terminate；`finishing-work.ts` 同步改为「看一次判断卡死可以，不要反复轮询」；测试覆盖首次放行/重复拦截/新 run 重置；095-2 决策 #25。
+
+## 2026-12-19 fix(pf-taskrunner)：结算/延时回执直接附脚本末 50 行输出
+
+- **动因**：用户抓到助手测试时也发 `sleep 8; tail -25` 想看后台任务输出（被轮询闸拦），追问「那为什么不改为直接把脚本输出后面 50 行回执呢？」——模型等任务时本能想看尾巴，把尾巴直接送进唤醒回执就不必轮询。
+- **落地**：`constants.ts` 加 `RECEIPT_TAIL_LINES = 50` / `RECEIPT_TAIL_MAX_BYTES = 64KB`；`output.ts` 新增 `readReceiptTail`（`readTail` 截末 50 行，字节截断首行加 `…`）；`notify.ts` `completionContent` / `extensionContent` 增加可选 `tail`，结算回执 `Last 50 lines of output:`、超时延长唤醒 `Last 50 lines of output so far:`；`index.ts` 两类唤醒发送前读尾巴传入。保留 `Output: <path>`；无尾巴回退旧 `Read the output file above for the tail.`。
+- **测试**：taskrunner 全量通过；095-2 决策 #26。

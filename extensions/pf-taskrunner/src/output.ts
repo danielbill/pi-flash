@@ -6,7 +6,7 @@
 
 import { closeSync, openSync, readSync, statSync } from "node:fs";
 
-import { OUTPUT_TAIL_MAX_BYTES } from "./constants.ts";
+import { OUTPUT_TAIL_MAX_BYTES, RECEIPT_TAIL_LINES, RECEIPT_TAIL_MAX_BYTES } from "./constants.ts";
 
 /** 打开输出文件并返回供 `stdio` 复用的 fd；调用方 close 后子进程仍持有副本。 */
 export function openOutputFile(path: string): number {
@@ -84,6 +84,22 @@ export function readTail(path: string, maxBytes = OUTPUT_TAIL_MAX_BYTES): TailRe
 	} finally {
 		closeSync(fd);
 	}
+}
+
+/** 唤醒消息里直接附带的输出尾巴：最多最后 `maxLines` 行（字节上也封顶）。
+ * 文件缺失/空输出返回 null；`readTail` 从换行起解码，保证不会劈开多字节字符。
+ * 被字节上限截断时首行前加 `…`，提示这不是完整一行。 */
+export function readReceiptTail(
+	path: string,
+	maxLines = RECEIPT_TAIL_LINES,
+	maxBytes = RECEIPT_TAIL_MAX_BYTES,
+): string | null {
+	const tail = readTail(path, maxBytes);
+	if (tail.text.length === 0) return null;
+	const lines = tail.text.replace(/\r\n/g, "\n").replace(/\n$/, "").split("\n");
+	const kept = lines.slice(-maxLines);
+	const text = kept.join("\n");
+	return tail.truncated ? `…${text}` : text;
 }
 
 export interface DeltaRead {

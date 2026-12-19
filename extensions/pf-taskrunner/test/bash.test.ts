@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { outputBytes, readTail } from "../src/output.ts";
+import { outputBytes, readReceiptTail, readTail } from "../src/output.ts";
 import { spawnShell, terminateTree, type ShellHandle } from "../src/bash.ts";
 import { resolveShell } from "../src/shell.ts";
 import { makeTmpDir, nodeDelayedEcho, nodeEcho, nodeFail, waitFor } from "./helpers.ts";
@@ -56,6 +56,29 @@ test("readTail 只回尾巴，按字节截断后从换行起解码", async () =>
 		assert.ok(!small.text.includes("\uFFFD"), "不得出现替换字符（半个字符）");
 		assert.ok(small.text.length > 0);
 		assert.equal(readTail(out, 4096).truncated, false);
+	} finally {
+		cleanup();
+	}
+});
+
+test("readReceiptTail：最多回末 N 行（唤醒回执直接带输出尾巴），缺失文件返回 null", async () => {
+	const { dir, cleanup } = makeTmpDir();
+	try {
+		const out = join(dir, "tail.out");
+		const shell = process.env.PF_TASKRUNNER_TEST_SHELL ?? resolveShell();
+		const handle = spawnShell(`node -e "for (let i = 1; i <= 60; i++) console.log('line-' + i)"`, {
+			cwd: dir,
+			outputPath: out,
+			shell,
+		});
+		await new Promise<void>((resolve) => handle.child.on("exit", () => resolve()));
+		const tail = readReceiptTail(out);
+		assert.ok(tail);
+		const lines = tail.split("\n");
+		assert.equal(lines.length, 50);
+		assert.equal(lines[0], "line-11");
+		assert.equal(lines[49], "line-60");
+		assert.equal(readReceiptTail(join(dir, "missing.out")), null);
 	} finally {
 		cleanup();
 	}

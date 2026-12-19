@@ -75,6 +75,14 @@ test("结算文案：stopped 不报预估对照（分诊性 stop 不是估低，
 	assert.match(failed, /estimate was short/);
 });
 
+test("结算文案：带输出尾巴时直接附在回执里，不再叫模型 read 文件（2026-12-19 用户提议）", () => {
+	const withTail = completionContent(snap({ status: "completed", exitCode: 0, durationMs: 1200 }), "line-49\nline-50");
+	assert.match(withTail, /Last 50 lines of output:\nline-49\nline-50$/);
+	assert.doesNotMatch(withTail, /Read the output file/);
+	const noTail = completionContent(snap({ status: "completed", exitCode: 0, durationMs: 1200 }));
+	assert.match(noTail, /Read the output file above for the tail\./);
+});
+
 test("延长时间唤醒文案：说清已自动延长 + 明禁 stop 重派 + 结束回合是最省力选项", () => {
 	const text = extensionContent(
 		snap({ timeoutMs: 120_000, capMs: 600_000, startedAt: 1_000_000 }),
@@ -91,4 +99,6 @@ test("延长时间唤醒文案：说清已自动延长 + 明禁 stop 重派 + �
 	// 护栏 1：结束回合是最省力选项
 	assert.match(text, /nothing to answer here, you will be woken when it settles/);
 	assert.match(text, /\/tmp\/out\.txt/);
+	const withTail = extensionContent(snap({ timeoutMs: 120_000, capMs: 600_000, startedAt: 1_000_000 }), 1_120_000, "waiting on download");
+	assert.match(withTail, /Last 50 lines of output so far:\nwaiting on download$/);
 });
