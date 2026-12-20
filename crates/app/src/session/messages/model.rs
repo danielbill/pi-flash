@@ -488,6 +488,75 @@ pub(crate) fn is_agent_only_custom(custom_type: Option<&str>) -> bool {
     custom_type == Some(TASK_COMPLETION_CUSTOM) || custom_type == Some(RUNNING_TASKS_CUSTOM)
 }
 
+/// 瞬时错误文本判定（[`Msg::is_transient_error`] 的真身，独立成函数便于
+/// 测试）。匹配主干子集：常见措辞 + 状态码词边界（镜像 retry.js 的
+/// `(?<![a-z0-9])(?:429|500|...)(?![a-z0-9])`）。
+fn transient_error_text(m: &str) -> bool {
+    let m = m.to_ascii_lowercase();
+    const SUBS: &[&str] = &[
+        "overloaded",
+        "server_busy",
+        "servers are currently busy",
+        "currently experiencing high demand",
+        "model is at capacity",
+        "admission ceiling",
+        "too many requests",
+        "throttling error:",
+        "rate increased too quickly",
+        "temporarily unavailable",
+        "unable to forward upstream",
+        "upstream_stream_read_error",
+        "upstream_error",
+        "stream was interrupted",
+        "http/2 stream failed",
+        "provider returned error",
+        "provider returned an error",
+        "\"type\": \"api_error\"",
+        "\"type\":\"api_error\"",
+    ];
+    // pi 正则 .? 容错（rate.?limit / server.?error / internal.?error /
+    // upstream.?request.?failed）→ 穷举四形
+    const FLEX: &[&[&str]] = &[
+        &["rate", "limit"],
+        &["server", "error"],
+        &["internal", "error"],
+        &["upstream", "request", "failed"],
+    ];
+    if SUBS.iter().any(|s| m.contains(s)) {
+        return true;
+    }
+    for parts in FLEX {
+        let joined = parts.concat();
+        let hyphen = parts.join("-");
+        let under = parts.join("_");
+        let spaced = parts.join(" ");
+        if m.contains(&joined) || m.contains(&hyphen) || m.contains(&under) || m.contains(&spaced) {
+            return true;
+        }
+    }
+    ["429", "500", "502", "503", "504", "520", "524", "525"]
+        .iter()
+        .any(|c| code_word_at(&m, c))
+}
+
+/// `code` 是否以独立词身出现在 m 中（两侧非 ASCII 字母数字，镜像 pi
+/// 状态码正则的 lookaround；排除 request id/字节计数里的假阳性）。
+fn code_word_at(m: &str, code: &str) -> bool {
+    let b = m.as_bytes();
+    let mut start = 0;
+    while let Some(i) = m[start..].find(code) {
+        let s = start + i;
+        let e = s + code.len();
+        let ok_prev = s == 0 || !b[s - 1].is_ascii_alphanumeric();
+        let ok_next = e == b.len() || !b[e].is_ascii_alphanumeric();
+        if ok_prev && ok_next {
+            return true;
+        }
+        start = e;
+    }
+    false
+}
+
 impl Msg {
     /// 031-1：pi 在「工具执行中被打断」（宿主 Abort/取消）时会把整轮标成
     /// stopReason=="error" + errorMessage="This operation was aborted"——
@@ -499,6 +568,45 @@ impl Msg {
                 .error_message
                 .as_deref()
                 .is_some_and(|m| m.to_ascii_lowercase().contains("abort"))
+    }
+
+    /// 可重试/瞬时失败（429 限速、5xx、过载、上游断流…）：错误框降档为
+    /// 黄字警告。用户定调（2026-12-20）：限速不是错误是提示——pi 本来就
+    /// 会对这类错误自动重试（退避倒计时黄字），只是耗尽后的终局框不该
+    /// 再红。镜像 pi-ai utils/retry.js RETRYABLE_PROVIDER_ERROR_PATTERN
+    /// 主干子集（正则 .? 穷举四形、状态码词边界近似）；不可重试类
+    /// （402 余额、401 鉴权、FreeUsageLimitError 等）不命中，保持红档。
+    pub(crate) fn is_transient_error(&self) -> bool {
+        self.stop_reason.as_deref() == Some("error")
+            && self
+                .error_message
+                .as_deref()
+                .is_some_and(transient_error_text)
+    }
+
+    /// 瞬时错误框文案瘦身：`429: {json}` 形态抽出 metadata.raw（pi-ai
+    /// 拼装的 provider 原话，人话）；解析不出保持原文。
+    pub(crate) fn friendly_error_message(&self) -> String {
+        let fallback = "Unknown provider error";
+        let Some(m) = self.error_message.as_deref().map(str::trim) else {
+            return fallback.into();
+        };
+        if m.is_empty() {
+            return fallback.into();
+        }
+        let Some(js) = m.find('{') else {
+            return m.to_string();
+        };
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&m[js..]) {
+            if let Some(raw) = v["metadata"]["raw"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                return raw.to_string();
+            }
+        }
+        m.to_string()
     }
 
     /// 返回 Cow：单文本块（绝大多数用户消息）零拷贝借用。每帧每个可见
@@ -882,3 +990,6 @@ mod settled_tests;
 
 #[cfg(test)]
 mod actual_ctx_tests;
+
+#[cfg(test)]
+mod transient_tests;

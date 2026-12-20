@@ -246,10 +246,23 @@ fn read_tail_window(path: &Path, tail_bytes: u64, max: usize) -> Vec<Value> {
         &tail[..]
     };
     let mut messages: Vec<Value> = Vec::new();
+    // 两遍法：先收窗口内的 context_edit 剔除清单（pi 重试前
+    // appendContextEdit(targetId,null) 把失败尝试从投影永久剔除，
+    // agent-session.js _prepareRetry/_omitRecoveryAttempt），第二遍才映射
+    // 可渲染消息。不投影会让限速/断流一轮的中间失败尝试全数回放成红框
+    // （2026-12-20 现场：初次失败 + 3 次自动重试全败 = 4 个红框；pi 自家
+    // TUI/Web 走投影从不显示中间尝试）。edit 实务上紧跟目标条目，窗口内
+    // 同帧覆盖；replacement 非 null（扩展换装）不在本投影范围，原样保留。
+    let omitted = window_omitted_ids(&body);
     for line in body.lines() {
         let Ok(v) = crate::json::parse_value(line) else {
             continue;
         };
+        if v["type"].as_str() == Some("message")
+            && v["id"].as_str().is_some_and(|id| omitted.contains(id))
+        {
+            continue;
+        }
         if let Some(m) = renderable_message(&v) {
             messages.push(m);
         }
@@ -258,6 +271,29 @@ fn read_tail_window(path: &Path, tail_bytes: u64, max: usize) -> Vec<Value> {
         messages.drain(..messages.len() - max);
     }
     messages
+}
+
+/// 尾窗/叶链共用的 context_edit 剔除投影：扫一遍原文，收集
+/// `type==context_edit 且 replacement==null` 的 targetId（重试剔除唯一
+/// 写入方）。只对含标记的行建 Value，其余行零解析（窗口/全史皆可承受）。
+fn window_omitted_ids(body: &str) -> std::collections::HashSet<String> {
+    const NEEDLE: &str = "\"type\":\"context_edit\"";
+    let mut out = std::collections::HashSet::new();
+    for line in body.lines() {
+        if !line.contains(NEEDLE) {
+            continue;
+        }
+        let Ok(v) = crate::json::parse_value(line) else {
+            continue;
+        };
+        if v["type"].as_str() != Some("context_edit") || !v["replacement"].is_null() {
+            continue;
+        }
+        if let Some(id) = v["targetId"].as_str() {
+            out.insert(id.to_string());
+        }
+    }
+    out
 }
 
 /// Byte-level probe: occurrences of the compact `"type":"message"` marker.
@@ -310,8 +346,11 @@ pub fn read_leaf_messages(path: &Path, max: usize) -> Vec<Value> {
     };
 
     // ---- pass 1：拓扑 + renderable 行偏移（每行即弃，无 Value 驻留）----
+    // 顺带收 context_edit(replacement=null) 剔除清单——与 read_tail_window
+    // 同一投影（pi 重试前已剔除失败尝试，回放不得再画红框）
     let mut parent_of: HashMap<String, String> = HashMap::new();
     let mut msg_offsets: HashMap<String, u64> = HashMap::new();
+    let mut omitted: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut anchor: Option<String> = None;
     let mut reader = std::io::BufReader::with_capacity(128 * 1024, file);
     let mut offset = 0u64;
@@ -328,6 +367,13 @@ pub fn read_leaf_messages(path: &Path, max: usize) -> Vec<Value> {
                 };
                 if v["type"].as_str() == Some("session") {
                     continue;
+                }
+                if v["type"].as_str() == Some("context_edit") && v["replacement"].is_null() {
+                    if let Some(id) = v["targetId"].as_str() {
+                        omitted.insert(id.to_string());
+                    }
+                    // 不 continue：context_edit 也是链上条目（parentId 串链），
+                    // 拓扑注册必须照走，否则叶链回溯在此断链、老消息被搁浅
                 }
                 if let Some(id) = v["id"].as_str() {
                     parent_of.insert(
@@ -381,6 +427,11 @@ pub fn read_leaf_messages(path: &Path, max: usize) -> Vec<Value> {
                 if want_ix < order.len() && order[want_ix].0 == line_start {
                     want_ix += 1;
                     if let Ok(v) = crate::json::parse_value(line.trim_end()) {
+                        if v["type"].as_str() == Some("message")
+                            && v["id"].as_str().is_some_and(|id| omitted.contains(id))
+                        {
+                            continue;
+                        }
                         if let Some(m) = renderable_message(&v) {
                             out.push(m);
                         }

@@ -554,3 +554,94 @@ fn ttft_cleared_on_first_packet(cx: &mut TestAppContext) {
         assert!(r.model_stream_active, "流窗开");
     });
 }
+
+/// 2026-12-20 现场回归：限速一轮回 4 条错误卡（初次 + 3 次自动重试全败）。
+/// pi 在每次退避前用 context_edit(null) 把失败尝试从投影剔除；对齐——
+/// AutoRetryStart 摘掉尾部失败尝试。耗尽后的第 4 次失败 pi 不剔除 → 可见
+/// =「出错只回一条」。事件序列：fail#1 → ARS#1 → fail#2 → ARS#2 →
+/// fail#3 → ARS#3 → fail#4（终局，无 ARS）。
+#[gpui::test]
+fn auto_retry_pops_failed_attempt_final_error_stays(cx: &mut TestAppContext) {
+    let rt = runtime(cx);
+    feed(&rt, cx, ev_start("user", false));
+    feed(&rt, cx, ev_start("assistant", false));
+    feed(
+        &rt,
+        cx,
+        ev_end(
+            "assistant",
+            "error",
+            Some(
+                r#"429: {"message":"Provider returned error","metadata":{"raw":"rate-limited upstream"}}"#,
+            ),
+        ),
+    );
+    feed(&rt, cx, Event::AgentEnd { will_retry: true });
+    assert!(rt.read_with(cx, |r, _| r.turn_error), "失败当即置红");
+    for attempt in 1..=3u32 {
+        feed(
+            &rt,
+            cx,
+            Event::AutoRetryStart {
+                attempt,
+                max_attempts: 3,
+                delay_ms: 2000,
+                error_message: Some("429".into()),
+            },
+        );
+        rt.read_with(cx, |r, _| {
+            assert!(!r.turn_error, "退避等待窗不挂红档");
+        });
+        feed(&rt, cx, Event::AgentStart);
+        feed(&rt, cx, ev_start("assistant", false));
+        feed(
+            &rt,
+            cx,
+            ev_end(
+                "assistant",
+                "error",
+                Some(
+                    r#"429: {"message":"Provider returned error","metadata":{"raw":"rate-limited upstream"}}"#,
+                ),
+            ),
+        );
+        feed(
+            &rt,
+            cx,
+            Event::AgentEnd {
+                will_retry: attempt < 3,
+            },
+        );
+    }
+    feed(&rt, cx, Event::AgentSettled);
+    rt.read_with(cx, |r, _| {
+        assert_eq!(r.messages.len(), 2, "user + 唯一终局错误");
+        assert!(r.turn_error, "终局红档点位");
+        let last = r.messages.last().unwrap();
+        assert_eq!(last.stop_reason.as_deref(), Some("error"));
+        assert!(last.is_transient_error(), "限速错误 → 黄档警告框");
+        assert_eq!(last.friendly_error_message(), "rate-limited upstream");
+    });
+}
+
+/// 重试中途被新消息打断（退避窗未跑完）：失败尝试未被 AutoRetryStart 摘过
+/// 的场景不存在（打断发生在装填之后 → 已摘），但乐观 willRetry 不装退避窗
+/// 时消息保持——回归 1 的不变量在摘除逻辑下仍成立。
+#[gpui::test]
+fn error_stays_without_auto_retry_start(cx: &mut TestAppContext) {
+    let rt = runtime(cx);
+    feed(&rt, cx, ev_start("user", false));
+    feed(&rt, cx, ev_start("assistant", false));
+    feed(
+        &rt,
+        cx,
+        ev_end("assistant", "error", Some("Connection error.")),
+    );
+    feed(&rt, cx, Event::AgentEnd { will_retry: true });
+    // 没有 AutoRetryStart（退避被中止）：消息不摘、红档不丢
+    feed(&rt, cx, Event::AgentSettled);
+    rt.read_with(cx, |r, _| {
+        assert_eq!(r.messages.len(), 2, "无剔除事件 → 消息保持");
+        assert!(r.turn_error, "错误结局保持");
+    });
+}

@@ -269,15 +269,30 @@ pub(crate) fn render_assistant_turn(
         }
         col = col.child(answer);
     }
-    // c26/c27（pi-web providerError / truncated parity）：错误红框、截断黄框
+    // c26/c27（pi-web providerError / truncated parity）：错误红框、截断黄框。
+    // 瞬时类（429/5xx/过载/上游断流，pi 本来就自动重试）降档黄字警告——
+    // 用户定调：限速不是错误是提示（2026-12-20）；不可重试类保持红档。
     if final_error {
-        let msg = final_msg
+        let raw = final_msg
             .error_message
             .as_deref()
             .map(str::trim)
             .filter(|m| !m.is_empty())
             .unwrap_or("Unknown provider error");
-        col = col.child(alert_box(format!("Error: {msg}"), 0xef4444, 0xef4444, t));
+        if final_msg.is_transient_error() {
+            col = col.child(alert_box(
+                format!(
+                    "{}：{}",
+                    tr("messages.transient_error"),
+                    final_msg.friendly_error_message()
+                ),
+                0xca8a04,
+                0xeab308,
+                t,
+            ));
+        } else {
+            col = col.child(alert_box(format!("Error: {raw}"), 0xef4444, 0xef4444, t));
+        }
     }
     // 流看门狗黄字（2026-12-16 用户令：abort 类错误渲染天然静音（人工
     // ESC 是正常操作），看门狗 abort 的轮由 runtime settled 时打 stall_notice
@@ -337,13 +352,26 @@ pub(crate) fn render_assistant_turn(
             ));
         }
         if m_err {
-            let msg = m
+            let raw = m
                 .error_message
                 .as_deref()
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .unwrap_or("Unknown provider error");
-            item = item.child(alert_box(format!("Error: {msg}"), 0xef4444, 0xef4444, t));
+            if m.is_transient_error() {
+                item = item.child(alert_box(
+                    format!(
+                        "{}：{}",
+                        tr("messages.transient_error"),
+                        m.friendly_error_message()
+                    ),
+                    0xca8a04,
+                    0xeab308,
+                    t,
+                ));
+            } else {
+                item = item.child(alert_box(format!("Error: {raw}"), 0xef4444, 0xef4444, t));
+            }
         }
         if m_truncated {
             item = item.child(alert_box(

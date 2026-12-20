@@ -351,3 +351,54 @@ fn leaf_two_pass_cycle_guard_terminates() {
 
     std::fs::remove_file(&path).ok();
 }
+
+/// 2026-12-20 现场回归：限速一轮（初次失败 + 3 次自动重试全败）在盘上
+/// 留 4 条 error 消息 + 3 条 context_edit(replacement=null)（pi
+/// _prepareRetry/_omitRecoveryAttempt 剔除失败尝试）。回放读路径必须应用
+/// 该投影——只渲染 user + 最后一条未被剔除的终局错误，不重放 4 个红框。
+#[test]
+fn context_edit_projection_omits_failed_retry_attempts() {
+    let root = temp_root("ctxedit");
+    let err = |id: &str, parent: &str, note: &str| {
+        format!(
+            "{{\"type\":\"message\",\"id\":\"{id}\",\"parentId\":\"{parent}\",\"message\":{{\"role\":\"assistant\",\"content\":\"\",\"stopReason\":\"error\",\"errorMessage\":\"429: {{\\\"message\\\":\\\"{note}\\\"}}\"}}}}\n"
+        )
+    };
+    let edit = |id: &str, target: &str| {
+        format!(
+            "{{\"type\":\"context_edit\",\"id\":\"{id}\",\"parentId\":\"{target}\",\"targetId\":\"{target}\",\"replacement\":null}}\n"
+        )
+    };
+    let mut body = String::new();
+    body.push_str(&format!(
+        "{{\"type\":\"message\",\"id\":\"u1\",\"parentId\":\"\",\"message\":{{\"role\":\"user\",\"content\":\"画个 3D 鹈鹕\"}}}}\n"
+    ));
+    body.push_str(&err("e1", "u1", "fail 1"));
+    body.push_str(&edit("c1", "e1"));
+    body.push_str(&err("e2", "c1", "fail 2"));
+    body.push_str(&edit("c2", "e2"));
+    body.push_str(&err("e3", "c2", "fail 3"));
+    body.push_str(&edit("c3", "e3"));
+    // 耗尽：第 4 次失败无 context_edit（pi _retryAttempt>maxRetries 直接返回）
+    body.push_str(&err("e4", "c3", "final"));
+    // 扩展换装（replacement 非 null）不在剔除投影范围：目标保留
+    body.push_str(&format!(
+        "{{\"type\":\"context_edit\",\"id\":\"c4\",\"parentId\":\"e4\",\"targetId\":\"u1\",\"replacement\":{{\"content\":\"hi\"}}}}\n"
+    ));
+    let path = write_session(&root, r"D:\proj", "t1", &body);
+
+    for (label, msgs) in [
+        ("tail", read_tail_messages(&path, 1024 * 1024, 100)),
+        ("leaf", read_leaf_messages(&path, 100)),
+    ] {
+        assert_eq!(msgs.len(), 2, "{label}: user + 唯一终局错误");
+        assert_eq!(msgs[0]["message"]["content"].as_str(), Some("画个 3D 鹈鹕"));
+        let last = &msgs[1]["message"];
+        assert_eq!(last["stopReason"].as_str(), Some("error"));
+        assert!(
+            last["errorMessage"].as_str().unwrap().contains("final"),
+            "{label}: 终局错误保持可见"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}

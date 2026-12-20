@@ -56,6 +56,7 @@ pub(super) const TABLE: &[(&str, &str, &str, &str)] = &[
     ("status.ttft_stalled", "已等待服务器 {secs} 秒无响应，仍在等待…", "已等待服務器 {secs} 秒無響應，仍在等待…", "No response from server for {secs}s, still waiting…"),
     ("messages.too_large", "消息内容过大，已按纯文本显示", "", ""),
     ("messages.truncated", "回复因达到模型输出长度上限而被截断。发送一条后续消息以继续。", "", ""),
+    ("messages.transient_error", "限流或服务波动（已自动重试仍未成功，稍后再试或换个模型）", "限流或服務波動（已自動重試仍未成功，稍後再試或換個模型）", "Rate-limited or transient provider issue (auto-retries exhausted; retry later or switch models)"),
     ("psp.confirm_delete", "确认删除", "", ""),
     ("psp.delete_project", "删除所有会话移除项目", "删除所有会话移除项目", "delete all sessions and remove project"),
     ("psp.list_mode", "列表方式", "列表方式", "List mode"),

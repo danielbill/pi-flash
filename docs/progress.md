@@ -878,3 +878,9 @@
 
 - **拍板**：用户追问「输出为空为什么不告诉 agent”；采纳建议：结算回执无 tail 时补 `(no output)`，超时延长唤醒补 `(no output so far)`。
 - **落地**：`notify.ts` 两个 content 的 tailBlock 在 outputPath 存在且 tail 为 null 时输出上述行；测试断言同步；095-2 决策 #32。
+## 2026-12-20 fix(messages)：限速一轮 4 条错误卡收敛为 1 条 + 瞬时错误降档黄字
+
+- **拍板**：用户报两问——①限速/长访问失败提示从黄色变红色（记忆里是黄字倒计时）；②一轮连回 4 条错误回复，出错回 1 条就够。
+- **取证**：2026-12-20 03:11 会话（openrouter intellect-4:free）429 限速，pi 3 次自动重试全败：盘上 4 条 error 消息 + 3 条 context_edit(null)。回归链：pi 每次退避前已把失败尝试从模型投影剔除（agent-session.js `_prepareRetry→_omitRecoveryAttempt`），但 PF 活体 MessageEnd 照单全收、盘上回放丢弃 context_edit 原样渲染 raw 全量，fb2635ea（12-13，修 402 终局错误不可见）的尾随兑底循环把 4 条全画成红框；黄字倒计时（96062a72 等待行 + TTFT 黄副行）一直都在，只是被红框抢戏。
+- **落地**：①pi-link `read.rs` 尾窗/叶链两遍法应用 context_edit 投影（replacement:null 剔除目标；edit 紧跟目标条目窗口内闭环；叶链拓扑注册不跳过 edit 防断链）；②app `on_event.rs` AutoRetryStart 同步摘尾部失败尝试 + 旗标回溯最后一条 assistant 重算（退避窗不挂红档）；③`model.rs` 镜像 pi-ai retry.js 加 `is_transient_error`（429/5xx/过载/上游断流，正则 .? 穷举四形、状态码词边界）+ `friendly_error_message`（抽 metadata.raw 人话），render.rs 终局错误框瞬时类降档黄字「限流或服务波动（已自动重试仍未成功）」，402/401 等不可重试保持红档（fb2635ea 原案不受影响）。测试：pi-link context_edit 投影回放用例、app ARS 摘除/终局保留用例、瞬时判定与文案瘦身用例；陷阱入 pi-rpc.md。
+
