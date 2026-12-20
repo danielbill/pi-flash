@@ -220,16 +220,13 @@ pub(crate) fn composer_bar(
         // 统一定位测量端：抓按钮 bounds（paint 期，每帧覆盖）
         .child(crate::PillBtns::tracker(&chat.dlg.pill_btn.thinking)),
     );
-    // 061 语音输入（系统 Win+H）：发送钮左侧。五信号检测不过 → 不出
-    //（隐藏 ≠ 屏蔽：用户手动 Win+H 文字照进输入框）。**不做状态切换**：
-    // 浮条 cloaked UWP 状态检测不到（窗口常驻/rect 恒定/cloak 屏蔽三层
-    // 实测），乐观翻转必然错位——恒常态 mic，开关看系统浮条（2026-12-18
-    // 用户令）。点击 = 焦点显式设回输入框 → 短延迟落稳 → SendInput Win↓
-    // H↓ H↑ Win↑——语音文字打进发键那一刻的前台焦点，顺序不能反（设计
-    // 文档前置 spike 之一）。在线识别未开时按 Win+H 系统自弹 consent 引导，
-    // 属预期。
+    // 061 语音输入（系统 Win+H）：**暂时下线**（2026-12-19 用户令）——
+    // Win+H 识别质量不理想，待第三方语音输入法链路（微信输入法可达/
+    // 豆包不可达，见 docs/调研/第三方输入法语音集成调研）落定后一并重开。
+    // 代码全保留，开关置 true 即恢复。
+    const VOICE_INPUT_UI: bool = false;
     #[cfg(windows)]
-    if !task_form && !locked && crate::services::voice_input::detect() {
+    if VOICE_INPUT_UI && !task_form && !locked && crate::services::voice_input::detect() {
         right = right.child(
             div()
                 .id("voice-input")
