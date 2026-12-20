@@ -2,6 +2,38 @@
 
 All notable changes to released versions live here; see `docs/CHANGELOG规范.md` for the format.
 
+## [0.10.5] - 2026-12-20
+
+Highlights of this update:
+Background-task receipts now carry the last 50 lines of output + polling idle loops stopped on first strike + crash fix for backspacing full-width brackets + rate-limit error cards collapsed
+
+0. Background-task (095-2) idle-loop governance round 7: settlement / timeout-extension wake-up receipts now include the script's last 50 lines of output directly — the model no longer peeks with its own sleep+tail; polling and reading output files of a running task are blocked on the first strike;
+1. Editor crash fix: backspacing a full-width bracket crashed the process (bad byte ranges not clamped to char boundaries) — all edit / selection / IME entry points are sanitized uniformly, and dirty cursors self-heal on the first edit;
+2. Rate limiting no longer paints the screen red: the 4 intermediate failures of one auto-retry round collapse into 1 card, and transient terminal errors (429/5xx/overload/upstream stream cut) are downgraded to yellow; 402/401 and other non-retryable errors stay red;
+3. The voice-input mic button is temporarily offline: Win+H quality fell short of expectations; it will return once a third-party pipeline is settled (code retained);
+4. Dependency security upgrades: zip 2.4.2→9.10.0, rustls 0.23.49, and npm-side cross-spawn/minimatch/ws updates.
+
+### Install & Update
+
+```bash
+npm install -g pi-flash@latest   # same command for first install and updates
+pi-flash
+```
+
+Requires Node.js ≥ 22.19. Alternatively, download the zip portable build, unzip and double-click `pi-flash.exe`. Windows x64 only.
+
+### New
+- Background-task settlement/extension receipts carry the last 50 lines of output (095-2 decision #26): settlement receipts include "Last 50 lines of output:", timeout-extension wake-ups include "Last 50 lines of output so far:" — the model instinctively wants to see the output tail while waiting and is no longer told to read / sleep+tail; the Output path and the fallback sentence when no tail exists are retained. (8b73691c)
+
+### Bug fixes
+- Backspacing a full-width bracket crashed the editor process (crash-1797691024): push_history fed raw byte ranges to ropey slicing (which only accepts char-boundary indices), while bad offsets (utf16 round-trips / mid-IME composition / dirty cursors carried along) can land inside multi-byte characters — backspacing a full-width bracket panicked and the bad offset kept propagating via the raw range cursor write-back. A new InputState::clip_range_to_boundaries (same semantics as the internal replace clipping) sanitizes edit entry points and all public selection / IME caret entry points, so dirty offsets no longer reach ropey slices or tree-sitter InputEdit. (2739fb00)
+- Rate-limit round's 4 error cards collapsed into 1 + transient errors downgraded to yellow: pi already removes failed attempts from the model projection before retrying (context_edit null), but PF's two sides didn't apply the projection, so the trailing fallback painted all 4 intermediate failures as red cards — pi-link now applies the projection with a two-pass tail-window/leaf-chain method, and app removes trailing failed attempts at AutoRetryStart; transient terminal errors (429/5xx/overload/upstream stream cut) are downgraded to yellow "rate limit or service fluctuation (auto-retry exhausted)", while 402/401 and other non-retryable errors stay red. (59a4d7fa)
+- Empty-output background-task receipts now explicitly say no output, instead of appending a fallback sentence telling the model to read files. (bf93d086, 7473b990)
+
+### Improvements
+- Background-task polling idle-loop governance round 7 (095-2 decisions #25/#27/#28): receipts already carry the last 50 lines, so bash polling and read of a running task's output are blocked + terminated on the first strike (the per-run peek quota is gone); viewing a running task's output is now gated by a per-task 1-minute interval lock; the sent-to-background receipt drops the read-interim bait sentence and instead says the completion notice will carry the last 50 lines; the polling block notice now says "do real work or just wait". (6efde631, 18558031, e2276b12, f579f1ee, f7ed6cc7)
+- Voice-input mic button temporarily offline (061): Win+H system voice typing quality fell short; the entry is hidden (VOICE_INPUT_UI=false) with code retained until a third-party pipeline lands. (c69e5b3c)
+- Dependency security upgrades: zip crate 2.4.2→9.10.0 (market module adapted to the 9.x FileOptions signature), rustls 0.23.49, forced semver 7.8.6 / minimatch 11.0.10 via overrides; vulnerable npm deps cross-spawn / minimatch / ws updated. (eb6af6e9, 70e5f0ca, d8869579)
 ## [0.10.4] - 2026-12-19
 
 Highlights of this update:

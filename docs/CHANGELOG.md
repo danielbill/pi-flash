@@ -2,6 +2,38 @@
 
 所有对外发布的版本变化记录于此，格式见 `docs/CHANGELOG规范.md`。
 
+## [0.10.5] - 2026-12-20
+
+本次更新核心：
+后台任务回执直带输出末 50 行 + 轮询空转首击即停 + 编辑器退格删全角括号崩溃修复 + 限速错误卡收敛
+
+0、后台任务（095-2）空转治理第 7 轮：任务结算/超时延长唤醒的回执直接附脚本末 50 行输出——模型不用再自己 sleep+tail 偷看；运行中轮询与读输出文件一律首击 block+terminate；
+1、编辑器崩溃修复：退格删全角括号崩进程（坏字节区间未钳字符边界）——全部编辑/选区/IME 入口统一消毒，脏光标首次编辑即自愈；
+2、限速不再一屏红框：一轮自动重试的 4 条中间失败收敛为 1 条，终局错误瞬时类（429/5xx/过载/上游断流）降档黄字，402/401 等不可重试保持红框；
+3、语音输入 mic 钮暂时下线：Win+H 质量不理想，待第三方链路落定再重开（代码保留）；
+4、依赖安全升级：zip 2.4.2→9.10.0、rustls 0.23.49，npm 侧 cross-spawn/minimatch/ws 更新。
+
+### 安装与更新
+
+```bash
+npm install -g pi-flash@latest   # 首次安装与更新同命令
+pi-flash
+```
+
+需要 Node.js ≥ 22.19。也可直接下载 zip 绿色包，解压后双击 `pi-flash.exe` 即用。仅提供 Windows x64 版本。
+
+### 新增
+- 后台任务结算/延时回执直带输出末 50 行（095-2 决策 #26）：结算回执带 Last 50 lines of output:、超时延长唤醒带 Last 50 lines of output so far:——模型等任务时本能想看输出尾巴，不再叫模型 read / sleep+tail；保留 Output 路径与无尾巴时的回退句。(8b73691c)
+
+### 修复
+- 编辑器退格删全角括号崩进程（crash-1797691024）：push_history 拿原始字节区间切 ropey（只收字符边界索引），而坏偏移（utf16 往返/IME 组合中/脏光标携带）可落多字节字符中间，退格删全角括号即 panic 且坏偏移自我延续——新增 InputState::clip_range_to_boundaries（与 replace 内部裁剪同口径），编辑入口与公开选区/IME caret 入口全量消毒，脏偏移不再进 ropey 切片或 tree-sitter InputEdit。(2739fb00)
+- 限速一轮 4 条错误卡收敛为 1 条 + 瞬时错误降档黄字：pi 重试前已把失败尝试从模型投影剔除（context_edit null），PF 两侧未投影、尾随兜底把 4 条中间失败全画成红框——pi-link 尾窗/叶链两遍法应用投影，app 在 AutoRetryStart 同步摘除尾部失败尝试；终局错误瞬时类（429/5xx/过载/上游断流）降档黄字「限流或服务波动（已自动重试仍未成功）」，402/401 等不可重试保持红档。(59a4d7fa)
+- 后台任务空输出回执明示 no output，不再补读文件回退句。(bf93d086, 7473b990)
+
+### 改进
+- 后台任务轮询空转治理第 7 轮（095-2 决策 #25/#27/#28）：回执已附末 50 行输出，运行中 bash 轮询与 read 输出文件一律首次 block+terminate（撤销轮询查看额度，首击即停）；运行中查看任务输出改每任务 1 分钟间隔锁；转后台回执去掉诱导 read interim 文案、改告知完成通知带最后 50 行输出；轮询 block 提示改「do real work or just wait」。(6efde631, 18558031, e2276b12, f579f1ee, f7ed6cc7)
+- 语音输入 mic 钮暂时下线（061）：Win+H 系统语音输入质量不理想，入口暂下线（VOICE_INPUT_UI=false），代码保留待第三方链路落定重开。(c69e5b3c)
+- 依赖安全升级：zip crate 2.4.2→9.10.0（market 模块同步适配 9.x FileOptions 签名）、rustls 0.23.49、semver 7.8.6 / minimatch 11.0.10 overrides 强制；npm 脆弱依赖 cross-spawn / minimatch / ws 更新。(eb6af6e9, 70e5f0ca, d8869579)
 ## [0.10.4] - 2026-12-19
 
 本次更新核心：
