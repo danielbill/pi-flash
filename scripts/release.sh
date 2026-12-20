@@ -88,7 +88,10 @@ fi
 # 0.5.0 实录：extensions/pf-subagents/target-check（CARGO_TARGET_DIR 检查缓存，
 # 4.3GB）随 cp -r 进包，90MB → 1.4GB，靠人眼在第 8 步才发现。git 已忽略的
 # cargo 检查/构建缓存不属发版现场——仓库侧直接清，杜绝「dist 侧剥离漏网」与拷贝耗时。
-for junk in extensions/*/target-check extensions/*/target; do
+# 0.10.5 实录：extensions/pf-subagents/node_modules（148MB，扩展目录内 npm install
+# 的 pi 全量依赖树）随包撑爆 Σ 250MB 守卫（270MB）——随包扩展运行时只依赖包内
+# vendored pi（peer 由宿主解析），发版现场一律不带 node_modules。
+for junk in extensions/*/target-check extensions/*/target extensions/*/node_modules; do
   [[ -d "$junk" ]] || continue
   echo "    预清理开发缓存：$junk"
   rm -rf "$junk"
