@@ -5,13 +5,20 @@
 
 use std::path::Path;
 
+/// GUI 宿主裸 spawn 控制台程序（cmd）会闪黑框：一律 CREATE_NO_WINDOW 静默跑
+/// （与 git.rs::git_cmd 同款）。start 需经 cmd 转发，绕不开，只能压掉窗口。
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
 /// 用系统默认浏览器打开文件（html/htm）。
 pub(crate) fn open_in_browser(path: &std::path::Path) {
     #[cfg(windows)]
     {
+        use std::os::windows::process::CommandExt;
         let _ = std::process::Command::new("cmd")
             .args(["/C", "start", ""])
             .arg(path)
+            .creation_flags(CREATE_NO_WINDOW)
             .spawn();
     }
     #[cfg(target_os = "macos")]
@@ -24,8 +31,10 @@ pub(crate) fn open_in_browser(path: &std::path::Path) {
 pub(crate) fn open_url(url: &str) {
     #[cfg(windows)]
     {
+        use std::os::windows::process::CommandExt;
         let _ = std::process::Command::new("cmd")
             .args(["/C", "start", "", url])
+            .creation_flags(CREATE_NO_WINDOW)
             .spawn();
     }
     #[cfg(target_os = "macos")]

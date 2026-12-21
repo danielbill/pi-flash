@@ -252,18 +252,6 @@ pub(crate) fn open_release_page(version: &str) {
 }
 
 fn open_url(url: &str) {
-    #[cfg(windows)]
-    {
-        let _ = std::process::Command::new("cmd")
-            .args(["/C", "start", "", url])
-            .spawn();
-    }
-    #[cfg(target_os = "macos")]
-    {
-        let _ = std::process::Command::new("open").arg(url).spawn();
-    }
-    #[cfg(not(any(windows, target_os = "macos")))]
-    {
-        let _ = url;
-    }
+    // 直接复用 shell_open 基座（cmd start + CREATE_NO_WINDOW，不闪控制台黑框）。
+    crate::services::shell_open::open_url(url);
 }
