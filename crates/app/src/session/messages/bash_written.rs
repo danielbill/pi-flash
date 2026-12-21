@@ -13,11 +13,12 @@
 //! - 管道落盘 `| tee f`、`| tee -a f`（tee 的全部非选项参数都是目标）
 //! - 搬运 `cp` / `mv` / `install` 的**最后一个**参数（多源 → 目录时该目录
 //!   不是文件，按字面保留，点击打开是目录自然失败，可接受）
-//! - 建/就地改：`touch f...`、`mkdir [-p] d...`、`sed -i`、`perl -i`、
-//!   `gawk -i inplace` 的文件参数
+//! - 建/就地改：`touch f...`、`sed -i`、`perl -i`、`gawk -i inplace`
+//!   的文件参数（`mkdir` 不算：目录不是文件）
 //!
 //! 不在范围：`rm`（删除不是「改动文件」）、归档输出（`zip x.zip`、
-//! `tar -cf x.tar`，不是编辑产物）、脚本内部写操作。
+//! `tar -cf x.tar`，不是编辑产物）、脚本内部写操作、`/dev/null`。
+//! 路径必须带真扩展名，目录 / 裸名一律不认。
 
 /// 从 bash 工具的 args 推断被写文件（原始 token，未解析相对路径）。
 /// tool_name 须已是 bash 类工具；args = toolCall 的 arguments JSON 串。
@@ -154,7 +155,7 @@ fn scan_segment(
                 }
             }
         }
-        "touch" | "mkdir" => {
+        "touch" => {
             for t in args.iter().filter(|t| non_opt(t)) {
                 if let Some(p) = literal_path(&t.text) {
                     push_path(p, out, seen);
@@ -181,8 +182,7 @@ fn scan_segment(
 }
 
 /// 候选 token 是否为可用的字面路径；是则返回路径文本。
-/// 拒绝变量 / 通配 / `~` / 命令替换 / 花括号展开；必须看着像路径
-/// （含分隔符，或带扩展名）。
+/// 拒绝变量 / 通配 / `~` / 命令替换 / 花括号展开；必须带真扩展名。
 pub(crate) fn literal_path(raw: &str) -> Option<String> {
     let s = raw.trim();
     if s.is_empty() {
@@ -198,10 +198,10 @@ pub(crate) fn literal_path(raw: &str) -> Option<String> {
     {
         return None;
     }
-    // 必须看着像路径：含分隔符，或带真扩展名。裸名（`docs`、`out`、
-    // 中文句子）一律不认——用户报障：heredoc 正文整句被当目标文件
-    let looks_like_path = s.contains('/') || s.contains('\\') || has_ext(s);
-    if !looks_like_path {
+    // 用户定稿 2026-12-21：文件必须有后缀名。只认末段真扩展名（`.xxx`，
+    // xxx 为 1-8 位字母数字）——`/dev/null`、目录（`docs/notes`）、裸名、
+    // 中文句子一律不认
+    if !has_ext(s) {
         return None;
     }
     Some(s.to_string())
@@ -439,7 +439,9 @@ mod tests {
     #[test]
     fn create_and_inplace() {
         assert_eq!(paths("touch x.md y.md"), vec!["x.md", "y.md"]);
-        assert_eq!(paths("mkdir -p docs/notes"), vec!["docs/notes"]);
+        // 目录没后缀：不认
+        assert!(paths("mkdir -p docs/notes").is_empty());
+        assert!(paths("cp a.md docs/").is_empty());
         assert_eq!(paths("sed -i 's/a/b/' f.md"), vec!["f.md"]);
         assert_eq!(paths("sed -i.bak 's/a/b/' f.md"), vec!["f.md"]);
         // 无 -i：不是写
@@ -550,6 +552,19 @@ PYEOF"#;
         assert!(bash_written_paths("bash", "{}").is_empty());
         // 坏 JSON：空
         assert!(bash_written_paths("bash", "not json").is_empty());
+    }
+
+    #[test]
+    fn dev_null_and_no_ext_rejected() {
+        // 用户报障 2026-12-21：2>/dev/null 截 basename 成「null」挂上 chips
+        assert!(paths("cmd 2>/dev/null").is_empty());
+        assert!(paths("cmd > /dev/null 2>&1").is_empty());
+        assert!(paths("cmd 2>NUL").is_empty());
+        // 同一行里黑洞与真文件并存：只留真文件
+        assert_eq!(paths("cmd > out.md 2>/dev/null"), vec!["out.md"]);
+        // 没后缀的一律不认
+        assert!(paths("cp a.md docs").is_empty());
+        assert!(paths("echo x > Makefile").is_empty());
     }
 
     #[test]
