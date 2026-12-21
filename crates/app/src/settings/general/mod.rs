@@ -134,6 +134,27 @@ pub(crate) fn mc_general_view(
         t,
     ));
 
+    // 中间发言不折叠 switch（开 = 「工作详情」只收思考/工具，中间消息的
+    // 发言外提常显；关（默认）= pi-web parity，发言随组一并折叠。切开关
+    // 即生效：notify 重渲 Chat，轮末整形按新值重算折叠组内容）
+    let unfold_speech = crate::services::workspace::unfold_speech();
+    col = col.child(set_row(
+        tr("settings.unfold_speech"),
+        tr("settings.unfold_speech_hint"),
+        switch_base("general-unfold-speech", unfold_speech, false, {
+            let weak = weak.clone();
+            move |on, cx| {
+                let _ = weak.update(cx, |_c, cx| {
+                    let mut s = crate::services::workspace::app_settings();
+                    s.unfold_speech = Some(on);
+                    crate::services::workspace::save_app_settings(&s);
+                    cx.notify();
+                });
+            }
+        }),
+        t,
+    ));
+
     // 部分操作隐藏 switch（dock 两操作栏不常用 icon 自动隐藏总开关；默认
     // on = 隐藏，hover 各自操作栏才显影。切开关即生效：notify 重渲 Chat，
     // 下帧 dock 操作栏按新值决定是否挂 opacity 0）

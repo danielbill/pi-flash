@@ -99,6 +99,19 @@ pub(super) const TABLE: &[(&str, &str, &str, &str)] = &[
     ("settings.chat_width_hint", "消息与输入框的最大宽度", "訊息與輸入框的最大寬度", "Max width shared by messages and the composer"),
     ("settings.show_thinking", "展示思考", "展示思考", "Show thinking"),
     ("settings.show_thinking_hint", "思考默认展开或收起", "思考預設展開或收起", "thinking blocks expand by default or collapse to one line"),
+    // 界面页：中间发言不折叠（开 = 「工作详情」只收思考/工具，中间发言外提常显；默认关 = pi-web parity）
+    (
+        "settings.unfold_speech",
+        "中间发言不折叠",
+        "中間發言不摺疊",
+        "Unfold intermediate speech",
+    ),
+    (
+        "settings.unfold_speech_hint",
+        "工作详情只收思考与工具调用，中间发言保持可见",
+        "工作詳情只收思考與工具呼叫，中間發言保持可見",
+        "Work details keep thinking and tool calls only; intermediate speech stays visible",
+    ),
     // 界面页：部分操作隐藏（dock 两操作栏不常用 icon 自动隐藏总开关）
     ("settings.autohide_icons", "部分操作隐藏", "部分操作隱藏", "Auto-hide small icons"),
     ("settings.autohide_icons_hint", "设置面板上的小icon隐藏，只当鼠标悬浮时展示", "設定面板上的小icon隱藏，只當滑鼠懸浮時展示", "Small panel icons stay hidden until you hover the panel"),

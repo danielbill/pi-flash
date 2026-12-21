@@ -50,6 +50,9 @@ pub struct AppSettings {
     /// 界面页: 文件树 git 标识（023 默认关——清爽目录树；开 = M/A/D/R/U/C
     /// 徽标 + 目录变更点）
     pub git_markers: Option<bool>,
+    /// 界面页: 中间发言不折叠（「工作详情」只收思考/工具，中间消息的发言
+    /// 外提常显；默认关 = pi-web parity 全收进折叠组）
+    pub unfold_speech: Option<bool>,
     /// 其他页: 各项目默认显示的会话数量（psp 初始页大小，3-10，默认 10）
     pub session_display_count: Option<u64>,
     /// 其他页: 启动自动折叠阈值（小时）——档位 24/72/168（1/3/7 天），默认 168
@@ -104,6 +107,7 @@ pub fn app_settings() -> AppSettings {
         restore: se.startup_restore,
         show_thinking: c.show_thinking,
         git_markers: c.git_markers,
+        unfold_speech: c.unfold_speech,
         session_display_count: se.display_count,
         auto_collapse_hours: se.auto_collapse_hours,
         at_index_ttl_secs: ix.at_index_ttl_secs,
@@ -149,6 +153,7 @@ pub fn save_app_settings(s: &AppSettings) {
         || cur.send_mode != s.send_mode
         || cur.show_thinking != s.show_thinking
         || cur.git_markers != s.git_markers
+        || cur.unfold_speech != s.unfold_speech
     {
         st.set::<Chat>(|c| {
             c.content_width = s.chat_content_width;
@@ -156,6 +161,7 @@ pub fn save_app_settings(s: &AppSettings) {
             c.send_mode = s.send_mode.clone();
             c.show_thinking = s.show_thinking;
             c.git_markers = s.git_markers;
+            c.unfold_speech = s.unfold_speech;
         });
     }
     if cur.load_window_days != s.load_window_days
@@ -327,6 +333,11 @@ pub fn at_index_max_projects() -> usize {
 /// 界面页: 展示思考（关（默认）=新思考块收成一行；开=默认展开全文）。
 pub fn show_thinking() -> bool {
     app_settings().show_thinking.unwrap_or(false)
+}
+
+/// 界面页: 中间发言不折叠（默认关）。渲染期每帧读，hub 快照 O(1)。
+pub fn unfold_speech() -> bool {
+    app_settings().unfold_speech.unwrap_or(false)
 }
 
 /// 界面页: 部分操作隐藏（dock 会话控制栏「列表切换」与文件树操作栏五颗

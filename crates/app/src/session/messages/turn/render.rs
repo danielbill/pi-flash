@@ -130,26 +130,15 @@ pub(crate) fn render_assistant_turn(
     let default_open = is_working || !has_final_answer;
     let open = collapsed.get(&key).copied().unwrap_or(default_open);
 
+    // 新算法开关（试验）：开 = 「工作详情」只收过程块（thinking/toolCall/image），
+    // 中间发言（text）外提常显；关（默认）= pi-web parity，text 一并入组。
+    let unfold_speech = crate::services::workspace::unfold_speech();
+    // 组内块判定：unfold 时 text 外提，不计数不建元素（组体同口径）
+    let in_group =
+        |b: &Block| block_displayable(b) && !(unfold_speech && matches!(b, Block::Text { .. }));
     // 条目/工具计数零成本扫描（标签文案用，不建元素）
-    let (mut n_views, mut n_tools) = (0usize, 0usize);
-    for (i, (m, _)) in turn.iter().zip(turn_ixs).enumerate().take(final_pos + 1) {
-        if m.role != Role::Assistant {
-            continue;
-        }
-        let end = if i == final_pos {
-            answer_start
-        } else {
-            m.blocks.len()
-        };
-        if !m.blocks[..end].iter().any(|b| block_displayable(b)) {
-            continue;
-        }
-        n_views += 1;
-        n_tools += m.blocks[..end]
-            .iter()
-            .filter(|b| matches!(b, Block::ToolCall { .. }))
-            .count();
-    }
+    let (n_views, n_tools) =
+        count_group_items(turn, turn_ixs, final_pos, answer_start, |b| in_group(b));
 
     if n_views > 0 {
         let label = crate::i18n::tf(
@@ -205,10 +194,7 @@ pub(crate) fn render_assistant_turn(
                 } else {
                     m.blocks.len()
                 };
-                let disp: Vec<&Block> = m.blocks[..end]
-                    .iter()
-                    .filter(|b| block_displayable(b))
-                    .collect();
+                let disp: Vec<&Block> = m.blocks[..end].iter().filter(|b| in_group(b)).collect();
                 if disp.is_empty() {
                     continue;
                 }
@@ -239,6 +225,21 @@ pub(crate) fn render_assistant_turn(
             }
             col = col.child(group_body);
         }
+    }
+
+    // 新算法：外提的中间发言按消息顺序常显（模型名行 + text 块），挂在
+    // 折叠组之后、最终回答之前；关开关时本段不建，行为与 pi-web 一致。
+    if unfold_speech {
+        col = col.child(speech_section(
+            turn,
+            turn_ixs,
+            final_pos,
+            answer_start,
+            weak,
+            collapsed,
+            t,
+            model_label,
+        ));
     }
 
     // ---- 轮末整形：最终回答分区（pi-web finalAnswerMessage）----
@@ -449,4 +450,81 @@ fn written_files_chips(
         );
     }
     Some(chips.into_any_element())
+}
+
+/// 「工作详情」条目/工具计数零成本扫描（标签文案用，不建元素）。
+/// group_block = 组内块判定（新算法 unfold 时 text 外提，与组体同口径）。
+fn count_group_items(
+    turn: &[&Msg],
+    turn_ixs: &[usize],
+    final_pos: usize,
+    answer_start: usize,
+    group_block: impl Fn(&Block) -> bool,
+) -> (usize, usize) {
+    let (mut n_views, mut n_tools) = (0usize, 0usize);
+    for (i, (m, _)) in turn.iter().zip(turn_ixs).enumerate().take(final_pos + 1) {
+        if m.role != Role::Assistant {
+            continue;
+        }
+        let end = if i == final_pos {
+            answer_start
+        } else {
+            m.blocks.len()
+        };
+        if !m.blocks[..end].iter().any(|b| group_block(b)) {
+            continue;
+        }
+        n_views += 1;
+        n_tools += m.blocks[..end]
+            .iter()
+            .filter(|b| matches!(b, Block::ToolCall { .. }))
+            .count();
+    }
+    (n_views, n_tools)
+}
+
+/// 新算法（unfold_speech）：外提的中间发言段——组范围（含最终消息回答段
+/// 之前的前置块）内的全部非空 text，按消息顺序常显（模型名行 + text 块）；
+/// 调用点挂在折叠组之后、最终回答之前。
+#[allow(clippy::too_many_arguments)]
+fn speech_section(
+    turn: &[&Msg],
+    turn_ixs: &[usize],
+    final_pos: usize,
+    answer_start: usize,
+    weak: &gpui::WeakEntity<Chat>,
+    collapsed: &HashMap<(usize, usize), bool>,
+    t: &theme::Theme,
+    model_label: &str,
+) -> gpui::AnyElement {
+    let mut speech = div().flex().flex_col();
+    for (i, (m, &gix)) in turn.iter().zip(turn_ixs).enumerate().take(final_pos + 1) {
+        if m.role != Role::Assistant {
+            continue;
+        }
+        let end = if i == final_pos {
+            answer_start
+        } else {
+            m.blocks.len()
+        };
+        let texts: Vec<&Block> = m.blocks[..end]
+            .iter()
+            .filter(|b| matches!(b, Block::Text { .. }) && block_displayable(b))
+            .collect();
+        if texts.is_empty() {
+            continue;
+        }
+        let mut item = div().mb(px(16.)).flex().flex_col().gap(px(8.));
+        item = item.child(model_label_div(
+            m.model.as_deref().unwrap_or(model_label),
+            None,
+            None,
+            t,
+        ));
+        for b in texts {
+            item = item.child(render_block(b, gix, weak, collapsed, t, false, None, m.ts));
+        }
+        speech = speech.child(item);
+    }
+    speech.into_any_element()
 }
