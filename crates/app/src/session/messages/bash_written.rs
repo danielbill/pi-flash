@@ -4,9 +4,11 @@
 //! bash 调用不在任何现成信号里；而 Agent 归档/落盘极爱走 bash（`>` 重定向、
 //! cp/mv 搬运、tee、touch）。这里解析 args.command 的**字面**目标，宁漏勿错：
 //! 带变量 `$x` / `${x}`、通配 `*` / `?`、`~`、命令替换 `$(...)` / 反引号、
-//! 花括号展开 `{a,b}`、以及 python/node 脚本内部的写操作一律不认（解析
-//! 不动，漏报可接受，误报会把无关文件挂到 chips 上）。heredoc 正文整段
-//! 跳过；路径必须含分隔符或带真扩展名，裸名不认。
+//! 花括号展开 `{a,b}` 一律不认（解析不动，漏报可接受，误报会把无关文件
+//! 挂到 chips 上）。heredoc 正文不当 shell 解析（用户报障 2026-12-21：
+//! markdown 引用块行首 `>` 被当重定向）；但 **python** heredoc / `python -c`
+//! 的 `open(路径, 'w')` 认（用户统计 2026-12-21：bash 写文件里 18% 是这种
+//! 写法）；其他脚本内部的写操作不认。路径必须带真扩展名，裸名不认。
 //!
 //! 覆盖（按字面 token）：
 //! - 重定向 `> f`、`>> f`、`&> f`、`1> f`、`2> f`、`N>> f`
@@ -17,7 +19,7 @@
 //!   的文件参数（`mkdir` 不算：目录不是文件）
 //!
 //! 不在范围：`rm`（删除不是「改动文件」）、归档输出（`zip x.zip`、
-//! `tar -cf x.tar`，不是编辑产物）、脚本内部写操作、`/dev/null`。
+//! `tar -cf x.tar`，不是编辑产物）、非 python 脚本内部写操作、`/dev/null`。
 //! 路径必须带真扩展名，目录 / 裸名一律不认。
 
 /// 从 bash 工具的 args 推断被写文件（原始 token，未解析相对路径）。
@@ -43,23 +45,33 @@ pub(crate) fn is_bash_tool_name(name: &str) -> bool {
 }
 
 /// 推断命令行里被写的文件路径（字面 token，去重保序）。
-/// heredoc（`<<` / `<<-`）正文整段跳过——那是 python/markdown，不是 shell；
-/// 用户报障 2026-12-21：正文里 markdown 引用块的行首 `>` 被当重定向，
-/// 整句中文被当成目标文件挂到 chips 上。
+/// heredoc（`<<` / `<<-`）正文不当 shell 解析——那是 python/markdown，
+/// 不是 shell；用户报障 2026-12-21：正文里 markdown 引用块的行首 `>`
+/// 被当重定向，整句中文被当成目标文件挂到 chips 上。python heredoc 的
+/// 正文另走 [`python_written_script`]（只认 `open(路径, 'w')`）。
 pub(crate) fn written_from_command(cmd: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
-    // (定界符, <<- 是否剥行首 tab)
-    let mut heredoc: Option<(String, bool)> = None;
+    // (定界符, <<- 是否剥行首 tab, 是否 python 脚本)
+    let mut heredoc: Option<(String, bool, bool)> = None;
+    let mut body: Vec<&str> = Vec::new();
     for line in cmd.lines() {
-        if let Some((delim, strip_tabs)) = &heredoc {
+        if let Some((delim, strip_tabs, _)) = &heredoc {
             let l = if *strip_tabs {
                 line.trim_start_matches('\t')
             } else {
                 line
             };
-            if l.trim() == delim {
+            if l.trim() == *delim {
+                if let Some((_, _, true)) = &heredoc {
+                    for p in python_written_script(&body.join("\n")) {
+                        push_path(p, &mut out, &mut seen);
+                    }
+                }
+                body.clear();
                 heredoc = None;
+            } else {
+                body.push(line);
             }
             continue;
         }
@@ -79,12 +91,20 @@ pub(crate) fn written_from_command(cmd: &str) -> Vec<String> {
             scan_segment(&seg, &mut out, &mut seen);
         }
     }
+    // 未闭合的 heredoc（流式截断 / 定界符丢失）也把已收正文扫一遍
+    if let Some((_, _, true)) = &heredoc {
+        for p in python_written_script(&body.join("\n")) {
+            push_path(p, &mut out, &mut seen);
+        }
+    }
     out
 }
 
 /// 本行是否开启 heredoc：未加引号的 `<<` / `<<-` token，后跟定界符
 /// （允许 `<<-'EOF'` / `<<EOF` 紧贴写法）。`<<<` here-string 不算。
-fn heredoc_start(toks: &[Token]) -> Option<(String, bool)> {
+/// 第三项 = `<<` 之前的命令名（跳过 `-` 选项）是否 python 系
+/// （python / python3.x / py）。
+fn heredoc_start(toks: &[Token]) -> Option<(String, bool, bool)> {
     for (i, t) in toks.iter().enumerate() {
         if t.quoted || !matches!(t.text.as_str(), "<<" | "<<-") {
             continue;
@@ -94,7 +114,15 @@ fn heredoc_start(toks: &[Token]) -> Option<(String, bool)> {
         if delim.is_empty() {
             return None;
         }
-        return Some((delim.to_string(), strip_tabs));
+        let cmd = toks[..i]
+            .iter()
+            .rev()
+            .find(|t| !t.text.starts_with('-'))
+            .map(|t| t.text.as_str())
+            .unwrap_or("");
+        let base = cmd.rsplit(['/', '\\']).next().unwrap_or("");
+        let is_py = base.starts_with("python") || base == "py";
+        return Some((delim.to_string(), strip_tabs, is_py));
     }
     None
 }
@@ -103,6 +131,255 @@ fn push_path(p: String, out: &mut Vec<String>, seen: &mut std::collections::Hash
     if seen.insert(p.clone()) {
         out.push(p);
     }
+}
+
+/// python 脚本（heredoc 正文 / `python -c` 串）里的 `open(路径, 模式)`：模式
+/// 为写类字面量（`'w'` / `'a'` / `'x'` / 含 `+`，≤ 3 位）才算写；路径是
+/// 字符串字面量（可带 r/b/u 前缀），或是同脚本里 `名字 = '字面量'` 简单
+/// 赋值过的变量（取 open 之前最后一次赋值）。os.walk / join / 循环变量
+/// 解析不动，不认。用户统计 2026-12-21：bash 写文件里 18% 是这种写法。
+fn python_written_script(src: &str) -> Vec<String> {
+    let chars: Vec<char> = src.chars().collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        // 字符串字面量 / 注释整体跳过：正文里出现的 open(…) 不算
+        match chars[i] {
+            '\'' | '"' => {
+                match scan_py_string(&chars, i) {
+                    Some((_, end)) => i = end,
+                    // 未闭合：后面全在串里
+                    None => break,
+                }
+                continue;
+            }
+            '#' => {
+                while i < chars.len() && chars[i] != '\n' {
+                    i += 1;
+                }
+                continue;
+            }
+            _ => {}
+        }
+        let boundary = i == 0 || !(chars[i - 1].is_alphanumeric() || chars[i - 1] == '_');
+        if i + 5 <= chars.len()
+            && boundary
+            && chars[i] == 'o'
+            && chars[i + 1] == 'p'
+            && chars[i + 2] == 'e'
+            && chars[i + 3] == 'n'
+            && chars[i + 4] == '('
+        {
+            if let Some((args, end)) = paren_args(&chars, i + 4) {
+                if let Some(p) = open_write_path(&args, &chars[..i]) {
+                    out.push(p);
+                }
+                i = end;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
+/// 从 `chars[open] == '('` 起扫到配对的 `)`，按顶层 `,` 切参数（尊重
+/// 引号 / 三引号 / 转义 / 嵌套括号）。返回 (参数原文列表, `)` 之后下标)；
+/// 未闭合返回 None。
+fn paren_args(chars: &[char], open: usize) -> Option<(Vec<String>, usize)> {
+    let mut depth = 0usize;
+    let mut nest = 0usize;
+    let mut args: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    let mut i = open;
+    while i < chars.len() {
+        let c = chars[i];
+        match c {
+            '\'' | '"' => {
+                let (lit, end) = scan_py_string(chars, i)?;
+                cur.push_str(&lit);
+                i = end;
+            }
+            '(' => {
+                depth += 1;
+                // 首个 `(` 是 open 自己的，不入参数
+                if depth > 1 {
+                    cur.push(c);
+                }
+                i += 1;
+            }
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    args.push(cur.trim().to_string());
+                    return Some((args, i + 1));
+                }
+                cur.push(c);
+                i += 1;
+            }
+            '[' | '{' => {
+                nest += 1;
+                cur.push(c);
+                i += 1;
+            }
+            ']' | '}' => {
+                nest = nest.saturating_sub(1);
+                cur.push(c);
+                i += 1;
+            }
+            ',' if depth == 1 && nest == 0 => {
+                args.push(cur.trim().to_string());
+                cur.clear();
+                i += 1;
+            }
+            _ => {
+                cur.push(c);
+                i += 1;
+            }
+        }
+    }
+    None
+}
+
+/// 从 `chars[i]`（引号符）起扫一个 python 字符串到闭合，返回 (含引号的
+/// 原文, 闭合之后下标)。识别三引号；引号内 `\\x` 一律视为转义（raw 串
+/// 里反斜杠引号同样不闭合）。未闭合返回 None。
+fn scan_py_string(chars: &[char], i: usize) -> Option<(String, usize)> {
+    let q = chars[i];
+    let triple = chars.get(i + 1) == Some(&q) && chars.get(i + 2) == Some(&q);
+    let mut j = i + if triple { 3 } else { 1 };
+    let mut s: String = std::iter::repeat(q)
+        .take(if triple { 3 } else { 1 })
+        .collect();
+    while j < chars.len() {
+        let c = chars[j];
+        if c == '\\' && j + 1 < chars.len() {
+            s.push(c);
+            s.push(chars[j + 1]);
+            j += 2;
+            continue;
+        }
+        if c == q {
+            if !triple {
+                s.push(c);
+                return Some((s, j + 1));
+            }
+            if chars.get(j + 1) == Some(&q) && chars.get(j + 2) == Some(&q) {
+                s.push(q);
+                s.push(q);
+                s.push(q);
+                return Some((s, j + 3));
+            }
+        }
+        s.push(c);
+        j += 1;
+    }
+    None
+}
+
+/// python 字符串字面量 → 内容。剥前缀（r/b/u/f）与单/双/三引号；
+/// 不是纯字面量（f-string 展开语义、`'a' + x` 拼接）返回 None。
+fn py_string_literal(s: &str) -> Option<String> {
+    let s = s.trim();
+    let mut body = s;
+    let mut prefix = String::new();
+    for c in s.chars() {
+        if matches!(c, 'r' | 'R' | 'b' | 'B' | 'u' | 'U' | 'f' | 'F') {
+            prefix.push(c);
+            body = &body[c.len_utf8()..];
+        } else {
+            break;
+        }
+    }
+    if prefix.to_ascii_lowercase().contains('f') {
+        return None;
+    }
+    let q = body.chars().next()?;
+    if q != '\'' && q != '"' {
+        return None;
+    }
+    let chars: Vec<char> = body.chars().collect();
+    let (raw, end) = scan_py_string(&chars, 0)?;
+    if end != chars.len() {
+        return None;
+    }
+    let trip = raw.starts_with(&q.to_string().repeat(3));
+    let n = if trip { 3 } else { 1 };
+    Some(raw[n..raw.len() - n].to_string())
+}
+
+/// `open(...)` 参数列表 → 写入的路径：须有写类模式字面量；首参为字符串
+/// 字面量直接用，为标识符则回看 [`lookup_assign`]。
+fn open_write_path(args: &[String], before: &[char]) -> Option<String> {
+    let writes = args.iter().skip(1).any(|a| {
+        py_string_literal(a).is_some_and(|m| {
+            m.len() <= 3
+                && m.chars().all(|c| "warxb+tU".contains(c))
+                && m.chars().any(|c| "wax+".contains(c))
+        })
+    });
+    if !writes {
+        return None;
+    }
+    let first = args.first()?.trim();
+    if let Some(p) = py_string_literal(first) {
+        return Some(p);
+    }
+    let is_ident = !first.is_empty()
+        && !first.starts_with(|c: char| c.is_ascii_digit())
+        && first.chars().all(|c| c.is_alphanumeric() || c == '_');
+    if is_ident {
+        return lookup_assign(before, first);
+    }
+    None
+}
+
+/// 在 `before` 里找 `名字 = '字面量'`（`=` 两侧可空格；排除 `==` / `!=`
+/// 等），取**最后一次**；字面量之后须是行尾 / `;` / `)` / `#`（排除
+/// `'a' + x` 拼接、`'a'.strip()`）。
+fn lookup_assign(before: &[char], name: &str) -> Option<String> {
+    let name: Vec<char> = name.chars().collect();
+    let mut best = None;
+    let mut i = 0;
+    while i + name.len() < before.len() {
+        let boundary = i == 0 || !(before[i - 1].is_alphanumeric() || before[i - 1] == '_');
+        if boundary && before[i..i + name.len()] == name[..] {
+            let mut j = i + name.len();
+            while j < before.len() && matches!(before[j], ' ' | '\t') {
+                j += 1;
+            }
+            // `=` 紧跟名字或空格（`!=` / `<=` 等运算符不算赋值）
+            let prev_ok = j > 0 && (j - 1 < i + name.len() || matches!(before[j - 1], ' ' | '\t'));
+            if prev_ok && before.get(j) == Some(&'=') && before.get(j + 1) != Some(&'=') {
+                let start = j + 1;
+                let mut k = start;
+                while k < before.len()
+                    && matches!(before[k], ' ' | '\t' | 'r' | 'R' | 'b' | 'B' | 'u' | 'U')
+                {
+                    // 只跳过紧贴引号的前缀字母，别把标识符吃掉
+                    if matches!(before[k], 'r' | 'R' | 'b' | 'B' | 'u' | 'U')
+                        && !matches!(before.get(k + 1), Some('\'') | Some('"'))
+                    {
+                        break;
+                    }
+                    k += 1;
+                }
+                if matches!(before.get(k), Some('\'') | Some('"')) {
+                    if let Some((_, end)) = scan_py_string(before, k) {
+                        if matches!(
+                            before.get(end),
+                            None | Some('\n') | Some(';') | Some(')') | Some('#')
+                        ) {
+                            let lit: String = before[start..end].iter().collect();
+                            best = py_string_literal(&lit);
+                        }
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    best
 }
 
 /// 一段简单命令（两个连接符之间的 token 序列）的扫描：先抓重定向目标，
@@ -136,6 +413,17 @@ fn scan_segment(
     let cmd_word = name.rsplit(['/', '\\']).next().unwrap_or(name);
     let args = &toks[1..];
     let non_opt = |t: &Token| !t.text.starts_with('-');
+    if cmd_word.starts_with("python") || cmd_word == "py" {
+        // `python -c "脚本"`：-c 后的脚本串按 python 扫 open(…, 'w')
+        if let Some(c) = args.iter().position(|t| t.text == "-c") {
+            if let Some(script) = args.get(c + 1) {
+                for p in python_written_script(&script.text) {
+                    push_path(p, out, seen);
+                }
+            }
+        }
+        return;
+    }
     match cmd_word {
         "tee" => {
             for t in args.iter().filter(|t| non_opt(t)) {
@@ -493,7 +781,8 @@ mod tests {
     #[test]
     fn heredoc_markdown_blockquote_not_redirect() {
         // 用户报障 2026-12-21 原始形态：python heredoc 里的 markdown 正文，
-        // 行首 `>` 是引用块不是重定向，`[核心蜕变/结果]。` 里的 `/` 也不是路径
+        // 行首 `>` 是引用块不是重定向，`[核心蜕变/结果]。` 里的 `/` 也不是路径；
+        // 但 io.open('设定/故事核.md','w') 是真写，要抓到（且只抓到它）
         let cmd = r#"cd "D:/novels" && python << 'PYEOF'
 ren = {'设定/故事线.md':'设定/故事主线.md'}
 io.open('设定/故事核.md','w').write('''# 故事核
@@ -504,7 +793,83 @@ io.open('设定/故事核.md','w').write('''# 故事核
 | 四段：①基础定位 | ②待定项 |
 ''')
 PYEOF"#;
+        assert_eq!(paths(cmd), vec!["设定/故事核.md"]);
+    }
+
+    #[test]
+    fn python_heredoc_open_variable_assignment() {
+        // 用户报障 2026-12-21（天使帝国归档）：路径在变量里，同脚本简单赋值
+        let cmd = r#"cd "D:/novels" && python << 'PYEOF'
+import io
+p='资料/天使帝国/各代故事背景.md'
+t=io.open(p,encoding='utf-8').read()
+o='## 五、对本书的可借结构（速查）'
+n='## 五、对本书的可借结构（速查）\n\n'
+assert o in t; t=t.replace(o,n,1)
+io.open(p,'w',encoding='utf-8').write(t)
+print('ok')
+PYEOF"#;
+        assert_eq!(paths(cmd), vec!["资料/天使帝国/各代故事背景.md"]);
+    }
+
+    #[test]
+    fn python_heredoc_read_only_not_written() {
+        // 只读 open / 没写模式 / 模式是变量：不认
+        let cmd = r#"python3 << 'EOF'
+import io
+t=io.open('a.md',encoding='utf-8').read()
+u=open('b.md')
+m='r'
+v=open('c.md',m)
+open('d.md','rb')
+EOF"#;
         assert!(paths(cmd).is_empty());
+    }
+
+    #[test]
+    fn python_heredoc_variants() {
+        // with / r 前缀 Windows 路径 / a x w+ 模式 / 多行字符串里不误判
+        let cmd = r#"python << 'EOF'
+with open(r"D:\tmp\x.md", "w") as f:
+    f.write('''open('假.md','w')''')
+open('a.md','a').write('x')
+open('b.md','x')
+open('c.md','w+',encoding='utf-8')
+EOF"#;
+        assert_eq!(paths(cmd), vec!["D:\\tmp\\x.md", "a.md", "b.md", "c.md"]);
+        // python3.11 / py / 绝对路径都算 python；os.walk join 出来的不认
+        let cmd2 = r#"/usr/bin/python3.11 << 'EOF'
+import os
+for r,_,fs in os.walk('.'):
+    for x in fs:
+        fp=os.path.join(r,x)
+        io.open(fp,'w').write('')
+EOF"#;
+        assert!(paths(cmd2).is_empty());
+    }
+
+    #[test]
+    fn python_dash_c_and_non_python_heredoc() {
+        // python -c "脚本"：脚本体按 python 扫
+        assert_eq!(
+            paths("python3 -c \"import io; io.open('a.md','w').write('x')\""),
+            vec!["a.md"]
+        );
+        // cat / node heredoc 正文不当 python
+        assert_eq!(
+            paths("cat << 'EOF' > out.md\nio.open('x.md','w')\nEOF"),
+            vec!["out.md"]
+        );
+        assert!(paths("node << 'EOF'\nfs.open('y.md','w')\nEOF").is_empty());
+        // 赋值是 == / != / 拼接 / .strip() 的不当路径
+        assert!(paths("python << 'EOF'\np == 'a.md'\nopen(p,'w')\nEOF").is_empty());
+        assert!(paths("python << 'EOF'\np != 'a.md'\nopen(p,'w')\nEOF").is_empty());
+        assert!(paths("python << 'EOF'\np = 'a' + x\nopen(p,'w')\nEOF").is_empty());
+        // 同名多次赋值取最后一次
+        assert_eq!(
+            paths("python << 'EOF'\np = 'old.md'\np = 'new.md'\nopen(p,'w')\nEOF"),
+            vec!["new.md"]
+        );
     }
 
     #[test]
