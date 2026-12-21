@@ -120,8 +120,10 @@ pub(crate) fn render_assistant_turn(
             .into_any_element();
     }
 
-    // ---- 「工作详情」组：全部 assistant 消息的 thinking/toolCall，最终
-    // 消息只贡献 answer 连续段之前的前置块（pi-web processViews parity）----
+    // ---- 「工作详情」组：全部 assistant 消息的 thinking/toolCall/text，最终
+    // 消息只贡献 answer 连续段之前的前置块（pi-web processViews parity）。
+    // 用户定夺 2026-12-21：结构不动，只把组内大段发言（≥ SPEECH_MIN_CHARS）
+    // 在组后额外贴一份常显（speech_section）----
     // 折叠判定前置：**折叠帧一个块元素都不建**。此前组体无条件全量构建、
     // 只是最后不挂上树——巨轮（数百条 assistant）每帧照付几百次
     // render_block（内含 serde/markdown 实打实的解析工作），收起状态照样
@@ -130,13 +132,8 @@ pub(crate) fn render_assistant_turn(
     let default_open = is_working || !has_final_answer;
     let open = collapsed.get(&key).copied().unwrap_or(default_open);
 
-    // 新算法旗标（内部 dev-flag，非用户设置；默认开 = 「工作详情」只收过程块
-    // （thinking/toolCall/image），中间发言（text）外提常显；关 = pi-web parity，
-    // text 一并入组。比对/回滚：PI_FLASH_UNFOLD_SPEECH=0 或 dev-flags.json）。
-    let unfold_speech = crate::services::workspace::dev_flag_enabled("unfold_speech");
-    // 组内块判定：unfold 时 text 外提，不计数不建元素（组体同口径）
-    let in_group =
-        |b: &Block| block_displayable(b) && !(unfold_speech && matches!(b, Block::Text { .. }));
+    // 组内块判定：pi-web parity，全部可显示块入组（含 text）
+    let in_group = |b: &Block| block_displayable(b);
     // 条目/工具计数零成本扫描（标签文案用，不建元素）
     let (n_views, n_tools) =
         count_group_items(turn, turn_ixs, final_pos, answer_start, |b| in_group(b));
@@ -228,20 +225,19 @@ pub(crate) fn render_assistant_turn(
         }
     }
 
-    // 新算法：外提的中间发言按消息顺序常显（模型名行 + text 块），挂在
-    // 折叠组之后、最终回答之前；关开关时本段不建，行为与 pi-web 一致。
-    if unfold_speech {
-        col = col.child(speech_section(
-            turn,
-            turn_ixs,
-            final_pos,
-            answer_start,
-            weak,
-            collapsed,
-            t,
-            model_label,
-        ));
-    }
+    // 大段发言贴出：组内 text（含最终消息回答段之前的前置块）按消息聚合
+    // 计字，≥ SPEECH_MIN_CHARS 的常显在组后、最终回答之前；短自语不贴，
+    // 组本身结构不动。
+    col = col.child(speech_section(
+        turn,
+        turn_ixs,
+        final_pos,
+        answer_start,
+        weak,
+        collapsed,
+        t,
+        model_label,
+    ));
 
     // ---- 轮末整形：最终回答分区（pi-web finalAnswerMessage）----
     // 走到这里必然 !is_working（运行中已在上面平铺返回），所以模型名行不带
@@ -454,7 +450,7 @@ fn written_files_chips(
 }
 
 /// 「工作详情」条目/工具计数零成本扫描（标签文案用，不建元素）。
-/// group_block = 组内块判定（新算法 unfold 时 text 外提，与组体同口径）。
+/// group_block = 组内块判定（与组体同口径）。
 fn count_group_items(
     turn: &[&Msg],
     turn_ixs: &[usize],
@@ -484,14 +480,14 @@ fn count_group_items(
     (n_views, n_tools)
 }
 
-/// 外提发言的最短字数（用户定夺 2026-12-21）：拼接后短于 30 字的中间发言
-/// = 过程自语（如“等通知即可，不再轮询。”），不外提。
+/// 大段发言的最短字数（用户定夺 2026-12-21）：拼接后短于 30 字的中间发言
+/// = 过程自语（如“等通知即可，不再轮询。”），不在组外贴出。
 const SPEECH_MIN_CHARS: usize = 30;
 
-/// 新算法（unfold_speech）：外提的中间发言段——组范围（含最终消息回答段
-/// 之前的前置块）内的全部非空 text，按消息顺序常显（模型名行 + text 块）；
-/// 调用点挂在折叠组之后、最终回答之前。短于 [`SPEECH_MIN_CHARS`] 的发言
-/// （按消息聚合计字）视为过程自语，整条不过滤不外提。
+/// 大段发言贴出段：组范围（含最终消息回答段之前的前置块）内的全部
+/// 非空 text，按消息聚合计字，只贴 ≥ [`SPEECH_MIN_CHARS`] 的发言，按消息
+/// 顺序常显（模型名行 + text 块）；挂在折叠组之后、最终回答之前。组本身
+/// 结构不动。
 #[allow(clippy::too_many_arguments)]
 fn speech_section(
     turn: &[&Msg],
