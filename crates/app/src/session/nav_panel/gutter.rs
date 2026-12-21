@@ -9,6 +9,9 @@ use super::*;
 /// 轮后段高不再缩小，>10 走百分比桶映射（轮 k → 段 k×10/N，点击回桶首
 /// 轮）。当前定位段 accent
 /// 实色——选中跟随真实滚动位置（贴底 = 末段），卡片悬浮框不回写。
+/// **两个块**（2026-12 用户定稿）：选中块 active_tick（真实位置/导航点击
+/// 固化）+ 悬停预览块 nav_preview_tick（悬停第 i 格面板预览该段首轮，
+/// 中档色；不点不固化，面板关闭即作废，选中块原封不动）。
 /// 悬停向左弹出 500px 轮次摘要卡片列表（用户前 50 字 + agent 首条回复
 /// 前 50 字，编号两位起步、破百自动加宽列）+ 36px 总结栏，点击卡片/段定位会话；内容溢出
 /// 时右缘显示滚动条。摘要数据走 runtime 缓存（v63-3）：notify_list 置
@@ -234,6 +237,9 @@ pub(crate) fn nav_gutter(
             .gap(px(2.));
         for i in 0..tick_count {
             let on = active_tick == Some(i);
+            // 悬停预览块（033）：鼠标最近悬停的段，面板正预览它的首轮区；
+            // 与选中块 on 并存——悬停第 2 格时选中仍在末格，两块同时在
+            let previewing = chat.layout.nav_preview_tick == Some(i);
             let target_ix = summary.turns[turn_of_tick(i)].user_ix;
             let rt_scroll = rt_entity.clone();
             rail = rail.child(
@@ -245,6 +251,22 @@ pub(crate) fn nav_gutter(
                     .min_h_0()
                     .group("navtick")
                     .cursor_pointer()
+                    .on_hover(cx.listener(move |this, h: &bool, _w, cx| {
+                        // 悬停预览块（2026-12 用户报障：锚在会话底部时末格
+                        // 选中，悬停第 2 格面板仍停末段）：enter 即把摘要
+                        // 列表顶到该段首轮。只 enter 置位、leave 不清——
+                        // 鼠标从格子移进面板点卡的途中会先 leave，清了
+                        // 预览块会跳回选中块；也不重置同段重复 enter
+                        //（从面板回滑到同一格，保留用户在面板内的手滚位）
+                        if *h && this.layout.nav_preview_tick != Some(i) {
+                            this.layout.nav_preview_tick = Some(i);
+                            this.layout.nav_flyout_list.scroll_to(gpui::ListOffset {
+                                item_ix: turn_of_tick(i),
+                                offset_in_item: px(0.),
+                            });
+                        }
+                        cx.notify();
+                    }))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, _, window, cx| {
@@ -256,6 +278,8 @@ pub(crate) fn nav_gutter(
                                 item_ix: turn_of_tick(i),
                                 offset_in_item: px(0.),
                             });
+                            // 点段 = 固化：nav_goto 钉住该轮 → active_tick
+                            // 变成这一格，预览块与选中块合一
                             rt_scroll
                                 .read(cx)
                                 .pager
@@ -274,6 +298,12 @@ pub(crate) fn nav_gutter(
                             // 弱 accent 填充常驻，选中/hover = accent 实色
                             //（2026-11-08 弃边框：填充色区分选中，无尺寸跳动）
                             .bg(gpui::rgba((t.accent as u32) << 8 | 0x3d))
+                            // 预览块中档：鼠标已移进面板后该段仍可辨「面板
+                            // 正在看这一段」，与实色选中块、弱色常驻段三档
+                            // 可分（选中块优先，同段合一）
+                            .when(previewing && !on, |d| {
+                                d.bg(gpui::rgba((t.accent as u32) << 8 | 0x80))
+                            })
                             .when(on, |d| d.bg(rgb(t.accent)))
                             // 段 hover：整段增亮到实色（navtick 组联动——
                             // 4px 透明区悬停同样增亮）
@@ -315,9 +345,17 @@ pub(crate) fn nav_gutter(
                                 // 是「已可见就不动」的 reveal 语义，面板
                                 // 刚开时列表尚未布局，对不可见项不保证到位
                                 if !this.layout.nav_open {
-                                    if let Some(t) = active_turn {
+                                    // 悬停预览块优先（gpui hover 监听按绘制
+                                    // 序派发，若内层段 enter 先到已置预览，
+                                    // 外层打开边沿不能再用选中块盖掉它），
+                                    // 无预览才看选中段
+                                    let tick = this
+                                        .layout
+                                        .nav_preview_tick
+                                        .or_else(|| active_turn.map(tick_of_turn));
+                                    if let Some(tk) = tick {
                                         this.layout.nav_flyout_list.scroll_to(gpui::ListOffset {
-                                            item_ix: turn_of_tick(tick_of_turn(t)),
+                                            item_ix: turn_of_tick(tk),
                                             offset_in_item: px(0.),
                                         });
                                     }

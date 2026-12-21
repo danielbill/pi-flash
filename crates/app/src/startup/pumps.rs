@@ -242,6 +242,10 @@ fn spawn_pump_120ms(cx: &mut gpui::Context<Chat>, poll_external: bool) {
                                 c.layout.nav_open = false;
                                 c.layout.nav_flyout_hovered = false;
                                 c.layout.nav_hover_turn = None;
+                                // 悬停预览块随面板关闭作废：没点就不固化，
+                                // 选中块（真实位置）原封不动，下次打开先
+                                // 看选中段
+                                c.layout.nav_preview_tick = None;
                                 c.layout.nav_hide_at = None;
                                 dirty = true;
                             }

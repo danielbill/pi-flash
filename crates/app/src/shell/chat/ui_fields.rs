@@ -504,6 +504,11 @@ pub(crate) struct LayoutUi {
     pub(crate) nav_flyout_hovered: bool,
     /// flyout 内鼠标所在轮（选择框/比例尺亮点跟随鼠标）
     pub(crate) nav_hover_turn: Option<usize>,
+    /// 悬停预览块（033）：鼠标悬停的刻度段序号。与选中块 active_tick
+    ///（真实滚动位置/导航点击固化）并存——悬停第 i 格时面板列表预览该段
+    /// 首轮，不点不固化；离开格子**不清**（鼠标要从格子移进面板点卡，
+    /// 清了预览块会跳回选中块），面板关闭时才清，选中块始终原封不动
+    pub(crate) nav_preview_tick: Option<usize>,
     /// 导航 flyout 卡片列表虚拟化句柄（v63-6：只建可视卡片；跨开合保持
     /// 滚动位）
     pub(crate) nav_flyout_list: gpui::ListState,
