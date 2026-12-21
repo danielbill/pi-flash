@@ -5,7 +5,8 @@
 //! cp/mv 搬运、tee、touch）。这里解析 args.command 的**字面**目标，宁漏勿错：
 //! 带变量 `$x` / `${x}`、通配 `*` / `?`、`~`、命令替换 `$(...)` / 反引号、
 //! 花括号展开 `{a,b}`、以及 python/node 脚本内部的写操作一律不认（解析
-//! 不动，漏报可接受，误报会把无关文件挂到 chips 上）。
+//! 不动，漏报可接受，误报会把无关文件挂到 chips 上）。heredoc 正文整段
+//! 跳过；路径必须含分隔符或带真扩展名，裸名不认。
 //!
 //! 覆盖（按字面 token）：
 //! - 重定向 `> f`、`>> f`、`&> f`、`1> f`、`2> f`、`N>> f`
@@ -41,10 +42,26 @@ pub(crate) fn is_bash_tool_name(name: &str) -> bool {
 }
 
 /// 推断命令行里被写的文件路径（字面 token，去重保序）。
+/// heredoc（`<<` / `<<-`）正文整段跳过——那是 python/markdown，不是 shell；
+/// 用户报障 2026-12-21：正文里 markdown 引用块的行首 `>` 被当重定向，
+/// 整句中文被当成目标文件挂到 chips 上。
 pub(crate) fn written_from_command(cmd: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    // (定界符, <<- 是否剥行首 tab)
+    let mut heredoc: Option<(String, bool)> = None;
     for line in cmd.lines() {
+        if let Some((delim, strip_tabs)) = &heredoc {
+            let l = if *strip_tabs {
+                line.trim_start_matches('\t')
+            } else {
+                line
+            };
+            if l.trim() == delim {
+                heredoc = None;
+            }
+            continue;
+        }
         let toks = match tokenize(line) {
             Some(t) => t,
             // 引号不配对 / 反斜杠悬挂：整行放弃
@@ -53,11 +70,32 @@ pub(crate) fn written_from_command(cmd: &str) -> Vec<String> {
         if toks.is_empty() {
             continue;
         }
+        // 本行照常扫（重定向 / 命令都在 << 之前），之后跳到定界符行
+        if let Some(h) = heredoc_start(&toks) {
+            heredoc = Some(h);
+        }
         for seg in split_pipeline(&toks) {
             scan_segment(&seg, &mut out, &mut seen);
         }
     }
     out
+}
+
+/// 本行是否开启 heredoc：未加引号的 `<<` / `<<-` token，后跟定界符
+/// （允许 `<<-'EOF'` / `<<EOF` 紧贴写法）。`<<<` here-string 不算。
+fn heredoc_start(toks: &[Token]) -> Option<(String, bool)> {
+    for (i, t) in toks.iter().enumerate() {
+        if t.quoted || !matches!(t.text.as_str(), "<<" | "<<-") {
+            continue;
+        }
+        let strip_tabs = t.text == "<<-";
+        let delim = toks.get(i + 1)?.text.trim_start_matches('-').trim();
+        if delim.is_empty() {
+            return None;
+        }
+        return Some((delim.to_string(), strip_tabs));
+    }
+    None
 }
 
 fn push_path(p: String, out: &mut Vec<String>, seen: &mut std::collections::HashSet<String>) {
@@ -160,10 +198,9 @@ pub(crate) fn literal_path(raw: &str) -> Option<String> {
     {
         return None;
     }
-    // 单段裸名（`docs`、`out`）在覆盖命令的参数位 / 重定向目标位上
-    // 都是文件或目录，接受；只挡纯数字、赋值形（`a=b`）、过短的垃圾
-    let bare_ok = s.len() >= 2 && !s.contains('=') && !s.chars().all(|c| c.is_ascii_digit());
-    let looks_like_path = s.contains('/') || s.contains('\\') || has_ext(s) || bare_ok;
+    // 必须看着像路径：含分隔符，或带真扩展名。裸名（`docs`、`out`、
+    // 中文句子）一律不认——用户报障：heredoc 正文整句被当目标文件
+    let looks_like_path = s.contains('/') || s.contains('\\') || has_ext(s);
     if !looks_like_path {
         return None;
     }
@@ -312,7 +349,20 @@ fn push_operator(chars: &[char], i: &mut usize, toks: &mut Vec<Token>) {
     let c = chars[*i];
     let next = chars.get(*i + 1).copied();
     let two = |a: char, b: char| c == a && next == Some(b);
-    if two('>', '>') {
+    if two('<', '<') && chars.get(*i + 2) == Some(&'<') {
+        // `<<<` here-string：不是 heredoc
+        toks.push(Token {
+            text: "<<<".into(),
+            quoted: false,
+        });
+        *i += 3;
+    } else if two('<', '<') && chars.get(*i + 2) == Some(&'-') {
+        toks.push(Token {
+            text: "<<-".into(),
+            quoted: false,
+        });
+        *i += 3;
+    } else if two('>', '>') {
         toks.push(Token {
             text: ">>".into(),
             quoted: false,
@@ -382,7 +432,8 @@ mod tests {
         assert_eq!(paths("ls | tee -a listing.txt"), vec!["listing.txt"]);
         assert_eq!(paths("cp a.md docs/b.md"), vec!["docs/b.md"]);
         assert_eq!(paths("mv old.md new.md"), vec!["new.md"]);
-        assert_eq!(paths("cp -r src docs"), vec!["docs"]);
+        // 目录目标（无分隔符无扩展名）：不认，用户要的是文件
+        assert!(paths("cp -r src docs").is_empty());
     }
 
     #[test]
@@ -435,6 +486,52 @@ mod tests {
         // heredoc 起始行与正文：正文是 python，不是 shell 语法
         let cmd = "cd \"D:/my_obsidian/novels\" && python << 'PYEOF'\nimport io\np='资料/x.md'\nt=io.open(p,e)\nPYEOF";
         assert!(paths(cmd).is_empty());
+    }
+
+    #[test]
+    fn heredoc_markdown_blockquote_not_redirect() {
+        // 用户报障 2026-12-21 原始形态：python heredoc 里的 markdown 正文，
+        // 行首 `>` 是引用块不是重定向，`[核心蜕变/结果]。` 里的 `/` 也不是路径
+        let cmd = r#"cd "D:/novels" && python << 'PYEOF'
+ren = {'设定/故事线.md':'设定/故事主线.md'}
+io.open('设定/故事核.md','w').write('''# 故事核
+
+> 状态：drafting（骨架已按一句话模板预填，待用户拍板后 done）
+> 模板：[主角身份]，因[核心契机/困境]，最终实现[核心蜕变/结果]。
+
+| 四段：①基础定位 | ②待定项 |
+''')
+PYEOF"#;
+        assert!(paths(cmd).is_empty());
+    }
+
+    #[test]
+    fn heredoc_end_resumes_scanning() {
+        // 定界符之后的写入照常抓；heredoc 起始行自身的重定向也抓
+        let cmd = "cat << 'EOF' > out.md\nbody > fake.md\nEOF\necho x > after.md";
+        assert_eq!(paths(cmd), vec!["out.md", "after.md"]);
+        // 管道形式：cat << EOF | tee file.md
+        let cmd2 = "cat << 'EOF' | tee piped.md\n> not a redirect\nEOF";
+        assert_eq!(paths(cmd2), vec!["piped.md"]);
+    }
+
+    #[test]
+    fn heredoc_variants() {
+        // <<- 剥 tab 定界；<<EOF 紧贴；<<< here-string 不算 heredoc
+        assert_eq!(
+            paths("cat <<- 'EOF' > a.md\n\t> x\n\tEOF\necho > b.md"),
+            vec!["a.md", "b.md"]
+        );
+        assert_eq!(
+            paths("cat <<EOF > c.md\n> x\nEOF\necho > d.md"),
+            vec!["c.md", "d.md"]
+        );
+        assert_eq!(paths("cat <<< \"text\" > e.md"), vec!["e.md"]);
+        // 引号里的 << 不是 heredoc：后续行照常扫
+        assert_eq!(
+            paths("echo \"a << b\" > f.md\necho > g.md"),
+            vec!["f.md", "g.md"]
+        );
     }
 
     #[test]
