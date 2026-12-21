@@ -52,20 +52,15 @@ pub(crate) fn nav_gutter(
     // 百分比桶映射（轮 k 命中段 k×10/N，点击段回桶首轮 i×N/10）。定位/
     // 选中算法与刻度时代完全一致：active 跟随真实滚动位置；飞出卡片仍
     // 逐轮全列（滚动查看）
-    const TICK_MAX: usize = 10;
     // 打开窗口期（加载页在屏）不按尾窗预渲染画刻度：尾窗只带末 256KB，
     // 大会话常只含末 1 轮 → 整条弱色「单独一条」，磁盘全量直出落地前这一
     // 眼就是穿帮（2026-12-21 用户报障）。宁可空着，散页时刻度已是全量。
+    // 刻度轨 / 预览面板的守卫一律按 ticks（n_turns > 0）而非 summary.turns：
+    // 曾按 turns 非空进轨、按 n_turns=0 算段，`tick_count - 1` 无符号下溢
+    // panic 穿 GPUI 窗口回调直接 abort（0xC0000409，点会话即崩）——现在
+    // 0 轮根本构造不出 TickMap，算术层编译期不可达。
     let n_turns = if open_loading { 0 } else { summary.turns.len() };
-    let tick_count = n_turns.min(TICK_MAX);
-    let turn_of_tick = move |i: usize| -> usize { i * n_turns / tick_count };
-    // 逆映射用桶包含式 floor(((t+1)·k − 1)/N)：与正向边界 floor(i·N/k)
-    // 自洽（i = max{i : floor(i·N/k) ≤ t}）。两个错例都踩过：朴素
-    // floor(t·k/N) 对桶起始轮（i·N mod k ≠ 0）floor 回上一桶——点段 i
-    // 高亮 i−1；不带 −1 的 floor((t+1)·k/N) 整体偏下一桶（恒等映射下
-    // = t+1，点哪段亮下一段）——v63-7 两版都踩过，此为终版
-    let tick_of_turn =
-        move |t: usize| -> usize { (((t + 1) * tick_count - 1) / n_turns).min(tick_count - 1) };
+    let ticks = TickMap::new(n_turns);
 
     let mut gutter = div()
         .id("nav-gutter")
@@ -82,7 +77,7 @@ pub(crate) fn nav_gutter(
     // 弹出、内容溢出显示滚动条）。滚动条挂在滚动容器平级的 absolute
     // 兄弟上（滚动容器内的绝对定位子元素会随内容滚走）。整包结构：
     // wrap（flex 列）= 总结栏 30px 固定 + 卡片滚动区 flex_1
-    if chat.layout.nav_open && !summary.turns.is_empty() {
+    if chat.layout.nav_open && ticks.is_some() {
         // absolute 定位本身即绝对定位子孙（滚动条）的包含块，无需再挂
         // relative——且 position 是单字段，relative 会覆盖 absolute
         let mut flyout_wrap = div()
@@ -226,9 +221,9 @@ pub(crate) fn nav_gutter(
     // 实体 4px 居中 + 两侧各 4px 透明可点（2026-10-10：命中不满宽会点穿
     // 下方内容误收面板；2026-11-08 实体 10→6→5、透明余量定稿 4；
     // 2026-11-28 两侧等距 9→13）
-    if !summary.turns.is_empty() {
+    if let Some(ticks) = ticks {
         let composer_h = chat.composer.composer_h.get();
-        let active_tick = active_turn.map(tick_of_turn);
+        let active_tick = active_turn.map(|t| ticks.tick_of_turn(t));
         let mut rail = div()
             .id("nav-rail")
             .h_full()
@@ -239,12 +234,12 @@ pub(crate) fn nav_gutter(
             // 再按面板侧镜像对齐——items_* 只作用于 w_full 命中区本就无感
             //（2026-11-26 镜像放置穿帮根因：block 流段体恒贴命中区左缘）
             .gap(px(2.));
-        for i in 0..tick_count {
+        for i in 0..ticks.tick_count {
             let on = active_tick == Some(i);
             // 悬停预览块（033）：鼠标最近悬停的段，面板正预览它的首轮区；
             // 与选中块 on 并存——悬停第 2 格时选中仍在末格，两块同时在
             let previewing = chat.layout.nav_preview_tick == Some(i);
-            let target_ix = summary.turns[turn_of_tick(i)].user_ix;
+            let target_ix = summary.turns[ticks.turn_of_tick(i)].user_ix;
             let rt_scroll = rt_entity.clone();
             rail = rail.child(
                 div()
@@ -265,7 +260,7 @@ pub(crate) fn nav_gutter(
                         if *h && this.layout.nav_preview_tick != Some(i) {
                             this.layout.nav_preview_tick = Some(i);
                             this.layout.nav_flyout_list.scroll_to(gpui::ListOffset {
-                                item_ix: turn_of_tick(i),
+                                item_ix: ticks.turn_of_tick(i),
                                 offset_in_item: px(0.),
                             });
                         }
@@ -279,7 +274,7 @@ pub(crate) fn nav_gutter(
                             // 语义是「看这一段」，reveal 语义在目标已可见时
                             // 不动，且列表未布局时不保证到位
                             this.layout.nav_flyout_list.scroll_to(gpui::ListOffset {
-                                item_ix: turn_of_tick(i),
+                                item_ix: ticks.turn_of_tick(i),
                                 offset_in_item: px(0.),
                             });
                             // 点段 = 固化：nav_goto 钉住该轮 → active_tick
@@ -287,7 +282,7 @@ pub(crate) fn nav_gutter(
                             rt_scroll
                                 .read(cx)
                                 .pager
-                                .nav_goto(turn_of_tick(i), target_ix);
+                                .nav_goto(ticks.turn_of_tick(i), target_ix);
                             window.refresh();
                         }),
                     )
@@ -356,10 +351,10 @@ pub(crate) fn nav_gutter(
                                     let tick = this
                                         .layout
                                         .nav_preview_tick
-                                        .or_else(|| active_turn.map(tick_of_turn));
+                                        .or_else(|| active_turn.map(|t| ticks.tick_of_turn(t)));
                                     if let Some(tk) = tick {
                                         this.layout.nav_flyout_list.scroll_to(gpui::ListOffset {
-                                            item_ix: turn_of_tick(tk),
+                                            item_ix: ticks.turn_of_tick(tk),
                                             offset_in_item: px(0.),
                                         });
                                     }
@@ -376,4 +371,93 @@ pub(crate) fn nav_gutter(
         );
     }
     gutter.into_any_element()
+}
+
+/// 刻度段数上限：N 轮 → k = min(N, TICK_MAX) 段，超出按百分比桶。
+const TICK_MAX: usize = 10;
+
+/// 轮 ↔ 段双向映射。**只在 N > 0 时存在**（`new` 返回 Option）：两个方向的
+/// 算术都以 k ≥ 1 为前提（除数 N、`tick_count - 1`），N = 0 时根本构造不出来，
+/// 守卫与算术由类型系统绑定——2026-12-21 曾因守卫看 `summary.turns` 非空、
+/// 段数却按 0 算，`0usize - 1` 下溢 panic 穿过 GPUI 窗口回调 abort
+/// （0xC0000409，点会话即崩）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct TickMap {
+    n_turns: usize,
+    tick_count: usize,
+}
+
+impl TickMap {
+    fn new(n_turns: usize) -> Option<Self> {
+        (n_turns > 0).then(|| Self {
+            n_turns,
+            tick_count: n_turns.min(TICK_MAX),
+        })
+    }
+
+    /// 段 i 的起始轮：floor(i·N/k)
+    fn turn_of_tick(&self, i: usize) -> usize {
+        i * self.n_turns / self.tick_count
+    }
+
+    /// 轮 t 所在段：桶包含式 floor(((t+1)·k − 1)/N)，与正向边界自洽
+    /// （i = max{i : floor(i·N/k) ≤ t}）。两个错例都踩过：朴素 floor(t·k/N)
+    /// 对桶起始轮（i·N mod k ≠ 0）floor 回上一桶——点段 i 高亮 i−1；不带 −1
+    /// 的 floor((t+1)·k/N) 整体偏下一桶（恒等映射下 = t+1，点哪段亮下一段）
+    /// ——v63-7 两版都踩过，此为终版。
+    fn tick_of_turn(&self, t: usize) -> usize {
+        (((t + 1) * self.tick_count - 1) / self.n_turns).min(self.tick_count - 1)
+    }
+}
+
+#[cfg(test)]
+mod tick_map_tests {
+    use super::{TICK_MAX, TickMap};
+
+    /// 0 轮不得构造映射（除数 / 下溢前提都不成立）——2026-12-21 崩溃回归。
+    #[test]
+    fn zero_turns_has_no_map() {
+        assert!(TickMap::new(0).is_none());
+    }
+
+    /// 不超上限时是恒等映射：第 t 轮 ↔ 第 t 段。
+    #[test]
+    fn identity_when_within_max() {
+        let m = TickMap::new(5).unwrap();
+        assert_eq!(m.tick_count, 5);
+        for t in 0..5 {
+            assert_eq!(m.tick_of_turn(t), t);
+            assert_eq!(m.turn_of_tick(t), t);
+        }
+    }
+
+    /// 任意轮数：段号单调不越界，且正逆映射互为边界（段 k 起始轮 ≤ t，
+    /// 段 k+1 起始轮 > t）——点哪段亮哪段、面板顶到该段首轮。
+    #[test]
+    fn buckets_are_monotone_and_boundaries_invert() {
+        for n in [1usize, 2, 9, 10, 11, 54, 147, 1000] {
+            let m = TickMap::new(n).unwrap();
+            assert_eq!(m.tick_count, n.min(TICK_MAX), "n={n}");
+            assert_eq!(m.turn_of_tick(0), 0, "首段从第 0 轮起 n={n}");
+            let mut last = 0;
+            for t in 0..n {
+                let k = m.tick_of_turn(t);
+                assert!(k < m.tick_count, "段号越界 n={n} t={t} k={k}");
+                assert!(k >= last, "段号须单调 n={n} t={t}");
+                assert!(
+                    m.turn_of_tick(k) <= t,
+                    "段 {k} 起始轮应在 t 之前 n={n} t={t}"
+                );
+                if k + 1 < m.tick_count {
+                    assert!(
+                        m.turn_of_tick(k + 1) > t,
+                        "段 {} 起始轮应在 t 之后 n={n} t={t}",
+                        k + 1
+                    );
+                }
+                last = k;
+            }
+            assert_eq!(m.tick_of_turn(n - 1), m.tick_count - 1, "末轮落末段 n={n}");
+        }
+    }
 }

@@ -215,6 +215,12 @@
 - 验证：`cargo test -p app --bin pi-flash leaf_repair_tests`（含新
   `open_prefill_replaces_tail_prerender` / `open_prefill_skipped_while_running_on_tail`）；
   待真机复验：`[page]` 应在 `open_loading=true` 内就跳到全量 `users`。
+- 修复自带的回归（用户点会话即崩 `0xC0000409`）：`nav_gutter` 把 n_turns 置 0
+  但刻度轨 / 预览面板守卫仍看 `summary.turns` 非空（尾窗带 1 轮）→ 进轨后
+  `tick_of_turn` 里 `tick_count - 1` 对 0 无符号下溢，panic 穿 GPUI 窗口回调
+  abort。修法：轮↔段映射收成 `TickMap::new(n) -> Option`（0 轮构造不出），
+  守卫一律按它；纯算术单测 `tick_map_tests`（0 轮无映射 / ≤10 恒等 /
+  任意轮数单调+边界互逆）。
 
 ## 待复验（2026-12-13 修复）——定时任务产出行漏摘：后台子代理场景首轮轮终即结算（pi-flash-63mk，046）
 
