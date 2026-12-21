@@ -225,10 +225,10 @@ pub(crate) fn render_assistant_turn(
         }
     }
 
-    // 大段发言贴出：组内 text（含最终消息回答段之前的前置块）按消息聚合
-    // 计字，只取字数最长的一段与最终回答合成同一段文本（用户定稿
-    // 2026-12-21：模型名只出一次，发言段在前、回答在后，空行回行即可；
-    // 短自语不贴，组本身结构不动）
+    // 大段发言贴出：最终回答 < 50 字时，组内 text（含最终消息回答段之前的
+    // 前置块）按消息聚合计字，取 > 50 字最长的一条与最终回答合成同一段文本
+    // （用户定稿 2026-12-21：模型名只出一次，发言段在前、回答在后，空行回行
+    // 即可；回答够长则不带，组本身结构不动）
     let speeches = speech_blocks(turn, turn_ixs, final_pos, answer_start, weak, collapsed, t);
 
     // ---- 轮末整形：最终回答分区（pi-web finalAnswerMessage）----
@@ -499,17 +499,10 @@ fn count_group_items(
     (n_views, n_tools)
 }
 
-/// 大段发言的最短字数（用户定夺 2026-12-21）：拼接后短于 30 字的中间发言
-/// = 过程自语（如“等通知即可，不再轮询。”），不在组外贴出。
-const SPEECH_MIN_CHARS: usize = 30;
-
-/// 大段发言贴出段：组范围（含最终消息回答段之前的前置块）内的全部
-/// 非空 text，按消息聚合计字；用户定稿 2026-12-21：**只贴字数最长的一段**
-/// （下结论的段模型会把来龙去脉讲全天然长，「现在改 X」类流水账天然短；
-/// 全贴会把汇总区变成工作日志），不足 [`SPEECH_MIN_CHARS`] 的段不参选。
-/// 返回该段的纯 text 块（不带模型名行——与最终回答共用一个模型名，见
-/// render_assistant_turn 轮末整形）；组本身结构不动。
-#[allow(clippy::too_many_arguments)]
+/// 大段发言贴出段：选哪条见 [`pick_speech`]（turn/mod.rs：回答 < 50 字才带，
+/// 带 > 50 字最长的一条）；这里只负责把该消息组范围内的 text 块渲染成
+/// 元素（不带模型名行——与最终回答共用一个模型名，见 render_assistant_turn
+/// 轮末整形）；组本身结构不动。
 fn speech_blocks(
     turn: &[&Msg],
     turn_ixs: &[usize],
@@ -519,48 +512,20 @@ fn speech_blocks(
     collapsed: &HashMap<(usize, usize), bool>,
     t: &theme::Theme,
 ) -> Vec<gpui::AnyElement> {
-    // 该消息组范围内的可显示 text 块（final_pos 条截到 answer_start）
-    let texts_of = |i: usize| -> Vec<&Block> {
-        let m = turn[i];
-        let end = if i == final_pos {
-            answer_start
-        } else {
-            m.blocks.len()
-        };
-        m.blocks[..end]
-            .iter()
-            .filter(|b| matches!(b, Block::Text { .. }) && block_displayable(b))
-            .collect()
-    };
-    // 选字数最长的一条（并列取先出现的）
-    let mut best: Option<(usize, usize)> = None;
-    for (i, m) in turn.iter().enumerate().take(final_pos + 1) {
-        if m.role != Role::Assistant {
-            continue;
-        }
-        let texts = texts_of(i);
-        let speech_chars: usize = texts
-            .iter()
-            .map(|b| match b {
-                Block::Text { text, .. } => text.trim().chars().count(),
-                _ => 0,
-            })
-            .sum();
-        if speech_chars < SPEECH_MIN_CHARS {
-            continue;
-        }
-        if best.is_none_or(|(c, _)| speech_chars > c) {
-            best = Some((speech_chars, i));
-        }
-    }
-    let Some((_, i)) = best else {
+    let Some(i) = pick_speech(turn, final_pos, answer_start) else {
         return Vec::new();
     };
     let m = turn[i];
     let gix = turn_ixs[i];
+    let end = if i == final_pos {
+        answer_start
+    } else {
+        m.blocks.len()
+    };
     // 发言段与最终回答同容器 gap 8 回行，不再单独 mb 16 / 模型名行
-    texts_of(i)
-        .into_iter()
+    m.blocks[..end]
+        .iter()
+        .filter(|b| matches!(b, Block::Text { .. }) && block_displayable(b))
         .map(|b| render_block(b, gix, weak, collapsed, t, false, None, m.ts).into_any_element())
         .collect()
 }

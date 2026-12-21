@@ -41,6 +41,54 @@ fn msg_has_answer(m: &Msg) -> bool {
     })
 }
 
+/// 最终回答字数低于此值 = 回答太短，要从过程里补一条长发言（用户 2026-12-21）
+const SHORT_ANSWER_CHARS: usize = 50;
+/// 过程发言参选门槛：字数须**大于**此值
+const SPEECH_MIN_CHARS: usize = 50;
+
+/// text 块字数（trim 后 chars 计数；只算非空 text 块，thinking / 工具不计）
+fn text_chars<'a>(blocks: impl IntoIterator<Item = &'a Block>) -> usize {
+    blocks
+        .into_iter()
+        .filter(|b| matches!(b, Block::Text { text, .. } if !text.trim().is_empty()))
+        .map(|b| match b {
+            Block::Text { text, .. } => text.trim().chars().count(),
+            _ => 0,
+        })
+        .sum()
+}
+
+/// 组外贴出的过程发言——选哪条：最终回答（final_pos 的 `[answer_start..)`）
+/// 字数 < [`SHORT_ANSWER_CHARS`] 时，在组范围（各 assistant 消息；final_pos
+/// 条截到 answer_start，其前置 text 也算）里挑字数最长且 >
+/// [`SPEECH_MIN_CHARS`] 的一条（并列取先出现）；回答够长则一条都不带
+/// （用户 2026-12-21：短结论才需要过程长发言补上下文，长回答本身已把
+/// 来龙去脉讲全）。返回消息在 turn 里的下标。
+fn pick_speech(turn: &[&Msg], final_pos: usize, answer_start: usize) -> Option<usize> {
+    if text_chars(&turn[final_pos].blocks[answer_start..]) >= SHORT_ANSWER_CHARS {
+        return None;
+    }
+    let mut best: Option<(usize, usize)> = None;
+    for (i, m) in turn.iter().enumerate().take(final_pos + 1) {
+        if m.role != Role::Assistant {
+            continue;
+        }
+        let end = if i == final_pos {
+            answer_start
+        } else {
+            m.blocks.len()
+        };
+        let chars = text_chars(&m.blocks[..end]);
+        if chars <= SPEECH_MIN_CHARS {
+            continue;
+        }
+        if best.is_none_or(|(c, _)| chars > c) {
+            best = Some((chars, i));
+        }
+    }
+    best.map(|(_, i)| i)
+}
+
 /// 模型名行（pi-web MessageView model label）：模型名 + 流式期间的 ↓token
 /// 估算 + t/s 徽章（四档配色同 pi-web：≥50 青 / ≥30 绿 / ≥15 黄 / 其余红）。
 fn model_label_div(label: &str, est: Option<u64>, tps: Option<f32>, t: &theme::Theme) -> gpui::Div {
@@ -170,3 +218,136 @@ fn live_turn_body(
 
 pub(crate) mod render;
 pub(crate) use render::render_assistant_turn;
+
+#[cfg(test)]
+mod speech_tests {
+    use super::*;
+
+    fn text(s: &str) -> Block {
+        Block::Text {
+            content_index: 0,
+            text: s.into(),
+        }
+    }
+    fn tool() -> Block {
+        Block::ToolCall {
+            content_index: 0,
+            id: "t".into(),
+            name: "bash".into(),
+            args: "{}".into(),
+            result: "ok".into(),
+            is_error: false,
+            images: Vec::new(),
+            duration_s: None,
+            details: None,
+            args_partial: false,
+            result_arrived: true,
+        }
+    }
+    fn assistant(blocks: Vec<Block>) -> Msg {
+        Msg {
+            stall_notice: None,
+            role: Role::Assistant,
+            blocks,
+            usage: None,
+            entry_id: None,
+            ts: None,
+            end_ts: None,
+            stop_reason: None,
+            error_message: None,
+            custom_type: None,
+            custom_display: true,
+            details: None,
+            model: None,
+            bash: None,
+        }
+    }
+    /// 末条为最终消息；回答段按 split_answer_start 切
+    fn pick(msgs: Vec<Msg>) -> Option<usize> {
+        let turn: Vec<&Msg> = msgs.iter().collect();
+        let final_pos = turn.len() - 1;
+        let answer_start = split_answer_start(&turn[final_pos].blocks);
+        pick_speech(&turn, final_pos, answer_start)
+    }
+
+    const LONG: &str = "风评最高的2代=机制最厚的2代——想找为什么这代最耐玩的答案，就在转职树和兵种数值那套骨架里，对你设计魔法使升级体系是最直接的参照。";
+    const SHORT_ANSWER: &str = "归档完成。收尾：简短确认，提示挂着的事。不用太多废话。";
+
+    #[test]
+    fn long_answer_brings_no_speech() {
+        // 回答 ≥ 50 字：过程再长也不带
+        let m = vec![
+            assistant(vec![text(LONG)]),
+            assistant(vec![text(&"字".repeat(50))]),
+        ];
+        assert_eq!(pick(m), None);
+    }
+
+    #[test]
+    fn short_answer_picks_longest_speech() {
+        // 回答 < 50 字：带 > 50 字里最长的那条
+        let m = vec![
+            assistant(vec![text(&"字".repeat(51))]),
+            assistant(vec![text(LONG)]),
+            assistant(vec![text(SHORT_ANSWER)]),
+        ];
+        assert_eq!(pick(m), Some(1));
+    }
+
+    #[test]
+    fn speech_must_exceed_50() {
+        // 恰好 50 字不参选；全不达标则不带
+        let m = vec![
+            assistant(vec![text(&"字".repeat(50))]),
+            assistant(vec![text(SHORT_ANSWER)]),
+        ];
+        assert_eq!(pick(m), None);
+        // 51 字达标
+        let m = vec![
+            assistant(vec![text(&"字".repeat(51))]),
+            assistant(vec![text(SHORT_ANSWER)]),
+        ];
+        assert_eq!(pick(m), Some(0));
+    }
+
+    #[test]
+    fn answer_exactly_50_is_not_short() {
+        let m = vec![
+            assistant(vec![text(LONG)]),
+            assistant(vec![text(&"字".repeat(50))]),
+        ];
+        assert_eq!(pick(m), None);
+        // 49 字算短
+        let m = vec![
+            assistant(vec![text(LONG)]),
+            assistant(vec![text(&"字".repeat(49))]),
+        ];
+        assert_eq!(pick(m), Some(0));
+    }
+
+    #[test]
+    fn pre_answer_text_in_final_msg_counts() {
+        // 最终消息里工具调用之前的 text 也算过程发言，不混进回答字数
+        let m = vec![assistant(vec![text(LONG), tool(), text(SHORT_ANSWER)])];
+        assert_eq!(pick(m), Some(0));
+    }
+
+    #[test]
+    fn tie_takes_first() {
+        let m = vec![
+            assistant(vec![text(LONG)]),
+            assistant(vec![text(LONG)]),
+            assistant(vec![text(SHORT_ANSWER)]),
+        ];
+        assert_eq!(pick(m), Some(0));
+    }
+
+    #[test]
+    fn user_messages_skipped() {
+        // 用户消息的 text 不参选（不会发生——final_pos 之前只有 assistant——但保险）
+        let mut u = assistant(vec![text(LONG)]);
+        u.role = Role::User;
+        let m = vec![u, assistant(vec![text(SHORT_ANSWER)])];
+        assert_eq!(pick(m), None);
+    }
+}
