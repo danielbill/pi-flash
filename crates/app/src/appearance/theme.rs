@@ -48,9 +48,10 @@ pub struct Theme {
     pub syntax: Syntax,
 }
 
-/// 代码高亮语法色板（11 槽，粒度对齐 Zed syntax keys / syntect scope）。
-/// 随主题成对切换；自研浅色主题（mist/rose/kitchen）暂用
-/// `DEFAULT_LIGHT_SYNTAX` 兜底（用户回头另选默认浅色盘）。
+/// 代码高亮语法色板（15 槽：11 个代码槽 + 4 个 markdown 结构槽，粒度
+/// 对齐 Zed syntax keys / syntect scope）。随主题成对切换；自研浅色主题
+/// （mist/rose/kitchen）暂用 `DEFAULT_LIGHT_SYNTAX` 兜底（用户回头另选
+/// 默认浅色盘）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Syntax {
     /// 代码默认前景（≈ Zed `primary`）
@@ -68,6 +69,14 @@ pub struct Syntax {
     pub property: u32,
     pub operator: u32,
     pub punct: u32,
+    /// md 标题文字 + `##` 记号（Zed `title` capture；编辑器 md 视图的标题色）
+    pub title: u32,
+    /// md 粗体（Zed `emphasis.strong`）
+    pub strong: u32,
+    /// md 斜体（Zed `emphasis`）
+    pub italic: u32,
+    /// md 列表符 - * 1.（Zed `punctuation.list_marker`）
+    pub marker: u32,
 }
 
 /// Unread green dot (--unread; works on light and dark surfaces).
@@ -204,6 +213,11 @@ pub const ONE_DARK_SYNTAX: Syntax = Syntax {
     property: 0xd07277,
     operator: 0x6eb4bf,
     punct: 0xacb2be,
+    // md：title/marker #d07277、strong #bf956a、italic #74ade8（one.json）
+    title: 0xd07277,
+    strong: 0xbf956a,
+    italic: 0x74ade8,
+    marker: 0xd07277,
 };
 
 /// One Light 语法色（Zed one.json：keyword 紫/string 绿/function 蓝/
@@ -220,6 +234,11 @@ pub const ONE_LIGHT_SYNTAX: Syntax = Syntax {
     property: 0xd3604f,
     operator: 0x3882b7,
     punct: 0x242529,
+    // md：title/marker #d3604f、strong #ad6e25、italic #5c78e2（one.json）
+    title: 0xd3604f,
+    strong: 0xad6e25,
+    italic: 0x5c78e2,
+    marker: 0xd3604f,
 };
 
 /// Catppuccin Latte 语法色（官方 zed 仓库：keyword mauve/string green/
@@ -236,6 +255,11 @@ pub const LATTE_SYNTAX: Syntax = Syntax {
     property: 0x7287fd, // lavender
     operator: 0x04a5e5, // sky
     punct: 0x7c7f93,    // overlay2
+    // md：title #d20f39 red、strong/italic #e64553 maroon、marker #179299 teal
+    title: 0xd20f39,
+    strong: 0xe64553,
+    italic: 0xe64553,
+    marker: 0x179299,
 };
 
 /// Nord Dark 语法色（Zed nord 扩展：keyword nord9/string nord14/
@@ -252,6 +276,12 @@ pub const NORD_SYNTAX: Syntax = Syntax {
     property: 0x88c0d0, // nord8
     operator: 0x81a1c1, // nord9
     punct: 0xeceff4,    // nord6
+    // md：官方 json 无 title/strong/italic，按 Nord 语义取 nord8/nord6/nord9；
+    // marker 取官方 punctuation.list_marker #ECEFF4
+    title: 0x88c0d0, // nord8
+    strong: 0xeceff4,
+    italic: 0x81a1c1,
+    marker: 0xeceff4,
 };
 
 /// Night Owl 语法色（官方 tokenColors：keyword 紫/string 杏/
@@ -268,6 +298,12 @@ pub const NIGHT_OWL_SYNTAX: Syntax = Syntax {
     property: 0x80cbc4,
     operator: 0x7fdbca,
     punct: 0x637777,
+    // md：title/marker #82b1ff、strong #c5e478、italic #c792ea（官方
+    // markup.heading/bold/italic 与 beginning.punctuation.definition.list）
+    title: 0x82b1ff,
+    strong: 0xc5e478,
+    italic: 0xc792ea,
+    marker: 0x82b1ff,
 };
 
 /// Noctis 语法色（官方 tokenColors：keyword 玫红/string 荧绿/
@@ -284,6 +320,12 @@ pub const NOCTIS_SYNTAX: Syntax = Syntax {
     property: 0xd67e5c,
     operator: 0xb2cacd,
     punct: 0xb2cacd,
+    // md：title #df769b（entity.name.section/markup.heading 玫红）；
+    // strong/italic/marker 官方无 fg（继承正文 b2cacd）
+    title: 0xdf769b,
+    strong: 0xb2cacd,
+    italic: 0xb2cacd,
+    marker: 0xb2cacd,
 };
 
 /// Monokai Pro 语法色（官方 monokai-pro/zed：keyword 红/string 黄/
@@ -300,6 +342,11 @@ pub const MONOKAI_PRO_SYNTAX: Syntax = Syntax {
     property: 0xfcfcfa,
     operator: 0xff6188,
     punct: 0x939293,
+    // md：title #ffd866 金、strong/italic #fcfcfa 继承正文、marker #939293
+    title: 0xffd866,
+    strong: 0xfcfcfa,
+    italic: 0xfcfcfa,
+    marker: 0x939293,
 };
 
 /// 自研浅色主题（mist/rose/kitchen）的过渡兜底盘 = One Light 官方值
@@ -317,6 +364,10 @@ pub const DEFAULT_LIGHT_SYNTAX: Syntax = Syntax {
     property: 0xd3604f,
     operator: 0x3882b7,
     punct: 0x242529,
+    title: 0xd3604f,
+    strong: 0xad6e25,
+    italic: 0x5c78e2,
+    marker: 0xd3604f,
 };
 
 /// `[data-theme="mist"]` — the default pi-web look.
@@ -760,7 +811,7 @@ mod tests {
         }
     }
 
-    /// 代码语法色板完整性：所有主题 11 槽全部非零（Theme.syntax 对齐
+    /// 代码语法色板完整性：所有主题 15 槽全部非零（Theme.syntax 对齐
     /// Zed 后随主题成对切换，漏槽会在渲染时变色全黑/全白）。
     #[test]
     fn syntax_palettes_complete_for_all_themes() {
@@ -778,14 +829,18 @@ mod tests {
                 ("property", s.property),
                 ("operator", s.operator),
                 ("punct", s.punct),
+                ("title", s.title),
+                ("strong", s.strong),
+                ("italic", s.italic),
+                ("marker", s.marker),
             ];
             for (slot, v) in slots {
                 assert!(v != 0, "{name}: syntax.{slot} missing");
             }
-            // 注释必须明显柔于正文（否则失去分层意义）
+            // md 标题必须明显不同于正文（编辑器 md 视图标题色，Zed title capture）
             assert!(
-                s.comment != s.plain || s.punct != s.plain,
-                "{name}: syntax palette all-one-color"
+                s.title != s.plain,
+                "{name}: syntax.title must differ from plain"
             );
         }
     }

@@ -77,6 +77,16 @@ fn syntect_theme(s: &Syntax) -> syntect::highlighting::Theme {
         ("variable", s.variable),
         ("support.variable", s.variable),
         ("punctuation", s.punct),
+        // markdown 结构（Zed title/emphasis/list_marker captures）
+        ("markup.heading", s.title),
+        ("entity.name.section", s.title),
+        ("markup.bold", s.strong),
+        ("emphasis.strong", s.strong),
+        ("markup.italic", s.italic),
+        ("emphasis", s.italic),
+        ("punctuation.definition.list", s.marker),
+        ("markup.list", s.marker),
+        ("markup.quote", s.comment),
     ];
     syntect::highlighting::Theme {
         name: Some("pf-theme-syntax".into()),
@@ -193,7 +203,6 @@ pub(crate) fn component_syntax_colors(s: &Syntax) -> gpui_component::highlighter
         "primary":                {"color": hex(s.plain)},
         "keyword":                {"color": hex(s.keyword)},
         "function":               {"color": hex(s.function)},
-        "title":                  {"color": hex(s.function)},
         "string":                 {"color": hex(s.string)},
         "string.escape":          {"color": hex(s.string)},
         "string.regex":           {"color": hex(s.string)},
@@ -217,12 +226,18 @@ pub(crate) fn component_syntax_colors(s: &Syntax) -> gpui_component::highlighter
         "punctuation":            {"color": hex(s.punct)},
         "punctuation.bracket":    {"color": hex(s.punct)},
         "punctuation.delimiter":  {"color": hex(s.punct)},
-        "punctuation.list_marker": {"color": hex(s.punct)},
-        "punctuation.special":    {"color": hex(s.punct)},
+        "punctuation.special":    {"color": hex(s.title)},
         "link_text":              {"color": hex(s.function)},
         "link_uri":               {"color": hex(s.ty)},
         "label":                  {"color": hex(s.keyword)},
-        "preproc":                {"color": hex(s.keyword)}
+        "preproc":                {"color": hex(s.keyword)},
+        // md 结构槽（组件 ln 语法捕获：atx_heading @title、
+        // strong_emphasis @emphasis.strong、emphasis @emphasis、
+        // atx_*_marker @punctuation.special、list_marker_* @punctuation.list_marker）
+        "title":                  {"color": hex(s.title)},
+        "emphasis.strong":        {"color": hex(s.strong)},
+        "emphasis":               {"color": hex(s.italic)},
+        "punctuation.list_marker": {"color": hex(s.marker)}
     });
     serde_json::from_value(obj).expect("component_syntax_colors: 内置 JSON 必须合法")
 }
