@@ -44,6 +44,30 @@ pub struct Theme {
     pub danger: u32,
     /// destructive hover bg base (RGB part; paint at ~12% alpha)
     pub danger_hover: u32,
+    /// 配套代码高亮色（对齐 Zed：1 主题 = 界面色 + 语法色，换主题一起换）
+    pub syntax: Syntax,
+}
+
+/// 代码高亮语法色板（11 槽，粒度对齐 Zed syntax keys / syntect scope）。
+/// 随主题成对切换；自研浅色主题（mist/rose/kitchen）暂用
+/// `DEFAULT_LIGHT_SYNTAX` 兜底（用户回头另选默认浅色盘）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Syntax {
+    /// 代码默认前景（≈ Zed `primary`）
+    pub plain: u32,
+    pub comment: u32,
+    pub keyword: u32,
+    pub string: u32,
+    /// 数字 / 常量 / 布尔
+    pub number: u32,
+    /// 类型 / 类 / 结构 / 枚举
+    pub ty: u32,
+    pub function: u32,
+    pub variable: u32,
+    /// 成员 / 属性 / HTML attribute
+    pub property: u32,
+    pub operator: u32,
+    pub punct: u32,
 }
 
 /// Unread green dot (--unread; works on light and dark surfaces).
@@ -155,6 +179,146 @@ pub fn wc_danger_hover(t: &Theme) -> u32 {
     if t.dark { 0xef4444 } else { 0xdc2626 }
 }
 
+// ---- 代码高亮语法色板（Theme.syntax）--------------------------------
+// 7 套有官方出处的主题逐套取官方 token 色（11 槽从完整 token 集收敛）。
+// 来源：
+// - one-dark / one-light：Zed assets/themes/one/one.json syntax 段
+//   （PF 界面色即出自此文件，代码色与界面色同源）
+// - latte：Catppuccin 官方 zed 仓库 themes/catppuccin-mauve.json（Latte）
+// - nord：Zed nord 扩展 themes/nord.json（Nord Dark）
+// - night-owl：官方 sdras/night-owl-vscode-theme tokenColors
+// - noctis：官方 liviuschera/noctis themes/noctis.json tokenColors
+// - monokai-pro：官方 monokai-pro/zed themes/monokai-pro-ce.json
+
+/// One Dark 语法色（Zed one.json：keyword 紫/string 绿/function 蓝/
+/// type 青/number 金/property 红/operator 青，注释冷灰）。
+pub const ONE_DARK_SYNTAX: Syntax = Syntax {
+    plain: 0xacb2be,
+    comment: 0x5d636f,
+    keyword: 0xb477cf,
+    string: 0xa1c181,
+    number: 0xbf956a,
+    ty: 0x6eb4bf,
+    function: 0x73ade9,
+    variable: 0xacb2be,
+    property: 0xd07277,
+    operator: 0x6eb4bf,
+    punct: 0xacb2be,
+};
+
+/// One Light 语法色（Zed one.json：keyword 紫/string 绿/function 蓝/
+/// type 青/number 橙金/property 红/operator 青）。
+pub const ONE_LIGHT_SYNTAX: Syntax = Syntax {
+    plain: 0x242529,
+    comment: 0xa2a3a7,
+    keyword: 0xa449ab,
+    string: 0x649f57,
+    number: 0xad6e25,
+    ty: 0x3882b7,
+    function: 0x5b79e3,
+    variable: 0x242529,
+    property: 0xd3604f,
+    operator: 0x3882b7,
+    punct: 0x242529,
+};
+
+/// Catppuccin Latte 语法色（官方 zed 仓库：keyword mauve/string green/
+/// function blue/type yellow/number peach/operator sky/property lavender）。
+pub const LATTE_SYNTAX: Syntax = Syntax {
+    plain: 0x4c4f69,    // text
+    comment: 0x7c7f93,  // overlay2
+    keyword: 0x8839ef,  // mauve
+    string: 0x40a02b,   // green
+    number: 0xfe640b,   // peach
+    ty: 0xdf8e1d,       // yellow
+    function: 0x1e66f5, // blue
+    variable: 0x4c4f69, // text
+    property: 0x7287fd, // lavender
+    operator: 0x04a5e5, // sky
+    punct: 0x7c7f93,    // overlay2
+};
+
+/// Nord Dark 语法色（Zed nord 扩展：keyword nord9/string nord14/
+/// function nord8/type nord7/number nord15/punct nord6）。
+pub const NORD_SYNTAX: Syntax = Syntax {
+    plain: 0xd8dee9,    // nord4
+    comment: 0x4c566a,  // nord3
+    keyword: 0x81a1c1,  // nord9
+    string: 0xa3be8c,   // nord14
+    number: 0xb48ead,   // nord15
+    ty: 0x8fbcbb,       // nord7
+    function: 0x88c0d0, // nord8
+    variable: 0xd8dee9, // nord4
+    property: 0x88c0d0, // nord8
+    operator: 0x81a1c1, // nord9
+    punct: 0xeceff4,    // nord6
+};
+
+/// Night Owl 语法色（官方 tokenColors：keyword 紫/string 杏/
+/// function 蓝/type 黄/variable 黄绿/number 橙/operator 青，标点随注释灰）。
+pub const NIGHT_OWL_SYNTAX: Syntax = Syntax {
+    plain: 0xd6deeb,
+    comment: 0x637777,
+    keyword: 0xc792ea,
+    string: 0xecc48d,
+    number: 0xf78c6c,
+    ty: 0xffcb8b,
+    function: 0x82aaff,
+    variable: 0xc5e478,
+    property: 0x80cbc4,
+    operator: 0x7fdbca,
+    punct: 0x637777,
+};
+
+/// Noctis 语法色（官方 tokenColors：keyword 玫红/string 荧绿/
+/// function 青蓝/type 青/number 紫/variable 杏金/property 橙红）。
+pub const NOCTIS_SYNTAX: Syntax = Syntax {
+    plain: 0xb2cacd,
+    comment: 0x5b858b,
+    keyword: 0xdf769b,
+    string: 0x49e9a6,
+    number: 0x7060eb,
+    ty: 0x49d6e9,
+    function: 0x16a3b6,
+    variable: 0xe4b781,
+    property: 0xd67e5c,
+    operator: 0xb2cacd,
+    punct: 0xb2cacd,
+};
+
+/// Monokai Pro 语法色（官方 monokai-pro/zed：keyword 红/string 黄/
+/// function 绿/type 青/number 紫/operator 红，标点 base6 灰）。
+pub const MONOKAI_PRO_SYNTAX: Syntax = Syntax {
+    plain: 0xfcfcfa,
+    comment: 0x727072,
+    keyword: 0xff6188,
+    string: 0xffd866,
+    number: 0xab9df2,
+    ty: 0x78dce8,
+    function: 0xa9dc76,
+    variable: 0xfcfcfa,
+    property: 0xfcfcfa,
+    operator: 0xff6188,
+    punct: 0x939293,
+};
+
+/// 自研浅色主题（mist/rose/kitchen）的过渡兜底盘 = One Light 官方值
+/// （彩色足够，替换掉原先近乎无色的 InspiredGitHub）。
+/// 【待用户定夺】最终默认浅色盘选定后整体替换此处。
+pub const DEFAULT_LIGHT_SYNTAX: Syntax = Syntax {
+    plain: 0x242529,
+    comment: 0xa2a3a7,
+    keyword: 0xa449ab,
+    string: 0x649f57,
+    number: 0xad6e25,
+    ty: 0x3882b7,
+    function: 0x5b79e3,
+    variable: 0x242529,
+    property: 0xd3604f,
+    operator: 0x3882b7,
+    punct: 0x242529,
+};
+
 /// `[data-theme="mist"]` — the default pi-web look.
 pub const MIST: Theme = Theme {
     dark: false,
@@ -179,6 +343,7 @@ pub const MIST: Theme = Theme {
     nav: 0xeef4f1,
     danger: 0xc25460,
     danger_hover: 0xd8626a,
+    syntax: DEFAULT_LIGHT_SYNTAX,
 };
 
 /// MiMo-V2.6-Pro 014「Kitchen Notebook」——奶油纸凸版食谱夹：纸底/栏线/
@@ -207,6 +372,7 @@ pub const KITCHEN: Theme = Theme {
     nav: 0xfdf8ef,
     danger: 0xa5342a,
     danger_hover: 0xc85a44,
+    syntax: DEFAULT_LIGHT_SYNTAX,
 };
 
 /// Catppuccin Latte（紫罗兰，移植自 Obsidian 主题 AnuPpuccin 的浅色底子）。
@@ -238,6 +404,7 @@ pub const LATTE: Theme = Theme {
     nav: 0xe9ecf2,          // base↔mantle 插值
     danger: 0xd20f39,       // Latte red
     danger_hover: 0xe64553, // Latte maroon（同向提亮）
+    syntax: LATTE_SYNTAX,
 };
 
 /// `[data-theme="rose"]`
@@ -264,6 +431,7 @@ pub const ROSE: Theme = Theme {
     nav: 0xf8f0f3,
     danger: 0xb5485c,
     danger_hover: 0xc95d6f,
+    syntax: DEFAULT_LIGHT_SYNTAX,
 };
 
 pub const ALL: &[(&str, Theme)] = &[
@@ -307,6 +475,7 @@ pub const ONE_DARK: Theme = Theme {
     nav: 0x2b2f36,
     danger: 0xdf5561,
     danger_hover: 0xe0666f,
+    syntax: ONE_DARK_SYNTAX,
 };
 
 /// ZED 'One Light' — ported from zed assets/themes/one/one.json.
@@ -334,6 +503,7 @@ pub const ONE_LIGHT: Theme = Theme {
     nav: 0xf4f4f5,
     danger: 0xc2545c,
     danger_hover: 0xd86570,
+    syntax: ONE_LIGHT_SYNTAX,
 };
 
 /// ZED 'Nord Dark' — ported from Zed nord extension nord.json.
@@ -361,6 +531,7 @@ pub const NORD_DARK: Theme = Theme {
     nav: 0x343c4a,
     danger: 0xd06a75,
     danger_hover: 0xd97b85,
+    syntax: NORD_SYNTAX,
 };
 
 /// Pine Forest Green (Dark) — ported from VS Code 扩展 felix-tjernberg.
@@ -396,6 +567,7 @@ pub const PINE_FOREST: Theme = Theme {
     nav: 0x0c220f,
     danger: 0xcf6a5f, // 校准新增: 单色主题无红，语义必需
     danger_hover: 0xe08378,
+    syntax: ONE_DARK_SYNTAX, // 隐藏主题随手配（重启用时再单独调）
 };
 
 /// Night Owl (Dark) — ported from VS Code 扩展 sdras/night-owl-vscode-theme
@@ -434,6 +606,7 @@ pub const NIGHT_OWL: Theme = Theme {
     nav: 0x02203a,    // 校准: panel 微亮
     danger: 0xef5350, // errorForeground 原值
     danger_hover: 0xf26b65,
+    syntax: NIGHT_OWL_SYNTAX,
 };
 
 /// Noctis (Dark) — ported from VS Code 扩展 liviuschera/noctis 主变体
@@ -472,6 +645,7 @@ pub const NOCTIS: Theme = Theme {
     nav: 0x052b31,    // 校准: bg 微亮（左 dock 与内容区区分）
     danger: 0xe34e1c, // errorForeground 原值
     danger_hover: 0xf0663a,
+    syntax: NOCTIS_SYNTAX,
 };
 
 /// Monokai Pro (Dark) — ported from monokai.pro 官方扩展公开色板；仅取
@@ -508,6 +682,7 @@ pub const MONOKAI_PRO: Theme = Theme {
     nav: 0x323035,    // 校准: bg 微亮（左 dock 与内容区区分）
     danger: 0xff6188, // 主红
     danger_hover: 0xff7ba0,
+    syntax: MONOKAI_PRO_SYNTAX,
 };
 
 /// Active theme index; the UI re-reads it every render so a switch repaints
@@ -582,6 +757,36 @@ mod tests {
             assert!(t.chrome != 0, "{name} missing chrome");
             assert!(t.nav != 0, "{name} missing nav");
             assert!(t.danger != 0, "{name} missing danger");
+        }
+    }
+
+    /// 代码语法色板完整性：所有主题 11 槽全部非零（Theme.syntax 对齐
+    /// Zed 后随主题成对切换，漏槽会在渲染时变色全黑/全白）。
+    #[test]
+    fn syntax_palettes_complete_for_all_themes() {
+        for (name, t) in ALL {
+            let s = t.syntax;
+            let slots = [
+                ("plain", s.plain),
+                ("comment", s.comment),
+                ("keyword", s.keyword),
+                ("string", s.string),
+                ("number", s.number),
+                ("ty", s.ty),
+                ("function", s.function),
+                ("variable", s.variable),
+                ("property", s.property),
+                ("operator", s.operator),
+                ("punct", s.punct),
+            ];
+            for (slot, v) in slots {
+                assert!(v != 0, "{name}: syntax.{slot} missing");
+            }
+            // 注释必须明显柔于正文（否则失去分层意义）
+            assert!(
+                s.comment != s.plain || s.punct != s.plain,
+                "{name}: syntax palette all-one-color"
+            );
         }
     }
 

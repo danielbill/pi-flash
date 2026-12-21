@@ -25,7 +25,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::Hasher;
 use std::ops::Range;
 
-use crate::appearance::theme::Theme;
+use crate::appearance::theme::{Syntax, Theme};
 use crate::i18n::tr;
 #[cfg(test)]
 mod real_file_tests;

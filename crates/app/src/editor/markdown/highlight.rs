@@ -1,22 +1,19 @@
-//! syntect 代码高亮集成：语法集OnceLock、双主题、逐段高亮与 thread_local
-//! LRU 缓存（cap 128）。render_code_block 消费。
+//! syntect 代码高亮集成：语法集 OnceLock、**每主题语法色**（Theme.syntax
+//! 11 槽 → syntect scope，对齐 Zed：换主题界面+代码一起换）、逐段高亮与
+//! thread_local LRU 缓存（cap 128）。render_code_block / component_syntax_colors 消费。
 
 use super::*;
 use syntect::easy::HighlightLines;
-use syntect::highlighting::{Color, ThemeSet};
+use syntect::highlighting::{Color, StyleModifier, ThemeItem};
 use syntect::parsing::SyntaxSet;
 
 /// Syntax highlighting state (loaded once; ~100ms cold, cached for process life).
 struct Syn {
     ps: SyntaxSet,
-    ts: ThemeSet,
-    /// 深色主题（VS Code Dark+ 近似，代码构建——syntect 默认主题集无
-    /// vscDarkPlus，base16-ocean.dark 色系偏蓝灰差距大）
-    dark: syntect::highlighting::Theme,
 }
 
 /// 启动期预热（startup::spawn_boot_tasks 的后台线程调用）：syntect 语法集
-/// + 主题集冷加载 ~百 ms，此前落在首次 md 渲染帧里（第一次渲染卡顿）。
+/// 冷加载 ~百 ms，此前落在首次 md 渲染帧里（第一次渲染卡顿）。
 /// OnceLock 线程安全——预热未完成时 UI 线程首渲仍会等待，但启动后用户
 /// 手速开文件必然晚于后台装载完成。
 pub fn warm_up() {
@@ -32,19 +29,15 @@ fn syn() -> &'static Syn {
         let mut builder = SyntaxSet::load_defaults_newlines().into_builder();
         builder.add_from_folder("assets/syntaxes", false).ok();
         let ps = builder.build();
-        let ts = ThemeSet::load_defaults();
-        let dark = vs_dark_plus();
-        Syn { ps, ts, dark }
+        Syn { ps }
     })
 }
 
-/// 语法高亮主题按 UI 明暗切换（pi-web: isDark ? vscDarkPlus : vs）。
-const LIGHT_THEME: &str = "InspiredGitHub";
-
-/// VS Code Dark+ 调色板（dark_plus.json 的 token 色），按选择器前缀匹配。
-/// 空选择器 = 全局默认前景 #D4D4D4。
-fn vs_dark_plus() -> syntect::highlighting::Theme {
-    use syntect::highlighting::{Color, StyleModifier, ThemeItem};
+/// Theme.syntax 11 槽 → syntect scope 选择器表。syntect 按 scope 特异度
+/// 取最优匹配（keyword.operator 命中 operator，其余 keyword.* 落 keyword）。
+/// 选择器沿用 vscDarkPlus 那套 TM 粒度（实体/存储/支持类等），色值全部
+/// 来自 Theme.syntax，不再有任何硬编码色。
+fn syntect_theme(s: &Syntax) -> syntect::highlighting::Theme {
     let fg = |rgb24: u32| Color {
         r: (rgb24 >> 16) as u8,
         g: (rgb24 >> 8) as u8,
@@ -60,40 +53,42 @@ fn vs_dark_plus() -> syntect::highlighting::Theme {
         },
     };
     let table: &[(&str, u32)] = &[
-        ("", 0xd4d4d4),
-        ("comment", 0x6a9955),
-        ("string", 0xce9178),
-        ("string.regexp", 0xd16969),
-        ("constant.numeric", 0xb5cea8),
-        ("constant.character.escape", 0xd7ba7d),
-        ("constant.language", 0x569cd6),
-        ("keyword.control", 0xc586c0),
-        ("keyword", 0x569cd6),
-        ("storage", 0x569cd6),
-        ("entity.name.function", 0xdcdcaa),
-        ("support.function", 0xdcdcaa),
-        ("entity.name.type", 0x4ec9b0),
-        ("entity.name.class", 0x4ec9b0),
-        ("entity.name.struct", 0x4ec9b0),
-        ("entity.name.enum", 0x4ec9b0),
-        ("support.type", 0x4ec9b0),
-        ("support.class", 0x4ec9b0),
-        ("entity.name.tag", 0x569cd6),
-        ("entity.other.attribute-name", 0x9cdcfe),
-        ("variable", 0x9cdcfe),
-        ("support.variable", 0x9cdcfe),
+        ("", s.plain),
+        ("comment", s.comment),
+        ("string", s.string),
+        ("constant.numeric", s.number),
+        ("constant.character.escape", s.number),
+        ("constant.language", s.number),
+        ("keyword.control", s.keyword),
+        ("keyword.operator", s.operator),
+        ("keyword", s.keyword),
+        ("storage", s.keyword),
+        ("entity.name.function", s.function),
+        ("support.function", s.function),
+        ("variable.function", s.function),
+        ("entity.name.type", s.ty),
+        ("entity.name.class", s.ty),
+        ("entity.name.struct", s.ty),
+        ("entity.name.enum", s.ty),
+        ("support.type", s.ty),
+        ("support.class", s.ty),
+        ("entity.name.tag", s.keyword),
+        ("entity.other.attribute-name", s.property),
+        ("variable", s.variable),
+        ("support.variable", s.variable),
+        ("punctuation", s.punct),
     ];
     syntect::highlighting::Theme {
-        name: Some("vs-dark-plus".into()),
+        name: Some("pf-theme-syntax".into()),
         author: Some("pi-flash".into()),
         settings: Default::default(),
-        scopes: table.iter().map(|(s, c)| item(s, *c)).collect(),
+        scopes: table.iter().map(|(sel, c)| item(sel, *c)).collect(),
     }
 }
 
 /// Highlight `code` and return colored text segments (never spans across
 /// lines — callers rely on per-line boundaries for the gutter).
-pub(super) fn highlight_segments(code: &str, lang: &str, dark: bool) -> Vec<(String, [u8; 3])> {
+pub(super) fn highlight_segments(code: &str, lang: &str, s: &Syntax) -> Vec<(String, [u8; 3])> {
     let syn = syn();
     let syntax = lang
         .split(',')
@@ -102,15 +97,8 @@ pub(super) fn highlight_segments(code: &str, lang: &str, dark: bool) -> Vec<(Str
         .filter(|l| !l.is_empty())
         .and_then(|l| syn.ps.find_syntax_by_token(l))
         .unwrap_or_else(|| syn.ps.find_syntax_plain_text());
-    let theme = if dark {
-        &syn.dark
-    } else {
-        syn.ts
-            .themes
-            .get(LIGHT_THEME)
-            .unwrap_or_else(|| syn.ts.themes.values().next().unwrap())
-    };
-    let mut hl = HighlightLines::new(syntax, theme);
+    let theme = syntect_theme(s);
+    let mut hl = HighlightLines::new(syntax, &theme);
     let mut out: Vec<(String, [u8; 3])> = Vec::new();
     for line in syntect::util::LinesWithEndings::from(code) {
         let Ok(ranges) = hl.highlight_line(line, &syn.ps) else {
@@ -135,14 +123,14 @@ pub(super) fn highlight_segments(code: &str, lang: &str, dark: bool) -> Vec<(Str
 
 // 高亮结果缓存：gpui List 每帧对可见条目重建元素树，syntect 正则状态机
 // 对大代码块是 ms 级纯 CPU，输入不变时每帧白打（打字/拖选/流式动画/光标
-// 闪烁任一原因的重绘都会连坐）。key = 代码哈希 + 长度 + 语言哈希 + 明暗，
-// 命中后源文全等校验防碰撞；线程局部 VecDeque LRU（与 MD_PARSE_CACHE
-// 同款，元素构建只在主线程）。流式期间代码块逐 delta 变化，最多占满队头
-// 被挤出，不影响命中态。
+// 闪烁任一原因的重绘都会连坐）。key = 代码哈希 + 长度 + 语言哈希 + 语法
+// 色板（Syntax 全量入 key，换主题自动失配），命中后源文全等校验防碰撞；
+// 线程局部 VecDeque LRU（与 MD_PARSE_CACHE 同款，元素构建只在主线程）。
+// 流式期间代码块逐 delta 变化，最多占满队头被挤出，不影响命中态。
 thread_local! {
     static HL_CACHE: std::cell::RefCell<
         std::collections::VecDeque<
-            ((u64, usize, u64, bool), (String, String, std::rc::Rc<Vec<(String, [u8; 3])>>)),
+            ((u64, usize, u64, Syntax), (String, String, std::rc::Rc<Vec<(String, [u8; 3])>>)),
         >,
     > = const { std::cell::RefCell::new(std::collections::VecDeque::new()) };
 }
@@ -155,28 +143,24 @@ const HL_CACHE_BUDGET_BYTES: usize = 32 * 1024 * 1024;
 pub(crate) fn cached_highlight_segments(
     code: &str,
     lang: &str,
-    dark: bool,
+    s: &Syntax,
 ) -> std::rc::Rc<Vec<(String, [u8; 3])>> {
-    let key = (hash_str(code), code.len(), hash_str(lang), dark);
+    let key = (hash_str(code), code.len(), hash_str(lang), *s);
     HL_CACHE.with(|cell| {
         let mut cache = cell.borrow_mut();
         if let Some(pos) = cache.iter().rposition(|(k, _)| *k == key) {
             let entry = cache.remove(pos).expect("pos 来自刚才的迭代");
+            // 精确复检：哈希碰撞防护（同 key 不同源文/语言拒绝命中）
             if entry.1.0.as_str() == code && entry.1.1.as_str() == lang {
-                let segs = std::rc::Rc::clone(&entry.1.2);
                 cache.push_back(entry); // 刷新到队尾（LRU）
-                return segs;
+                let (_, (_, _, segs)) = cache.back().expect("刚 push_back");
+                return segs.clone();
             }
+            // 源文不同：把碰撞条目放回队尾继续驱逐流程
+            cache.push_back(entry);
         }
-        let segs = std::rc::Rc::new(highlight_segments(code, lang, dark));
-        cache.push_back((
-            key,
-            (
-                code.to_string(),
-                lang.to_string(),
-                std::rc::Rc::clone(&segs),
-            ),
-        ));
+        let segs = std::rc::Rc::new(highlight_segments(code, lang, s));
+        cache.push_back((key, (code.to_string(), lang.to_string(), segs.clone())));
         while cache.len() > HL_CACHE_CAP
             || cache.iter().map(|(k, _)| k.1).sum::<usize>() > HL_CACHE_BUDGET_BYTES
         {
@@ -188,7 +172,7 @@ pub(crate) fn cached_highlight_segments(
     })
 }
 
-/// 探针（automation snapshot）：（条数，代码源字节）
+/// 缓存规模探针（测试/诊断）。
 pub(crate) fn hl_cache_probe() -> (usize, usize) {
     HL_CACHE.with(|cell| {
         let cache = cell.borrow();
@@ -196,85 +180,49 @@ pub(crate) fn hl_cache_probe() -> (usize, usize) {
     })
 }
 
-/// gpui-component 组件盘语法色（issue#4 续）：chat 的 TextView 代码块与
-/// 023 CodeEditor 都吃 `sync_gpui_tokens` 注入的这一份。与上面 syntect
-/// 两盘**同源同值**——暗盘 = vs_dark_plus（=pi-web 的 vscDarkPlus），浅盘
-/// = InspiredGitHub（syntect 默认主题集，色值实测 dump）。全应用代码一个
-/// 色语言，与 pi-web 同思路（isDark ? vscDarkPlus : vs），无每主题配色。
+/// gpui-component 组件盘语法色：chat 的 TextView 代码块与 023 CodeEditor
+/// 都吃 `sync_gpui_tokens` 注入的这一份。从 Theme.syntax（每主题一套）
+/// 派生组件的 33 个细槽——md 预览 / chat 代码块 / CodeEditor 与 syntect
+/// 路径同一个色语言，全应用代码一个色，随主题一起换。
 ///
 /// SyntaxColors/ThemeStyle 字段私有，走 serde 直构造（与组件
 /// default-theme.json 同构，未知字段忽略，组件加槽位不破此处）。
-pub(crate) fn component_syntax_colors(dark: bool) -> gpui_component::highlighter::SyntaxColors {
-    const DARK: &str = r##"{
-        "primary":            {"color": "#d4d4d4"},
-        "keyword":            {"color": "#569cd6"},
-        "function":           {"color": "#dcdcaa"},
-        "string":             {"color": "#ce9178"},
-        "string.escape":      {"color": "#d7ba7d"},
-        "string.regex":       {"color": "#d16969"},
-        "string.special":     {"color": "#d7ba7d"},
-        "string.special.symbol": {"color": "#d7ba7d"},
-        "comment":            {"color": "#6a9955"},
-        "comment.doc":        {"color": "#6a9955"},
-        "number":             {"color": "#b5cea8"},
-        "constant":           {"color": "#b5cea8"},
-        "boolean":            {"color": "#569cd6"},
-        "type":               {"color": "#4ec9b0"},
-        "enum":               {"color": "#4ec9b0"},
-        "constructor":        {"color": "#4ec9b0"},
-        "variable":           {"color": "#9cdcfe"},
-        "variable.special":   {"color": "#569cd6"},
-        "property":           {"color": "#9cdcfe"},
-        "attribute":          {"color": "#9cdcfe"},
-        "tag":                {"color": "#569cd6"},
-        "title":              {"color": "#dcdcaa"},
-        "text.literal":       {"color": "#ce9178"},
-        "operator":           {"color": "#d4d4d4"},
-        "punctuation":        {"color": "#d4d4d4"},
-        "punctuation.bracket": {"color": "#d4d4d4"},
-        "punctuation.delimiter": {"color": "#d4d4d4"},
-        "punctuation.list_marker": {"color": "#d4d4d4"},
-        "punctuation.special": {"color": "#d4d4d4"},
-        "link_text":          {"color": "#569cd6"},
-        "link_uri":           {"color": "#9cdcfe"},
-        "label":              {"color": "#c8c8c8"},
-        "preproc":            {"color": "#c586c0"}
-    }"##;
-    const LIGHT: &str = r##"{
-        "primary":            {"color": "#323232"},
-        "keyword":            {"color": "#a71d5d"},
-        "function":           {"color": "#795da3"},
-        "string":             {"color": "#183691"},
-        "string.escape":      {"color": "#a71d5d"},
-        "string.regex":       {"color": "#a71d5d"},
-        "string.special":     {"color": "#a71d5d"},
-        "string.special.symbol": {"color": "#a71d5d"},
-        "comment":            {"color": "#969896"},
-        "comment.doc":        {"color": "#969896"},
-        "number":             {"color": "#0086b3"},
-        "constant":           {"color": "#0086b3"},
-        "boolean":            {"color": "#0086b3"},
-        "type":               {"color": "#0086b3"},
-        "enum":               {"color": "#0086b3"},
-        "constructor":        {"color": "#0086b3"},
-        "variable":           {"color": "#323232"},
-        "variable.special":   {"color": "#323232"},
-        "property":           {"color": "#323232"},
-        "attribute":          {"color": "#795da3"},
-        "tag":                {"color": "#63a35c"},
-        "title":              {"color": "#795da3"},
-        "text.literal":       {"color": "#183691"},
-        "operator":           {"color": "#323232"},
-        "punctuation":        {"color": "#323232"},
-        "punctuation.bracket": {"color": "#323232"},
-        "punctuation.delimiter": {"color": "#323232"},
-        "punctuation.list_marker": {"color": "#323232"},
-        "punctuation.special": {"color": "#323232"},
-        "link_text":          {"color": "#795da3"},
-        "link_uri":           {"color": "#183691"},
-        "label":              {"color": "#323232"},
-        "preproc":            {"color": "#a71d5d"}
-    }"##;
-    serde_json::from_str(if dark { DARK } else { LIGHT })
-        .expect("component_syntax_colors: 内置 JSON 必须合法")
+pub(crate) fn component_syntax_colors(s: &Syntax) -> gpui_component::highlighter::SyntaxColors {
+    let hex = |v: u32| format!("#{:06x}", v);
+    let obj = serde_json::json!({
+        "primary":                {"color": hex(s.plain)},
+        "keyword":                {"color": hex(s.keyword)},
+        "function":               {"color": hex(s.function)},
+        "title":                  {"color": hex(s.function)},
+        "string":                 {"color": hex(s.string)},
+        "string.escape":          {"color": hex(s.string)},
+        "string.regex":           {"color": hex(s.string)},
+        "string.special":         {"color": hex(s.string)},
+        "string.special.symbol":  {"color": hex(s.string)},
+        "text.literal":           {"color": hex(s.string)},
+        "comment":                {"color": hex(s.comment)},
+        "comment.doc":            {"color": hex(s.comment)},
+        "number":                 {"color": hex(s.number)},
+        "constant":               {"color": hex(s.number)},
+        "boolean":                {"color": hex(s.number)},
+        "type":                   {"color": hex(s.ty)},
+        "enum":                   {"color": hex(s.ty)},
+        "constructor":            {"color": hex(s.ty)},
+        "variable":               {"color": hex(s.variable)},
+        "variable.special":       {"color": hex(s.variable)},
+        "property":               {"color": hex(s.property)},
+        "attribute":              {"color": hex(s.property)},
+        "tag":                    {"color": hex(s.keyword)},
+        "operator":               {"color": hex(s.operator)},
+        "punctuation":            {"color": hex(s.punct)},
+        "punctuation.bracket":    {"color": hex(s.punct)},
+        "punctuation.delimiter":  {"color": hex(s.punct)},
+        "punctuation.list_marker": {"color": hex(s.punct)},
+        "punctuation.special":    {"color": hex(s.punct)},
+        "link_text":              {"color": hex(s.function)},
+        "link_uri":               {"color": hex(s.ty)},
+        "label":                  {"color": hex(s.keyword)},
+        "preproc":                {"color": hex(s.keyword)}
+    });
+    serde_json::from_value(obj).expect("component_syntax_colors: 内置 JSON 必须合法")
 }

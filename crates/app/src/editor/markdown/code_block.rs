@@ -32,7 +32,7 @@ pub(crate) fn render_code_block_doc(lang: &str, code: &str, t: &Theme) -> gpui::
     let body_bg = crate::appearance::theme::md_code_bg(t);
     let mut text = String::new();
     let mut highlights: Vec<(std::ops::Range<usize>, HighlightStyle)> = Vec::new();
-    for (seg, c) in cached_highlight_segments(code, lang, t.dark).iter() {
+    for (seg, c) in cached_highlight_segments(code, lang, &t.syntax).iter() {
         if seg.is_empty() {
             continue;
         }
@@ -176,7 +176,7 @@ pub(crate) fn render_code_block(lang: &str, code: &str, t: &Theme, streaming: bo
         let n_digits = lines.len().to_string().len();
         let dim = rgb(t.text_dim);
         // LRU 命中返回 Rc 借用，不再每帧 clone 全部高亮段
-        let segs = cached_highlight_segments(code, lang, t.dark);
+        let segs = cached_highlight_segments(code, lang, &t.syntax);
         let mut seg_ix = 0usize;
         for (i, _) in lines.iter().enumerate() {
             // 行号 gutter

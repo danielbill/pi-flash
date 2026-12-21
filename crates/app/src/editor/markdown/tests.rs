@@ -410,31 +410,45 @@ fn list_items_with_markers() {
 
 #[test]
 fn code_highlight_produces_colored_runs() {
-    for dark in [false, true] {
-        let segs = highlight_segments("fn main() {}\n", "rust", dark);
-        assert!(!segs.is_empty(), "dark={dark}");
+    use crate::appearance::theme::{ONE_DARK, ONE_LIGHT};
+    // Theme.syntax 逐主题接线：两套官方盘都能出多色分段
+    for (name, s) in [
+        ("one-dark", &ONE_DARK.syntax),
+        ("one-light", &ONE_LIGHT.syntax),
+    ] {
+        let segs = highlight_segments("fn main() {}\n", "rust", s);
+        assert!(!segs.is_empty(), "{name}");
         // keyword "fn" should be styled differently from plain text
         assert!(segs.iter().any(|(t, _)| t.contains("fn")));
-        assert!(
-            segs.len() > 1,
-            "expected multiple colored segments, dark={dark}"
-        );
+        assert!(segs.len() > 1, "expected multiple colored segments, {name}");
     }
+    // 每主题接线生效：one-dark 与 one-light 高亮必须不同（不再全程序两盘固定色）
+    let code = "fn main() { let x = 1; }\n";
+    assert_ne!(
+        highlight_segments(code, "rust", &ONE_DARK.syntax),
+        highlight_segments(code, "rust", &ONE_LIGHT.syntax),
+        "different themes must produce different highlight colors"
+    );
 }
 
 #[test]
 fn highlight_cache_hits_return_identical_segments() {
+    use crate::appearance::theme::{ONE_DARK, ONE_LIGHT};
     let code = "fn main() {\n    let x = 1;\n}\nlet y = 2;\n";
-    let direct = highlight_segments(code, "rust", true);
-    let first = cached_highlight_segments(code, "rust", true);
-    let second = cached_highlight_segments(code, "rust", true); // 应命中
+    let dark = &ONE_DARK.syntax;
+    let direct = highlight_segments(code, "rust", dark);
+    let first = cached_highlight_segments(code, "rust", dark);
+    let second = cached_highlight_segments(code, "rust", dark); // 应命中
     assert_eq!(&direct, &first[..]);
     assert_eq!(&direct, &second[..]);
-    // 明暗/语言不串缓存
-    let light = cached_highlight_segments(code, "rust", false);
-    assert_eq!(&highlight_segments(code, "rust", false), &light[..]);
-    let py = cached_highlight_segments(code, "python", true);
-    assert_eq!(&highlight_segments(code, "python", true), &py[..]);
+    // 主题/语言不串缓存（Syntax 全量入 key，换主题自动失配）
+    let light = cached_highlight_segments(code, "rust", &ONE_LIGHT.syntax);
+    assert_eq!(
+        &highlight_segments(code, "rust", &ONE_LIGHT.syntax),
+        &light[..]
+    );
+    let py = cached_highlight_segments(code, "python", dark);
+    assert_eq!(&highlight_segments(code, "python", dark), &py[..]);
 }
 
 /// 开销留档（--nocapture 看）：大代码块 syntect 冷跑 vs 缓存命中。
@@ -444,13 +458,15 @@ fn highlight_cache_cost_probe() {
     let unit = "fn generated_item(n: usize) -> usize {\n    let mut acc = n ^ 0x9E37_79B9;\n    for i in 0..8 {\n        acc = acc.rotate_left(7).wrapping_mul(0x100_0000_001B3);\n    }\n    match acc % 5 { 0 => acc, 1 => acc + 1, 2 => !acc, 3 => acc >> 2, _ => acc << 2 }\n}\n";
     let code = unit.repeat(40); // ~320 行，AI 回复常见体量
     warm_up(); // syn() 一次性语法集装载不计入
+    use crate::appearance::theme::ONE_DARK;
+    let s = &ONE_DARK.syntax;
     let t = std::time::Instant::now();
-    let cold = highlight_segments(&code, "rust", true);
+    let cold = highlight_segments(&code, "rust", s);
     let d_cold = t.elapsed();
-    let _ = cached_highlight_segments(&code, "rust", true);
+    let _ = cached_highlight_segments(&code, "rust", s);
     let t = std::time::Instant::now();
     for _ in 0..100 {
-        let _ = cached_highlight_segments(&code, "rust", true);
+        let _ = cached_highlight_segments(&code, "rust", s);
     }
     let d_hot = t.elapsed();
     eprintln!(
