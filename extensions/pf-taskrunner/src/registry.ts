@@ -11,6 +11,7 @@
  */
 
 import { isTerminalStatus, type TaskSnapshot, type TerminalStatus, type TaskStatus } from "./types.ts";
+import { processOwner } from "./owner.ts";
 
 export interface CreateTaskInput {
 	taskId: string;
@@ -55,6 +56,7 @@ export class TaskRegistry {
 			pid: input.pid,
 			startedAt: input.startedAt ?? Date.now(),
 			outputPath: input.outputPath,
+			owner: input.owner ?? processOwner(),
 			outputBytes: 0,
 			notified: false,
 		};

@@ -17,6 +17,7 @@ import type { ChildProcess } from "node:child_process";
 import { monotonicMs, spawnShell, terminateTree } from "./bash.ts";
 import { EXTENSION_GRACE_MS, UPDATED_MIN_INTERVAL_MS } from "./constants.ts";
 import { TaskLedger } from "./ledger.ts";
+import { processOwner } from "./owner.ts";
 import { outputBytes, readTail } from "./output.ts";
 import { ledgerPathForSession, outputPathForTask } from "./paths.ts";
 import { TaskRegistry, type TaskFilter } from "./registry.ts";
@@ -85,6 +86,7 @@ export class TaskRunner {
 	#defaultTimeoutMs: number | null;
 	/** 软预估到点的防抖宽限（生产 EXTENSION_GRACE_MS，测试注入 0）。 */
 	#extensionGraceMs: number;
+	#owner: string;
 
 	/** 测试注入（构造期禁副作用：pi 扩展顶层不能写盘）。 */
 	constructor(
@@ -101,6 +103,8 @@ export class TaskRunner {
 			/** 软预估到点的防抖宽限 ms（缺省 EXTENSION_GRACE_MS = 3s；测试注入 0）。
 			 *  宽限内 exit → 正常完成结算，不发延长唤醒；宽限结束仍活着才延长。 */
 			extensionGraceMs?: number;
+			/** 本进程身份（缺省 processOwner()）。仅测试注入：同进程内模拟「另一个 pi 进程」。 */
+			owner?: string;
 		} = {},
 	) {
 		this.#ledger = options.ledger ?? null;
@@ -109,6 +113,7 @@ export class TaskRunner {
 		this.#onExtended = options.onExtended;
 		this.#defaultTimeoutMs = options.defaultTimeoutMs ?? null;
 		this.#extensionGraceMs = options.extensionGraceMs ?? EXTENSION_GRACE_MS;
+		this.#owner = options.owner ?? processOwner();
 	}
 
 	get sessionFile(): string | null {
@@ -134,13 +139,24 @@ export class TaskRunner {
 		this.#sessionFile = sessionFile;
 		if (!this.#ledger) this.#ledger = new TaskLedger(ledgerPathForSession(sessionFile));
 		this.#ledger.load();
+		const self = this.#owner;
 		for (const snap of this.#ledger.replay()) {
 			// carrier 过滤（决策 #22）：同一张流水上还有子代理行（taskId = sub:*），
 			// 它们归 pf-subagents 记账，不进 shell registry ——否则模型 bash_bg_task
 			// 会看到一堆空命令幽灵任务。
 			if (snap.carrier !== "shell") continue;
-			// 重放出来的 running 是「上一进程留下的待裁决」：保持 running，等 PF 探活
-			// 判 lost。扩展自己不判——它没有可信的 pid 存活视图。
+			// 归属裁决（2026-12-21 会话 01a296d4）：running 行带 owner 且不是本进程 →
+			// 直接 lost。真机：两个 PF 实例同开一个会话，B 侧 restore 了 A 侧 spawn 的
+			// 任务，exit 只送到 A；B 那份副本永远 running，轮首快照把 1789s 的死任务
+			// 列给模型，模型去读输出撞闸 terminate 后再无人唤醒（用户手打「继续」）。
+			// 不探活 pid：Windows 取进程创建时刻要走 PowerShell（~1s/行），而且 pid
+			// 复用挡不住；owner 身份是零成本的事实。无 owner 的旧行保持 running
+			// 交给 PF 探活（向后兼容）。
+			if (snap.status === "running" && snap.owner !== undefined && snap.owner !== self) {
+				snap.status = "lost";
+				snap.endedAt = Date.now();
+				this.#ledger?.appendSettled(snap);
+			}
 			this.registry.restore(snap);
 		}
 	}
@@ -167,6 +183,7 @@ export class TaskRunner {
 			outputPath,
 			// 只记显式声明（缺省走默认锅盖）：结算文案只对「撞上自己设的上限」点明。
 			timeoutMs: options.timeoutMs,
+			owner: this.#owner,
 		});
 		this.#children.set(taskId, handle.child);
 		this.#startedMono.set(taskId, monotonicMs());

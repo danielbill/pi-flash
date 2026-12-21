@@ -47,6 +47,9 @@ export interface TaskSnapshot {
 	 *  快照行首时钟也用它（`[127/600s]`，而不是 `[127/120s]` 这种超了却没死） */
 	capMs?: number;
 	outputPath: string;
+	/** 归属的 pi 进程身份（owner.ts）：另一个 pi 进程重放到本行时据此判 lost
+	 *  （2026-12-21）；缺省 = 旧台账行，交给 PF 探活。 */
+	owner?: string;
 	outputBytes: number;
 	/** 通知已认领（CAS）；结算后由 index.ts 发 pi 原生 custom message，v1 仅内存位。 */
 	notified: boolean;

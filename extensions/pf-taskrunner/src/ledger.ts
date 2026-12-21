@@ -32,6 +32,8 @@ export type LedgerRow =
 			pid?: number;
 			startedAt: number;
 			outputPath: string;
+			/** 归属的 pi 进程身份（owner.ts）：另一个 pi 进程重放到本行时据此判 lost。 */
+			owner?: string;
 			/** carrier = "subagent" 专属（决策 #22）：活性索引，不落 prompt 文本。 */
 			childId?: string;
 			childSessionFile?: string;
@@ -153,6 +155,7 @@ export class TaskLedger {
 			pid: snap.pid,
 			startedAt: snap.startedAt,
 			outputPath: snap.outputPath,
+			owner: snap.owner,
 		});
 	}
 
@@ -223,6 +226,7 @@ export class TaskLedger {
 					pid: row.pid,
 					startedAt: row.startedAt,
 					outputPath: row.outputPath,
+					owner: row.owner,
 					outputBytes: 0,
 					notified: false,
 				});

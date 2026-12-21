@@ -152,7 +152,10 @@ test("新进程重放台账：历史终态回到 registry，运行的保持 runn
 			return !!now && isTerminalStatus(now.status);
 		});
 
-		// 手工造一条「上一进程遗留 running」的 started 行
+		// 手工造两条「别人家 pi 进程遗留 running」的 started 行：一条带 owner（新版
+		// 写手），一条不带（旧台账）。本进程重放时：带 owner 且不是自己 → lost 并补
+		// settled 收口行；不带 owner → 保持 running 交给 PF 探活（向后兼容）。
+		const now = Date.now();
 		first.ledger?.appendStarted({
 			taskId: "task_orphan",
 			carrier: "shell",
@@ -161,8 +164,22 @@ test("新进程重放台账：历史终态回到 registry，运行的保持 runn
 			cwd: dir,
 			shell: "bash",
 			pid: 999_999,
-			startedAt: Date.now(),
+			startedAt: now,
 			outputPath: join(dir, "orphan.out"),
+			owner: "424242:1",
+			outputBytes: 0,
+			notified: false,
+		});
+		first.ledger?.appendStarted({
+			taskId: "task_legacy",
+			carrier: "shell",
+			status: "running",
+			command: "sleep 999",
+			cwd: dir,
+			shell: "bash",
+			pid: 999_998,
+			startedAt: now,
+			outputPath: join(dir, "legacy.out"),
 			outputBytes: 0,
 			notified: false,
 		});
@@ -170,8 +187,45 @@ test("新进程重放台账：历史终态回到 registry，运行的保持 runn
 		const second = new TaskRunner();
 		second.ensureSession(join(dir, "sess.jsonl"));
 		assert.equal(second.get(snap.taskId)?.status, "completed", "历史终态从台账重建");
-		assert.equal(second.get("task_orphan")?.status, "running", "遗留 running 不自己判 lost");
-		assert.equal(second.registry.size, 2);
+		assert.equal(second.get("task_orphan")?.status, "lost", "别人家进程的 running 行重放即 lost");
+		assert.equal(second.registry.running().some((t) => t.taskId === "task_orphan"), false, "lost 不进 running 集合");
+		assert.equal(second.get("task_legacy")?.status, "running", "无 owner 的旧台账行保持 running，交给 PF 探活");
+		assert.equal(second.registry.size, 3);
+		// lost 补了 settled 收口行：再重放一次也是终态，不再反复判
+		const third = new TaskRunner();
+		third.ensureSession(join(dir, "sess.jsonl"));
+		assert.equal(third.get("task_orphan")?.status, "lost");
+	} finally {
+		cleanup();
+	}
+});
+
+test("双实例同开一个会话（2026-12-21 会话 01a296d4）：B 重放 A 在跑的任务即 lost，A 结算后 B 不残留幽灵", async () => {
+	const { dir, cleanup } = makeTmpDir();
+	try {
+		// 同进程内模拟两个 pi 进程：A 起任务，B 以不同 owner 打开同一会话
+		const a = runnerFor(dir);
+		const snap = a.start({ command: nodeDelayedEcho("late", 1500), cwd: dir });
+		assert.ok(snap.owner, "新任务带 owner 身份");
+
+		// A 的任务还在跑时，B（另一个 pi 进程）打开同一会话：重放台账
+		const b = new TaskRunner({ owner: "424242:1" });
+		b.ensureSession(join(dir, "sess.jsonl"));
+		assert.equal(b.get(snap.taskId)?.status, "lost", "B 看到的 A 家任务 = lost，不是 running");
+		assert.equal(b.registry.runningCount(), 0, "B 的 <running_tasks> 不会列出它");
+
+		// A 侧照常收 exit 结算；B 那份不依赖 A 的 exit 事件
+		await waitFor(() => {
+			const now = a.get(snap.taskId);
+			return !!now && isTerminalStatus(now.status);
+		});
+		assert.equal(a.get(snap.taskId)?.status, "completed", "A 自己的任务正常结算");
+		assert.equal(b.get(snap.taskId)?.status, "lost", "B 侧仍是 lost（终态冻结，不被 A 的 settled 改写）");
+
+		// A 结算后落了 completed 行，但 B 的 lost 行在前：再开一个 C，重放以最后一条为准
+		const c = new TaskRunner();
+		c.ensureSession(join(dir, "sess.jsonl"));
+		assert.ok(isTerminalStatus(c.get(snap.taskId)?.status), "C 重放：A 的任务已是终态");
 	} finally {
 		cleanup();
 	}

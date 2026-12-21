@@ -112,7 +112,10 @@ Rust 侧对应 `pi_link::paths::agent_task_ledger_path` / `agent_task_output_dir
    message 只给模型读，PF 三路径过滤不渲染（2026-11-29 二改：不在会话
    渲染层写任何自定义元素）。
 3. **崩溃不假装收尾**：pi 被 SIGKILL 时 `session_shutdown` 不会触发，台账留下
-   `started` 待裁决；PF 侧用 pid 探活判 `lost`。正常退出（`reason=quit`）才全杀。
+   `started` 待裁决。**归属裁决（2026-12-21）**：`started` 行记 `owner`（本 pi
+   进程 `pid:bootMs`，`owner.ts`），重放时 running 行的 owner 不是本进程 → 直接
+   `lost` 并补 settled 收口行。覆盖双实例同开一会话、pi 重启；无 owner 的旧行
+   保持 running 交 PF pid 探活（向后兼容）。正常退出（`reason=quit`）才全杀。
 
 ## 开关与分发
 

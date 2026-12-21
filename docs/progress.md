@@ -878,6 +878,12 @@
 
 - **拍板**：用户追问「输出为空为什么不告诉 agent”；采纳建议：结算回执无 tail 时补 `(no output)`，超时延长唤醒补 `(no output so far)`。
 - **落地**：`notify.ts` 两个 content 的 tailBlock 在 outputPath 存在且 tail 为 null 时输出上述行；测试断言同步；095-2 决策 #32。
+
+## 2026-12-21 fix(pf-taskrunner)：running 行归属裁决（双实例幽灵任务）
+
+- **真机**：两个 PF 实例同开一个会话，B 侧重放了 A 侧 spawn 的 cargo check，exit 只送到 A；B 那份副本永远 running，轮首快照把 1789s 死任务列给模型，模型读输出撞闸 terminate 后无人唤醒，用户手打「继续」。
+- **拍板**（用户）：PF 不阻止多实例，选 A——扩展侧重放时判 lost。
+- **落地**：`owner.ts`（`processOwner()` = `pid:bootMs`，单调钟反推挡 pid 复用）；`started` 行记 `owner`；`ensureSession` 重放时 owner 非空且非本进程 → `lost` + 补 settled 行。无 owner 旧行保持 running 交 PF 探活。不探活 pid（PowerShell ~1s/行、pid 复用挡不住）。`TaskRunner` 加 `owner` 选项供测试模拟另一进程。095-2 决策 #33。
 ## 2026-12-20 fix(messages)：限速一轮 4 条错误卡收敛为 1 条 + 瞬时错误降档黄字
 
 - **拍板**：用户报两问——①限速/长访问失败提示从黄色变红色（记忆里是黄字倒计时）；②一轮连回 4 条错误回复，出错回 1 条就够。
