@@ -72,9 +72,9 @@ pub(super) const TABLE: &[(&str, &str, &str, &str)] = &[
     ("settings.keep_awake_title", "防休眠", "防休眠", "Keep awake"),
     (
         "settings.keep_awake_hint",
-        "pi-flash 运行期间阻止系统闲置休眠（不防合盖/手动睡眠）",
-        "pi-flash 執行期間阻止系統閒置休眠（不防不了合蓋/手動睡眠）",
-        "Prevent idle sleep while pi-flash is running (lid close / manual sleep still applies)",
+        "pi-flash 运行期间阻止系统闲置休眠（不防合盖/手动睡眠；电池下系统最多放行 5 分钟）",
+        "pi-flash 執行期間阻止系統閒置休眠（防不了合蓋/手動睡眠；電池下系統最多放行 5 分鐘）",
+        "Prevent idle sleep while pi-flash is running (lid close / manual sleep still applies; on battery Windows lifts the hold after ~5 min)",
     ),
     ("settings.load_time_window", "加载时间窗口", "載入時間範圍", "Load time window"),
     ("settings.load_window_hint", "加载最近几天内活跃的会话", "載入最近幾天內活躍的會話", "Load sessions active within the window"),

@@ -361,3 +361,19 @@ trash（Windows 回收站删除）必须**只在 `background_spawn` 线程池线
 panic 真实位置毁掉（删会话两连崩只看到 `panic in a function that cannot unwind`，
 靠 CrashDumps + pdbtool 从栈内存反推）——write_crash_log 文件名已加进程内 seq。
 dump 定位手法见 buglist 2026-11-30 条（python minidump 扫栈 + pdb crate 解 RVA）。
+
+## 防休眠单次调用守不住：Modern Standby 会静默掊请求（2026-12-21 实锤）
+
+`SetThreadExecutionState(ES_CONTINUOUS|ES_SYSTEM_REQUIRED)` 单次挂住**不够**：Modern Standby
+（S0）机器上 OS 会在睡眠/电源切换时丢弃已持有的执行状态请求——微软文档明文规定电池下
+睡眠定时器到期 5 分钟后强制清除。实测：8:31 进待机流程（进程还活着、网络通、查询成功），
+8:36 整 5 分钟后被掊真睡断网；当刻前 2 秒有 Kernel-Power 105 电源切换事件（本机 8:04-8:10
+六次抖动，供电不稳）。PowerToys 同款坑 #44286（唤醒后不重申请）/ #36864（电源切换后不
+重申请），0.98 用重申请修掉。**唯一救法：常驻线程心跳重发**（keep_awake.rs 15s tick，
+意图与自身应用态不同才切换，off 清本线程残留）。
+
+排查工具链：`powercfg /a` 看待机模型（S0 断网型本本：进待机=断网，连接待机不支持）；
+`powercfg /q SCHEME_CURRENT SUB_SLEEP` 看睡眠超时；Kernel-Power 506/507 = 进/出新式待
+机、105 = 电源源切换；管理员 `powercfg /requests` 看进程请求是否在场（非管理员看不到，
+sleepstudy 同）。ES_SYSTEM_REQUIRED 设计上防不了合盖/手动睡眠；事件驱动后舆 Usage 类扩
+展还各有 5min 缓存 + 30s 退避，唤醒撞上网络重连空窗会 stale 几分钟——别当 PF bug 查。
