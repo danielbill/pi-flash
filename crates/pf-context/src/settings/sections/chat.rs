@@ -32,10 +32,6 @@ pub struct Chat {
     /// 023 文件树 git 标识（默认关 = 清爽目录树）
     #[serde(skip_serializing_if = "Option::is_none")]
     pub git_markers: Option<bool>,
-    /// 中间发言不折叠（默认关 = pi-web parity：中间发言随「工作详情」一并
-    /// 折叠；开 = 组只收思考/工具，中间发言外提常显）
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub unfold_speech: Option<bool>,
 }
 
 impl Section for Chat {
@@ -56,13 +52,11 @@ impl Section for Chat {
             .map(str::to_string);
         let show_thinking = map.get("show_thinking").and_then(|v| v.as_bool());
         let git_markers = map.get("git_markers").and_then(|v| v.as_bool());
-        let unfold_speech = map.get("unfold_speech").and_then(|v| v.as_bool());
         if content_width.is_none()
             && md_live_preview.is_none()
             && send_mode.is_none()
             && show_thinking.is_none()
             && git_markers.is_none()
-            && unfold_speech.is_none()
         {
             return None;
         }
@@ -72,7 +66,6 @@ impl Section for Chat {
             send_mode,
             show_thinking,
             git_markers,
-            unfold_speech,
         })
     }
 
@@ -99,9 +92,5 @@ impl Section for Chat {
             self.show_thinking.map(serde_json::Value::from),
         );
         insert("git_markers", self.git_markers.map(serde_json::Value::from));
-        insert(
-            "unfold_speech",
-            self.unfold_speech.map(serde_json::Value::from),
-        );
     }
 }

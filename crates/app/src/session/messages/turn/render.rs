@@ -130,9 +130,10 @@ pub(crate) fn render_assistant_turn(
     let default_open = is_working || !has_final_answer;
     let open = collapsed.get(&key).copied().unwrap_or(default_open);
 
-    // 新算法开关（试验）：开 = 「工作详情」只收过程块（thinking/toolCall/image），
-    // 中间发言（text）外提常显；关（默认）= pi-web parity，text 一并入组。
-    let unfold_speech = crate::services::workspace::unfold_speech();
+    // 新算法旗标（内部 dev-flag，非用户设置；默认开 = 「工作详情」只收过程块
+    // （thinking/toolCall/image），中间发言（text）外提常显；关 = pi-web parity，
+    // text 一并入组。比对/回滚：PI_FLASH_UNFOLD_SPEECH=0 或 dev-flags.json）。
+    let unfold_speech = crate::services::workspace::dev_flag_enabled("unfold_speech");
     // 组内块判定：unfold 时 text 外提，不计数不建元素（组体同口径）
     let in_group =
         |b: &Block| block_displayable(b) && !(unfold_speech && matches!(b, Block::Text { .. }));
@@ -483,9 +484,14 @@ fn count_group_items(
     (n_views, n_tools)
 }
 
+/// 外提发言的最短字数（用户定夺 2026-12-21）：拼接后短于 30 字的中间发言
+/// = 过程自语（如“等通知即可，不再轮询。”），不外提。
+const SPEECH_MIN_CHARS: usize = 30;
+
 /// 新算法（unfold_speech）：外提的中间发言段——组范围（含最终消息回答段
 /// 之前的前置块）内的全部非空 text，按消息顺序常显（模型名行 + text 块）；
-/// 调用点挂在折叠组之后、最终回答之前。
+/// 调用点挂在折叠组之后、最终回答之前。短于 [`SPEECH_MIN_CHARS`] 的发言
+/// （按消息聚合计字）视为过程自语，整条不过滤不外提。
 #[allow(clippy::too_many_arguments)]
 fn speech_section(
     turn: &[&Msg],
@@ -512,6 +518,18 @@ fn speech_section(
             .filter(|b| matches!(b, Block::Text { .. }) && block_displayable(b))
             .collect();
         if texts.is_empty() {
+            continue;
+        }
+        // 30 字门槛：按消息聚合计字（全部 text 块拼接后），短发言 = 过程
+        // 自语，整条不外提——避免同消息碎片单独漏出，也避免空模型名行
+        let speech_chars: usize = texts
+            .iter()
+            .map(|b| match b {
+                Block::Text { text, .. } => text.trim().chars().count(),
+                _ => 0,
+            })
+            .sum();
+        if speech_chars < SPEECH_MIN_CHARS {
             continue;
         }
         let mut item = div().mb(px(16.)).flex().flex_col().gap(px(8.));

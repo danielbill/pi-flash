@@ -10,8 +10,9 @@
 //! - 键名 = 模块名 snake_case，注册在 [`KNOWN`]（后续模块在此加键即接入）；
 //! - 值 bool，缺省 = [`default_for`] 默认值（subagents 默认开 044-0；
 //!   auto_tasks 默认开 046 / 0.6.0，taskrunner 默认开 095-1 / 0.8.0；
-//!   multiplex_pool 默认开 2026-12-03（048 全量切换真正落地）；其余
-//!   发版排除语义默认关）；
+//!   multiplex_pool 默认开 2026-12-03（048 全量切换真正落地）；unfold_speech
+//!   默认开 2026-12-21（工作详情折叠新算法：中间发言外提常显，比对新算法
+//!   前 = PI_FLASH_UNFOLD_SPEECH=0）；其余发版排除语义默认关）；
 //! - 环境变量覆盖最高优先：`PI_FLASH_<键大写>`，`1`/`true` 强开、`0`/`false`
 //!   强关（如 `subagents` → `PI_FLASH_SUBAGENTS`）；
 //! - 本模块**不缓存**（调用频率 = spawn 级）；app 渲染侧用
@@ -28,6 +29,7 @@ pub const KNOWN: &[&str] = &[
     "session_auto_clean",
     "multiplex_pool",
     "pool_prewarm",
+    "unfold_speech",
 ];
 
 /// 键默认值（044-0 拍板 subagents 默认开——发布包子代理可见；046 任务管理
@@ -50,6 +52,7 @@ pub(crate) fn default_for(key: &str) -> bool {
         || key == "taskrunner"
         || key == "multiplex_pool"
         || key == "pool_prewarm"
+        || key == "unfold_speech"
         || (key == "session_auto_clean" && !cfg!(debug_assertions))
 }
 
