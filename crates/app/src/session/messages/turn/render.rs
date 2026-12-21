@@ -225,8 +225,8 @@ pub(crate) fn render_assistant_turn(
         }
     }
 
-    // 大段发言贴出：最终回答 < 50 字时，组内 text（含最终消息回答段之前的
-    // 前置块）按消息聚合计字，取 > 50 字最长的一条与最终回答合成同一段文本
+    // 大段发言贴出：最终回答 < 100 字时，组内 text（含最终消息回答段之前的
+    // 前置块）按消息聚合计字，取 > 100 字最长的一条与最终回答合成同一段文本
     // （用户定稿 2026-12-21：模型名只出一次，发言段在前、回答在后，空行回行
     // 即可；回答够长则不带，组本身结构不动）
     let speeches = speech_blocks(turn, turn_ixs, final_pos, answer_start, weak, collapsed, t);
@@ -499,8 +499,8 @@ fn count_group_items(
     (n_views, n_tools)
 }
 
-/// 大段发言贴出段：选哪条见 [`pick_speech`]（turn/mod.rs：回答 < 50 字才带，
-/// 带 > 50 字最长的一条）；这里只负责把该消息组范围内的 text 块渲染成
+/// 大段发言贴出段：选哪条见 [`pick_speech`]（turn/mod.rs：回答 < 100 字才带，
+/// 带 > 100 字最长的一条）；这里只负责把该消息组范围内的 text 块渲染成
 /// 元素（不带模型名行——与最终回答共用一个模型名，见 render_assistant_turn
 /// 轮末整形）；组本身结构不动。
 fn speech_blocks(

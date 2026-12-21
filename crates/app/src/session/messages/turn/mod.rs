@@ -42,9 +42,9 @@ fn msg_has_answer(m: &Msg) -> bool {
 }
 
 /// 最终回答字数低于此值 = 回答太短，要从过程里补一条长发言（用户 2026-12-21）
-const SHORT_ANSWER_CHARS: usize = 50;
+const SHORT_ANSWER_CHARS: usize = 100;
 /// 过程发言参选门槛：字数须**大于**此值
-const SPEECH_MIN_CHARS: usize = 50;
+const SPEECH_MIN_CHARS: usize = 100;
 
 /// text 块字数（trim 后 chars 计数；只算非空 text 块，thinking / 工具不计）
 fn text_chars<'a>(blocks: impl IntoIterator<Item = &'a Block>) -> usize {
@@ -270,25 +270,27 @@ mod speech_tests {
         pick_speech(&turn, final_pos, answer_start)
     }
 
-    const LONG: &str = "风评最高的2代=机制最厚的2代——想找为什么这代最耐玩的答案，就在转职树和兵种数值那套骨架里，对你设计魔法使升级体系是最直接的参照。";
+    fn w(n: usize) -> String {
+        "字".repeat(n)
+    }
     const SHORT_ANSWER: &str = "归档完成。收尾：简短确认，提示挂着的事。不用太多废话。";
 
     #[test]
     fn long_answer_brings_no_speech() {
-        // 回答 ≥ 50 字：过程再长也不带
+        // 回答 ≥ 100 字：过程再长也不带
         let m = vec![
-            assistant(vec![text(LONG)]),
-            assistant(vec![text(&"字".repeat(50))]),
+            assistant(vec![text(&w(120))]),
+            assistant(vec![text(&w(100))]),
         ];
         assert_eq!(pick(m), None);
     }
 
     #[test]
     fn short_answer_picks_longest_speech() {
-        // 回答 < 50 字：带 > 50 字里最长的那条
+        // 回答 < 100 字：带 > 100 字里最长的那条
         let m = vec![
-            assistant(vec![text(&"字".repeat(51))]),
-            assistant(vec![text(LONG)]),
+            assistant(vec![text(&w(101))]),
+            assistant(vec![text(&w(150))]),
             assistant(vec![text(SHORT_ANSWER)]),
         ];
         assert_eq!(pick(m), Some(1));
@@ -296,31 +298,31 @@ mod speech_tests {
 
     #[test]
     fn speech_must_exceed_50() {
-        // 恰好 50 字不参选；全不达标则不带
+        // 恰好 100 字不参选；全不达标则不带
         let m = vec![
-            assistant(vec![text(&"字".repeat(50))]),
+            assistant(vec![text(&w(50))]),
             assistant(vec![text(SHORT_ANSWER)]),
         ];
         assert_eq!(pick(m), None);
-        // 51 字达标
+        // 101 字达标
         let m = vec![
-            assistant(vec![text(&"字".repeat(51))]),
+            assistant(vec![text(&w(101))]),
             assistant(vec![text(SHORT_ANSWER)]),
         ];
         assert_eq!(pick(m), Some(0));
     }
 
     #[test]
-    fn answer_exactly_50_is_not_short() {
+    fn answer_exactly_100_is_not_short() {
         let m = vec![
-            assistant(vec![text(LONG)]),
-            assistant(vec![text(&"字".repeat(50))]),
+            assistant(vec![text(&w(120))]),
+            assistant(vec![text(&w(100))]),
         ];
         assert_eq!(pick(m), None);
-        // 49 字算短
+        // 99 字算短
         let m = vec![
-            assistant(vec![text(LONG)]),
-            assistant(vec![text(&"字".repeat(49))]),
+            assistant(vec![text(&w(120))]),
+            assistant(vec![text(&w(99))]),
         ];
         assert_eq!(pick(m), Some(0));
     }
@@ -328,15 +330,15 @@ mod speech_tests {
     #[test]
     fn pre_answer_text_in_final_msg_counts() {
         // 最终消息里工具调用之前的 text 也算过程发言，不混进回答字数
-        let m = vec![assistant(vec![text(LONG), tool(), text(SHORT_ANSWER)])];
+        let m = vec![assistant(vec![text(&w(120)), tool(), text(SHORT_ANSWER)])];
         assert_eq!(pick(m), Some(0));
     }
 
     #[test]
     fn tie_takes_first() {
         let m = vec![
-            assistant(vec![text(LONG)]),
-            assistant(vec![text(LONG)]),
+            assistant(vec![text(&w(120))]),
+            assistant(vec![text(&w(120))]),
             assistant(vec![text(SHORT_ANSWER)]),
         ];
         assert_eq!(pick(m), Some(0));
@@ -345,7 +347,7 @@ mod speech_tests {
     #[test]
     fn user_messages_skipped() {
         // 用户消息的 text 不参选（不会发生——final_pos 之前只有 assistant——但保险）
-        let mut u = assistant(vec![text(LONG)]);
+        let mut u = assistant(vec![text(&w(120))]);
         u.role = Role::User;
         let m = vec![u, assistant(vec![text(SHORT_ANSWER)])];
         assert_eq!(pick(m), None);
