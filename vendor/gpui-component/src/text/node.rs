@@ -7,8 +7,8 @@ use std::{
 use gpui::{
     black, div, img, prelude::FluentBuilder as _, px, relative, rems, AnyElement, App,
     DefiniteLength, Div, ElementId, FontStyle, FontWeight, Half, HighlightStyle,
-    InteractiveElement as _, IntoElement, Length, ObjectFit, ParentElement, Pixels, SharedString,
-    SharedUri, StatefulInteractiveElement, Styled, StyledImage as _, TextRun, Window,
+    InteractiveElement as _, IntoElement, Length, ObjectFit, ParentElement, Pixels, ScrollHandle,
+    SharedString, SharedUri, StatefulInteractiveElement, Styled, StyledImage as _, TextRun, Window,
 };
 use markdown::mdast;
 use ropey::Rope;
@@ -16,6 +16,7 @@ use ropey::Rope;
 use crate::{
     h_flex,
     highlighter::{HighlightTheme, SyntaxHighlighter},
+    scroll::Scrollbar,
     text::inline::{Inline, InlineState},
     tooltip::Tooltip,
     v_flex, ActiveTheme as _, Icon, IconName, StyledExt,
@@ -470,6 +471,15 @@ pub(crate) enum Node {
         title: Option<SharedString>,
     },
     Unknown,
+}
+
+/// pi-flash patch: 表格横向滚动条的句柄对——`handle` 交给表框 `track_scroll`，
+/// `bar_state` 给 `Scrollbar::horizontal`（hover/拖拽/渐隐态）。经
+/// `window.use_keyed_state` 存进 gpui 元素状态：键同表 id（节点指针），表
+/// 元素不再渲染即随元素状态回收，不泄漏。
+struct TableScroll {
+    handle: ScrollHandle,
+    bar_state: crate::scroll::ScrollbarState,
 }
 
 impl Node {
@@ -982,13 +992,58 @@ impl Node {
         // 表框 w_full 提供：表 ≤ 容器时拉满，超出时内部滚。
         // id 用节点指针：同一条消息可含多张兄弟表，同父同 id 会让
         // Stateful 滚动状态串台
-        match item {
+        //
+        // pi-flash patch（2026-12-21）：横向滚动条。光有 overflow_x_scroll
+        // 只裁不画条——gpui 核心不画滚动条，不 track_scroll 时滚动位存在
+        // 元素私有状态里外面够不着。句柄 + ScrollbarState 经
+        // window.use_keyed_state 进 gpui 元素状态（键同表 id），表框
+        // track_scroll 交句柄，relative 外壳里挂 absolute 细条画
+        // Scrollbar::horizontal（Scrollbar 自带 Absolute+100% 布局在 0.2.2
+        // 下测不出 thumb，细条配方同 app 侧代码块）。细条挂
+        // block_mouse_except_scroll：TextView 起选是裸监听且注册在子树 paint
+        // 之后（冒泡相位先于 Scrollbar 收到 mouse-down），拖 thumb 会连带起
+        // 选——挡住身后 hitbox 的 is_hovered，TextView 的起选守卫自然拒绝；
+        // 滚轮仍放行给表框/外层列表（should_handle_scroll 不受影响）。细条
+        // 落末行下内边距 + 半行距里（bottom 2），不盖字；PF 主题
+        // ScrollbarShow::Always → 溢出即常显，不溢出零痕迹。
+        //
+        // 只有真溢出才让细条挡鼠标：放得下的表末行照常可划选（溢出与否读
+        // 上一帧 layout 写进句柄的 max_offset——只在改宽/换内容后的首帧未知，
+        // 而那时 Scrollbar 也还没算出来）。
+        let ptr = item as *const _ as usize;
+        // 行地板 = Σ列地板。gpui 的滚动范围只看**直接子元素**的布局盒
+        // （div.rs prepaint content_size = 子元素 bounds 并集）：行 w_full
+        // 只占表框宽，格子撑出行盒的部分是「裁掉」而不是「可滚」——光加
+        // 滚动条滚不动。行自己先抬到 Σ地板，表框才量得出内容宽；行内格子
+        // 再按 flex_shrink 让位到恰好填满行宽（Σ地板 ≤ 行宽恒成立，末列
+        // 不再被顶出行盒）。
+        let row_min_w = col_min_w
+            .iter()
+            .fold(px(0.), |acc, w| acc + *w);
+        let (handle, bar_state) = {
+            let state = window.use_keyed_state(("table-scroll", ptr), cx, |_, _| TableScroll {
+                handle: ScrollHandle::new(),
+                bar_state: crate::scroll::ScrollbarState::default(),
+            });
+            let state = state.read(cx);
+            (state.handle.clone(), state.bar_state.clone())
+        };
+        if std::env::var("PI_FLASH_TABLE_DIAG").is_ok() {
+            eprintln!(
+                "[table-diag] table@{ptr} bounds={:?} max_offset={:?} row_min_w={:?} cols={:?}",
+                handle.bounds(),
+                handle.max_offset(),
+                row_min_w,
+                col_min_w
+            );
+        }
+        let frame = match item {
             Node::Table(table) => div()
-                .id(("table", item as *const _ as usize))
-                .mb(rems(1.))
+                .id(("table", ptr))
                 .w_full()
                 .overflow_x_scroll()
                 .restrict_scroll_to_axis(true)
+                .track_scroll(&handle)
                 .border_1()
                 .border_color(cx.theme().border)
                 .rounded(cx.theme().radius)
@@ -1004,6 +1059,7 @@ impl Node {
                             div()
                                 .id("row")
                                 .w_full()
+                                .min_w(row_min_w)
                                 .flex()
                                 .flex_row()
                                 .children({
@@ -1073,7 +1129,36 @@ impl Node {
                 })
                 .into_any_element(),
             _ => div().into_any_element(),
-        }
+        };
+        // pi-flash patch: 横向滑块细条，**与表框同宽**——Scrollbar 自带的溢出
+        // 判断拿细条宽比内容宽，表格行宽 = 表框宽 − 边框，细条内缩任何一点都会
+        // 把「放得下」误判成溢出、画出满宽 thumb；同宽才有边框那 2px 余量。轨道是
+        // 方角，套表框圆角 + 裁剪，底角不戳出表框圆角外。只在真溢出时（读上一帧
+        // layout 写进句柄的 max_offset）挡鼠标：挡的是身后 hitbox 的 is_hovered
+        // ——TextView 起选守卫看它，细条下按下不算点到文字；滚轮照旧放行。
+        let strip = div()
+            .absolute()
+            .left(px(0.))
+            .right(px(0.))
+            .bottom(px(2.))
+            .h(px(8.))
+            .rounded(cx.theme().radius)
+            .overflow_hidden()
+            .child(Scrollbar::horizontal(&bar_state, &handle));
+        let strip: AnyElement = if handle.max_offset().width > px(0.) {
+            strip
+                .id(("table-scrollbar", ptr))
+                .block_mouse_except_scroll()
+                .into_any_element()
+        } else {
+            strip.into_any_element()
+        };
+        div()
+            .relative()
+            .w_full()
+            .mb(rems(1.))
+            .child(frame)
+            .child(strip)
     }
 
     pub(crate) fn render(

@@ -167,6 +167,7 @@ fn base_style(size: f32, line_h: f32, color: u32, weight: FontWeight) -> TextSty
 
 mod blocks;
 mod code_block;
+mod hscroll;
 
 pub(crate) use blocks::{local_img_probe, render_block};
 pub(crate) use code_block::{inline_code_box, render_code_block, render_code_block_doc};
@@ -217,6 +218,7 @@ mod runs;
 use self::cache::parse_events;
 use self::cache::{cached_blocks, literal_runs, render_oversize, stream_gate_blocks};
 pub(crate) use self::cache::{hash_bytes, hash_str, md_parse_probe};
+use self::hscroll::{h_scroll, h_scrollbar, h_scrollbar_guarded};
 pub(crate) use self::runs::highlight;
 use self::runs::{
     doc_block_margins, render_blocks, runs_element, runs_text, size_for_level, sized_text,

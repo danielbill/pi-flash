@@ -68,6 +68,33 @@ fn token_units(runs: &[Run]) -> usize {
     best.max(cur)
 }
 
+/// 表格滚动句柄键：表头 + 各行全部 run 的文本/样式/链接流式哈希（不拼大
+/// 串；同内容表共享句柄，代码块同款取舍，见 hscroll.rs）。
+fn table_hash(head: &[Vec<Run>], rows: &[Vec<Vec<Run>>]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = DefaultHasher::new();
+    let cell = |runs: &[Run], h: &mut DefaultHasher| {
+        for r in runs {
+            h.write(r.text.as_bytes());
+            std::mem::discriminant(&r.style).hash(&mut *h);
+            r.url.hash(&mut *h);
+            h.write_u8(1);
+        }
+        h.write_u8(2);
+    };
+    for c in head {
+        cell(c, &mut h);
+    }
+    h.write_u8(3);
+    for row in rows {
+        for c in row {
+            cell(c, &mut h);
+        }
+        h.write_u8(3);
+    }
+    h.finish()
+}
+
 fn render_table(head: &[Vec<Run>], rows: &[Vec<Vec<Run>>], t: &Theme) -> gpui::AnyElement {
     // 列宽 = 列内最长单元格的显示宽度（钳制 [6,44]），归一化后全表共用
     // 同一组相对宽度——跨行对齐成网格，长单元格换行（pi-web HTML 表
@@ -112,12 +139,18 @@ fn render_table(head: &[Vec<Run>], rows: &[Vec<Vec<Run>>], t: &Theme) -> gpui::A
         .map(|&u| u as f32 * BASE * 0.7 + 22.)
         .collect();
 
-    // pi-flash patch（pi-web 模式）：格子 min_w(地板) 只抬不压，行、表框
-    // 不再做任何折减/测宽——Σmin 可超过行宽，row 内容溢出由表框
-    // overflow_x_scroll 接住（pi-web .markdown-table-wrap overflow-x: auto
-    // 同款匌底），横向滚动消化，格子永不破格。竖滚穿透外层列表
-    // （restrict_scroll_to_axis），shift+wheel/触控板横滚。
+    // pi-flash patch（pi-web 模式）：格子 min_w(地板) 只抬不压，表框不做
+    // 任何折减/测宽——Σmin 超过表框时行抬到 Σmin（见 row_min_w），溢出由
+    // 表框 overflow_x_scroll 接住（pi-web .markdown-table-wrap
+    // overflow-x: auto 同款匌底），横向滚动消化，格子永不破格。竖滚穿透
+    // 外层列表（restrict_scroll_to_axis），shift+wheel/触控板横滚。
     let table_ix = md_table_slot();
+    // 行地板 = Σ列地板。gpui 的滚动范围只看**直接子元素**的布局盒（div.rs
+    // prepaint content_size = 子元素 bounds 并集）：行默认只占表框宽，格子
+    // 撑出行盒的部分是「裁掉」而非「可滚」——滚动条滚不动。行自己先抬到
+    // Σ地板，表框才量得出内容宽；行内格子再按 flex_shrink 让位到恰好填满
+    // 行宽（Σ地板 ≤ 行宽恒成立，末列不再被顶出行盒）。
+    let row_min_w = min_ws.iter().sum::<f32>();
 
     // 地板只抬不压：其余列按 flex_shrink 让位，各自地板仍受保护；
     // 格内超长仍受 relative(frac) 约束换行
@@ -157,7 +190,7 @@ fn render_table(head: &[Vec<Run>], rows: &[Vec<Vec<Run>>], t: &Theme) -> gpui::A
                 .into_any_element()
         })
         .collect();
-    let head_row = div().flex().children(head_cells);
+    let head_row = div().flex().min_w(px(row_min_w)).children(head_cells);
 
     let body_rows: Vec<gpui::AnyElement> = rows
         .iter()
@@ -165,7 +198,7 @@ fn render_table(head: &[Vec<Run>], rows: &[Vec<Vec<Run>>], t: &Theme) -> gpui::A
         .map(|(ri, row)| {
             let zebra = ri % 2 == 1;
             let is_last_row = ri == rows.len() - 1;
-            let mut line = div().flex();
+            let mut line = div().flex().min_w(px(row_min_w));
             // pi-flash patch: 按表头列数铺满（GFM 短行补空格）——网格与
             // 列线跨行对齐，短行不再只占部分宽度
             for ci in 0..n_cols {
@@ -189,18 +222,40 @@ fn render_table(head: &[Vec<Run>], rows: &[Vec<Vec<Run>>], t: &Theme) -> gpui::A
     // pi-flash patch（pi-web 模式）：表框 = w_full + overflow_x_scroll +
     // 轴限滚（唯一 id 由 TLS 序数保证，同父下多表不撞），替代原
     // overflow_hidden（矩形裁剪）+折减匌底。
+    //
+    // pi-flash patch（2026-12-21）：横向滚动条。光有 overflow_x_scroll 只
+    // 裁不画条——gpui 核心不画滚动条，滚动位存在元素私有状态里外面够不
+    // 着；必须 track_scroll 交出句柄，再在 relative 外壳里挂一条 absolute
+    // 细条（Scrollbar 自带布局在 0.2.2 下测不出 thumb，见 hscroll.rs）。
+    // 句柄按表内容哈希键控（代码块同款 TLS 表）。细条落末行下内边距 +
+    // 半行距里（bottom 2），不盖字；PF 主题 ScrollbarShow::Always → 溢出
+    // 即常显（thumb 长度 = 可见占比，一眼看出还有几列被切）。细条只在真
+    // 溢出时挡鼠标（block_mouse_except_scroll，滚轮照旧放行）。
+    let scroll = h_scroll(table_hash(head, rows));
     div()
-        .id(("md-table", table_ix))
+        .relative()
         .w_full()
         .mt(px(8.))
         .mb(px(8.))
-        .overflow_x_scroll()
-        .restrict_scroll_to_axis(true)
-        .border_1()
-        .border_color(rgb(t.border))
-        .rounded(px(7.))
-        .child(head_row)
-        .children(body_rows)
+        .child(
+            div()
+                .id(("md-table", table_ix))
+                .w_full()
+                .overflow_x_scroll()
+                .restrict_scroll_to_axis(true)
+                .track_scroll(&scroll.handle)
+                .border_1()
+                .border_color(rgb(t.border))
+                .rounded(px(7.))
+                .child(head_row)
+                .children(body_rows),
+        )
+        .child(h_scrollbar_guarded(
+            &scroll,
+            px(2.),
+            px(7.),
+            ("md-table-bar", table_ix),
+        ))
         .into_any_element()
 }
 
@@ -563,3 +618,176 @@ mod image;
 
 pub(crate) use image::local_img_probe;
 use image::render_image;
+
+#[cfg(test)]
+mod table_scroll_tests {
+    //! 宽表横向滚动条的回归锁（pi-flash-ml0d，2026-12-21）。
+    //!
+    //! 现象：表框 `overflow_x_scroll` 只裁不画条——gpui 核心不画滚动条，
+    //! 宽表末列被切、鼠标用户没条可拖。修法 = 表框 `track_scroll` 交句柄 +
+    //! relative 外壳里挂 absolute 细条 `Scrollbar::horizontal`。本测锁三件事：
+    //! ① 横向滚轮写进句柄（= 句柄真挂在表框上，Scrollbar 才会随动）；
+    //! ② 拖 thumb 写句柄（表框随动）；③ 窄表不溢出时细条零痕迹——Scrollbar
+    //! 不注册按下监听，拖不出偏移。
+    use super::*;
+    use crate::editor::markdown::MdBlock;
+    use gpui::{
+        Context, IntoElement, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+        ParentElement, Render, ScrollDelta, ScrollWheelEvent, Styled, TestAppContext,
+        VisualTestContext, Window, div, point, px,
+    };
+    use std::time::Duration;
+
+    /// 容器窄到列地板之和必超它
+    const WIDTH: f32 = 260.;
+    const WIDE_A: &str = "WispSnow-angel2-web-remake-design-remake-gdd-reference-class-stats-reference-generated-04-units-progression-balance";
+    const WIDE_B: &str = "WispSnow-angel2-web-remake-design-remake-gdd-systems-promotion-05-ai-and-difficulty-reverse-gdd-original-gdd";
+
+    struct Probe {
+        src: String,
+    }
+
+    impl Render for Probe {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().w(px(WIDTH)).child(crate::editor::markdown::render(
+                &self.src,
+                crate::appearance::theme::theme(),
+                false,
+            ))
+        }
+    }
+
+    fn table(a: &str, b: &str) -> String {
+        format!("| # | url | ok |\n|---|---|---|\n| S1 | {a} | y |\n| S2 | {b} | y |\n")
+    }
+
+    /// 测试平台窗口不会自动重绘，每次状态变化后显式重画。
+    fn paint(window: &mut VisualTestContext) {
+        window.update(|window, cx| window.draw(cx).clear());
+        window.run_until_parked();
+    }
+
+    /// 开窗并画两帧。主题滚动条模式钉成 Always（与 appearance/mod.rs 一致），
+    /// 不受系统设置影响。
+    fn open<'a>(cx: &'a mut TestAppContext, src: &str) -> &'a mut VisualTestContext {
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            gpui_component::Theme::global_mut(cx).scrollbar_show =
+                gpui_component::scroll::ScrollbarShow::Always;
+        });
+        let src = src.to_string();
+        let (_, window) = cx.add_window_view(move |_, _| Probe { src });
+        paint(window);
+        paint(window);
+        window
+    }
+
+    /// 这张表在 TLS 句柄表里的那一条（键 = 表内容哈希，与 render_table 同源）
+    fn scroll_of(src: &str) -> std::rc::Rc<crate::editor::markdown::hscroll::HScroll> {
+        let blocks = cached_blocks(src, false);
+        let Some(MdBlock::Table { head, rows }) = blocks.first() else {
+            panic!("首块应是表格");
+        };
+        h_scroll(table_hash(head, rows))
+    }
+
+    fn pt(p: (f32, f32)) -> gpui::Point<gpui::Pixels> {
+        point(px(p.0), px(p.1))
+    }
+
+    fn mouse_down(window: &mut VisualTestContext, p: (f32, f32)) {
+        window.simulate_event(MouseDownEvent {
+            button: MouseButton::Left,
+            position: pt(p),
+            modifiers: Modifiers::default(),
+            click_count: 1,
+            first_mouse: false,
+        });
+    }
+
+    fn mouse_move(window: &mut VisualTestContext, p: (f32, f32)) {
+        window.simulate_event(MouseMoveEvent {
+            position: pt(p),
+            pressed_button: Some(MouseButton::Left),
+            modifiers: Modifiers::default(),
+        });
+    }
+
+    fn mouse_up(window: &mut VisualTestContext, p: (f32, f32)) {
+        window.simulate_event(MouseUpEvent {
+            button: MouseButton::Left,
+            position: pt(p),
+            modifiers: Modifiers::default(),
+            click_count: 1,
+        });
+    }
+
+    fn wheel_x(window: &mut VisualTestContext, p: (f32, f32), dx: f32) {
+        window.simulate_mouse_move(pt(p), None, Modifiers::none());
+        window.simulate_event(ScrollWheelEvent {
+            position: pt(p),
+            delta: ScrollDelta::Pixels(point(px(dx), px(0.))),
+            ..Default::default()
+        });
+    }
+
+    /// 悬停 thumb、按下、向右拖 `dx`。Scrollbar 拖拽有 8ms 限速，拖前真睡一下。
+    fn drag_thumb(window: &mut VisualTestContext, thumb: (f32, f32), dx: f32) {
+        window.simulate_mouse_move(pt(thumb), None, Modifiers::none());
+        paint(window);
+        std::thread::sleep(Duration::from_millis(12));
+        mouse_down(window, thumb);
+        paint(window);
+        mouse_move(window, (thumb.0 + dx, thumb.1));
+        mouse_up(window, (thumb.0 + dx, thumb.1));
+    }
+
+    #[gpui::test]
+    fn wide_table_wheel_and_thumb_share_the_handle(cx: &mut TestAppContext) {
+        let src = table(WIDE_A, WIDE_B);
+        let window = open(cx, &src);
+        let scroll = scroll_of(&src);
+        let b = scroll.handle.bounds();
+        assert!(b.size.width > px(0.), "表框应已布局");
+        let max = scroll.handle.max_offset().width;
+        assert!(max > px(0.), "宽表必须横向溢出");
+
+        // ① 横向滚轮 → 句柄（没 track_scroll 的话这里仍是 0）
+        let body = (f32::from(b.left()) + 20., f32::from(b.top()) + 20.);
+        wheel_x(window, body, -60.);
+        paint(window);
+        let after_wheel = scroll.handle.offset().x;
+        assert!(
+            after_wheel < px(-30.) && after_wheel >= -max,
+            "横向滚轮应写进句柄: {after_wheel:?} / max {max:?}"
+        );
+
+        // ② 拖 thumb：先滚回左端，再从 thumb 起点向右拖
+        wheel_x(window, body, f32::from(max) + 10.);
+        paint(window);
+        assert_eq!(scroll.handle.offset().x, px(0.), "滚回左端");
+        let thumb = (f32::from(b.left()) + 30., f32::from(b.bottom()) - 6.);
+        drag_thumb(window, thumb, 80.);
+        let after_drag = scroll.handle.offset().x;
+        assert!(
+            after_drag < px(-30.) && after_drag >= -max,
+            "拖 thumb 应写句柄: {after_drag:?} / max {max:?}"
+        );
+    }
+
+    #[gpui::test]
+    fn narrow_table_has_no_live_scrollbar(cx: &mut TestAppContext) {
+        let src = table("short-a", "short-b");
+        let window = open(cx, &src);
+        let scroll = scroll_of(&src);
+        let b = scroll.handle.bounds();
+        assert_eq!(scroll.handle.max_offset().width, px(0.), "窄表不溢出");
+        let thumb = (f32::from(b.left()) + 30., f32::from(b.bottom()) - 6.);
+        drag_thumb(window, thumb, 80.);
+        assert_eq!(
+            scroll.handle.offset().x,
+            px(0.),
+            "不溢出 → 细条零痕迹，拖不动"
+        );
+    }
+}

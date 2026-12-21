@@ -1,5 +1,5 @@
-//! 代码块渲染（v54）：CodeScroll 滚动句柄线程局部表（按内容哈希键控）+
-//! 文档/气泡两版代码块（syntect 高亮、行号、复制钮）+ 行内 code 盒。
+//! 代码块渲染（v54）：文档/气泡两版代码块（syntect 高亮、行号、复制钮）+
+//! 行内 code 盒。横向滚动句柄表与滑块细条在 hscroll.rs（与表格共用）。
 //! 自 mod.rs 拆出（090 重构）；AST 类型与文本件仍在 mod.rs。
 
 use super::*;
@@ -18,41 +18,6 @@ fn push_color(
             ..Default::default()
         },
     ));
-}
-
-// ---------------------------------------------------------------------------
-// 代码块横向滚动句柄表——Zed Markdown::code_block_scroll_handles 的无状态
-// 等价物：渲染函数没有实体可挂句柄，仿 ui::vlist SCROLL_HANDLES 建线程
-// 局部表，按代码内容哈希键控（同内容块共享句柄=镜像滚动，罕见且无害）。
-// Scrollbar 拖拽写句柄偏移，track_scroll 的滚动容器每帧读同一偏移。
-// 哈希键无法枚举回收，超容量整表清空。
-// ---------------------------------------------------------------------------
-struct CodeScroll {
-    handle: gpui::ScrollHandle,
-    bar_state: gpui_component::scroll::ScrollbarState,
-}
-
-thread_local! {
-    static CODE_SCROLLS: std::cell::RefCell<
-        std::collections::HashMap<u64, std::rc::Rc<CodeScroll>>,
-    > = std::cell::RefCell::new(std::collections::HashMap::new());
-}
-
-fn code_scroll(hash: u64) -> std::rc::Rc<CodeScroll> {
-    CODE_SCROLLS.with(|cell| {
-        let mut map = cell.borrow_mut();
-        if map.len() > 256 {
-            map.clear();
-        }
-        map.entry(hash)
-            .or_insert_with(|| {
-                std::rc::Rc::new(CodeScroll {
-                    handle: gpui::ScrollHandle::new(),
-                    bar_state: gpui_component::scroll::ScrollbarState::default(),
-                })
-            })
-            .clone()
-    })
 }
 
 /// 代码块：外框圆角 7px + 头部（语言名 / 复制）+ 行号 + 高亮体（字号 =
@@ -87,7 +52,7 @@ pub(crate) fn render_code_block_doc(lang: &str, code: &str, t: &Theme) -> gpui::
         ..Default::default()
     };
     let hash = hash_str(&format!("doc\0{lang}\0{code}"));
-    let scroll = code_scroll(hash);
+    let scroll = h_scroll(hash);
     // Obsidian 阅读视图代码块 chrome：右上角复制图标钮（hover 变色），无
     // 语言标签/边框（--code-background 即底色）；预览版一直可见（聊天区版
     // 是 header 文本钮，形制不同）
@@ -142,24 +107,11 @@ pub(crate) fn render_code_block_doc(lang: &str, code: &str, t: &Theme) -> gpui::
                         .child(StyledText::new(text).with_default_highlights(&base, highlights)),
                 ),
         )
-        // 横向滑块：Scrollbar 必须套显式 absolute 细条（用户气泡/导航浮层
-        // 的既有配方）——直接挂容器用其自带 Absolute+100% 布局在 gpui 0.2.2
-        // 下测不出可见 thumb。内容不超宽时 Scrollbar 自隐藏，无需手动 gate。
         // 复制钮也画在滚动容器之后：gpui 命中测试取最后绘制者，先画的
         // absolute 钮会被后画的滚动容器吞掉点击
         .child(copy_btn)
-        .child(
-            div()
-                .absolute()
-                .left(px(3.))
-                .right(px(3.))
-                .bottom(px(3.))
-                .h(px(8.))
-                .child(gpui_component::scroll::Scrollbar::horizontal(
-                    &scroll.bar_state,
-                    &scroll.handle,
-                )),
-        )
+        // 横向滑块：细条配方见 hscroll::h_scrollbar（内容不超宽时自隐藏）
+        .child(h_scrollbar(&scroll, px(3.)))
         .into_any_element()
 }
 
@@ -276,7 +228,7 @@ pub(crate) fn render_code_block(lang: &str, code: &str, t: &Theme, streaming: bo
         ..Default::default()
     };
     let hash = hash_str(&format!("chat\0{lang}\0{code}"));
-    let scroll = code_scroll(hash);
+    let scroll = h_scroll(hash);
 
     div()
         .w_full()
@@ -320,19 +272,8 @@ pub(crate) fn render_code_block(lang: &str, code: &str, t: &Theme, streaming: bo
                             StyledText::new(text).with_default_highlights(&base, highlights),
                         )),
                 )
-                // 横向滑块：显式 absolute 细条（同 render_code_block_doc 注释）
-                .child(
-                    div()
-                        .absolute()
-                        .left(px(3.))
-                        .right(px(3.))
-                        .bottom(px(3.))
-                        .h(px(8.))
-                        .child(gpui_component::scroll::Scrollbar::horizontal(
-                            &scroll.bar_state,
-                            &scroll.handle,
-                        )),
-                ),
+                // 横向滑块：细条配方见 hscroll::h_scrollbar
+                .child(h_scrollbar(&scroll, px(3.))),
         )
 }
 
