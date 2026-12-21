@@ -226,7 +226,7 @@ pub(crate) fn render_assistant_turn(
     }
 
     // 大段发言贴出：组内 text（含最终消息回答段之前的前置块）按消息聚合
-    // 计字，≥ SPEECH_MIN_CHARS 的与最终回答合成同一段文本（用户定稿
+    // 计字，只取字数最长的一段与最终回答合成同一段文本（用户定稿
     // 2026-12-21：模型名只出一次，发言段在前、回答在后，空行回行即可；
     // 短自语不贴，组本身结构不动）
     let speeches = speech_blocks(turn, turn_ixs, final_pos, answer_start, weak, collapsed, t);
@@ -530,9 +530,11 @@ fn count_group_items(
 const SPEECH_MIN_CHARS: usize = 30;
 
 /// 大段发言贴出段：组范围（含最终消息回答段之前的前置块）内的全部
-/// 非空 text，按消息聚合计字，只贴 ≥ [`SPEECH_MIN_CHARS`] 的发言，按消息
-/// 顺序返回纯 text 块（不带模型名行——与最终回答共用一个模型名，见
-/// render_assistant_turn 轮末整形）；短自语整条不贴，组本身结构不动。
+/// 非空 text，按消息聚合计字；用户定稿 2026-12-21：**只贴字数最长的一段**
+/// （下结论的段模型会把来龙去脉讲全天然长，「现在改 X」类流水账天然短；
+/// 全贴会把汇总区变成工作日志），不足 [`SPEECH_MIN_CHARS`] 的段不参选。
+/// 返回该段的纯 text 块（不带模型名行——与最终回答共用一个模型名，见
+/// render_assistant_turn 轮末整形）；组本身结构不动。
 #[allow(clippy::too_many_arguments)]
 fn speech_blocks(
     turn: &[&Msg],
@@ -543,25 +545,26 @@ fn speech_blocks(
     collapsed: &HashMap<(usize, usize), bool>,
     t: &theme::Theme,
 ) -> Vec<gpui::AnyElement> {
-    let mut speech = Vec::new();
-    for (i, (m, &gix)) in turn.iter().zip(turn_ixs).enumerate().take(final_pos + 1) {
-        if m.role != Role::Assistant {
-            continue;
-        }
+    // 该消息组范围内的可显示 text 块（final_pos 条截到 answer_start）
+    let texts_of = |i: usize| -> Vec<&Block> {
+        let m = turn[i];
         let end = if i == final_pos {
             answer_start
         } else {
             m.blocks.len()
         };
-        let texts: Vec<&Block> = m.blocks[..end]
+        m.blocks[..end]
             .iter()
             .filter(|b| matches!(b, Block::Text { .. }) && block_displayable(b))
-            .collect();
-        if texts.is_empty() {
+            .collect()
+    };
+    // 选字数最长的一条（并列取先出现的）
+    let mut best: Option<(usize, usize)> = None;
+    for (i, m) in turn.iter().enumerate().take(final_pos + 1) {
+        if m.role != Role::Assistant {
             continue;
         }
-        // 30 字门槛：按消息聚合计字（全部 text 块拼接后），短发言 = 过程
-        // 自语，整条不外提——避免同消息碎片单独漏出，也避免空模型名行
+        let texts = texts_of(i);
         let speech_chars: usize = texts
             .iter()
             .map(|b| match b {
@@ -572,12 +575,18 @@ fn speech_blocks(
         if speech_chars < SPEECH_MIN_CHARS {
             continue;
         }
-        // 发言段与最终回答同容器 gap 8 回行，不再单独 mb 16 / 模型名行
-        for b in texts {
-            speech.push(
-                render_block(b, gix, weak, collapsed, t, false, None, m.ts).into_any_element(),
-            );
+        if best.is_none_or(|(c, _)| speech_chars > c) {
+            best = Some((speech_chars, i));
         }
     }
-    speech
+    let Some((_, i)) = best else {
+        return Vec::new();
+    };
+    let m = turn[i];
+    let gix = turn_ixs[i];
+    // 发言段与最终回答同容器 gap 8 回行，不再单独 mb 16 / 模型名行
+    texts_of(i)
+        .into_iter()
+        .map(|b| render_block(b, gix, weak, collapsed, t, false, None, m.ts).into_any_element())
+        .collect()
 }
