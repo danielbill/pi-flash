@@ -23,8 +23,14 @@
 //! 路径必须带真扩展名，目录 / 裸名一律不认。
 
 /// 从 bash 工具的 args 推断被写文件（原始 token，未解析相对路径）。
-/// tool_name 须已是 bash 类工具；args = toolCall 的 arguments JSON 串。
-pub(crate) fn bash_written_paths(tool_name: &str, args: &str) -> Vec<String> {
+/// tool_name 须已是 bash 类工具；args = toolCall 的 arguments JSON 串；
+/// cwd = 会话项目目录：命令里 `cd` 过的相对目录要拿它当底，相对写入目标
+/// 才能拼成绝对路径（用户报障 2026-12-21：cd 进子目录再写，拼到会话根打不开）。
+pub(crate) fn bash_written_paths(
+    tool_name: &str,
+    args: &str,
+    cwd: Option<&std::path::Path>,
+) -> Vec<String> {
     if !is_bash_tool_name(tool_name) {
         return Vec::new();
     }
@@ -33,7 +39,7 @@ pub(crate) fn bash_written_paths(tool_name: &str, args: &str) -> Vec<String> {
         Err(_) => return Vec::new(),
     };
     match v.get("command").and_then(|x| x.as_str()) {
-        Some(cmd) => written_from_command(cmd),
+        Some(cmd) => written_from_command(cmd, cwd),
         None => Vec::new(),
     }
 }
@@ -49,13 +55,25 @@ pub(crate) fn is_bash_tool_name(name: &str) -> bool {
 /// 不是 shell；用户报障 2026-12-21：正文里 markdown 引用块的行首 `>`
 /// 被当重定向，整句中文被当成目标文件挂到 chips 上。python heredoc 的
 /// 正文另走 [`python_written_script`]（只认 `open(路径, 'w')`）。
-pub(crate) fn written_from_command(cmd: &str) -> Vec<String> {
+/// 跨行引号串（`node -e "…"` / `python -c "…"` 多行写法）同理：串内不是
+/// shell（用户报障 2026-12-21：JS 箭头函数 `=>x.text` 被当重定向）。
+/// 命令内 `cd` 跟踪：之后（含后续行）的相对写入目标按 cd 后的目录拼
+/// 绝对；没 cd 过的相对路径原样返回，由调用方按会话 cwd 拼。
+pub(crate) fn written_from_command(cmd: &str, cwd: Option<&std::path::Path>) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
-    // (定界符, <<- 是否剥行首 tab, 是否 python 脚本)
+    let mut ctx = Ctx {
+        cur: None,
+        cwd: cwd.map(std::path::Path::to_path_buf),
+    };
+    let lines: Vec<&str> = cmd.lines().collect();
+    let mut li = 0;
+    // (定界符, <<- 是否剥行首 tab, 是否 python 脚本)；正文行
     let mut heredoc: Option<(String, bool, bool)> = None;
     let mut body: Vec<&str> = Vec::new();
-    for line in cmd.lines() {
+    while li < lines.len() {
+        let line = lines[li];
+        li += 1;
         if let Some((delim, strip_tabs, _)) = &heredoc {
             let l = if *strip_tabs {
                 line.trim_start_matches('\t')
@@ -65,7 +83,7 @@ pub(crate) fn written_from_command(cmd: &str) -> Vec<String> {
             if l.trim() == *delim {
                 if let Some((_, _, true)) = &heredoc {
                     for p in python_written_script(&body.join("\n")) {
-                        push_path(p, &mut out, &mut seen);
+                        push_path(p, &ctx, &mut out, &mut seen);
                     }
                 }
                 body.clear();
@@ -75,29 +93,198 @@ pub(crate) fn written_from_command(cmd: &str) -> Vec<String> {
             }
             continue;
         }
-        let toks = match tokenize(line) {
-            Some(t) => t,
-            // 引号不配对 / 反斜杠悬挂：整行放弃
-            None => continue,
-        };
-        if toks.is_empty() {
+        // 行尾还有未闭合的引号：串跨行，收到闭合处为止都不是 shell
+        if let Some((qs, q)) = open_quote_at(line) {
+            let head = &line[..qs];
+            let mut chunk = line[qs + 1..].to_string();
+            let mut rest: Option<&str> = None;
+            while li < lines.len() {
+                let l = lines[li];
+                li += 1;
+                match close_pos(l, q) {
+                    Some(pos) => {
+                        chunk.push('\n');
+                        chunk.push_str(&l[..pos]);
+                        rest = Some(&l[pos + 1..]);
+                        break;
+                    }
+                    None => {
+                        chunk.push('\n');
+                        chunk.push_str(l);
+                    }
+                }
+            }
+            let is_py = scan_shell_line(head, &mut heredoc, &mut ctx, &mut out, &mut seen);
+            if is_py {
+                for p in python_written_script(&chunk) {
+                    push_path(p, &ctx, &mut out, &mut seen);
+                }
+            }
+            if let Some(r) = rest.filter(|r| !r.trim().is_empty()) {
+                scan_shell_line(r, &mut heredoc, &mut ctx, &mut out, &mut seen);
+            }
             continue;
         }
-        // 本行照常扫（重定向 / 命令都在 << 之前），之后跳到定界符行
-        if let Some(h) = heredoc_start(&toks) {
-            heredoc = Some(h);
-        }
-        for seg in split_pipeline(&toks) {
-            scan_segment(&seg, &mut out, &mut seen);
-        }
+        scan_shell_line(line, &mut heredoc, &mut ctx, &mut out, &mut seen);
     }
     // 未闭合的 heredoc（流式截断 / 定界符丢失）也把已收正文扫一遍
     if let Some((_, _, true)) = &heredoc {
         for p in python_written_script(&body.join("\n")) {
-            push_path(p, &mut out, &mut seen);
+            push_path(p, &ctx, &mut out, &mut seen);
         }
     }
     out
+}
+
+/// 扫一行 shell（重定向 / 命令；遇 `<<` 开 heredoc，`cd` 更新 ctx）。返回
+/// 该行是否出现 python 命令词（供跨行引号串判断串内是否 python 脚本）。
+fn scan_shell_line(
+    line: &str,
+    heredoc: &mut Option<(String, bool, bool)>,
+    ctx: &mut Ctx,
+    out: &mut Vec<String>,
+    seen: &mut std::collections::HashSet<String>,
+) -> bool {
+    let toks = match tokenize(line) {
+        Some(t) => t,
+        // 引号不配对 / 反斜杠悬挂：整行放弃
+        None => return false,
+    };
+    if toks.is_empty() {
+        return false;
+    }
+    // 本行照常扫（重定向 / 命令都在 << 之前），之后跳到定界符行
+    if let Some(h) = heredoc_start(&toks) {
+        *heredoc = Some(h);
+    }
+    let is_py = toks.iter().any(|t| !t.quoted && is_python_word(&t.text));
+    for seg in split_pipeline(&toks) {
+        scan_segment(&seg, ctx, out, seen);
+    }
+    is_py
+}
+
+/// 写入目标的解析上下文：命令内 `cd` 过的当前目录（绝对）+ 会话 cwd。
+struct Ctx {
+    cur: Option<String>,
+    cwd: Option<std::path::PathBuf>,
+}
+
+impl Ctx {
+    /// 相对路径按 cur（没 cd 过则 cwd）拼成绝对；解析不动（没 cd 也没 cwd）
+    /// 返回 None，调用方原样保留相对路径。
+    fn resolve(&self, raw: &str) -> Option<String> {
+        if std::path::Path::new(raw).is_absolute() {
+            return Some(raw.to_string());
+        }
+        let base = self
+            .cur
+            .as_deref()
+            .map(std::path::Path::new)
+            .or(self.cwd.as_deref())?;
+        Some(clean(&base.join(raw)).to_string_lossy().to_string())
+    }
+
+    /// `cd 目标`：绝对目标直接用；相对目标接在当前目录（或 cwd）后面。
+    /// `cd` / `cd -` / `~` / `$HOME` 这类解不出的：cur 清空（回退到会话 cwd）。
+    fn cd(&mut self, target: &str) {
+        let t = target.trim();
+        if t.is_empty() || t == "-" || t.starts_with('~') || t.contains('$') {
+            self.cur = None;
+            return;
+        }
+        let p = std::path::Path::new(t);
+        self.cur = if p.is_absolute() {
+            Some(clean(p).to_string_lossy().to_string())
+        } else {
+            self.cur
+                .as_deref()
+                .map(std::path::Path::new)
+                .or(self.cwd.as_deref())
+                .map(|base| clean(&base.join(p)).to_string_lossy().to_string())
+        };
+    }
+}
+
+/// 词法归一：去掉 `.`，弹掉 `..`（不看文件系统）。`Path::components`
+/// 已把中间的 `.` 归掉，只留 `..` 要处理。
+fn clean(p: &std::path::Path) -> std::path::PathBuf {
+    use std::path::Component;
+    let mut out = std::path::PathBuf::new();
+    for c in p.components() {
+        match c {
+            Component::ParentDir => {
+                out.pop();
+            }
+            Component::CurDir => {}
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+/// 行尾是否有未闭合的引号：是则返回 (引号起始字节, 引号符)。
+/// 遵守单/双引号与反斜杠；单引号内无转义，双引号内 `\x` 跳两字节。
+fn open_quote_at(line: &str) -> Option<(usize, char)> {
+    let b = line.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'\\' => i += 2,
+            b'\'' => {
+                let s = i;
+                i += 1;
+                while i < b.len() && b[i] != b'\'' {
+                    i += 1;
+                }
+                if i >= b.len() {
+                    return Some((s, '\''));
+                }
+                i += 1;
+            }
+            b'"' => {
+                let s = i;
+                i += 1;
+                while i < b.len() && b[i] != b'"' {
+                    i += if b[i] == b'\\' && i + 1 < b.len() {
+                        2
+                    } else {
+                        1
+                    };
+                }
+                if i >= b.len() {
+                    return Some((s, '"'));
+                }
+                i += 1;
+            }
+            _ => i += 1,
+        }
+    }
+    None
+}
+
+/// 跨行引号串的闭合引号在本行的字节位置（单引号：下一个 `'`；
+/// 双引号：下一个未转义的 `"`）。没有返回 None。
+fn close_pos(l: &str, q: char) -> Option<usize> {
+    if q == '\'' {
+        return l.find('\'');
+    }
+    let b = l.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'\\' => i += 2,
+            b'"' => return Some(i),
+            _ => i += 1,
+        }
+    }
+    None
+}
+
+/// 词是否 python 命令名（python / python3.x / py，含路径前缀）。
+fn is_python_word(s: &str) -> bool {
+    let base = s.rsplit(['/', '\\']).next().unwrap_or(s);
+    base.starts_with("python") || base == "py"
 }
 
 /// 本行是否开启 heredoc：未加引号的 `<<` / `<<-` token，后跟定界符
@@ -117,17 +304,24 @@ fn heredoc_start(toks: &[Token]) -> Option<(String, bool, bool)> {
         let cmd = toks[..i]
             .iter()
             .rev()
-            .find(|t| !t.text.starts_with('-'))
+            .find(|t| {
+                !t.text.starts_with('-')
+                    && !matches!(t.text.as_str(), "&&" | "||" | "|" | ";" | "&")
+            })
             .map(|t| t.text.as_str())
             .unwrap_or("");
-        let base = cmd.rsplit(['/', '\\']).next().unwrap_or("");
-        let is_py = base.starts_with("python") || base == "py";
-        return Some((delim.to_string(), strip_tabs, is_py));
+        return Some((delim.to_string(), strip_tabs, is_python_word(cmd)));
     }
     None
 }
 
-fn push_path(p: String, out: &mut Vec<String>, seen: &mut std::collections::HashSet<String>) {
+fn push_path(
+    raw: String,
+    ctx: &Ctx,
+    out: &mut Vec<String>,
+    seen: &mut std::collections::HashSet<String>,
+) {
+    let p = ctx.resolve(&raw).unwrap_or(raw);
     if seen.insert(p.clone()) {
         out.push(p);
     }
@@ -386,6 +580,7 @@ fn lookup_assign(before: &[char], name: &str) -> Option<String> {
 /// 再按命令名抓参数位。
 fn scan_segment(
     toks: &[Token],
+    ctx: &mut Ctx,
     out: &mut Vec<String>,
     seen: &mut std::collections::HashSet<String>,
 ) {
@@ -399,7 +594,7 @@ fn scan_segment(
                 || (t.len() == 3 && t[0].is_ascii_digit() && t[1] == b'>' && t[2] == b'>'));
         if is_redir && i + 1 < toks.len() {
             if let Some(p) = literal_path(&toks[i + 1].text) {
-                push_path(p, out, seen);
+                push_path(p, ctx, out, seen);
             }
         }
         i += 1;
@@ -413,22 +608,29 @@ fn scan_segment(
     let cmd_word = name.rsplit(['/', '\\']).next().unwrap_or(name);
     let args = &toks[1..];
     let non_opt = |t: &Token| !t.text.starts_with('-');
-    if cmd_word.starts_with("python") || cmd_word == "py" {
+    if is_python_word(cmd_word) {
         // `python -c "脚本"`：-c 后的脚本串按 python 扫 open(…, 'w')
         if let Some(c) = args.iter().position(|t| t.text == "-c") {
             if let Some(script) = args.get(c + 1) {
                 for p in python_written_script(&script.text) {
-                    push_path(p, out, seen);
+                    push_path(p, ctx, out, seen);
                 }
             }
         }
         return;
     }
     match cmd_word {
+        "cd" => {
+            if let Some(t) = args.iter().find(|t| non_opt(t)) {
+                ctx.cd(&t.text);
+            } else {
+                ctx.cur = None;
+            }
+        }
         "tee" => {
             for t in args.iter().filter(|t| non_opt(t)) {
                 if let Some(p) = literal_path(&t.text) {
-                    push_path(p, out, seen);
+                    push_path(p, ctx, out, seen);
                 }
             }
         }
@@ -439,14 +641,14 @@ fn scan_segment(
             let plain: Vec<&Token> = args.iter().filter(|t| non_opt(t)).collect();
             if plain.len() >= 2 && plain.iter().all(|t| literal_path(&t.text).is_some()) {
                 if let Some(p) = literal_path(&plain[plain.len() - 1].text) {
-                    push_path(p, out, seen);
+                    push_path(p, ctx, out, seen);
                 }
             }
         }
         "touch" => {
             for t in args.iter().filter(|t| non_opt(t)) {
                 if let Some(p) = literal_path(&t.text) {
-                    push_path(p, out, seen);
+                    push_path(p, ctx, out, seen);
                 }
             }
         }
@@ -460,7 +662,7 @@ fn scan_segment(
             if inplace {
                 if let Some(last) = args.iter().rev().find(|t| non_opt(t)) {
                     if let Some(p) = literal_path(&last.text) {
-                        push_path(p, out, seen);
+                        push_path(p, ctx, out, seen);
                     }
                 }
             }
@@ -702,7 +904,64 @@ mod tests {
     use super::*;
 
     fn paths(cmd: &str) -> Vec<String> {
-        written_from_command(cmd)
+        written_from_command(cmd, None)
+    }
+
+    /// clean() 在 Windows 出 `\`，期望按 `/` 写再归一
+    fn exp(s: &str) -> String {
+        s.replace('/', "\\")
+    }
+    fn exps(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| exp(s)).collect()
+    }
+
+    /// 带 cwd 的版本（验证 cd 跟踪）
+    fn paths_in(cmd: &str, cwd: &str) -> Vec<String> {
+        written_from_command(cmd, Some(std::path::Path::new(cwd)))
+    }
+
+    #[test]
+    fn cd_tracked_for_relative_writes() {
+        // 用户报障 2026-12-21：cd 进子目录再写相对路径，拼到会话根打不开
+        let cwd = "D:/my_obsidian/gitee_vault/mynotes/20观宏知微";
+        // 同行 cd && 写
+        assert_eq!(
+            paths_in("cd data && echo x > \"OpenRouter 用量.html\"", cwd),
+            exps(&["D:/my_obsidian/gitee_vault/mynotes/20观宏知微/data/OpenRouter 用量.html"])
+        );
+        // 绝对 cd + python heredoc 内相对路径
+        assert_eq!(
+            paths_in(
+                "cd \"D:/novels/主神系统\" && python << 'PYEOF'\nio.open('资料/x.md','w').write('')\nPYEOF",
+                cwd
+            ),
+            exps(&["D:/novels/主神系统/资料/x.md"])
+        );
+        // cd 持续到后续行；.. 归一
+        assert_eq!(
+            paths_in("cd D:/a/b\ncd ../c\ntouch z.md\necho > w.md", cwd),
+            exps(&["D:/a/c/z.md", "D:/a/c/w.md"])
+        );
+        // cd 之前的相对写入按会话 cwd 拼，之后的按 cd 目录拼
+        assert_eq!(
+            paths_in("echo > before.md\ncd sub\necho > after.md", cwd),
+            exps(&[
+                "D:/my_obsidian/gitee_vault/mynotes/20观宏知微/before.md",
+                "D:/my_obsidian/gitee_vault/mynotes/20观宏知微/sub/after.md",
+            ])
+        );
+        // cd ~ / cd 不带参 / cd $HOME：解不出，回退到 cwd
+        assert_eq!(
+            paths_in("cd D:/a\ncd ~\necho > h.md\ncd\necho > n.md", cwd),
+            exps(&[
+                "D:/my_obsidian/gitee_vault/mynotes/20观宏知微/h.md",
+                "D:/my_obsidian/gitee_vault/mynotes/20观宏知微/n.md",
+            ])
+        );
+        // 没 cwd 也没 cd：相对路径原样
+        assert_eq!(paths("echo > x.md"), vec!["x.md"]);
+        // 没 cwd 但 cd 到绝对目录：仍能拼
+        assert_eq!(paths("cd D:/a && echo > x.md"), exps(&["D:/a/x.md"]));
     }
 
     #[test]
@@ -793,7 +1052,7 @@ io.open('设定/故事核.md','w').write('''# 故事核
 | 四段：①基础定位 | ②待定项 |
 ''')
 PYEOF"#;
-        assert_eq!(paths(cmd), vec!["设定/故事核.md"]);
+        assert_eq!(paths(cmd), exps(&["D:/novels/设定/故事核.md"]));
     }
 
     #[test]
@@ -809,7 +1068,10 @@ assert o in t; t=t.replace(o,n,1)
 io.open(p,'w',encoding='utf-8').write(t)
 print('ok')
 PYEOF"#;
-        assert_eq!(paths(cmd), vec!["资料/天使帝国/各代故事背景.md"]);
+        assert_eq!(
+            paths(cmd),
+            exps(&["D:/novels/资料/天使帝国/各代故事背景.md"])
+        );
     }
 
     #[test]
@@ -846,6 +1108,23 @@ for r,_,fs in os.walk('.'):
         io.open(fp,'w').write('')
 EOF"#;
         assert!(paths(cmd2).is_empty());
+    }
+
+    #[test]
+    fn multiline_quoted_script_not_shell() {
+        // 用户报障 2026-12-21（会话 01a26ed0 row 2038）：node -e "…" 多行 JS，
+        // 箭头函数 .map(x=>x.text) 的 > 被当重定向，chips 挂出 x.text
+        let cmd = "cd D:/x && node -e \"\nconst a=(m.content||[]).filter(x=>x.type==='text').map(x=>x.text).join('');\nconsole.log(a > b);\n\"";
+        assert!(paths(cmd).is_empty());
+        // python -c 多行：串内按 python 扫；闭合后同行剩余照常当 shell
+        let cmd2 =
+            "python -c \"\nimport io\nio.open('a.md','w').write('x')\n\" && echo done > log.txt\n";
+        assert_eq!(paths(cmd2), vec!["a.md", "log.txt"]);
+        let cmd3 = "node -e \"console.log(1\n> 2)\" > out.md";
+        assert_eq!(paths(cmd3), vec!["out.md"]);
+        // 单引号跨行同理；未闭合（流式截断）也吞到尾不误判
+        assert!(paths("node -e 'x=>x.text\n.y'").is_empty());
+        assert!(paths("node -e \"x=>x.text\n.y").is_empty());
     }
 
     #[test]
@@ -910,13 +1189,13 @@ EOF"#;
     #[test]
     fn bash_tool_args_entry() {
         let args = serde_json::json!({ "command": "echo a > out.md" }).to_string();
-        assert_eq!(bash_written_paths("bash", &args), vec!["out.md"]);
+        assert_eq!(bash_written_paths("bash", &args, None), vec!["out.md"]);
         // 非 bash 工具：不解析
-        assert!(bash_written_paths("write", &args).is_empty());
+        assert!(bash_written_paths("write", &args, None).is_empty());
         // 无 command：空
-        assert!(bash_written_paths("bash", "{}").is_empty());
+        assert!(bash_written_paths("bash", "{}", None).is_empty());
         // 坏 JSON：空
-        assert!(bash_written_paths("bash", "not json").is_empty());
+        assert!(bash_written_paths("bash", "not json", None).is_empty());
     }
 
     #[test]

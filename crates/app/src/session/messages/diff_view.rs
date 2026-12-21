@@ -171,7 +171,7 @@ pub(super) fn turn_written_files(turn: &[&Msg], cwd: Option<&std::path::Path>) -
             // bash：命令行字面推断（bash_written.rs），与 write/edit 同一 push
             // （去重 + cwd 解析 + 分隔符归一）；非 bash 落到下面的文件写入工具判定
             if is_bash_tool_name(name) {
-                for p in bash_written_paths(name, args) {
+                for p in bash_written_paths(name, args, cwd) {
                     push(p, &mut seen, &mut out);
                 }
                 continue;
