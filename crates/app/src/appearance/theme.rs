@@ -327,13 +327,13 @@ pub const NOCTIS_SYNTAX: Syntax = Syntax {
     property: 0xd67e5c,
     operator: 0xb2cacd,
     punct: 0xb2cacd,
-    // md：title #df769b 玫红；strong/italic/marker 官方无 fg（继承正文，单一），
-    // 按 Noctis 自家色系补：strong #e4b781 金、italic #49d6e9 青、
-    // marker #e66533 橙（官方 bold/italic 定义符即此色）
-    title: 0xdf769b,
+    // md：官方无 fg（继承正文，单一），按主题身份色当纲（同 Night Owl/Nord 配方）：
+    // title/marker = 亮青 #49d6e9（UI accent #009999 同族提亮）、strong #e4b781 金、
+    // italic #df769b 粉——与 One Dark 的红/橙系拉开，避免撞色
+    title: 0x49d6e9,
     strong: 0xe4b781,
-    italic: 0x49d6e9,
-    marker: 0xe66533,
+    italic: 0xdf769b,
+    marker: 0x49d6e9,
 };
 
 /// Monokai Pro 语法色（官方 monokai-pro/zed：keyword 红/string 黄/
