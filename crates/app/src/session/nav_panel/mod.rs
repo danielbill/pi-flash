@@ -12,8 +12,8 @@ use super::*;
 /// 轮）。当前定位段 accent
 /// 实色——选中跟随真实滚动位置（贴底 = 末段），卡片悬浮框不回写。
 /// 悬停向左弹出 500px 轮次摘要卡片列表（用户前 50 字 + agent 首条回复
-/// 前 50 字，编号 01-99）+ 36px 总结栏，点击卡片/段定位会话；内容溢出
-/// 时右缘显示滚动条。摘要数据走 runtime 缓存（v63-3）：notify_list 置
+/// 前 50 字，编号两位起步、破百自动加宽列）+ 36px 总结栏，点击卡片/段
+/// 定位会话；内容溢出时右缘显示滚动条。摘要数据走 runtime 缓存（v63-3）：notify_list 置
 /// 脏惰性重建，渲染帧零重算。
 pub(crate) mod gutter;
 pub(crate) use gutter::nav_gutter;
@@ -31,6 +31,7 @@ pub(crate) const NAV_GUTTER_W: f32 = 12.;
 /// ui(11) secondary
 pub(crate) fn nav_summary_header(
     summary: &crate::session::runtime::NavData,
+    num_w: f32,
     t: &'static crate::appearance::theme::Theme,
 ) -> gpui::AnyElement {
     use crate::ui::tokens::{icon as tok_icon, space};
@@ -56,10 +57,10 @@ pub(crate) fn nav_summary_header(
         .flex_shrink_0()
         .flex()
         .items_center()
-        // 左缘 52 = 面板 pl 10 + 卡片 px 8 + 编号列 25 + gap 9，与用户发言
-        // 正文对齐（2026-11-08 由 14 改；原仅对齐卡片文字左缘；2026-11-27
-        // 随面板两侧等宽 10px 同步 6→10，48→52）
-        .pl(px(52.))
+        // 左缘 = 面板 pl 10 + 卡片 px 8 + 编号列（num_col_w 自适应）+ gap 9，
+        // 与用户发言正文对齐（列宽原定稿 25 → 常量 52；破百轮列加宽后
+        // 随动，2026-12 三位数折行修复）
+        .pl(px(num_w + 27.))
         .pr(px(14.))
         .gap(px(space::SP5))
         .border_b_1()
@@ -83,6 +84,17 @@ pub(crate) fn nav_summary_header(
     header.into_any_element()
 }
 
+/// 轮次编号列宽：两位数时代定稿 25px（2026-11-08 由 18 经 20 两改）。
+/// 会话破百轮后 `{:02}` 产出三位数（02 是最小宽度不是上限），且编号字号
+/// 随面板字号设置缩放（ui_size）、mono 字体用户可换——固定 25px 装不下
+/// 时 gpui 对放不下的整词按字符断行，编号折成 "14"/"0" 两行穿帮。
+/// 改为按最大编号位数 × mono 数字宽（0.7em 保守估）自适应，下限 25；
+/// 用户行 / A 行 / 总结栏左缘（pl = 10+8+列宽+9）三处同源取值保对齐。
+pub(crate) fn num_col_w(total_turns: usize) -> f32 {
+    let digits = total_turns.max(1).to_string().len() as f32;
+    (digits * 0.7 * f32::from(crate::appearance::ui_size(10.)) + 2.).max(25.)
+}
+
 /// 轮次摘要卡片（v63-6 从 nav_gutter 循环抽出供 list() 按需调用）：
 /// 编号 + 用户前 50 字 + A 行 agent 摘要，A 对齐编号、正文对齐用户正文。
 /// `on` = 悬浮选中框；hover 只在 enter 置位、leave 不清——gpui 鼠标事件
@@ -92,6 +104,7 @@ pub(crate) fn nav_card(
     ti: usize,
     s: &crate::session::runtime::TurnSummary,
     on: bool,
+    num_w: f32,
     weak: &gpui::WeakEntity<Chat>,
     rt_entity: &gpui::Entity<crate::session::runtime::SessionRuntime>,
     t: &'static crate::appearance::theme::Theme,
@@ -143,8 +156,9 @@ pub(crate) fn nav_card(
                 })
                 .child(
                     div()
-                        // 轮次编号列 25px（2026-11-08 由 18 经 20 两改定稿）
-                        .w(px(25.))
+                        // 轮次编号列：两位数 25px 起步，破百轮按位数自适应
+                        //（num_col_w，防三位数在固定列宽内按字符折行）
+                        .w(px(num_w))
                         .text_right()
                         .font_family(crate::editor::markdown::MONO_FAMILY)
                         .text_size(crate::appearance::ui_size(10.))
@@ -190,7 +204,7 @@ pub(crate) fn nav_card(
                 })
                 .child(
                     div()
-                        .w(px(25.))
+                        .w(px(num_w))
                         .text_right()
                         .text_size(crate::appearance::ui_size(10.))
                         .line_height(relative(1.7))

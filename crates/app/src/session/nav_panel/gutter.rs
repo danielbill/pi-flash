@@ -10,7 +10,7 @@ use super::*;
 /// 轮）。当前定位段 accent
 /// 实色——选中跟随真实滚动位置（贴底 = 末段），卡片悬浮框不回写。
 /// 悬停向左弹出 500px 轮次摘要卡片列表（用户前 50 字 + agent 首条回复
-/// 前 50 字，编号 01-99）+ 36px 总结栏，点击卡片/段定位会话；内容溢出
+/// 前 50 字，编号两位起步、破百自动加宽列）+ 36px 总结栏，点击卡片/段定位会话；内容溢出
 /// 时右缘显示滚动条。摘要数据走 runtime 缓存（v63-3）：notify_list 置
 /// 脏惰性重建，渲染帧零重算。
 pub(crate) fn nav_gutter(
@@ -122,7 +122,9 @@ pub(crate) fn nav_gutter(
                 cx.notify();
             }));
         // 总结栏（v63-4）：「icon 数字」四组统计，装配在 nav_summary_header
-        let header = nav_summary_header(&summary, t);
+        // 编号列宽按本轮总数位数自适应（破百三位自动加宽），卡与总结栏同源
+        let num_w = super::num_col_w(summary.turns.len());
+        let header = nav_summary_header(&summary, num_w, t);
         // 卡片列表虚拟化（v63-6）：ListState 只建可视卡片（~20）而非全
         // 量（千轮会话原先是 1.2 万+ div/帧）。轮次数仅在用户新增一轮时
         // 变化（面板开着时几乎不可能），reset 重算计数
@@ -163,7 +165,7 @@ pub(crate) fn nav_gutter(
                         let on = weak_cards
                             .upgrade()
                             .is_some_and(|c| c.read(cx).layout.nav_hover_turn == Some(ix));
-                        nav_card(ix, s, on, &weak_cards, &rt_cards, t)
+                        nav_card(ix, s, on, num_w, &weak_cards, &rt_cards, t)
                     },
                 )
                 // 上下 padding 挂 list 本体（prepaint 会应用）
