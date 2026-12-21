@@ -43,8 +43,12 @@ fn msg_has_answer(m: &Msg) -> bool {
 
 /// 最终回答字数低于此值 = 回答太短，要从过程里补一条长发言（用户 2026-12-21）
 const SHORT_ANSWER_CHARS: usize = 100;
-/// 过程发言参选门槛：字数须**大于**此值
+/// 过程发言参选门槛：字数须**大于**此值（回答短时适用）
 const SPEECH_MIN_CHARS: usize = 100;
+/// 回答够长时的「或」规则：过程里单条超过此值的巨段仍贴出（用户
+/// 2026-12-21：长回答也可能是一堆操作总结，真正有用的下载说明在前面的
+/// 过程发言里，用户看不懂还得翻折叠组）
+const SPEECH_MUST_SHOW_CHARS: usize = 200;
 
 /// text 块字数（trim 后 chars 计数；只算非空 text 块，thinking / 工具不计）
 fn text_chars<'a>(blocks: impl IntoIterator<Item = &'a Block>) -> usize {
@@ -58,16 +62,19 @@ fn text_chars<'a>(blocks: impl IntoIterator<Item = &'a Block>) -> usize {
         .sum()
 }
 
-/// 组外贴出的过程发言——选哪条：最终回答（final_pos 的 `[answer_start..)`）
-/// 字数 < [`SHORT_ANSWER_CHARS`] 时，在组范围（各 assistant 消息；final_pos
-/// 条截到 answer_start，其前置 text 也算）里挑字数最长且 >
-/// [`SPEECH_MIN_CHARS`] 的一条（并列取先出现）；回答够长则一条都不带
-/// （用户 2026-12-21：短结论才需要过程长发言补上下文，长回答本身已把
-/// 来龙去脉讲全）。返回消息在 turn 里的下标。
+/// 组外贴出的过程发言——选哪条：在组范围（各 assistant 消息；final_pos
+/// 条截到 answer_start，其前置 text 也算）里挑字数最长的一条（并列取
+/// 先出现），参选门槛二选一：
+/// - 最终回答字数 < [`SHORT_ANSWER_CHARS`]（短结论）→ 发言 > [`SPEECH_MIN_CHARS`]；
+/// - 回答够长 → 发言 > [`SPEECH_MUST_SHOW_CHARS`]（或规则，回答再长也贴）。
+/// 返回消息在 turn 里的下标。
 fn pick_speech(turn: &[&Msg], final_pos: usize, answer_start: usize) -> Option<usize> {
-    if text_chars(&turn[final_pos].blocks[answer_start..]) >= SHORT_ANSWER_CHARS {
-        return None;
-    }
+    let answer_short = text_chars(&turn[final_pos].blocks[answer_start..]) < SHORT_ANSWER_CHARS;
+    let floor = if answer_short {
+        SPEECH_MIN_CHARS
+    } else {
+        SPEECH_MUST_SHOW_CHARS
+    };
     let mut best: Option<(usize, usize)> = None;
     for (i, m) in turn.iter().enumerate().take(final_pos + 1) {
         if m.role != Role::Assistant {
@@ -79,7 +86,7 @@ fn pick_speech(turn: &[&Msg], final_pos: usize, answer_start: usize) -> Option<u
             m.blocks.len()
         };
         let chars = text_chars(&m.blocks[..end]);
-        if chars <= SPEECH_MIN_CHARS {
+        if chars <= floor {
             continue;
         }
         if best.is_none_or(|(c, _)| chars > c) {
@@ -323,6 +330,34 @@ mod speech_tests {
         let m = vec![
             assistant(vec![text(&w(120))]),
             assistant(vec![text(&w(99))]),
+        ];
+        assert_eq!(pick(m), Some(0));
+    }
+
+    #[test]
+    fn long_answer_still_shows_huge_speech() {
+        // 或规则：回答够长（≥100），过程里 >200 的巨段仍贴出
+        let m = vec![
+            assistant(vec![text(&w(201))]),
+            assistant(vec![text(&w(469))]),
+        ];
+        assert_eq!(pick(m), Some(0));
+        // 恰 200 不贴
+        let m = vec![
+            assistant(vec![text(&w(200))]),
+            assistant(vec![text(&w(469))]),
+        ];
+        assert_eq!(pick(m), None);
+        // 100 < 发言 ≤ 200：长回答不贴
+        let m = vec![
+            assistant(vec![text(&w(150))]),
+            assistant(vec![text(&w(469))]),
+        ];
+        assert_eq!(pick(m), None);
+        // 但短回答下 150 会贴
+        let m = vec![
+            assistant(vec![text(&w(150))]),
+            assistant(vec![text(SHORT_ANSWER)]),
         ];
         assert_eq!(pick(m), Some(0));
     }

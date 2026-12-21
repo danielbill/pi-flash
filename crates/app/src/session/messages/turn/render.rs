@@ -122,8 +122,9 @@ pub(crate) fn render_assistant_turn(
 
     // ---- 「工作详情」组：全部 assistant 消息的 thinking/toolCall/text，最终
     // 消息只贡献 answer 连续段之前的前置块（pi-web processViews parity）。
-    // 用户定夺 2026-12-21：结构不动，只把组内大段发言（≥ SPEECH_MIN_CHARS）
-    // 在组后额外贴一份常显（speech_section）----
+    // 用户定夺 2026-12-21：结构不动，只把组内最长大段发言（门槛见
+    // pick_speech：短回答 >100 / 长回答 >200）在组后额外贴一份常显
+    // （speech_blocks）----
     // 折叠判定前置：**折叠帧一个块元素都不建**。此前组体无条件全量构建、
     // 只是最后不挂上树——巨轮（数百条 assistant）每帧照付几百次
     // render_block（内含 serde/markdown 实打实的解析工作），收起状态照样
