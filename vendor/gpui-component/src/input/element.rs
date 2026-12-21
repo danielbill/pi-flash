@@ -597,11 +597,14 @@ impl TextElement {
         window: &mut Window,
     ) -> (Pixels, usize, Pixels, Pixels) {
         let total_lines = text.lines_len();
+        // pi-flash patch（移植 zed editor.rs max_line_number_width）：位数 =
+        // 最宽行号位数，下限对齐 zed gutter.min_line_number_digits 默认 4；
+        // 旧上游按位数+1 预留且下限 5，行号区偏宽一档
         let mut line_number_len = match total_lines {
-            0..=9999 => 5,
-            10000..=99999 => 6,
-            100000..=999999 => 7,
-            _ => 8,
+            0..=9999 => 4,
+            10000..=99999 => 5,
+            100000..=999999 => 6,
+            _ => 7,
         };
 
         // pi-flash patch（083）：位数覆盖——搜索结果整个结果集取最宽行号
@@ -1137,44 +1140,38 @@ impl Element for TextElement {
         let line_numbers = if st.line_number {
             let line_number_provider = st.line_number_provider.clone();
             let mut line_numbers = vec![];
-            let other_line_runs = vec![TextRun {
-                len: line_number_len,
-                font: text_style.font(),
-                color: cx.theme().muted_foreground,
-                background_color: None,
-                underline: None,
-                strikethrough: None,
-            }];
-            let current_line_runs = vec![TextRun {
-                len: line_number_len,
-                font: text_style.font(),
-                color: cx.theme().foreground,
-                background_color: None,
-                underline: None,
-                strikethrough: None,
-            }];
-
             // build line numbers（dqjd S2：行号 = 缓冲行号，行首段显示、
             // 续行空位）
+            // pi-flash patch（移植 zed layout_line_numbers）：只 shape 数字
+            // 本体、不做空格补齐——空格补位要求空格宽=数字宽（等宽字体才
+            // 成立），文档字体为比例字体时行号参差左漂；对齐改由 paint 侧
+            // 按 shaped 宽定位（zed 同款，字体无关）。续行仍 shape 空格串
+            // 占位（不可见，不影响定位）。
             for (ix, row) in last_layout.rows.iter().enumerate() {
                 let line_no: SharedString = if row.is_row_start {
                     // pi-flash patch（083）：provider 行号（源文件行号，段内
                     // 0 基 row 由 provider 映射回文件行）；None = 内建 row+1。
-                    // 两种来源都按 gutter 位数右对齐补齐
-                    let raw: SharedString = match line_number_provider.as_ref() {
+                    match line_number_provider.as_ref() {
                         Some(p) => p(row.buffer_row),
                         None => format!("{}", row.buffer_row + 1).into(),
-                    };
-                    format!("{:>width$}", raw, width = line_number_len).into()
+                    }
                 } else {
                     " ".repeat(line_number_len).into()
                 };
 
-                let runs = if current_row == Some(ix + last_layout.visible_range.start) {
-                    &current_line_runs
+                let color = if current_row == Some(ix + last_layout.visible_range.start) {
+                    cx.theme().foreground
                 } else {
-                    &other_line_runs
+                    cx.theme().muted_foreground
                 };
+                let runs = vec![TextRun {
+                    len: line_no.len(),
+                    font: text_style.font(),
+                    color,
+                    background_color: None,
+                    underline: None,
+                    strikethrough: None,
+                }];
 
                 let mut sub_lines: SmallVec<[ShapedLine; 1]> = SmallVec::new();
                 sub_lines.push(
@@ -1461,11 +1458,17 @@ impl Element for TextElement {
                 cx.theme().editor_background(),
             ));
 
+            // pi-flash patch（移植 zed element.rs layout_line_numbers）：行
+            // 号按 shaped 宽定位、右对齐于数字区（x = origin + left_padding
+            // + 数字区宽 - 行宽）——zed origin.x = gutter_hitbox.size.width
+            // - shaped_line.width - right_padding 同式，不靠空格补位，比例
+            // 字体下右边线仍齐。数字区宽 = line_number_width - 左右 padding。
+            let digit_area_width = prepaint.last_layout.line_number_width
+                - prepaint.last_layout.gutter_left_padding
+                - prepaint.last_layout.gutter_right_padding;
+
             // Each item is the normal lines.
             for (ix, lines) in line_numbers.iter().enumerate() {
-
-                // pi-flash patch（移植）：行号右对齐于折叠符号带左侧
-                // （zed 行号 justify_end；统一位数时 = origin + left_padding）
                 let p = point(
                     input_bounds.origin.x + prepaint.last_layout.gutter_left_padding,
                     origin.y + offset_y,
@@ -1486,7 +1489,12 @@ impl Element for TextElement {
                 }
 
                 for line in lines {
-                    _ = line.paint(p, line_height, window, cx);
+                    _ = line.paint(
+                        point(p.x + digit_area_width - line.width, p.y),
+                        line_height,
+                        window,
+                        cx,
+                    );
                     offset_y += line_height;
                 }
             }
