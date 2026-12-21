@@ -246,7 +246,7 @@ pub const ONE_LIGHT_SYNTAX: Syntax = Syntax {
 pub const LATTE_SYNTAX: Syntax = Syntax {
     plain: 0x4c4f69,    // text
     comment: 0x7c7f93,  // overlay2
-    keyword: 0x8839ef,  // mauve
+    keyword: 0x5f5fab,  // 主题自选雾紫 accent（用户 Obsidian 同源，不用官方 mauve）
     string: 0x40a02b,   // green
     number: 0xfe640b,   // peach
     ty: 0xdf8e1d,       // yellow
@@ -255,11 +255,12 @@ pub const LATTE_SYNTAX: Syntax = Syntax {
     property: 0x7287fd, // lavender
     operator: 0x04a5e5, // sky
     punct: 0x7c7f93,    // overlay2
-    // md：title #d20f39 red、strong/italic #e64553 maroon、marker #179299 teal
-    title: 0xd20f39,
-    strong: 0xe64553,
-    italic: 0xe64553,
-    marker: 0x179299,
+    // md：紫系当纲（雾紫标题/淡紫粗体/mauve 斜体/淡紫列表符），
+    // 对齐主题薰衣草身份，不再用 Catppuccin 红系
+    title: 0x5f5fab,
+    strong: 0x7287fd,
+    italic: 0x8839ef,
+    marker: 0x7287fd,
 };
 
 /// Nord Dark 语法色（Zed nord 扩展：keyword nord9/string nord14/
@@ -276,12 +277,13 @@ pub const NORD_SYNTAX: Syntax = Syntax {
     property: 0x88c0d0, // nord8
     operator: 0x81a1c1, // nord9
     punct: 0xeceff4,    // nord6
-    // md：官方 json 无 title/strong/italic，按 Nord 语义取 nord8/nord6/nord9；
-    // marker 取官方 punctuation.list_marker #ECEFF4
-    title: 0x88c0d0, // nord8
-    strong: 0xeceff4,
-    italic: 0x81a1c1,
-    marker: 0xeceff4,
+    // md：官方 json 无 title/strong/italic，按 Nord 语义取：title nord8 青、
+    // strong nord13 金、italic nord7 紫、marker nord9 蓝（官方 marker #ECEFF4
+    // 近正文过灰，换成 nord9 保层次）
+    title: 0x88c0d0,  // nord8
+    strong: 0xebcb8b, // nord13
+    italic: 0xb48ead, // nord7
+    marker: 0x81a1c1, // nord9
 };
 
 /// Night Owl 语法色（官方 tokenColors：keyword 紫/string 杏/
@@ -320,12 +322,13 @@ pub const NOCTIS_SYNTAX: Syntax = Syntax {
     property: 0xd67e5c,
     operator: 0xb2cacd,
     punct: 0xb2cacd,
-    // md：title #df769b（entity.name.section/markup.heading 玫红）；
-    // strong/italic/marker 官方无 fg（继承正文 b2cacd）
+    // md：title #df769b 玫红；strong/italic/marker 官方无 fg（继承正文，单一），
+    // 按 Noctis 自家色系补：strong #e4b781 金、italic #49d6e9 青、
+    // marker #e66533 橙（官方 bold/italic 定义符即此色）
     title: 0xdf769b,
-    strong: 0xb2cacd,
-    italic: 0xb2cacd,
-    marker: 0xb2cacd,
+    strong: 0xe4b781,
+    italic: 0x49d6e9,
+    marker: 0xe66533,
 };
 
 /// Monokai Pro 语法色（官方 monokai-pro/zed：keyword 红/string 黄/
@@ -342,11 +345,12 @@ pub const MONOKAI_PRO_SYNTAX: Syntax = Syntax {
     property: 0xfcfcfa,
     operator: 0xff6188,
     punct: 0x939293,
-    // md：title #ffd866 金、strong/italic #fcfcfa 继承正文、marker #939293
+    // md：title #ffd866 金、marker #ff6188 粉；strong/italic 官方无 fg（继承
+    // 正文，单一），按 Monokai 自家色系补：strong #ab9df2 紫、italic #78dce8 青
     title: 0xffd866,
-    strong: 0xfcfcfa,
-    italic: 0xfcfcfa,
-    marker: 0x939293,
+    strong: 0xab9df2,
+    italic: 0x78dce8,
+    marker: 0xff6188,
 };
 
 /// 自研浅色主题（mist/rose/kitchen）的过渡兜底盘 = One Light 官方值
@@ -837,11 +841,16 @@ mod tests {
             for (slot, v) in slots {
                 assert!(v != 0, "{name}: syntax.{slot} missing");
             }
-            // md 标题必须明显不同于正文（编辑器 md 视图标题色，Zed title capture）
-            assert!(
-                s.title != s.plain,
-                "{name}: syntax.title must differ from plain"
-            );
+            // md 结构槽必须与正文异色（缺槽/继承正文的主题按自家色系补齐，
+            // 否则 md 文档层次单一）
+            for (slot, v) in [
+                ("title", s.title),
+                ("strong", s.strong),
+                ("italic", s.italic),
+                ("marker", s.marker),
+            ] {
+                assert!(v != s.plain, "{name}: syntax.{slot} must differ from plain");
+            }
         }
     }
 
