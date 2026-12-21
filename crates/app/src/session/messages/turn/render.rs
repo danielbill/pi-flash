@@ -397,8 +397,8 @@ pub(crate) fn render_assistant_turn(
 
 /// c24: 轮内写文件陈列卡（pi-web TurnWrittenFiles parity：由成功的
 /// write/edit/apply_patch/bash 工具调用推导，绝不扫描回复文本）。
-/// 用户定稿 2026-12-21：代码块样式（整框圆角 + 头栏，抄 markdown 代码块）
-/// 包住 chips，与聊天里 ```code``` 同一视觉语言。
+/// 用户定稿 2026-12-21：代码块样式（整框圆角，抄 markdown 代码块）包住
+/// chips，无头栏——文件 chip 自带图标，不需要标题解释。
 fn written_files_card(
     start_ix: usize,
     weak: &gpui::WeakEntity<Chat>,
@@ -407,31 +407,6 @@ fn written_files_card(
 ) -> Option<gpui::AnyElement> {
     let chips = written_files_chips(start_ix, weak, written, t)?;
     let body_bg = crate::appearance::theme::mix_rgb(t.bg, t.bg_panel, 0.92);
-    // 头栏：抄 markdown 代码块语言栏（左标题 + 右计数）
-    let header = div()
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap(px(8.))
-        .px(px(10.))
-        .py(px(5.))
-        .bg(rgb(t.bg_panel))
-        .border_b_1()
-        .border_color(rgb(t.border))
-        .text_size(px(crate::ui::tokens::fixed::MD_LANG_BAR))
-        .child(
-            div()
-                .font_family(crate::editor::markdown::MONO_FAMILY)
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(rgb(t.text_muted))
-                .child(SharedString::from(tr("messages.written_files"))),
-        )
-        .child(
-            div()
-                .font_family(crate::editor::markdown::MONO_FAMILY)
-                .text_color(rgb(t.text_dim))
-                .child(SharedString::from(written.len().to_string())),
-        );
     let card = div()
         .w_full()
         .mt(px(10.))
@@ -441,7 +416,6 @@ fn written_files_card(
         .overflow_hidden()
         .bg(rgb(body_bg))
         .shadow_xs()
-        .child(header)
         .child(div().px(px(8.)).py(px(8.)).child(chips));
     Some(card.into_any_element())
 }
