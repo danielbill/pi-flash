@@ -60,8 +60,15 @@ impl SessionRuntime {
     /// get_messages 到达后照旧整表覆盖 + leaf 修复对账（权威仍在 RPC 侧）。
     /// 守卫只认文件身份（不认 epoch：spawn 常在几 ms 内就 bump epoch，
     /// 拿 epoch 当闸门会把每次打开的第一份静默丢掉——见 load_disk_msg_count）。
+    ///
+    /// 闸门是 `rpc_projected` 而非 `messages_loaded`（2026-12-21 用户报障
+    /// 「会话都加载完了，导航条还是单独一条」）：open_session 先装尾窗预渲染
+    /// （末 256KB，大会话只带末 1~5 轮）且 tail 非空就置 messages_loaded，
+    /// 旧闸门把尾窗当「已就位」直接 return，全量只能等 get_messages——内容区
+    /// 看底部察觉不到缺，导航条段数一眼就穿帮。尾窗非空照常直出整表替换；
+    /// 用户已在尾窗上开跑（发送/流式）时磁盘快照不得覆盖。
     pub(crate) fn spawn_open_prefill(&mut self, cx: &mut Context<Self>) {
-        if self.observer || self.messages_loaded || !self.messages.is_empty() {
+        if self.observer || self.rpc_projected {
             return;
         }
         let Some(f) = self.file.clone() else { return };
@@ -89,8 +96,8 @@ impl SessionRuntime {
                 if r.file.as_deref() != Some(f.as_path()) {
                     return; // 重绑到别的文件：陈旧快照作废
                 }
-                if r.messages_loaded || !r.messages.is_empty() {
-                    return; // RPC 投影已落地：它是权威，磁盘版不覆盖
+                if r.rpc_projected || r.agent_running || !r.pending_echoes.is_empty() {
+                    return; // RPC 权威已在屏 / 用户已在尾窗上开跑：磁盘版不覆盖
                 }
                 r.messages = msgs;
                 r.custom_msgs = crate::session::messages::deduped(recs);

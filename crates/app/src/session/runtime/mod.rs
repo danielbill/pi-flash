@@ -140,6 +140,13 @@ pub(crate) struct SessionRuntime {
     /// 就位（有东西可看）；投影/失败响应落定也置位（真空会话不能永久钉在
     /// 加载页）。
     pub messages_loaded: bool,
+    /// RPC 权威投影已落地（`project_rpc_messages` 置位）：打开期磁盘直出
+    /// （`spawn_open_prefill`）的闸门——`messages_loaded` 分不清「尾窗预
+    /// 渲染（只带末 256KB，大会话末几轮）」和「RPC 全量」，拿它当闸会把
+    /// 前者误判成已就位，磁盘直出永不执行，导航条只能等 get_messages
+    /// （实测 1~19s）才分段（2026-12-21 用户报障「会话都加载完了，它还是
+    /// 单独一条」）。
+    pub rpc_projected: bool,
     /// RPC 就绪（2026-12-10 会话打开加速）：pi 进程已建完会话并答回首份
     /// `get_state`——模型名/思考档真值、footer 状态带、容量环从这一刻起才
     /// 可信。tail 预渲染让内容「秒上屏」，但模型名/思考档/footer 此前只能
@@ -524,6 +531,7 @@ impl SessionRuntime {
             custom_msgs: Vec::new(),
             subagents: SubagentLedger::default(),
             messages_loaded: false,
+            rpc_projected: false,
             rpc_ready: false,
             rpc_wait_started: None,
             rpc_wait_timeout: false,

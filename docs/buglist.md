@@ -199,6 +199,22 @@
   - 测试：`cargo test -p pi-link --lib extensions::` 3 passed（含新
     `git_source_resolves_to_managed_install_path` 覆盖 6 种写法 + 穿越拒绝）；
     `cargo test -p app --bin pi-flash tools_recipe` 7 passed；`cargo check -p app` 干净。
+- 2026-12-21 复发（用户：「侧边导航条有时候加载很慢，会话都加载完了，它还是
+  单独一条」）：ext-ui.log `[open]`/`[page]` 时间线实锤——大会话 `01a26ed0`
+  （7.5MB）打开 `tail_msgs=22 users=1`，+1.6s 加载页散去仍 `users=1`（导航条
+  整条弱色），+3.3s RPC `get_messages` 到才 `users=54`；`01a27646` 一例
+  +3.0s 散页 `users=3` → **+19.2s** 才 `users=74`。根因：12-13 加的
+  `spawn_open_prefill` 守卫是 `messages_loaded || !messages.is_empty()`，而
+  `open_session` 先装尾窗预渲染（末 256KB，大会话常只含末 1~5 轮）且 tail
+  非空就置 `messages_loaded` ⇒ 直出被自己的守卫挡死，全量只能等 RPC
+  （池进程建会话 p90 数秒）；内容区看底部察觉不到缺，导航条段数一眼穿帮。
+- 修法：runtime 新增 `rpc_projected`（仅 `project_rpc_messages` 置位），
+  prefill 闸门改认它——尾窗非空照常后台全量直出整表替换；用户已在尾窗上
+  开跑（`agent_running` / 回显在途）不覆盖。顺带 `nav_gutter` 打开窗口期
+  （`open_loading`）不按尾窗画刻度，散页时已是全量。
+- 验证：`cargo test -p app --bin pi-flash leaf_repair_tests`（含新
+  `open_prefill_replaces_tail_prerender` / `open_prefill_skipped_while_running_on_tail`）；
+  待真机复验：`[page]` 应在 `open_loading=true` 内就跳到全量 `users`。
 
 ## 待复验（2026-12-13 修复）——定时任务产出行漏摘：后台子代理场景首轮轮终即结算（pi-flash-63mk，046）
 

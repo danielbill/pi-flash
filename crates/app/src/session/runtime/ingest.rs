@@ -269,6 +269,8 @@ impl SessionRuntime {
         self.nav_dirty = true;
         // 权威内容落定（哪怕带回 0 条——真空会话不能永久钉在加载页）
         self.messages_loaded = true;
+        // 打开期磁盘直出的闸门从此关上：RPC 全量在屏，磁盘版不得反覆盖
+        self.rpc_projected = true;
         self.notify_list(cx);
     }
 }

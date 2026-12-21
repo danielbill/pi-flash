@@ -116,12 +116,84 @@ fn open_prefill_skipped_when_projection_landed(cx: &mut TestAppContext) {
         );
         r.sound_on = false;
         r.messages_loaded = true;
+        r.rpc_projected = true;
         r
     });
     rt.update(cx, |r, cx| r.spawn_open_prefill(cx));
     cx.run_until_parked();
     rt.read_with(cx, |r, _| {
         assert!(r.messages.is_empty(), "投影已落地：磁盘版不得插入")
+    });
+    let _ = std::fs::remove_file(&path);
+}
+
+/// 尾窗预渲染非空 ≠ 投影落地（2026-12-21「会话都加载完了，导航条还是单独
+/// 一条」）：open_session 先装末 256KB（大会话常只含末 1 轮）且 tail 非空就
+/// 置 messages_loaded，旧闸门把它当权威直接 return，全量只能等
+/// get_messages（实测 1~19s）——内容区看底部察觉不到，导航条段数一眼穿帮。
+#[gpui::test]
+fn open_prefill_replaces_tail_prerender(cx: &mut TestAppContext) {
+    let path = std::env::temp_dir().join(format!("pf-prefill-tail-{}.jsonl", std::process::id()));
+    write_session(&path, 6);
+    let rt = cx.new(|_| {
+        let mut r = SessionRuntime::new(
+            "prefill-tail".into(),
+            PathBuf::from("C:/t"),
+            Some(path.clone()),
+        );
+        r.sound_on = false;
+        // 模拟 open_session 的尾窗预渲染：只带末 1 条，messages_loaded 已置位
+        let tail = pi_link::sessions::read_leaf_messages(&path, 1);
+        r.messages = crate::session::messages::msgs_from_tail(tail);
+        r.messages_loaded = !r.messages.is_empty();
+        r.pager.reload(r.messages.len());
+        r
+    });
+    assert_eq!(
+        rt.read_with(cx, |r, _| r.messages.len()),
+        1,
+        "前置：尾窗只带 1 条"
+    );
+    rt.update(cx, |r, cx| r.spawn_open_prefill(cx));
+    cx.run_until_parked();
+    rt.read_with(cx, |r, _| {
+        assert_eq!(r.messages.len(), 6, "尾窗非空时磁盘全量须整表替换尾窗");
+        assert!(r.nav_dirty, "导航条随全量置脏重建");
+        assert!(!r.rpc_projected, "磁盘直出不是权威：RPC 到达仍可覆盖");
+    });
+    let _ = std::fs::remove_file(&path);
+}
+
+/// 用户已在尾窗上开跑（发送回显在途 / agent 运行中）：磁盘快照不得覆盖
+/// ——否则回显与流式回复被整表替换掉。
+#[gpui::test]
+fn open_prefill_skipped_while_running_on_tail(cx: &mut TestAppContext) {
+    let path = std::env::temp_dir().join(format!("pf-prefill-run-{}.jsonl", std::process::id()));
+    write_session(&path, 6);
+    let rt = cx.new(|_| {
+        let mut r = SessionRuntime::new(
+            "prefill-run".into(),
+            PathBuf::from("C:/t"),
+            Some(path.clone()),
+        );
+        r.sound_on = false;
+        let tail = pi_link::sessions::read_leaf_messages(&path, 1);
+        r.messages = crate::session::messages::msgs_from_tail(tail);
+        r.messages_loaded = true;
+        r.pager.reload(r.messages.len());
+        r
+    });
+    rt.update(cx, |r, cx| {
+        r.agent_running = true;
+        r.spawn_open_prefill(cx);
+    });
+    cx.run_until_parked();
+    rt.read_with(cx, |r, _| {
+        assert_eq!(
+            r.messages.len(),
+            1,
+            "运行中：磁盘全量不得覆盖尾窗上的流式内容"
+        )
     });
     let _ = std::fs::remove_file(&path);
 }

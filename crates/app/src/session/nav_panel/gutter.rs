@@ -25,11 +25,12 @@ pub(crate) fn nav_gutter(
 ) -> gpui::AnyElement {
     // 摘要读 runtime 缓存（v63-3：notify_list 置脏、惰性重建，渲染帧
     // 零重算——摘要「一轮一次」，不随渲染帧反复拼前缀）
-    let (summary, scroll_top_ix, nav_pinned) = rt_entity.update(cx, |rt, _| {
+    let (summary, scroll_top_ix, nav_pinned, open_loading) = rt_entity.update(cx, |rt, _| {
         (
             rt.nav_summary(),
             rt.pager.scroll_top_ix(),
             rt.pager.nav_pinned(),
+            rt.open_loading(),
         )
     });
     // 刻度选中 = 真实定位轮次（033）：视口顶之上最近的轮。贴底（含未
@@ -52,7 +53,10 @@ pub(crate) fn nav_gutter(
     // 选中算法与刻度时代完全一致：active 跟随真实滚动位置；飞出卡片仍
     // 逐轮全列（滚动查看）
     const TICK_MAX: usize = 10;
-    let n_turns = summary.turns.len();
+    // 打开窗口期（加载页在屏）不按尾窗预渲染画刻度：尾窗只带末 256KB，
+    // 大会话常只含末 1 轮 → 整条弱色「单独一条」，磁盘全量直出落地前这一
+    // 眼就是穿帮（2026-12-21 用户报障）。宁可空着，散页时刻度已是全量。
+    let n_turns = if open_loading { 0 } else { summary.turns.len() };
     let tick_count = n_turns.min(TICK_MAX);
     let turn_of_tick = move |i: usize| -> usize { i * n_turns / tick_count };
     // 逆映射用桶包含式 floor(((t+1)·k − 1)/N)：与正向边界 floor(i·N/k)
