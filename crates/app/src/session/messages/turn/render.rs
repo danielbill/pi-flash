@@ -226,23 +226,15 @@ pub(crate) fn render_assistant_turn(
     }
 
     // 大段发言贴出：组内 text（含最终消息回答段之前的前置块）按消息聚合
-    // 计字，≥ SPEECH_MIN_CHARS 的常显在组后、最终回答之前；短自语不贴，
-    // 组本身结构不动。
-    col = col.child(speech_section(
-        turn,
-        turn_ixs,
-        final_pos,
-        answer_start,
-        weak,
-        collapsed,
-        t,
-        model_label,
-    ));
+    // 计字，≥ SPEECH_MIN_CHARS 的与最终回答合成同一段文本（用户定稿
+    // 2026-12-21：模型名只出一次，发言段在前、回答在后，空行回行即可；
+    // 短自语不贴，组本身结构不动）
+    let speeches = speech_blocks(turn, turn_ixs, final_pos, answer_start, weak, collapsed, t);
 
     // ---- 轮末整形：最终回答分区（pi-web finalAnswerMessage）----
     // 走到这里必然 !is_working（运行中已在上面平铺返回），所以模型名行不带
     // ↓token/t-s 徽章——pi-web 的徽章只属于 isStreaming 的那条消息。
-    if answer_len > 0 || final_error || final_truncated {
+    if !speeches.is_empty() || answer_len > 0 || final_error || final_truncated {
         col = col.child(model_label_div(
             final_msg.model.as_deref().unwrap_or(model_label),
             None,
@@ -250,9 +242,12 @@ pub(crate) fn render_assistant_turn(
             t,
         ));
     }
-    if answer_len > 0 {
-        // pi-web 最终回答块容器 gap 8
+    if !speeches.is_empty() || answer_len > 0 {
+        // pi-web 最终回答块容器 gap 8；发言段在前、最终回答在后
         let mut answer = div().w_full().flex().flex_col().gap(px(8.));
+        for s in speeches {
+            answer = answer.child(s);
+        }
         for b in &final_msg.blocks[answer_start..] {
             answer = answer.child(render_block(
                 b,
@@ -309,7 +304,7 @@ pub(crate) fn render_assistant_turn(
     }
     // c24: 轮内写文件 chips（pi-web TurnWrittenFiles parity，见 written_files_chips）
     let written = turn_written_files(turn, turn_cwd);
-    if let Some(chips) = written_files_chips(start_ix, weak, &written, t) {
+    if let Some(chips) = written_files_card(start_ix, weak, &written, t) {
         col = col.child(chips);
     }
     // pi-web 尾随兜底（ChatWindow `for renderIdx = finalAssistantIdx + 1;
@@ -400,8 +395,58 @@ pub(crate) fn render_assistant_turn(
     col.into_any_element()
 }
 
-/// c24: 轮内写文件 chips（pi-web TurnWrittenFiles parity：由
-/// 成功的 write/edit/apply_patch 工具调用推导，绝不扫描回复文本）。
+/// c24: 轮内写文件陈列卡（pi-web TurnWrittenFiles parity：由成功的
+/// write/edit/apply_patch/bash 工具调用推导，绝不扫描回复文本）。
+/// 用户定稿 2026-12-21：代码块样式（整框圆角 + 头栏，抄 markdown 代码块）
+/// 包住 chips，与聊天里 ```code``` 同一视觉语言。
+fn written_files_card(
+    start_ix: usize,
+    weak: &gpui::WeakEntity<Chat>,
+    written: &[String],
+    t: &theme::Theme,
+) -> Option<gpui::AnyElement> {
+    let chips = written_files_chips(start_ix, weak, written, t)?;
+    let body_bg = crate::appearance::theme::mix_rgb(t.bg, t.bg_panel, 0.92);
+    // 头栏：抄 markdown 代码块语言栏（左标题 + 右计数）
+    let header = div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(8.))
+        .px(px(10.))
+        .py(px(5.))
+        .bg(rgb(t.bg_panel))
+        .border_b_1()
+        .border_color(rgb(t.border))
+        .text_size(px(crate::ui::tokens::fixed::MD_LANG_BAR))
+        .child(
+            div()
+                .font_family(crate::editor::markdown::MONO_FAMILY)
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(rgb(t.text_muted))
+                .child(SharedString::from(tr("messages.written_files"))),
+        )
+        .child(
+            div()
+                .font_family(crate::editor::markdown::MONO_FAMILY)
+                .text_color(rgb(t.text_dim))
+                .child(SharedString::from(written.len().to_string())),
+        );
+    let card = div()
+        .w_full()
+        .mt(px(10.))
+        .border_1()
+        .border_color(rgb(t.border))
+        .rounded(px(7.))
+        .overflow_hidden()
+        .bg(rgb(body_bg))
+        .shadow_xs()
+        .child(header)
+        .child(div().px(px(8.)).py(px(8.)).child(chips));
+    Some(card.into_any_element())
+}
+
+/// c24: 轮内写文件 chips 横铺（由 written_files_card 套代码块框）。
 fn written_files_chips(
     start_ix: usize,
     weak: &gpui::WeakEntity<Chat>,
@@ -411,7 +456,7 @@ fn written_files_chips(
     if written.is_empty() {
         return None;
     }
-    let mut chips = div().flex().flex_wrap().gap(px(6.)).mt(px(6.));
+    let mut chips = div().flex().flex_wrap().gap(px(6.));
     for path in written {
         let p = path.clone();
         let weak_open = weak.clone();
@@ -486,10 +531,10 @@ const SPEECH_MIN_CHARS: usize = 30;
 
 /// 大段发言贴出段：组范围（含最终消息回答段之前的前置块）内的全部
 /// 非空 text，按消息聚合计字，只贴 ≥ [`SPEECH_MIN_CHARS`] 的发言，按消息
-/// 顺序常显（模型名行 + text 块）；挂在折叠组之后、最终回答之前。组本身
-/// 结构不动。
+/// 顺序返回纯 text 块（不带模型名行——与最终回答共用一个模型名，见
+/// render_assistant_turn 轮末整形）；短自语整条不贴，组本身结构不动。
 #[allow(clippy::too_many_arguments)]
-fn speech_section(
+fn speech_blocks(
     turn: &[&Msg],
     turn_ixs: &[usize],
     final_pos: usize,
@@ -497,9 +542,8 @@ fn speech_section(
     weak: &gpui::WeakEntity<Chat>,
     collapsed: &HashMap<(usize, usize), bool>,
     t: &theme::Theme,
-    model_label: &str,
-) -> gpui::AnyElement {
-    let mut speech = div().flex().flex_col();
+) -> Vec<gpui::AnyElement> {
+    let mut speech = Vec::new();
     for (i, (m, &gix)) in turn.iter().zip(turn_ixs).enumerate().take(final_pos + 1) {
         if m.role != Role::Assistant {
             continue;
@@ -528,17 +572,12 @@ fn speech_section(
         if speech_chars < SPEECH_MIN_CHARS {
             continue;
         }
-        let mut item = div().mb(px(16.)).flex().flex_col().gap(px(8.));
-        item = item.child(model_label_div(
-            m.model.as_deref().unwrap_or(model_label),
-            None,
-            None,
-            t,
-        ));
+        // 发言段与最终回答同容器 gap 8 回行，不再单独 mb 16 / 模型名行
         for b in texts {
-            item = item.child(render_block(b, gix, weak, collapsed, t, false, None, m.ts));
+            speech.push(
+                render_block(b, gix, weak, collapsed, t, false, None, m.ts).into_any_element(),
+            );
         }
-        speech = speech.child(item);
     }
-    speech.into_any_element()
+    speech
 }
