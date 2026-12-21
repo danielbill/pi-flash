@@ -49,9 +49,8 @@ pub struct Theme {
 }
 
 /// 代码高亮语法色板（15 槽：11 个代码槽 + 4 个 markdown 结构槽，粒度
-/// 对齐 Zed syntax keys / syntect scope）。随主题成对切换；自研浅色主题
-/// （mist/rose/kitchen）暂用 `DEFAULT_LIGHT_SYNTAX` 兜底（用户回头另选
-/// 默认浅色盘）。
+/// 对齐 Zed syntax keys / syntect scope）。随主题成对切换；三家自研浅色
+/// 主题（雾青/秋叶/蔷薇）已配专属盘。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Syntax {
     /// 代码默认前景（≈ Zed `primary`）
@@ -353,7 +352,8 @@ pub const MONOKAI_PRO_SYNTAX: Syntax = Syntax {
     marker: 0xff6188,
 };
 
-/// 自研浅色主题（mist/rose/kitchen）的过渡兜底盘 = One Light 官方值
+/// 自研浅色主题（mist/rose/kitchen）过渡期兜底盘 = One Light 官方值
+/// （三家现已配专属盘，此盘仅作后续新主题的临时默认，待用户选定后替换）
 /// （彩色足够，替换掉原先近乎无色的 InspiredGitHub）。
 /// 【待用户定夺】最终默认浅色盘选定后整体替换此处。
 pub const DEFAULT_LIGHT_SYNTAX: Syntax = Syntax {
@@ -372,6 +372,66 @@ pub const DEFAULT_LIGHT_SYNTAX: Syntax = Syntax {
     strong: 0xad6e25,
     italic: 0x5c78e2,
     marker: 0xd3604f,
+};
+
+/// 雾青语法色（松绿当纲 + 雾蓝青辅助的冷调，一点琥珀提暖）。
+pub const MIST_SYNTAX: Syntax = Syntax {
+    plain: 0x202e2b,    // text
+    comment: 0x8a9d95,  // text_soft 雾灰绿
+    keyword: 0x1e6559,  // accent 松绿
+    string: 0x3f7d5c,   // 苔绿
+    number: 0xa85f1e,   // 琥珀（冷调中一点暖）
+    ty: 0x2b7a8c,       // 雾青
+    function: 0x3673a5, // 雾蓝
+    variable: 0x202e2b, // text
+    property: 0x4a8a7c, // 浅松绿
+    operator: 0x2b7a8c, // 雾青
+    punct: 0x6b7f77,    // 雾灰绿
+    // md：title/marker 松绿、strong 雾蓝、italic 雾青
+    title: 0x1e6559,
+    strong: 0x3673a5,
+    italic: 0x2b7a8c,
+    marker: 0x1e6559,
+};
+
+/// 秋叶语法色（手稿批注风：墨棕正文 + 校对红当纲 + 秋叶暖色辅助）。
+pub const KITCHEN_SYNTAX: Syntax = Syntax {
+    plain: 0x241c14,    // --ink 墨黑棕
+    comment: 0x7a6a57,  // --mute 淡墨
+    keyword: 0xb8402d,  // --red 校对红（红笔批注）
+    string: 0x4a6741,   // 秋叶深绿（手写绿墨）
+    number: 0x8c5e2a,   // 赭石
+    ty: 0xa8683a,       // 落叶赭黄
+    function: 0x2f5d73, // 钢笔靛青
+    variable: 0x241c14, // 墨
+    property: 0x9c3425, // 深朱红
+    operator: 0x2f5d73, // 靛青
+    punct: 0x5f5142,    // 暖灰棕
+    // md：title/marker 校对红、strong 赭黄、italic 靛青
+    title: 0xb8402d,
+    strong: 0xa8683a,
+    italic: 0x2f5d73,
+    marker: 0xb8402d,
+};
+
+/// 蔷薇语法色（玫瑰红紫当纲 + 紫藤/蜜棕/蓝灰辅助的暖粉调）。
+pub const ROSE_SYNTAX: Syntax = Syntax {
+    plain: 0x34282e,    // text
+    comment: 0x9a8490,  // text_soft 暖灰粉
+    keyword: 0x914360,  // accent 玫瑰红紫
+    string: 0x7d5ba6,   // 紫藤
+    number: 0xb85c46,   // 砖红
+    ty: 0xa56a3c,       // 蜜棕
+    function: 0x52688e, // 蓝灰（冷补）
+    variable: 0x34282e, // text
+    property: 0x76324d, // accent_hover 酒红
+    operator: 0x52688e, // 蓝灰
+    punct: 0x8a7580,    // 暖灰粉
+    // md：title/marker 玫瑰、strong 酒红、italic 紫藤
+    title: 0x914360,
+    strong: 0x76324d,
+    italic: 0x7d5ba6,
+    marker: 0x914360,
 };
 
 /// `[data-theme="mist"]` — the default pi-web look.
@@ -398,7 +458,7 @@ pub const MIST: Theme = Theme {
     nav: 0xeef4f1,
     danger: 0xc25460,
     danger_hover: 0xd8626a,
-    syntax: DEFAULT_LIGHT_SYNTAX,
+    syntax: MIST_SYNTAX,
 };
 
 /// MiMo-V2.6-Pro 014「Kitchen Notebook」——奶油纸凸版食谱夹：纸底/栏线/
@@ -427,7 +487,7 @@ pub const KITCHEN: Theme = Theme {
     nav: 0xfdf8ef,
     danger: 0xa5342a,
     danger_hover: 0xc85a44,
-    syntax: DEFAULT_LIGHT_SYNTAX,
+    syntax: KITCHEN_SYNTAX,
 };
 
 /// Catppuccin Latte（紫罗兰，移植自 Obsidian 主题 AnuPpuccin 的浅色底子）。
@@ -486,7 +546,7 @@ pub const ROSE: Theme = Theme {
     nav: 0xf8f0f3,
     danger: 0xb5485c,
     danger_hover: 0xc95d6f,
-    syntax: DEFAULT_LIGHT_SYNTAX,
+    syntax: ROSE_SYNTAX,
 };
 
 pub const ALL: &[(&str, Theme)] = &[
