@@ -201,43 +201,49 @@ pub fn wc_danger_hover(t: &Theme) -> u32 {
 /// One Dark 语法色（Zed one.json：keyword 紫/string 绿/function 蓝/
 /// type 青/number 金/property 红/operator 青，注释冷灰）。
 pub const ONE_DARK_SYNTAX: Syntax = Syntax {
-    plain: 0xacb2be,
-    comment: 0x5d636f,
-    keyword: 0xb477cf,
-    string: 0xa1c181,
-    number: 0xbf956a,
-    ty: 0x6eb4bf,
-    function: 0x73ade9,
-    variable: 0xacb2be,
-    property: 0xd07277,
-    operator: 0x6eb4bf,
-    punct: 0xacb2be,
-    // md：title/marker #d07277、strong #bf956a、italic #74ade8（one.json）
-    title: 0xd07277,
-    strong: 0xbf956a,
-    italic: 0x74ade8,
-    marker: 0xd07277,
+    // Atom One Dark 原版（ODP 同源复刻）：fg #ABB2BF、comment #5C6370、keyword #C678DD、
+    // string #98C379、number #D19A66、type 金 #E5C07B、function #61AFEF、variable/property 红 #E06C75、
+    // operator 青 #56B6C2、punct 随正文
+    plain: 0xabb2bf,
+    comment: 0x5c6370,
+    keyword: 0xc678dd,
+    string: 0x98c379,
+    number: 0xd19a66,
+    ty: 0xe5c07b,
+    function: 0x61afef,
+    variable: 0xe06c75,
+    property: 0xe06c75,
+    operator: 0x56b6c2,
+    punct: 0xabb2bf,
+    // md（Atom base.less）：heading/list = 红、bold = 橙、italic = 紫
+    title: 0xe06c75,
+    strong: 0xd19a66,
+    italic: 0xc678dd,
+    marker: 0xe06c75,
 };
 
 /// One Light 语法色（Zed one.json：keyword 紫/string 绿/function 蓝/
 /// type 青/number 橙金/property 红/operator 青）。
 pub const ONE_LIGHT_SYNTAX: Syntax = Syntax {
-    plain: 0x242529,
-    comment: 0xa2a3a7,
-    keyword: 0xa449ab,
-    string: 0x649f57,
-    number: 0xad6e25,
-    ty: 0x3882b7,
-    function: 0x5b79e3,
-    variable: 0x242529,
-    property: 0xd3604f,
-    operator: 0x3882b7,
-    punct: 0x242529,
-    // md：title/marker #d3604f、strong #ad6e25、italic #5c78e2（one.json）
-    title: 0xd3604f,
-    strong: 0xad6e25,
-    italic: 0x5c78e2,
-    marker: 0xd3604f,
+    // Atom One Light 原版（akamud VS Code 移植同源）：fg #383A42、comment #A0A1A7、keyword 紫 #A626A4、
+    // string #50A14F、number #986801、type 金 #C18401、function #4078F2、variable/property 红 #E45649、
+    // operator 随正文、punct 随正文
+    plain: 0x383a42,
+    comment: 0xa0a1a7,
+    keyword: 0xa626a4,
+    string: 0x50a14f,
+    number: 0x986801,
+    ty: 0xc18401,
+    function: 0x4078f2,
+    variable: 0xe45649,
+    property: 0xe45649,
+    operator: 0x383a42,
+    punct: 0x383a42,
+    // md（Atom base.less）：heading/list = 红、bold = 橙、italic = 紫
+    title: 0xe45649,
+    strong: 0x986801,
+    italic: 0xa626a4,
+    marker: 0xe45649,
 };
 
 /// Catppuccin Latte 语法色（官方 zed 仓库：keyword mauve/string green/
@@ -356,22 +362,24 @@ pub const MONOKAI_PRO_SYNTAX: Syntax = Syntax {
 /// （三家现已配专属盘，此盘仅作后续新主题的临时默认，待用户选定后替换）
 /// （彩色足够，替换掉原先近乎无色的 InspiredGitHub）。
 /// 【待用户定夺】最终默认浅色盘选定后整体替换此处。
+/// 临时兜底（自研主题共用），值暂随 One Light 原版；等用户选定专属默认浅色盘后替换
+#[allow(dead_code)]
 pub const DEFAULT_LIGHT_SYNTAX: Syntax = Syntax {
-    plain: 0x242529,
-    comment: 0xa2a3a7,
-    keyword: 0xa449ab,
-    string: 0x649f57,
-    number: 0xad6e25,
-    ty: 0x3882b7,
-    function: 0x5b79e3,
-    variable: 0x242529,
-    property: 0xd3604f,
-    operator: 0x3882b7,
-    punct: 0x242529,
-    title: 0xd3604f,
-    strong: 0xad6e25,
-    italic: 0x5c78e2,
-    marker: 0xd3604f,
+    plain: 0x383a42,
+    comment: 0xa0a1a7,
+    keyword: 0xa626a4,
+    string: 0x50a14f,
+    number: 0x986801,
+    ty: 0xc18401,
+    function: 0x4078f2,
+    variable: 0xe45649,
+    property: 0xe45649,
+    operator: 0x383a42,
+    punct: 0x383a42,
+    title: 0xe45649,
+    strong: 0x986801,
+    italic: 0xa626a4,
+    marker: 0xe45649,
 };
 
 /// 雾青语法色（松绿当纲 + 雾蓝青辅助的冷调，一点琥珀提暖）。
