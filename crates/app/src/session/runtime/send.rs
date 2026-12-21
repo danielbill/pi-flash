@@ -171,7 +171,8 @@ impl SessionRuntime {
         if self.compacting {
             return;
         }
-        let text = self.input.trim().to_string();
+        // 同 send_input：pi 1.11.0 起文件工具不剥 `@`，发送前剥（本路径无 bash 分支）
+        let text = crate::services::at_file::strip_at_mentions(self.input.trim(), &self.cwd);
         if text.is_empty() && self.pending_images.is_empty() {
             return;
         }
@@ -373,6 +374,11 @@ impl SessionRuntime {
             cx.notify();
             return;
         }
+        // pi 1.11.0 起文件工具不再剥路径开头的 `@`（`@types/` 等真路径要能
+        // 读），模型照抄 `read("@x")` 会 ENOENT 多一轮——发送前把 `@path`
+        // 剥成 `path`（只剥磁盘上存在的路径；补全形态/菜单不动，见
+        // at_file.rs）。放 bash 分支之后：`!` 命令走 rpc bash，`@` 是 shell 语义
+        let text = crate::services::at_file::strip_at_mentions(&text, &self.cwd);
         // 规则 1+2（2026-10-20 终稿）：仅**运行中**才进缓冲（轮次结束自动
         // 发出；缓冲非空时 enqueue 内部拒绝）。空闲 = 直接发送，不经过缓冲
         // ——「前面没话」时缓冲毫无意义。

@@ -185,7 +185,8 @@ impl SessionRuntime {
     /// composer 的打断入口（插话模式 Enter / queue 模式 Ctrl+Enter）：
     /// 草稿 → 条目 → 进 ↑ 历史 → 清输入/附件 → [`interrupt_deliver`]。
     pub(crate) fn interrupt_from_composer(&mut self, cx: &mut Context<Self>) {
-        let text = self.input.trim().to_string();
+        // 同 send_input：pi 1.11.0 起文件工具不剥 `@`，发送前剥（本路径无 bash 分支）
+        let text = crate::services::at_file::strip_at_mentions(self.input.trim(), &self.cwd);
         if text.is_empty() && self.pending_images.is_empty() {
             return;
         }

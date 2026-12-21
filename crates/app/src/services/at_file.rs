@@ -2,7 +2,10 @@
 //!
 //! 行为对齐 pi TUI：@ 触发于行首/空白之后（`foo@bar` 不触发），候选用 TUI
 //! scoreEntry 阶梯打分，确认后插入 `@path `。文件/目录形态见
-//! [`build_at_insert_text`]。
+//! [`build_at_insert_text`]。发送前 [`strip_at_mentions`] 把 `@path` 剥成
+//! `path`（pi 1.11.0 起文件工具不再剥开头 `@`，见该函数注释）。
+
+use std::path::Path;
 
 /// 一次 @ token 提取：`start` = `@` 的字节下标；`query` = `@` 之后、光标
 /// 之前的查询词（引号形态已剥引号）；`quoted` = `@"..."` 引号形态。
@@ -246,6 +249,110 @@ pub fn build_at_insert_text(path: &str, is_dir: bool, force_quotes: bool) -> (St
     }
 }
 
+/// 发送前把 `@path` token 剥成 `path`（pi 1.11.0 起 read/edit/ls 等文件
+/// 工具**不再剥**路径开头的 `@`——为了让 `@types/x.d.ts` 这类以 @ 开头
+/// 的真路径能读；模型看到 `@src/a.rs` 照抄 `read("@src/a.rs")` 会 ENOENT
+/// 再重试一轮。pi TUI 同版把自家补全改成插纯路径，PF 补全形态/菜单/引号
+/// 钻取**零改动**，只在发送这一刀剥）。
+///
+/// - token 边界与 [`extract_trigger_query`] 同规：行首/空白之后，
+///   `foo@bar.com` 不算；普通形态 body = `@` 后到首个空白/`"`；引号形态
+///   `@"a b"` 须有闭引号，剥 `@` 留引号（pi 编辑器 insertCompletion 同款
+///   只抠触发符）。
+/// - **只剥磁盘上确实存在的路径**：先按带 `@` 整体查（`@types/x.d.ts`
+///   本身是以 @ 开头的真路径 → 原样保留），再查剥掉 `@` 的——都不存在则
+///   原样（`@scope/pkg`、`@某人`、`@missing.rs` 不动）。相对路径按 cwd 解，
+///   绝对路径直接查；`~` 不展开（不剥）。
+/// - 无命中返回原文 clone；无 `@` 字节直接返回（绝大多数消息走这条）。
+pub fn strip_at_mentions(text: &str, cwd: &Path) -> String {
+    if !text.contains('@') {
+        return text.to_string();
+    }
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    // 已原样拷进 out 的字节位（命中前的整段走一次 push_str，避免逐字节）
+    let mut copied = 0usize;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        // `@` 是 ASCII（UTF-8 续字节 ≥0x80）：命中处必是字符边界，
+        // 之后 `text[..i]` 才能切（逐字节走到 CJK 中间时不能切）
+        if bytes[i] != b'@' {
+            i += 1;
+            continue;
+        }
+        let at_boundary = i == 0
+            || text[..i]
+                .chars()
+                .next_back()
+                .is_some_and(char::is_whitespace);
+        let Some((body, quoted, tok_end)) = parse_at_token(text, i) else {
+            i += 1;
+            continue;
+        };
+        if !at_boundary || !should_strip_at(&body, cwd) {
+            i += 1;
+            continue;
+        }
+        out.push_str(&text[copied..i]);
+        if quoted {
+            out.push('"');
+            out.push_str(&body);
+            out.push('"');
+        } else {
+            out.push_str(&body);
+        }
+        copied = tok_end;
+        i = tok_end;
+    }
+    if copied == 0 {
+        return text.to_string();
+    }
+    out.push_str(&text[copied..]);
+    out
+}
+
+/// 从 `at` 处的 `@` 解析 token：`(body, quoted, token_end)`。引号形态须有
+/// 闭引号且体内无换行；普通形态 body 非空、按**字符**判无空白无 `"`
+/// （UTF-8 续字节直转 char 会误判 NEL/NBSP，见 extract_trigger_query）。
+fn parse_at_token(text: &str, at: usize) -> Option<(String, bool, usize)> {
+    let after = &text[at + 1..];
+    if let Some(rest) = after.strip_prefix('"') {
+        let end = rest.find('"')?;
+        let body = &rest[..end];
+        if body.is_empty() || body.contains('\n') {
+            return None;
+        }
+        // at + `@` + `"` + body + `"`
+        return Some((body.to_string(), true, at + 2 + end + 1));
+    }
+    let body_len = after
+        .chars()
+        .take_while(|c| *c != '"' && !c.is_whitespace())
+        .map(char::len_utf8)
+        .sum::<usize>();
+    if body_len == 0 {
+        return None;
+    }
+    Some((after[..body_len].to_string(), false, at + 1 + body_len))
+}
+
+/// 剥不剥：带 `@` 整体先查（真路径优先保留），再查剥掉后的。
+fn should_strip_at(body: &str, cwd: &Path) -> bool {
+    if path_exists_within(&format!("@{body}"), cwd) {
+        return false;
+    }
+    path_exists_within(body, cwd)
+}
+
+fn path_exists_within(p: &str, cwd: &Path) -> bool {
+    let pb = Path::new(p);
+    if pb.is_absolute() {
+        pb.exists()
+    } else {
+        cwd.join(pb).exists()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -441,5 +548,60 @@ mod tests {
             build_at_insert_text("sub/a.ts", false, true),
             ("@\"sub/a.ts\" ".into(), 12)
         );
+    }
+
+    #[test]
+    fn strip_at_mentions_only_real_paths() {
+        let tmp = std::env::temp_dir().join(format!("pf-at-strip-{}", std::process::id()));
+        let mk = |rel: &str| {
+            let p = tmp.join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, b"x").unwrap();
+        };
+        mk("src/a.ts");
+        mk("my file.ts");
+        // 以 @ 开头的真路径（pi 1.11.0 不再剥 @ 就是为了它）
+        mk("@types/global.d.ts");
+        std::fs::create_dir_all(tmp.join("内存")).unwrap();
+        let cwd = tmp.as_path();
+
+        // 命中：普通 / 引号留引号 / 目录钻取 / 行首 / 多个 / CJK
+        assert_eq!(strip_at_mentions("看 @src/a.ts 吧", cwd), "看 src/a.ts 吧");
+        assert_eq!(
+            strip_at_mentions("@\"my file.ts\" 和 @src/ 钻取", cwd),
+            "\"my file.ts\" 和 src/ 钻取"
+        );
+        assert_eq!(
+            strip_at_mentions("第一行\n@src/a.ts", cwd),
+            "第一行\nsrc/a.ts"
+        );
+        assert_eq!(strip_at_mentions("@内存/ 个股", cwd), "内存/ 个股");
+        // 以 @ 开头的真路径：带 @ 整体存在 → 原样
+        assert_eq!(
+            strip_at_mentions("看 @types/global.d.ts", cwd),
+            "看 @types/global.d.ts"
+        );
+        // 不存在 / 称呼 / 包名：原样
+        assert_eq!(
+            strip_at_mentions("@missing.rs @某人 @scope/pkg", cwd),
+            "@missing.rs @某人 @scope/pkg"
+        );
+        // 边界：邮箱 / 紧贴前文不算
+        assert_eq!(
+            strip_at_mentions("foo@bar.com x@src/a.ts", cwd),
+            "foo@bar.com x@src/a.ts"
+        );
+        // 未闭合引号 / 空 body / 孤 @ / 尾 @：原样
+        assert_eq!(strip_at_mentions("@\"no closing", cwd), "@\"no closing");
+        assert_eq!(strip_at_mentions("@\"\" @ @", cwd), "@\"\" @ @");
+        // 无 @：原样
+        assert_eq!(strip_at_mentions("plain text", cwd), "plain text");
+        // 绝对路径（项目外文件，tree_at_insert 形态）
+        let abs = tmp.join("src/a.ts").to_string_lossy().replace('\\', "/");
+        assert_eq!(
+            strip_at_mentions(&format!("@{abs} ", abs = abs), cwd),
+            format!("{abs} ", abs = abs)
+        );
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }
