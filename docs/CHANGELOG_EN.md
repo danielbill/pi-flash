@@ -2,6 +2,44 @@
 
 All notable changes to released versions live here; see `docs/CHANGELOG规范.md` for the format.
 
+## [0.10.6] - 2026-12-21
+
+Highlights of this update:
+Working-detail folding new algorithm enabled by default + process-speech display rules + "changed files" chips now cover bash-written files + a batch of session-nav-panel fixes
+
+0. Working-detail folding new algorithm (032-1) enabled by default: the fold group only collects thinking / tool calls / images, with long process speeches surfaced after the group — short answers automatically carry the longest process speech, and in long answers a single huge (>200 chars) speech still gets shown;
+1. "Changed files" chips now cover bash-written files: literal write targets from redirects/tee/cp/mv/touch/sed -i plus open(path,'w') inside python heredocs / python -c (18% of bash-written files); the changed-files card restyled as a code block;
+2. A batch of session-nav-panel (033) fixes: click-session crash regression (0xC0000409), nav bar blocked by tail-window pre-render while opening, panel not aligned to the selected segment on open, hover preview of tick segments, turn-number wrapping past 99 turns;
+3. Markdown tables get a horizontal scrollbar (both the chat-message TextView and the self-built renderer): over-wide columns no longer squeeze or break cells, with an always-visible thin scrollbar on overflow;
+4. Two instances opening the same session no longer leave ghost background tasks (095-2 decision #33); anti-sleep fixed for Modern Standby silent drops (15s heartbeat re-request);
+5. Context-menu "open in browser" and update checks no longer flash a black terminal window.
+
+### Install & Update
+
+```bash
+npm install -g pi-flash@latest   # same command for first install and updates
+pi-flash
+```
+
+Requires Node.js ≥ 22.19. Alternatively, download the zip portable build, unzip and double-click `pi-flash.exe`. Windows x64 only.
+
+### New
+- "Changed files" chips now cover bash-written files: agents love archiving via bash, and pi only recognized write/edit path params, so such changes were always missing from the turn-end chips — bash commands are now parsed for literal write targets (> redirects / tee / cp mv / touch / sed -i etc., tokenization respects quotes and Windows path backslashes; expansion marks like $ * ? are never accepted, and cp/mv targets are rejected when the source is uncertain); open(path,'w') inside python heredocs / python -c is recognized too; the changed-files card is restyled as a code block (bordered rounded frame + background, same visual language as chat ```code```), with the header bar removed per final review (chips carry file icons already). (74706a61, 52dc2136, fb9789f7, 17fccf77)
+- Working-detail folding new algorithm enabled by default (032-1): the fold group only collects thinking / tool calls / images; a "long speech" surfaced section is added after the fold group — when the final answer is under 100 chars (a short conclusion), the longest process speech (>100 chars) is shown, and in long answers a single huge speech (>200 chars) still gets shown while the rest are left out (the truly useful instructions often live in process speeches, no more digging through fold groups); a 30-char threshold filters out process muttering (hidden entirely). To roll back to the pi-web-parity full folding: `PI_FLASH_UNFOLD_SPEECH=0`. (08143ecf, e79e3107, ca1376f3, 8a9efbd7, babe0557, 472b3631, 85384354)
+
+### Bug fixes
+- Click-session 0xC0000409 crash regression (033): during the open window a 0-segment session still entered the tick track via summary.turns, and tick_of_turn's unsigned underflow on 0 panicked through the GPUI window callback to abort — the turn↔segment mapping is now TickMap::new(n) -> Option (a 0-turn map cannot be constructed), all guards consult it, making the arithmetic unreachable at compile time. (ba4c300e)
+- Nav bar blocked by tail-window pre-render while opening (033): open_session installs the last 256KB tail window and sets messages_loaded; the old guard treated the tail as authoritative and returned, so the full load waited on get_messages (1–19s measured) and the nav bar drew one whole segment from the tail's 1 turn — the prefill guard now checks rpc_projected, a non-empty tail still prefills in the background and swaps in the full table, and the nav bar segments without waiting for RPC. (d94c4b64)
+- Two instances opening the same session left ghost background tasks (pf-taskrunner, 095-2 decision #33): running lines now record owner = this pi process identity (pid:bootMs, with a monotonic-clock reverse check to defeat pid reuse); on replay, a running line with a foreign owner is judged lost directly and a settled closing line is appended — previously instance B restored a task spawned by A, exit only reached A, B's copy stayed running forever, and the turn-start snapshot listed a dead task to the model. (74807215)
+- Nav panel aligns to the selected segment on open (033): the flyout summary list is an independent scroll area that always opened at its last position — entering from segment 10 of a hundred-turn session showed item 1; now the open edge scroll_to's the first turn of the selected segment with top alignment, and clicking a segment means viewing that segment. (c3a7e5ec)
+- Nav panel turn-number column width auto-fits (033): the 25px fixed width dated from the two-digit era; past 99 turns three-digit numbers wrapped mid-digits — width now derives from the largest number's digit count × monospace digit width, floored at 25px. (6f820400)
+- Anti-sleep silently failed under Modern Standby (002): the OS drops an already-held ES_CONTINUOUS request after sleep/power transitions (battery mode force-clears it 5 minutes after the sleep timer expires), so a single call can't hold — a resident thread now re-requests every 15s, switching only on intent flips and clearing leftovers on off. (39ffa81f)
+- Context-menu "open in browser" and update checks flashed a black console window: a GUI host bare-spawning a console program (cmd) always flashes one — shell_open / updater's `cmd start` forwarding now sets CREATE_NO_WINDOW for silent runs (same as git.rs::git_cmd). (890b47b0)
+
+### Improvements
+- Markdown tables get a horizontal scrollbar (fixed in both the chat-message TextView and the self-built renderer): gpui's overflow_x_scroll only clips without drawing a bar, and the scroll extent can't even be measured (rows only span the frame width, so cell overflow is "clipped", not "scrollable") — rows now rise to the Σ-column floor so the frame measures the content width, overflow is consumed by horizontal scrolling, and cells never squeeze or break (same as pi-web's overflow-x: auto); a thin always-visible Scrollbar appears on overflow (thumb length = visible fraction, showing at a glance how many columns remain), with shift+wheel / trackpad horizontal scrolling. (faac4dc6)
+- Nav tick-segment hover preview (033): hovering a segment shows that segment in the panel (list top-aligned to its first turn), without solidifying until clicked; moving the mouse from the segment into the panel no longer snaps back; closing the panel voids the preview and leaves the selected block untouched; segments use three color tiers (weak resident / mid preview / solid selected). (19a5a1a4)
+- Bash write-file inference accuracy polish: heredoc (<< / <<-) bodies skip wholesale to the delimiter line (markdown blockquote > no longer misread as a redirect; the opening line's own redirects still scan); targets must have a real extension (/dev/null, NUL, bare names, directories are all rejected); cd inside the command is tracked — writing a relative path after cd-ing into a subdirectory now resolves against the post-cd directory (with ./.. clean normalization). (44eb2e50, 39a04bee, 05d44d29)
 ## [0.10.5] - 2026-12-20
 
 Highlights of this update:
