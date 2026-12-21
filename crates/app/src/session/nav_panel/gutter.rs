@@ -249,10 +249,13 @@ pub(crate) fn nav_gutter(
                         MouseButton::Left,
                         cx.listener(move |this, _, window, cx| {
                             // 面板联动（v63-6）：面板滚到该段的区域起始卡
-                            //（卡序号 = 轮序号）
-                            this.layout
-                                .nav_flyout_list
-                                .scroll_to_reveal_item(turn_of_tick(i));
+                            //（卡序号 = 轮序号）。scroll_to 顶对齐——点段
+                            // 语义是「看这一段」，reveal 语义在目标已可见时
+                            // 不动，且列表未布局时不保证到位
+                            this.layout.nav_flyout_list.scroll_to(gpui::ListOffset {
+                                item_ix: turn_of_tick(i),
+                                offset_in_item: px(0.),
+                            });
                             rt_scroll
                                 .read(cx)
                                 .pager
@@ -300,8 +303,25 @@ pub(crate) fn nav_gutter(
                         .flex()
                         .flex_col()
                         .items_start()
-                        .on_hover(cx.listener(|this, h: &bool, _w, cx| {
+                        .on_hover(cx.listener(move |this, h: &bool, _w, cx| {
                             if *h {
+                                // 面板联动（033 设计语义：第 N 格 = 第 N 段）：
+                                // 进入刻度条即把摘要列表顶到当前选中段的
+                                // 区域起始卡，与点段同一轮次——面板关闭后
+                                // 再从另一格进入不再停在上次离开位置
+                                //（2026-12 用户报障：上百轮会话从末格
+                                // 进面板看到的却是第 1 条）。用 scroll_to
+                                // 顶对齐而非 scroll_to_reveal_item：后者
+                                // 是「已可见就不动」的 reveal 语义，面板
+                                // 刚开时列表尚未布局，对不可见项不保证到位
+                                if !this.layout.nav_open {
+                                    if let Some(t) = active_turn {
+                                        this.layout.nav_flyout_list.scroll_to(gpui::ListOffset {
+                                            item_ix: turn_of_tick(tick_of_turn(t)),
+                                            offset_in_item: px(0.),
+                                        });
+                                    }
+                                }
                                 this.layout.nav_open = true;
                                 this.layout.nav_hide_at = None;
                             } else if !this.layout.nav_flyout_hovered {
