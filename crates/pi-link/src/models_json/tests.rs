@@ -263,3 +263,23 @@ fn push_model_appends_and_creates_missing_array() {
     // 整份校验通过（非空 id）——save 语义闭环
     assert!(validate(&doc).is_ok());
 }
+
+#[test]
+fn chat_entry_filter_defaults_to_chat() {
+    // 缺省 / 显式 chat → 进主聊天列表
+    assert!(is_chat_model_entry(&json!({ "id": "a" })));
+    assert!(is_chat_model_entry(&json!({ "id": "a", "type": "chat" })));
+    // pi 1.11.0 非聊天类型 → 面板不列
+    assert!(!is_chat_model_entry(&json!({ "id": "a", "type": "image" })));
+    assert!(!is_chat_model_entry(
+        &json!({ "id": "a", "type": "classifier" })
+    ));
+    // 非字符串 type：按缺省 chat（pi 自己会拒整份文件，不替它校验）
+    assert!(is_chat_model_entry(&json!({ "id": "a", "type": 1 })));
+    // 底层 provider_models 不滤：image 条目照样可见（判重 / 按 id 定位要全量）
+    let doc = json!({ "providers": { "p": { "models": [
+        { "id": "c" }, { "id": "i", "type": "image" }] } } });
+    let models = provider_models(provider_entry(&doc, "p").unwrap());
+    assert_eq!(models.len(), 2);
+    assert_eq!(models.iter().filter(|m| is_chat_model_entry(m)).count(), 1);
+}

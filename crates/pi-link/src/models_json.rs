@@ -50,6 +50,18 @@ pub fn provider_models<'a>(entry: &'a Value) -> Vec<&'a Value> {
         .unwrap_or_default()
 }
 
+/// 条目是不是聊天模型：pi 1.11.0 起 models.json 条目可标 `type`
+/// （`"chat"`/`"image"`/`"classifier"`，缺省 = chat）。PF 模型面板只列
+/// 聊天模型——那是「主聊天用哪个」的列表，画图/分类模型是 codemode 走
+/// `models.classify()`/`generateImage()` 专用的，混进来点设默认/测连通必败。
+///
+/// **只在列表层滤**：[`provider_models`] 本身不滤——判重 / 按 id 定位更新
+/// 要看见全部条目，滤了会把 image 条目当不存在 → 重复添加。非字符串 type
+/// 按缺省 chat（pi 自己会拒整份文件，这里不替它校验）。
+pub fn is_chat_model_entry(m: &Value) -> bool {
+    matches!(m.get("type").and_then(Value::as_str), None | Some("chat"))
+}
+
 /// 自定义模型条目补 pi 运行时必需的缺省形状。实测 042-1（扩展注册模型不
 /// 走 models.dev 缺省合并）：缺 input → 聊天报 `reading 'includes'`、
 /// 缺 reasoning → `reading 'tiers'`、缺 cost 同崩——表现即「会话无反应」。

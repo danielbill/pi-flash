@@ -157,19 +157,24 @@ impl Chat {
     /// **某商在列表里要显示的全部模型**（左栏合并列表 / 右栏可用模型区共用
     /// 这一处，左右不许再分叉）：
     /// 该商在 `models.json` 有条目 → 账本 `models[]` **原样**逐条（同 id 的重复
-    /// 条目照样显示，用户要看真实磁盘内容）；账本里没有的（内置商）→ 目录该商
-    /// 条目；账本条目里没有、目录里有的（扩展注册/pi 自带）补在后面。
+    /// 条目照样显示，用户要看真实磁盘内容；pi 1.11.0 起 `type` 非 chat 的
+    /// image/classifier 条目跳过——这是主聊天列表）；账本里没有的（内置商）→
+    /// 目录该商条目；账本条目里没有、目录里有的（扩展注册/pi 自带）补在后面。
     pub(crate) fn provider_models_for_list(
         &self,
         provider: &str,
     ) -> Vec<pi_link::protocol::ModelInfo> {
         let __t = std::time::Instant::now();
         let doc = Self::mj_doc();
+        // pi 1.11.0：账本条目可标 type=image/classifier（画图/分类，codemode
+        // 专用）——面板是主聊天列表，跳过；底层 provider_models 不滤（判重要
+        // 看全量），见 models_json::is_chat_model_entry
         let ledger: Vec<pi_link::protocol::ModelInfo> =
             pi_link::models_json::provider_entry(&doc, provider)
                 .map(pi_link::models_json::provider_models)
                 .unwrap_or_default()
                 .into_iter()
+                .filter(|m| pi_link::models_json::is_chat_model_entry(m))
                 .map(|m| pi_link::protocol::ModelInfo {
                     id: m
                         .get("id")
