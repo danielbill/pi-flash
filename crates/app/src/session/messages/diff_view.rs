@@ -165,7 +165,18 @@ pub(super) fn turn_written_files(turn: &[&Msg], cwd: Option<&std::path::Path>) -
             else {
                 continue;
             };
-            if *is_error || !*result_arrived || !is_file_writing_tool(name) {
+            if *is_error || !*result_arrived {
+                continue;
+            }
+            // bash：命令行字面推断（bash_written.rs），与 write/edit 同一 push
+            // （去重 + cwd 解析 + 分隔符归一）；非 bash 落到下面的文件写入工具判定
+            if is_bash_tool_name(name) {
+                for p in bash_written_paths(name, args) {
+                    push(p, &mut seen, &mut out);
+                }
+                continue;
+            }
+            if !is_file_writing_tool(name) {
                 continue;
             }
             if crate::session::diff::is_apply_patch_tool_name(name) {

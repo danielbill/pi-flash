@@ -1,0 +1,468 @@
+//! 轮内 bash 写文件推断（c24「改动文件」chips 的 bash 侧补充）。
+//!
+//! pi 自己只认 write/edit 的 path 参数（compaction/utils.js `addFileOp`），
+//! bash 调用不在任何现成信号里；而 Agent 归档/落盘极爱走 bash（`>` 重定向、
+//! cp/mv 搬运、tee、touch）。这里解析 args.command 的**字面**目标，宁漏勿错：
+//! 带变量 `$x` / `${x}`、通配 `*` / `?`、`~`、命令替换 `$(...)` / 反引号、
+//! 花括号展开 `{a,b}`、以及 python/node 脚本内部的写操作一律不认（解析
+//! 不动，漏报可接受，误报会把无关文件挂到 chips 上）。
+//!
+//! 覆盖（按字面 token）：
+//! - 重定向 `> f`、`>> f`、`&> f`、`1> f`、`2> f`、`N>> f`
+//! - 管道落盘 `| tee f`、`| tee -a f`（tee 的全部非选项参数都是目标）
+//! - 搬运 `cp` / `mv` / `install` 的**最后一个**参数（多源 → 目录时该目录
+//!   不是文件，按字面保留，点击打开是目录自然失败，可接受）
+//! - 建/就地改：`touch f...`、`mkdir [-p] d...`、`sed -i`、`perl -i`、
+//!   `gawk -i inplace` 的文件参数
+//!
+//! 不在范围：`rm`（删除不是「改动文件」）、归档输出（`zip x.zip`、
+//! `tar -cf x.tar`，不是编辑产物）、脚本内部写操作。
+
+/// 从 bash 工具的 args 推断被写文件（原始 token，未解析相对路径）。
+/// tool_name 须已是 bash 类工具；args = toolCall 的 arguments JSON 串。
+pub(crate) fn bash_written_paths(tool_name: &str, args: &str) -> Vec<String> {
+    if !is_bash_tool_name(tool_name) {
+        return Vec::new();
+    }
+    let v: serde_json::Value = match serde_json::from_str(args) {
+        Ok(v) => v,
+        Err(_) => return Vec::new(),
+    };
+    match v.get("command").and_then(|x| x.as_str()) {
+        Some(cmd) => written_from_command(cmd),
+        None => Vec::new(),
+    }
+}
+
+/// bash 类工具名（pi 内置 bash；扩展派生名形如 `xxx.bash`）。
+pub(crate) fn is_bash_tool_name(name: &str) -> bool {
+    let n = name.to_lowercase();
+    n == "bash" || n.starts_with("bash_") || n.ends_with(".bash")
+}
+
+/// 推断命令行里被写的文件路径（字面 token，去重保序）。
+pub(crate) fn written_from_command(cmd: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for line in cmd.lines() {
+        let toks = match tokenize(line) {
+            Some(t) => t,
+            // 引号不配对 / 反斜杠悬挂：整行放弃
+            None => continue,
+        };
+        if toks.is_empty() {
+            continue;
+        }
+        for seg in split_pipeline(&toks) {
+            scan_segment(&seg, &mut out, &mut seen);
+        }
+    }
+    out
+}
+
+fn push_path(p: String, out: &mut Vec<String>, seen: &mut std::collections::HashSet<String>) {
+    if seen.insert(p.clone()) {
+        out.push(p);
+    }
+}
+
+/// 一段简单命令（两个连接符之间的 token 序列）的扫描：先抓重定向目标，
+/// 再按命令名抓参数位。
+fn scan_segment(
+    toks: &[Token],
+    out: &mut Vec<String>,
+    seen: &mut std::collections::HashSet<String>,
+) {
+    // 1) 重定向：`>` / `>>` / `&>` / `&>>` / `N>` / `N>>`（N 为单个数字）后紧跟的目标
+    let mut i = 0;
+    while i < toks.len() {
+        let t = toks[i].text.as_bytes();
+        let is_redir = !toks[i].quoted
+            && (matches!(t, b">" | b">>" | b"&>" | b"&>>")
+                || (t.len() == 2 && t[0].is_ascii_digit() && t[1] == b'>')
+                || (t.len() == 3 && t[0].is_ascii_digit() && t[1] == b'>' && t[2] == b'>'));
+        if is_redir && i + 1 < toks.len() {
+            if let Some(p) = literal_path(&toks[i + 1].text) {
+                push_path(p, out, seen);
+            }
+        }
+        i += 1;
+    }
+    // 2) 命令名 + 参数位
+    let Some(first) = toks.first() else { return };
+    if first.quoted {
+        return;
+    }
+    let name = first.text.as_str();
+    let cmd_word = name.rsplit(['/', '\\']).next().unwrap_or(name);
+    let args = &toks[1..];
+    let non_opt = |t: &Token| !t.text.starts_with('-');
+    match cmd_word {
+        "tee" => {
+            for t in args.iter().filter(|t| non_opt(t)) {
+                if let Some(p) = literal_path(&t.text) {
+                    push_path(p, out, seen);
+                }
+            }
+        }
+        "cp" | "mv" | "install" => {
+            // 最后一个非选项参数 = 目标；前面全是选项或源。
+            // 源只要有一个不是字面路径（通配 / 变量），目标就不认——
+            // 源不确定时目标可能是目录也可能是文件，宁漏勿错
+            let plain: Vec<&Token> = args.iter().filter(|t| non_opt(t)).collect();
+            if plain.len() >= 2 && plain.iter().all(|t| literal_path(&t.text).is_some()) {
+                if let Some(p) = literal_path(&plain[plain.len() - 1].text) {
+                    push_path(p, out, seen);
+                }
+            }
+        }
+        "touch" | "mkdir" => {
+            for t in args.iter().filter(|t| non_opt(t)) {
+                if let Some(p) = literal_path(&t.text) {
+                    push_path(p, out, seen);
+                }
+            }
+        }
+        "sed" | "perl" | "gawk" => {
+            // 就地改：须有 -i 系选项；文件参数取最后一个非选项参数
+            // （表达式位在前）
+            let inplace = args.iter().any(|t| {
+                t.text == "-i"
+                    || (t.text.starts_with("-i") && t.text.len() > 2 && !t.text.starts_with("-in"))
+            });
+            if inplace {
+                if let Some(last) = args.iter().rev().find(|t| non_opt(t)) {
+                    if let Some(p) = literal_path(&last.text) {
+                        push_path(p, out, seen);
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// 候选 token 是否为可用的字面路径；是则返回路径文本。
+/// 拒绝变量 / 通配 / `~` / 命令替换 / 花括号展开；必须看着像路径
+/// （含分隔符，或带扩展名）。
+pub(crate) fn literal_path(raw: &str) -> Option<String> {
+    let s = raw.trim();
+    if s.is_empty() {
+        return None;
+    }
+    if s.contains('$')
+        || s.contains('*')
+        || s.contains('?')
+        || s.contains('`')
+        || s.contains('{')
+        || s.contains('}')
+        || s.starts_with('~')
+    {
+        return None;
+    }
+    // 单段裸名（`docs`、`out`）在覆盖命令的参数位 / 重定向目标位上
+    // 都是文件或目录，接受；只挡纯数字、赋值形（`a=b`）、过短的垃圾
+    let bare_ok = s.len() >= 2 && !s.contains('=') && !s.chars().all(|c| c.is_ascii_digit());
+    let looks_like_path = s.contains('/') || s.contains('\\') || has_ext(s) || bare_ok;
+    if !looks_like_path {
+        return None;
+    }
+    Some(s.to_string())
+}
+
+fn has_ext(s: &str) -> bool {
+    let stem = s.rsplit(['/', '\\']).next().unwrap_or(s);
+    match stem.rfind('.') {
+        Some(i) if i > 0 => {
+            let ext = &stem[i + 1..];
+            !ext.is_empty() && ext.len() <= 8 && ext.chars().all(|c| c.is_ascii_alphanumeric())
+        }
+        _ => false,
+    }
+}
+
+/// 按管道 / `;` / `&&` / `||` 把一行切成简单命令段（连接符本身也是 token）。
+fn split_pipeline(toks: &[Token]) -> Vec<Vec<Token>> {
+    let mut segs = Vec::new();
+    let mut cur: Vec<Token> = Vec::new();
+    for t in toks {
+        if !t.quoted && matches!(t.text.as_str(), "|" | ";" | "&&" | "||") {
+            segs.push(std::mem::take(&mut cur));
+        } else {
+            cur.push(t.clone());
+        }
+    }
+    segs.push(cur);
+    segs.into_iter().filter(|s| !s.is_empty()).collect()
+}
+
+/// 一个 shell 词。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Token {
+    pub text: String,
+    /// 整体被引号包住（`"..."` / `'...'`）：不是重定向符、不是命令名
+    pub quoted: bool,
+}
+
+/// 简化 shell 分词：遵守单/双引号与反斜杠；引号不配对返回 None。
+/// `>>`、`&&`、`||`、`;`、`|`、`>`、`<` 作为独立 token；`2>`、`1>`、`2>>`
+/// 融合成一个 token 由 scan_segment 按字节模式识别。
+pub(crate) fn tokenize(line: &str) -> Option<Vec<Token>> {
+    let mut toks: Vec<Token> = Vec::new();
+    let mut cur = String::new();
+    let mut cur_quoted = false;
+    let mut has_cur = false;
+    let chars: Vec<char> = line.chars().collect();
+    let mut i = 0;
+    fn flush(cur: &mut String, cur_quoted: &mut bool, has_cur: &mut bool, toks: &mut Vec<Token>) {
+        if *has_cur {
+            toks.push(Token {
+                text: std::mem::take(cur),
+                quoted: *cur_quoted,
+            });
+            *cur_quoted = false;
+            *has_cur = false;
+        }
+    }
+    while i < chars.len() {
+        let c = chars[i];
+        match c {
+            '\'' => {
+                cur_quoted = true;
+                has_cur = true;
+                i += 1;
+                while i < chars.len() && chars[i] != '\'' {
+                    cur.push(chars[i]);
+                    i += 1;
+                }
+                if i >= chars.len() {
+                    return None; // 单引号未闭合
+                }
+                i += 1;
+            }
+            '"' => {
+                cur_quoted = true;
+                has_cur = true;
+                i += 1;
+                let mut closed = false;
+                while i < chars.len() {
+                    match chars[i] {
+                        '"' => {
+                            i += 1;
+                            closed = true;
+                            break;
+                        }
+                        '\\' if i + 1 < chars.len()
+                            && matches!(chars[i + 1], '"' | '\\' | '$' | '`') =>
+                        {
+                            cur.push(chars[i + 1]);
+                            i += 2;
+                        }
+                        _ => {
+                            cur.push(chars[i]);
+                            i += 1;
+                        }
+                    }
+                }
+                if !closed {
+                    return None; // 双引号未闭合
+                }
+            }
+            '\\' => {
+                if i + 1 >= chars.len() {
+                    return None; // 行尾反斜杠悬挂
+                }
+                // 非引号词里反斜杠只在后跟空白/引号/操作符时当转义；
+                // 否则按字面保留（Windows 路径 `D:\tmp\x.md` 不能被吃掉）
+                let next = chars[i + 1];
+                if matches!(
+                    next,
+                    ' ' | '\t' | '\'' | '"' | '\\' | '|' | ';' | '>' | '<' | '&' | '$' | '`'
+                ) {
+                    has_cur = true;
+                    cur.push(next);
+                    i += 2;
+                } else {
+                    has_cur = true;
+                    cur.push('\\');
+                    i += 1;
+                }
+            }
+            ' ' | '\t' => {
+                flush(&mut cur, &mut cur_quoted, &mut has_cur, &mut toks);
+                i += 1;
+            }
+            '|' | ';' | '>' | '&' | '<' => {
+                flush(&mut cur, &mut cur_quoted, &mut has_cur, &mut toks);
+                push_operator(&chars, &mut i, &mut toks);
+            }
+            _ => {
+                has_cur = true;
+                cur.push(c);
+                i += 1;
+            }
+        }
+    }
+    flush(&mut cur, &mut cur_quoted, &mut has_cur, &mut toks);
+    Some(toks)
+}
+
+/// 从 i 处读一个操作符 token（`>>` `>` `&&` `||` `|` `;` `<` `<<` `2>` `&>`）。
+fn push_operator(chars: &[char], i: &mut usize, toks: &mut Vec<Token>) {
+    let c = chars[*i];
+    let next = chars.get(*i + 1).copied();
+    let two = |a: char, b: char| c == a && next == Some(b);
+    if two('>', '>') {
+        toks.push(Token {
+            text: ">>".into(),
+            quoted: false,
+        });
+        *i += 2;
+    } else if two('&', '&') {
+        toks.push(Token {
+            text: "&&".into(),
+            quoted: false,
+        });
+        *i += 2;
+    } else if two('|', '|') {
+        toks.push(Token {
+            text: "||".into(),
+            quoted: false,
+        });
+        *i += 2;
+    } else if two('&', '>') {
+        if chars.get(*i + 2) == Some(&'>') {
+            toks.push(Token {
+                text: "&>>".into(),
+                quoted: false,
+            });
+            *i += 3;
+        } else {
+            toks.push(Token {
+                text: "&>".into(),
+                quoted: false,
+            });
+            *i += 2;
+        }
+    } else if two('<', '<') {
+        toks.push(Token {
+            text: "<<".into(),
+            quoted: false,
+        });
+        *i += 2;
+    } else {
+        toks.push(Token {
+            text: c.to_string(),
+            quoted: false,
+        });
+        *i += 1;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn paths(cmd: &str) -> Vec<String> {
+        written_from_command(cmd)
+    }
+
+    #[test]
+    fn redirect_targets() {
+        assert_eq!(paths("echo hi > out.txt"), vec!["out.txt"]);
+        assert_eq!(paths("echo hi >> log/a.log"), vec!["log/a.log"]);
+        assert_eq!(paths("cmd &> all.log"), vec!["all.log"]);
+        assert_eq!(paths("cmd 2> err.log"), vec!["err.log"]);
+        assert_eq!(paths("cmd 2>> err.log"), vec!["err.log"]);
+    }
+
+    #[test]
+    fn tee_and_copy() {
+        assert_eq!(paths("ls | tee listing.txt"), vec!["listing.txt"]);
+        assert_eq!(paths("ls | tee -a listing.txt"), vec!["listing.txt"]);
+        assert_eq!(paths("cp a.md docs/b.md"), vec!["docs/b.md"]);
+        assert_eq!(paths("mv old.md new.md"), vec!["new.md"]);
+        assert_eq!(paths("cp -r src docs"), vec!["docs"]);
+    }
+
+    #[test]
+    fn create_and_inplace() {
+        assert_eq!(paths("touch x.md y.md"), vec!["x.md", "y.md"]);
+        assert_eq!(paths("mkdir -p docs/notes"), vec!["docs/notes"]);
+        assert_eq!(paths("sed -i 's/a/b/' f.md"), vec!["f.md"]);
+        assert_eq!(paths("sed -i.bak 's/a/b/' f.md"), vec!["f.md"]);
+        // 无 -i：不是写
+        assert!(paths("sed 's/a/b/' f.md").is_empty());
+    }
+
+    #[test]
+    fn multiple_segments_and_dedup() {
+        assert_eq!(
+            paths("echo a > x.md; cp x.md y.md && touch z.md"),
+            vec!["x.md", "y.md", "z.md"]
+        );
+        assert_eq!(paths("echo a > x.md && cat x.md >> x.md"), vec!["x.md"]);
+    }
+
+    #[test]
+    fn rejects_expansions_and_variables() {
+        assert!(paths("echo a > $HOME/x.md").is_empty());
+        assert!(paths("echo a > ~/x.md").is_empty());
+        assert!(paths("cp a.md $(pwd)/b.md").is_empty());
+        assert!(paths("echo a > {x,y}.md").is_empty());
+        assert!(paths("cp src/*.md docs").is_empty());
+    }
+
+    #[test]
+    fn ignores_reads_and_non_writes() {
+        assert!(paths("cat a.md").is_empty());
+        assert!(paths("ls docs").is_empty());
+        assert!(paths("rm -f x.md").is_empty());
+        assert!(paths("git commit -m 'feat: add a.md'").is_empty());
+        assert!(paths("grep -n foo bar.md").is_empty());
+        // 比较符 / 标准输入重定向不是写
+        assert!(paths("sort < in.md").is_empty());
+    }
+
+    #[test]
+    fn quoted_redirect_is_literal() {
+        assert!(paths("git commit -m 'wrote > fake.md'").is_empty());
+        assert!(paths("\"echo \"").is_empty());
+    }
+
+    #[test]
+    fn heredoc_body_not_parsed() {
+        // heredoc 起始行与正文：正文是 python，不是 shell 语法
+        let cmd = "cd \"D:/my_obsidian/novels\" && python << 'PYEOF'\nimport io\np='资料/x.md'\nt=io.open(p,e)\nPYEOF";
+        assert!(paths(cmd).is_empty());
+    }
+
+    #[test]
+    fn multiline_cd_then_literal_write() {
+        // 用户报障场景：cd 进目录后用相对路径写文件
+        assert_eq!(paths("cd docs && echo hi > notes/a.md"), vec!["notes/a.md"]);
+    }
+
+    #[test]
+    fn bash_tool_args_entry() {
+        let args = serde_json::json!({ "command": "echo a > out.md" }).to_string();
+        assert_eq!(bash_written_paths("bash", &args), vec!["out.md"]);
+        // 非 bash 工具：不解析
+        assert!(bash_written_paths("write", &args).is_empty());
+        // 无 command：空
+        assert!(bash_written_paths("bash", "{}").is_empty());
+        // 坏 JSON：空
+        assert!(bash_written_paths("bash", "not json").is_empty());
+    }
+
+    #[test]
+    fn unclosed_quote_drops_line() {
+        assert!(paths("echo 'unclosed > x.md").is_empty());
+    }
+
+    #[test]
+    fn backslash_path_and_windows_drive() {
+        assert_eq!(paths("echo a > D:\\tmp\\x.md"), vec!["D:\\tmp\\x.md"]);
+        assert_eq!(paths("cp a.md D:/p/b.md"), vec!["D:/p/b.md"]);
+    }
+}
