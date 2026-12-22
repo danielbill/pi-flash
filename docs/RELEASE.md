@@ -188,10 +188,6 @@ tag 推送后 `publish-npm.yml` 自动 OIDC 发薄壳（分钟级），无需干
       npm "being processed" 有 **1–2 分钟**传播延迟，日志见 `+ pi-flash@<v>` 即发成功，稍等再核。
       npmjs.com 版本页显示 **Validating** = 已收件、校验中，registry 404 属预期——
       **agent 不轮询等待，通知用户即可**，处置见 §6 校验滞留行）
-- [ ] 真机：`npm install -g pi-flash@latest --registry=https://registry.npmjs.org/`
-      → 载荷下载/校验/落位成功 → `pi-flash` 启动正常
-      （**本机 github.com 不通时用镜像验**：`PI_FLASH_MIRROR=http://127.0.0.1:<port>` +
-      `python -m http.server`，把 dist 产物摆成 `<base>/v<版本>/` 布局，见 docs/agents/engineering.md）
 - [ ] 真机更新链路（**触发点=提交日**：本周期内任何动了 updater / npm 薄壳 / 载荷结构
       的提交，其作者当场跑过并绿；发版日仅确认）：
       `cargo build && scripts/upd-e2e.sh`

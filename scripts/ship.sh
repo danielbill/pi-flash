@@ -84,5 +84,4 @@ cat <<EOF
 验收（RELEASE.md §5）：
   gh release view v${VERSION}                          # 整包三件 + manifest.json + 本版模块 zip，双语正文
   npm view pi-flash version --registry=https://registry.npmjs.org/   # CI 绿后 1-2 分钟内就绪，稍等再核
-  真机：npm install -g pi-flash@latest --registry=https://registry.npmjs.org/
 EOF
