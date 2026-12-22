@@ -2,6 +2,38 @@
 
 所有对外发布的版本变化记录于此，格式见 `docs/CHANGELOG规范.md`。
 
+## [0.10.7] - 2026-12-22
+
+本次更新核心：
+主题全线配 Zed 官方语法色（md 结构槽补齐）+ pi 1.11.0 内核升级（@ 文件路径原样可读 + PowerShell 提速）+ 设置→模型幽灵 provider 清场
+
+0、主题 = 界面色 + 语法色板（对齐 Zed）：每套主题配官方出处的代码语法色，md 结构槽（标题/粗体/斜体/列表符）补齐，编辑器 md 视图与聊天代码块高亮全面换新；One Dark/One Light 换回 Atom 原版色值；
+1、pi 1.10.0 → 1.11.0：文件工具路径按原样使用（@types/ 这类真路径可读，PF 改在发送前剥 @ 引用），OAuth 会话重绑不再丢登录态，PowerShell/bash 不再每条命令找 shell（456→331ms）；
+2、设置→模型只列聊天模型（画图/分类模型不再混入），插件卸载后幽灵 provider 清场，「移除」真正生效；
+3、编辑器行号按字宽右对齐（zed 同式），位数下限对齐 zed 4 位。
+
+### 安装与更新
+
+```bash
+npm install -g pi-flash@latest   # 首次安装与更新同命令
+pi-flash
+```
+
+需要 Node.js ≥ 22.19。也可直接下载 zip 绿色包，解压后双击 `pi-flash.exe` 即用。仅提供 Windows x64 版本。
+
+### 新增
+- 编辑器 markdown 结构色对齐 Zed：Syntax 色板 11 槽扩到 15 槽，新增 title/strong/italic/marker 四个 md 结构槽——md 标题此前错映 function 槽一律画成蓝色，现在标题/粗体/斜体/列表符全按官方盘取值（## 记号落 punctuation.special，syntect 表补 markup.heading/bold/italic/list/quote，md 源高亮同源）；暗色 Monokai/Noctis/Nord 按自家色系补齐 md 结构槽，Noctis 标题/列表符改主题身份亮青与 One Dark 解撞；测试新增不变量：所有主题 md 结构槽必须异于正文色。(d509eecf, 8919df3c, c7783dd3, 49162211)
+- 自研浅色主题配专属语法盘：雾青（松绿当纲 + 雾蓝青冷调 + 琥珀提暖）、秋叶（手稿批注风：墨棕 + 校对红 + 秋叶绿/赭石/钢笔靛青）、蔷薇（玫瑰红紫当纲 + 紫藤/蜜棕/蓝灰）三套弃 One Light 兜底，按「主题身份色当纲 + 自家辅助色系」配方配盘。(1230b65f)
+
+### 修复
+- 插件卸载后 provider 残留、「移除」等于没按：卸掉带 provider 的插件（如 llm7）后设置→模型侧栏仍有该商，点「移除」、重开两次都在——根因是三处残留互相拾活（pi 把扩展商模型持久化进 models-store.json 且不删已消失的商；侧栏规则对无凭据扩展商也入列；「移除」只删 api_key）——启动 sweep 收敛后清幽灵商的 store 条目打断复活循环，「移除」对无凭据商连清三处（内存目录+缓存、store 条目、enabledModels）。(7f83696e)
+- 设置→模型只列聊天模型：pi 1.11.0 的 models.json 条目可标 type=image/classifier（画图/分类模型是 codemode 专用），混进面板点「设默认」/测连通必败——列表层只收聊天模型；分类模型真实落脚点 models-store.json 与 catalog-cache 旧缓存残留两条路同步堵住。(fd39e4cf, 58bcf42b)
+- 发送前剥 @ 文件引用：pi 1.11.0 起 read/edit/ls 等文件工具按原样用路径，模型照抄 read("@x") 会 ENOENT 白跑一轮——PF 补全仍插 @path（菜单/引号钻取零改动），改在发送这一刀剥：只剥磁盘上确实存在的路径（@scope/pkg、@某人 原样放行），引号形态留引号；composer 三条咽喉（发送/追问/打断续言）同口径。(133536f9)
+
+### 改进
+- 内核升级 pi 1.10.0 → 1.11.0：文件工具路径按原样使用（@types/ 与全角空格文件名可读）；会话重绑不再丢 OAuth 登录态（pi #11692）；Windows 下 powershell/bash 不再每条命令 where.exe 找 shell（pwsh 启动 456→331ms）；RPC wire 层零变化，pi-link 364 单测 + 3 集成全绿。(d5f97cf5)
+- 每套 UI 主题配官方代码语法色（Theme = 界面色 + Syntax 色板，对齐 Zed）：7 套有官方出处的主题逐套取官方 token 色（one-dark/one-light/latte/nord/night-owl/noctis/monokai-pro）；One Dark/One Light 换回 Atom 原版色值（Zed one.json 是官方重调版，与熟悉的 Atom/VS Code One 家族观感不符）；聊天代码块/编辑器/md 预览与 syntect 源高亮同源同值随主题一起换（高亮缓存 key 认全量语法盘，换主题自动失配防串色）。(d509eecf, e528e065)
+- 编辑器行号右对齐：行号按 shaped 字宽定位（zed 同式，字体无关），弃 format!("{:>5}") 空格补齐——比例字体下行号不再参差左漂；位数下限 5→4、宽文件档位同步对齐 zed。(eb5105b8)
 ## [0.10.6] - 2026-12-21
 
 本次更新核心：

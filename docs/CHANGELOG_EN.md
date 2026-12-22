@@ -2,6 +2,38 @@
 
 All notable changes to released versions live here; see `docs/CHANGELOG规范.md` for the format.
 
+## [0.10.7] - 2026-12-22
+
+Highlights of this update:
+Every theme now carries Zed-official syntax colors (markdown structure slots completed) + pi 1.11.0 core upgrade (@ file paths read as-is + PowerShell speedup) + ghost-provider cleanup in Settings→Models
+
+0. Theme = UI colors + syntax palette (aligned with Zed): every theme now ships officially sourced code syntax colors, with the markdown structure slots (title/bold/italic/list markers) completed — editor md views and chat code blocks get a full highlight refresh; One Dark/One Light return to Atom's original values;
+1. pi 1.10.0 → 1.11.0: file tools use paths as-is (real paths like @types/ are readable; PF strips the @ reference before sending instead), session rebinding no longer loses OAuth logins, and powershell/bash no longer hunt for the shell with where.exe on every command (456→331ms);
+2. Settings→Models lists chat models only (image/classifier models no longer mixed in), and ghost providers are cleaned up after plugin uninstall — "Remove" finally takes effect;
+3. Editor line numbers are right-aligned by glyph width (zed-style), with the digit floor aligned to zed's 4.
+
+### Install & Update
+
+```bash
+npm install -g pi-flash@latest   # same command for first install and updates
+pi-flash
+```
+
+Requires Node.js ≥ 22.19. Alternatively, download the zip portable build, unzip and double-click `pi-flash.exe`. Windows x64 only.
+
+### New
+- Editor markdown structure colors aligned with Zed: the syntax palette grew from 11 to 15 slots, adding four md structure slots (title/strong/italic/marker) — md headings were previously mis-mapped to the function slot and always drawn blue; title/bold/italic/list markers now all take official palette values (## marks land in punctuation.special; the syntect theme gains markup.heading/bold/italic/list/quote so md source highlighting shares the same source); dark Monokai/Noctis/Nord get their md structure slots filled in each theme's own color system, and Noctis titles/list markers switch to its identity bright-cyan to stop colliding with One Dark; a new test invariant requires every theme's md structure slots to differ from the body color. (d509eecf, 8919df3c, c7783dd3, 49162211)
+- Dedicated syntax palettes for the in-house light themes: mist-blue (pine-green as the keynote + misty blue-cyan cool tones + amber warmth), autumn-leaves (manuscript-annotation style: ink brown + proofreader red + autumn-leaf green/ochre/pen indigo), rose (rose red-violet keynote + wisteria/honey brown/blue gray) drop the One Light fallback, following the "theme identity color as keynote + its own auxiliary palette" recipe. (1230b65f)
+
+### Bug fixes
+- Provider leftovers after plugin uninstall — "Remove" was a no-op: uninstalling a plugin that carried a provider (e.g. llm7) left it in the Settings→Models sidebar, and clicking "Remove" (twice, with reopens) changed nothing — the root cause was three leftovers re-animating each other (pi persists extension-provider models into models-store.json without deleting vanished providers; the sidebar rule lists extension providers even without credentials; "Remove" only deleted the api_key) — the startup sweep now clears ghost providers' store entries after convergence to break the resurrection loop, and "Remove" on a credential-less provider clears all three places (in-memory catalog + cache, store entry, enabledModels). (7f83696e)
+- Settings→Models lists chat models only: pi 1.11.0 models.json entries can be tagged type=image/classifier (image/classifier models are codemode-only), and mixing them into the panel made "set default" / connectivity tests fail for sure — the listing layer now admits chat models only; the classifier models' real foothold in models-store.json and the stale catalog-cache residue route are both sealed. (fd39e4cf, 58bcf42b)
+- @ file references stripped before sending: since pi 1.11.0 the file tools (read/edit/ls) use paths as-is, so a model parroting read("@x") would ENOENT and waste a round — PF completion still inserts @path (menu/quote-drilling untouched); the strip now happens at the send gate: only paths that actually exist on disk get stripped (@scope/pkg and @someone pass through as-is), quoted forms keep their quotes; all three composer gates (send / follow-up / interrupt-with-message) share the same behavior. (133536f9)
+
+### Improvements
+- Core upgrade pi 1.10.0 → 1.11.0: file tools use paths as-is (@types/ and full-width-space filenames are readable); session rebinding no longer drops OAuth logins (pi #11692); on Windows powershell/bash no longer run where.exe to find the shell on every command (pwsh startup 456→331ms); zero wire-layer changes, pi-link's 364 unit + 3 integration tests all green. (d5f97cf5)
+- Every UI theme now carries official code syntax colors (Theme = UI colors + syntax palette, aligned with Zed): the 7 themes with official sources take their token colors from each official palette (one-dark/one-light/latte/nord/night-owl/noctis/monokai-pro); One Dark/One Light return to Atom's original values (Zed's one.json is an officially retuned variant whose look diverges from the familiar Atom/VS Code One family); chat code blocks / editor / md preview and the syntect source highlighting share the same source and values and switch together with the theme (the highlight cache key covers the full syntax palette, so switching themes auto-invalidates and prevents color bleed). (d509eecf, e528e065)
+- Editor line numbers right-aligned: line numbers are positioned by shaped glyph width (zed-style, font-independent), dropping the format!("{:>5}") space padding that made numbers drift raggedly left under proportional fonts; the digit floor drops 5→4 and the wide-file tier matches zed. (eb5105b8)
 ## [0.10.6] - 2026-12-21
 
 Highlights of this update:
