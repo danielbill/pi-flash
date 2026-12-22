@@ -54,9 +54,9 @@ pub fn builtin_commands() -> Vec<SlashCommand> {
         .collect()
 }
 
-/// `models-store.json`（`provider → { models: [...] }`）→ 模型列表。
-/// 字段与 `get_available_models` 同形（id/name/provider/contextWindow）。
-pub fn parse_store(value: &Value) -> Vec<ModelInfo> {
+/** models-store.json 条目序（含非 chat，要不要由调用方定）：
+ * `(provider, 条目)`，provider 取条目自带 `provider` 字段，缺则取 map 键。 */
+fn store_entries(value: &Value) -> Vec<(String, &Value)> {
     let Some(map) = value.as_object() else {
         return Vec::new();
     };
@@ -64,89 +64,110 @@ pub fn parse_store(value: &Value) -> Vec<ModelInfo> {
     for (provider, entry) in map {
         // models-store 形状 {"models":[...]}；provider-catalog 042 期的
         // 数组形状兼容（老文件自愈，免迁移）
-        let empty: Vec<Value> = Vec::new();
-        let models = entry
+        let Some(models) = entry
             .get("models")
             .and_then(Value::as_array)
             .or_else(|| entry.as_array())
-            .unwrap_or(&empty);
+        else {
+            continue;
+        };
         for m in models {
-            let Some(id) = m
-                .get("id")
+            let p = m
+                .get("provider")
                 .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-            else {
-                continue;
-            };
-            out.push(ModelInfo {
-                id: id.to_string(),
-                name: m
-                    .get("name")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string(),
-                provider: m
-                    .get("provider")
-                    .and_then(Value::as_str)
-                    .unwrap_or(provider)
-                    .to_string(),
-                context_window: m.get("contextWindow").and_then(Value::as_u64),
-                max_tokens: m.get("maxTokens").and_then(Value::as_u64),
-                reasoning: m.get("reasoning").and_then(Value::as_bool),
-                thinking_level_map: crate::protocol::parse_thinking_level_map(
-                    m.get("thinkingLevelMap"),
-                ),
-                input: m.get("input").and_then(Value::as_array).map(|a| {
-                    a.iter()
-                        .filter_map(|x| x.as_str().map(str::to_string))
-                        .collect()
-                }),
-                cost: m.get("cost").and_then(crate::protocol::CostInfo::parse),
-            });
+                .unwrap_or(provider);
+            out.push((p.to_string(), m));
         }
     }
     out
 }
 
-/// `models.json`（`providers → { name, models: [...] }`）→ 模型列表。
-pub fn parse_models_json(value: &Value) -> Vec<ModelInfo> {
+/// `models.json` 条目序（含非 chat）：provider = `providers` 下的键。
+fn models_json_entries(value: &Value) -> Vec<(String, &Value)> {
     let Some(map) = value.get("providers").and_then(Value::as_object) else {
         return Vec::new();
     };
-    let mut out = Vec::new();
-    for (provider, entry) in map {
-        let Some(models) = entry.get("models").and_then(Value::as_array) else {
-            continue;
-        };
-        for m in models {
-            let Some(id) = m
-                .get("id")
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-            else {
-                continue;
-            };
-            out.push(ModelInfo {
-                id: id.to_string(),
-                name: m
-                    .get("name")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string(),
-                provider: provider.clone(),
-                context_window: m.get("contextWindow").and_then(Value::as_u64),
-                max_tokens: m.get("maxTokens").and_then(Value::as_u64),
-                reasoning: m.get("reasoning").and_then(Value::as_bool),
-                thinking_level_map: crate::protocol::parse_thinking_level_map(
-                    m.get("thinkingLevelMap"),
-                ),
-                input: m.get("input").and_then(Value::as_array).map(|a| {
-                    a.iter()
-                        .filter_map(|x| x.as_str().map(str::to_string))
-                        .collect()
-                }),
-                cost: m.get("cost").and_then(crate::protocol::CostInfo::parse),
-            });
+    map.iter()
+        .filter_map(|(provider, entry)| {
+            let models = entry.get("models")?.as_array()?;
+            Some(models.iter().map(move |m| (provider.clone(), m)))
+        })
+        .flatten()
+        .collect()
+}
+
+/// 一条磁盘条目 → [`ModelInfo`]（id 空的跳过）。
+fn model_info(provider: &str, m: &Value) -> Option<ModelInfo> {
+    let id = m
+        .get("id")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())?;
+    Some(ModelInfo {
+        id: id.to_string(),
+        name: m
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
+        provider: provider.to_string(),
+        context_window: m.get("contextWindow").and_then(Value::as_u64),
+        max_tokens: m.get("maxTokens").and_then(Value::as_u64),
+        reasoning: m.get("reasoning").and_then(Value::as_bool),
+        thinking_level_map: crate::protocol::parse_thinking_level_map(m.get("thinkingLevelMap")),
+        input: m.get("input").and_then(Value::as_array).map(|a| {
+            a.iter()
+                .filter_map(|x| x.as_str().map(str::to_string))
+                .collect()
+        }),
+        cost: m.get("cost").and_then(crate::protocol::CostInfo::parse),
+    })
+}
+
+/// `models-store.json`（`provider → { models: [...] }`）→ 模型列表。
+/// 字段与 `get_available_models` 同形（id/name/provider/contextWindow）——
+/// 也同语义：**只收聊天模型**（pi 1.11.0 起 models.json / models-store 条目
+/// 可标 `type: image|classifier`，pi 的 `ModelRegistry.getModels()` 本就不给
+/// 它们；见 [`models_json::is_chat_model_entry`]）。
+pub fn parse_store(value: &Value) -> Vec<ModelInfo> {
+    store_entries(value)
+        .into_iter()
+        .filter(|(_, m)| crate::models_json::is_chat_model_entry(m))
+        .filter_map(|(p, m)| model_info(&p, m))
+        .collect()
+}
+
+/// `models.json`（`providers → { name, models: [...] }`）→ 模型列表（只收聊天模型，
+/// 同 [`parse_store`]）。
+pub fn parse_models_json(value: &Value) -> Vec<ModelInfo> {
+    models_json_entries(value)
+        .into_iter()
+        .filter(|(_, m)| crate::models_json::is_chat_model_entry(m))
+        .filter_map(|(p, m)| model_info(&p, m))
+        .collect()
+}
+
+/// 磁盘上**非聊天**模型的键集（`(provider, id)`）：两个磁盘文件里 `type` ≠
+/// chat 的条目。给**没带 type 的来源**对名单用——`ModelInfo` 不携带 type，
+/// catalog-cache 里的旧缓存条目（早期 PF 直探各商 `/models` 接口写入）、
+/// HTTP 拉取的列表都分不出聊天/分类，拿这份名单剔一遍。启动读一次，不入
+/// 热路径。
+pub fn disk_non_chat_keys() -> std::collections::HashSet<(String, String)> {
+    let mut out = std::collections::HashSet::new();
+    let mut add = |entries: Vec<(String, &Value)>| {
+        for (p, m) in entries {
+            if let Some(id) = m.get("id").and_then(Value::as_str) {
+                if !crate::models_json::is_chat_model_entry(m) {
+                    out.insert((p, id.to_string()));
+                }
+            }
+        }
+    };
+    if let Ok(v) = crate::models_json::read() {
+        add(models_json_entries(&v));
+    }
+    if let Ok(text) = std::fs::read_to_string(store_path()) {
+        if let Ok(v) = crate::config::parse_lenient(&text) {
+            add(store_entries(&v));
         }
     }
     out
@@ -282,6 +303,30 @@ mod tests {
         assert_eq!(ms.len(), 2);
         assert_eq!(ms[0].name, "first");
         assert_eq!(ms[1].provider, "b");
+    }
+
+    /// pi 1.11.0：两个磁盘源里 `type` 非 chat 的条目不进目录（与 pi
+    /// `ModelRegistry.getModels()` 只给 chat 同语义）；缺省 = chat。
+    #[test]
+    fn parse_skips_non_chat_entries() {
+        let store = serde_json::json!({
+            "typesafe": { "models": [
+                { "id": "jev-latest", "name": "Jev", "type": "classifier" },
+                { "id": "chat-a", "type": "chat" },
+                { "id": "chat-b" }
+            ] },
+            "p2": { "models": [
+                { "id": "img", "type": "image" }, { "id": "c" }
+            ] }
+        });
+        let ids: Vec<_> = parse_store(&store).into_iter().map(|m| m.id).collect();
+        assert_eq!(ids, ["chat-a", "chat-b", "c"]);
+        let mj = serde_json::json!({ "providers": { "p": { "models": [
+            { "id": "img", "type": "image" }, { "id": "c" }, { "id": "bad-type", "type": 1 }
+        ] } } });
+        let ids: Vec<_> = parse_models_json(&mj).into_iter().map(|m| m.id).collect();
+        // 非字符串 type 按缺省 chat（pi 自己会拒整份文件，不替它校验）
+        assert_eq!(ids, ["c", "bad-type"]);
     }
 
     #[test]

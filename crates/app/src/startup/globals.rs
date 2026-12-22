@@ -79,7 +79,15 @@ pub(crate) fn load_globals() -> Globals {
     // 包内联 provider 与拉取过的内置商目录，磁盘拿不到的那部分）；包内联
     // provider 与扩展命令等会话进程答到后经 `merge_models` / `merge_commands`
     // 并进本进程内存并回写缓存。
-    let cache = read_cache();
+    let mut cache = read_cache();
+    // pi 1.11.0：缓存条目不带 type，拿磁盘非 chat 名单对一遍——早期 PF 直探
+    // 各商 /models 写进缓存的 classifier（如 typesafe/jev-latest）才不会永久残留
+    let non_chat = pi_link::catalog::disk_non_chat_keys();
+    if !non_chat.is_empty() {
+        cache
+            .models
+            .retain(|m| !non_chat.contains(&(m.provider.clone(), m.id.clone())));
+    }
     let models = union_catalog(cache.models, pi_link::catalog::disk_models());
 
     let mut commands = pi_link::catalog::builtin_commands();
