@@ -11,7 +11,8 @@
 # → 包内烟测 → 更新 CHANGELOG.md / CHANGELOG_EN.md → 压缩 dist/pi-flash-<版本>-win32-x64.zip
 # → 模块拆包 + manifest.json（同一棵组装树切 app/node/pi-core/exts 四模块 zip，
 # 080-模块化载荷更新 §9）
-# → 生成 SHA256SUMS 与 <资产>.sha256（npm 薄壳下载校验用，080-软件分发 §4）。
+# → 生成 SHA256SUMS 与 <资产>.sha256（npm 薄壳下载校验用，080-软件分发 §4）
+# → 自动把新包解压到验收目录（RELEASE.md §3.2 人工验收的第一步；PF_ACCEPT_DIR 可指定）。
 #
 # 结束后跑 scripts/ship.sh <版本> <说明文件> 收尾（发版提交 → tag 推送触发
 # publish-npm.yml 自动发薄壳 → gh release create 挂资产）。
@@ -151,8 +152,14 @@ echo "    宿主证明已签：kid=$PF_BUILD_KID build-id=v$VERSION"
 # 一遍，三目标由 cargo jobserver 并行调度（原三条串行命令要等 app 全部落地才轮到
 # 两个小 bin，白占尾部几分钟）
 BUILD_T0=$SECONDS
-cargo build --release -p app -p pi-link --bin pi-flash --bin pif-secret --bin pi
+# 输出过 tee 落 tmp/release-build.log 供数 warning（见下）；pipefail 已开，cargo 非零退出照常中止
+mkdir -p "$ROOT/tmp"
+cargo build --release -p app -p pi-link --bin pi-flash --bin pif-secret --bin pi 2>&1 | tee "$ROOT/tmp/release-build.log"
 echo "    [perf] release 构建（app+pif-secret+pi 并行）耗时 $((SECONDS - BUILD_T0))s"
+# 「构建无新警告」原由 check_arch §5 另跑一遍 dev 构建来数（发版日约 3.5 分钟；2026-12-22 起
+# 发版门禁只确认 CI、不再本地重跑）。同一份源码 release 构建照样出 warning 行，直接数这次
+# 构建的输出。口径不变：只回显不拦（基线对比交 CI，本地以不新增为准）。
+echo "    warnings: $(grep -c '^warning' "$ROOT/tmp/release-build.log" || true)（以不新增为准）"
 # 产物自检：b64("pf-official|") = cGYtb2ZmaWNpYWx8，注入成功则 proof 常量必在
 # exe 字符串段（占位符字面量散布多处回退路径，不能作阴性信号，只验阳性）。
 grep -aq "cGYtb2ZmaWNpYWx8" target/release/pi-flash.exe \
@@ -179,7 +186,43 @@ cp target/release/pi.exe dist/pi-flash/
 NODE_BIN=$(command -v node || true)
 [[ -n "$NODE_BIN" ]] || { echo "✗ 找不到 node（PATH 或 PI_FLASH_NODE）"; exit 1; }
 cp "$NODE_BIN" dist/pi-flash/node.exe
-cp -r vendor/pi dist/pi-flash/vendor/
+# 拷树用 robocopy 多线程（/MT:32）。MSYS `cp -r` 逐文件串行，新文件首次打开要等杀软 ~22ms
+# （engineering.md「发版脚本」节），0.10.7 实录 vendor/pi 16283 文件 5 分 55 秒——比 release
+# 构建还长；robocopy 实测 21477 文件 8 秒。退出码 <8 均为成功（1 = 拷了文件），≥8 才是失败。
+# Git Bash 会把 /E /MT:32 这类开关当 POSIX 路径改写，MSYS_NO_PATHCONV 关掉转换（MSYS2 本体
+# 认 MSYS2_ARG_CONV_EXCL，一并设）；没有 robocopy 的宿主回落 cp -r。
+copy_tree() {
+  local rc=0
+  if command -v robocopy > /dev/null 2>&1; then
+    MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' robocopy "$(cygpath -w "$1")" "$(cygpath -w "$2")" \
+      /E /MT:32 /NFL /NDL /NJH /NJS /NP /R:1 /W:1 || rc=$?
+    (( rc < 8 )) || { echo "✗ robocopy 失败（退出码 $rc）：$1 -> $2"; exit 1; }
+  else
+    cp -r "$1" "$2"
+  fi
+}
+copy_tree vendor/pi dist/pi-flash/vendor/pi
+# 预热：robocopy 写出的文件还没被杀软扫过，后面单线程读它的步骤（bsdtar 压缩）每个文件
+# 首次打开要等 ~16ms——实测 robocopy 刚拷出的树压缩 266 秒，热树 21 秒。`cp -r` 没这个问题
+# 是因为它写每个文件时就同步被扫了（这正是它慢的原因）。这里 32 路并发把每个文件打开一遍，
+# 扫描成本被并发摊平，之后整棵树都是热的。失败不中止（只是优化）。
+warm_tree() {
+  UV_THREADPOOL_SIZE=32 node -e '
+    const fs = require("fs"), p = require("path"); const root = process.argv[1]; const files = [];
+    const walk = d => { for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      const f = p.join(d, e.name); if (e.isDirectory()) walk(f); else if (e.isFile()) files.push(f); } };
+    walk(root);
+    let i = 0, live = 0, bad = 0;
+    const next = () => {
+      if (i >= files.length) { if (live === 0) process.exit(bad ? 1 : 0); return; }
+      live++; fs.open(files[i++], "r", (err, fd) => {
+        if (err) bad++; else fs.close(fd, () => {});
+        live--; next();
+      });
+    };
+    for (let k = 0; k < 32; k++) next();
+  ' "$1"
+}
 # vendor/pi/tmp 是本地探查/更新测试的下载缓存（tgz + 解包目录，2026-11-30 实测 42MB），
 # 不属发版现场——cp -r 会照搬，zip 凭空胖 19MB（94MB → 112MB）。源侧缓存不动，
 # 只在包内剥掉；正常运行/更新不读这里（更新载荷落 PF 数据目录）。
@@ -212,7 +255,7 @@ done < <(find dist/pi-flash/vendor/pi/node_modules -mindepth 1 -type d -name '.*
 # 清点已在 step 0.5 构建前双向过掉，此处直接分发。
 mkdir -p dist/pi-flash/extensions
 for ext in "${SHIP_EXTS[@]}"; do
-  cp -r "extensions/$ext" dist/pi-flash/extensions/
+  copy_tree "extensions/$ext" "dist/pi-flash/extensions/$ext"
   echo "    $ext 扩展已随包分发"
 done
 
@@ -265,13 +308,39 @@ cp "$NOTES_FILE" "dist/pi-flash/release-notes-$VERSION.md"
 # dist 总量守卫（组装后、烟测/压缩前）：正常解压态 ≈320MB（exe 91M + node 90M +
 # vendor 136M + 扩展 ≈200M 内），0.5.0 事故态 4.8GB——超 500MB = 组装混入异物，
 # 此处中止只损失拷贝时间，留到压缩后才发现多付烟测+压缩且体积守卫报数更晚。
-DIST_MB=$(du -sm dist/pi-flash | cut -f1)
+# 统计用 node 遍历（原生 stat，不逐文件打开）：首行 = 总量 MB，其后每行「MB<TAB>顶层条目」，
+# 超限时直接当构成明细。同一条杀软陷阱的另一面——MSYS `du` 逐文件 stat，冷树实测 263 秒
+# （热树 2 秒），robocopy 刚拷出的树上 181 秒；node 同树 <1 秒。node 取不到数才回落 du。
+# 口径 = 文件字节数之和，比 du 的磁盘占用小一份簇余量（0.10.7 实测 312 vs 342），与下方
+# 守卫注释里「正常 ≈320MB」同一口径。
+TREE_REPORT=$(node -e '
+  const fs = require("fs"), p = require("path"); const root = process.argv[1]; let total = 0; const top = [];
+  const walk = d => { let s = 0; for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+    const f = p.join(d, e.name); if (e.isDirectory()) s += walk(f); else if (e.isFile()) s += fs.statSync(f).size; } return s; };
+  for (const e of fs.readdirSync(root, { withFileTypes: true })) {
+    const f = p.join(root, e.name); const s = e.isDirectory() ? walk(f) : (e.isFile() ? fs.statSync(f).size : 0);
+    total += s; top.push([s, e.name]); }
+  console.log(Math.floor(total / 1048576));
+  for (const [s, n] of top.sort((a, b) => b[0] - a[0])) console.log(Math.ceil(s / 1048576) + "\t" + n);
+' dist/pi-flash 2>/dev/null) || TREE_REPORT=""
+DIST_MB=$(head -n 1 <<< "$TREE_REPORT")
+if [[ ! "$DIST_MB" =~ ^[0-9]+$ ]]; then
+  TREE_REPORT=""; DIST_MB=$(du -sm dist/pi-flash | cut -f1)
+fi
 if [[ "$DIST_MB" -gt 500 ]]; then
   echo "✗ dist/pi-flash 总量 ${DIST_MB}MB 超 500MB（正常 ≈320MB）——组装混入异物："
-  du -sh dist/pi-flash/* | sort -rh | head -8
+  if [[ -n "$TREE_REPORT" ]]; then
+    tail -n +2 <<< "$TREE_REPORT" | head -8 | sed 's/^/      /; s/\t/MB  /'
+  else
+    du -sh dist/pi-flash/* | sort -rh | head -8
+  fi
   exit 1
 fi
 echo "    dist 总量 ${DIST_MB}MB，正常"
+# 树是 robocopy 拷出来的冷树，烟测和压缩都要读它：先预热（见 copy_tree 上方说明）
+WARM_T0=$SECONDS
+warm_tree dist/pi-flash || echo "    ⚠ 预热未完成（只是优化，继续；后续压缩会慢几分钟）"
+echo "    [perf] 预热耗时 $((SECONDS - WARM_T0))s"
 
 echo "==> 4/8 包内烟测（隔离数据目录 + 就绪信号）"
 # 烟测只验「启动无输出」，更新探查不属于启动门禁：release 构建默认跑更新检查，而
@@ -507,11 +576,55 @@ node "$ROOT/scripts/module_pack.mjs" sums --version "$VERSION"
 
 echo "==> 8/8 完成"
 ls -lh "dist/$ZIP_NAME" "dist/${ZIP_NAME}.sha256" dist/SHA256SUMS dist/manifest.json
+
+# ACCEPT_BEGIN —— 验收包就绪段自包含（只依赖 $ROOT / $VERSION / $ZIP_NAME；抽到临时脚本
+# source 后可对任意 zip 单测）。RELEASE.md §3.2 人工验收的第一步「解压到下载目录」由脚本
+# 代劳：所有者听到提示音即可开测。验收本身仍由所有者执行，通过后 touch dist/MANUAL-OK-<v>
+# 的约定不变。
+#  - 验收目录：PF_ACCEPT_DIR，默认 /d/下载（zip 根自带 pi-flash/ 包装目录，落地即 <目录>/pi-flash）
+#  - 旧目录送回收站（AGENTS.md：删除须进回收站防误删），任何情况下不降级成永久删除
+#  - 本段失败不中止发版（产物已齐）：回显手工命令，照旧走人工解压
+ACCEPT_DIR="${PF_ACCEPT_DIR:-/d/下载}"
+ACCEPT_NOTE=""
+accept_prepare() {
+  local dir="$ACCEPT_DIR" dest tar dir_win busy="" exe
+  [[ -d "$dir" ]] || { echo "    验收目录不存在（$dir；PF_ACCEPT_DIR 可指定），未自动解压"; return 1; }
+  dest="$dir/pi-flash"
+  tar="/c/Windows/System32/tar.exe"
+  [[ -n "${SYSTEMROOT:-}" ]] && tar="$(cygpath -u "$SYSTEMROOT")/System32/tar.exe"
+  if [[ -e "$dest" ]]; then
+    # 上一版验收实例还开着时 exe 被占用，回收站操作会失败甚至弹系统错误框卡住脚本：先探锁
+    for exe in pi-flash.exe node.exe pi.exe pif-secret.exe; do
+      [[ -f "$dest/$exe" ]] || continue
+      if ! ( : >> "$dest/$exe" ) 2> /dev/null; then busy="$busy $exe"; fi
+    done
+    if [[ -n "$busy" ]]; then
+      echo "    ✗ 上一版验收实例还在运行（$busy 被占用），关掉后手工解压：$dest"
+      return 1
+    fi
+    dir_win=$(cygpath -w "$dest")
+    powershell -NoProfile -Command "Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory('$dir_win','OnlyErrorDialogs','SendToRecycleBin')" \
+      || { echo "    ✗ 旧验收目录未能送回收站（不降级成永久删除）：$dest"; return 1; }
+    echo "    旧验收目录已送回收站：$dest"
+  fi
+  "$tar" -xf "$ROOT/dist/$ZIP_NAME" -C "$dir" || { echo "    ✗ 解压失败：$ZIP_NAME -> $dir"; return 1; }
+  [[ -f "$dest/pi-flash.exe" ]] || { echo "    ✗ 解压后未见 $dest/pi-flash.exe"; return 1; }
+  # 提示音：不必盯着终端，听到即可开测（响不出声也无所谓）
+  powershell -NoProfile -Command "[console]::beep(880,220); [console]::beep(1175,330)" > /dev/null 2>&1 || true
+  ACCEPT_NOTE="验收包已解压到 $dest"
+  echo "    ✓ $ACCEPT_NOTE"
+}
+# ACCEPT_END
+
+echo "==> 验收包就绪（RELEASE.md §3.2 的第一步「解压到下载目录」）"
+if ! accept_prepare; then
+  ACCEPT_NOTE="自动解压未完成，先手工解压再验收——/c/Windows/System32/tar.exe -xf dist/${ZIP_NAME} -C \"${ACCEPT_DIR}\""
+fi
 cat <<EOF
 
 后续：
-  1) 人工验收（RELEASE.md §3.2，所有者执行）：解压 dist/${ZIP_NAME} 到任意目录跑包内 exe，
-     通过后  touch dist/MANUAL-OK-${VERSION}
+  1) 人工验收（RELEASE.md §3.2，所有者执行）：${ACCEPT_NOTE:-验收包就绪}
+     运行其中 pi-flash.exe 验证本版改动，通过后  touch dist/MANUAL-OK-${VERSION}
      （模块 zip 与整包切自同一棵组装树、已逐文件 CRC 对账，验收对象仍是整包，不另设一道）
   2) 一条命令收尾（缺上述标记拒发；等价手动序列见 RELEASE.md §3.3）：
      scripts/ship.sh ${VERSION} "${NOTES_FILE}"

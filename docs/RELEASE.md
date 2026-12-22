@@ -41,10 +41,14 @@
       上一轮 step5 收编的段、修因后改了措辞的段都算）。CHANGELOG **段外**有改动仍须先
       提交——ship.sh 会把整份文件卷进发版提交
 - [ ] CHANGELOG写完交所有者审批，审批通过方可继续
-- [ ] 门禁测试全绿：`cargo check --workspace`、`cargo test -p pi-link`、`node npm/test/e2e.js`（23 场景）
-- [ ] 架构守卫 PASS：`scripts/check_arch.sh`（行数红线按**非测试行数**计；超线存量冻结在
-      `scripts/arch-lines-baseline.txt`，新增超线/存量增长 = 先拆分或口径复核再发版；
-      基线只许人工 `--update-baseline` 刷新）
+- [ ] 门禁：`scripts/gate.sh`——确认 HEAD 上的 CI 结论。ci.yml 每次 push 都在 Windows runner 上
+      跑全量（check_arch 完整版 + pi-link 测试 + e2e），绿即过，秒级；CI 红 / 被取消 / 还没
+      跑完 / gh 查不到时脚本自动改走本地兜底（`cargo test --quiet` ∥ e2e ∥
+      `check_arch.sh --static`，冷测试产物约 6–10 分钟；cargo 限 2 路并行，`PF_GATE_JOBS` 可调）。
+      发版日**不再在本地把整套重跑一遍**
+      （0.10.7 实录 15 分钟，是同一份代码的第三遍检查）。行数红线口径不变：按**非测试行数**
+      计，超线存量冻结在 `scripts/arch-lines-baseline.txt`，新增超线/存量增长 = 先拆分或
+      口径复核再发版；基线只许人工 `--update-baseline` 刷新
 - [ ] `pi-flash.exe` 未运行（debug 实例锁着 `target/debug/pi-flash.exe`，会让 debug 构建撞 exe 锁。烟测只按 PID 杀自己的隔离实例，在跑的实例不受波及）
 - [ ] 发布说明就绪：`tmp/release-notes-<v>.md`（安装/更新命令 + 本版要点；**双语硬门禁**：中文段在上、
       单独一行 `<!-- EN -->`、下接英文段，见 `docs/CHANGELOG规范.md`；中文段收编 CHANGELOG.md、
@@ -58,6 +62,11 @@
 
 ## 3. 标准操作序列（唯一路径）
 
+> 机器耗时预算（2026-12-22 起）：门禁秒级 + release.sh 约 5.5 分钟（构建 4 分、组装加预热
+> 约 25 秒、烟测/压缩/拆包 1.5 分、验收包解压 15 秒）+ ship 约 2 分钟，合计约 **8 分钟**；
+> 其余是发布说明审批与人工验收的时间。改前 0.10.7 实录 28 分钟（门禁 15 + release.sh 11 +
+> ship 2）。
+
 ### 3.1 跑发布脚本
 
 ```bash
@@ -70,11 +79,16 @@ scripts/release.sh <v> tmp/release-notes-<v>.md
 2. 签宿主证明（签名流程见内部发布文档）+ `cargo build --release -p app -p pi-link
    --bin pi-flash --bin pif-secret --bin pi`（一次 cargo 调用并行构建；pif-secret/pi
    是独立 bin 不在 app 依赖图，必须显式 --bin）+
-   **exe 烙入自检**（proof b64 前缀必须命中，未烙入 = 拒打包）
+   **exe 烙入自检**（proof b64 前缀必须命中，未烙入 = 拒打包）+ 回显构建输出的 warning 数
+   （「构建无新警告」在这里数，不再另跑一遍 dev 构建）
 3. 组装 `dist/pi-flash`：exe + **pif-secret.exe**（缺源即中止）+ **pi.exe**
    （全局 pi 前置 shim，缺源即中止）+ node.exe + vendor/pi **裁非宿主 esbuild** + 启动说明
-   + 随包扩展分发（清单与双向清点在 step 0.5 构建前已过）；组装完跑 **dist 总量
-   守卫**（> 500MB = 混入异物即中止，正常 ≈320MB；0.5.0 事故态 4.8GB）
+   + 随包扩展分发（清单与双向清点在 step 0.5 构建前已过）。vendor/pi 与随包扩展用
+   robocopy `/MT:32` 多线程拷——MSYS `cp -r` 逐文件串行，新文件首次打开要等杀软 ~22ms，
+   0.10.7 实录 5 分 55 秒，robocopy 8 秒；随后 32 路并发**预热**整棵树（robocopy 写出的文件
+   还没被杀软扫过，不预热的话后面压缩每个文件要等 ~16ms，实测 266 秒 vs 预热 16 秒后 23 秒）；
+   组装完跑 **dist 总量
+   守卫**（> 500MB = 混入异物即中止，正常 ≈320MB，按文件字节数统计；0.5.0 事故态 4.8GB）
    ——step 0.5（构建前）已做：extensions/*/target-check|target 开发缓存预清理
    （0.5.0 曾 4.3GB 随包撑到 1.4GB）+ **随包扩展双向清点**（`SHIP_EXTS` 清单：
    extensions/ 下清单外目录 = 硬失败、清单登记但目录缺失 = 硬失败；0.5.0 曾两连漏
@@ -104,13 +118,17 @@ scripts/release.sh <v> tmp/release-notes-<v>.md
 7. 生成 `SHA256SUMS` + `<资产>.sha256`（`module_pack sums`：清单 = 整包 +
    manifest.json + **本版上传的**模块 zip；未变模块不在本 release 资产里不列，
    它经 manifest 引用上版；sidecar 照旧只给整包 zip）
-8. 完成，打印尾部块（下一步是 §3.2 人工验收，不是直接 ship）
+8. 完成后把新包自动解压到验收目录 `D:\下载\pi-flash`（旧目录送回收站；`PF_ACCEPT_DIR` 可改；
+   上一版验收实例还开着则跳过并给出手工命令）并响提示音，再打印尾部块（下一步是 §3.2
+   人工验收，不是直接 ship）
 
 ### 3.2 发布包人工验收（所有者执行；八步全绿之后、ship.sh 之前）
 
 验收对象 = `dist/pi-flash-<v>-win32-x64.zip`（即将上传的那份）。
-验收前 agent 把新包解压到 `D:\下载\pi-flash`（dist zip 解至 `D:\下载`，zip 根自带 `pi-flash/` 包装目录，落地即该目录）。
-**解压命令（Git Bash 下 `tar` 是 GNU tar，不识 zip 会报 "This does not look like a tar archive"，必须用 System32 bsdtar 全路径）**：
+release.sh 第 8 步结束时会自动把这份 zip 解压到 `D:\下载\pi-flash`（zip 根自带 `pi-flash/` 包装目录，
+落地即该目录；旧目录送回收站）并响提示音——听到即可直接运行该目录包内 `pi-flash.exe`，不必等 agent。
+自动解压没成功时（上一版验收实例还开着、`D:\下载` 不存在等），脚本会回显下面这条手工命令
+（Git Bash 下 `tar` 是 GNU tar，不识 zip 会报 "This does not look like a tar archive"，必须用 System32 bsdtar 全路径）：
 
 ```bash
 /c/Windows/System32/tar.exe -xf dist/pi-flash-<v>-win32-x64.zip -C "D:/下载"
@@ -223,16 +241,19 @@ tag 推送后 `publish-npm.yml` 自动 OIDC 发薄壳（分钟级），无需干
 | npmjs.com 版本页显示 **Validating**、registry 一直 404（0.1.6 实录：CI exit 0 + provenance 已签，滞留 1h+，status 页全绿） | 请求已被 npm 收件、正跑校验队列，非内容被拒。**禁重发、禁重跑 CI job**（实体化后必撞重号）；**agent 不轮询等待，通知用户即可，后续由用户定夺**。参考阈值：滞留 12h 可提 npm support 工单、24h 必提（材料：包名/版本/publish 时刻/CI run 链接/shasum/provenance 透明日志链接）。版本未实体化 ≠ 已发布（§0.3 不烧号），若最终被弃，经所有者点头可重发同号 |
 | 薄壳安装 404（包已上线、资产未挂） | 竞态窗口：等资产挂完，`npm rebuild pi-flash` 重试 |
 | 薄壳下载 SHA-256 不符 | 自动删除并失败；确认资产与 sidecar 同批上传，重装 |
+| gate.sh 没秒过、走了本地兜底 | CI 红：看 Actions 日志，修码后重新推送；CI 只是还没跑完：等它绿后重跑 `scripts/gate.sh`（秒级），或让兜底跑完（约 6–10 分钟）。两个都红 = 不发 |
+| 兜底里 cargo 报 `memory allocation of … bytes failed` | 内存不够，不是代码问题：关掉些占内存的程序再跑，或再调低 `PF_GATE_JOBS`（默认 2） |
+| 验收包自动解压没成 | 多半是上一版验收实例还开着（exe 被占用）：关掉后按脚本回显的手工命令解压。旧目录一律送回收站，脚本不会永久删除 |
 
 ## 7. 速查
 
 ```bash
 # 版本现状（三处 + tag）
 grep -m1 '^version' crates/app/Cargo.toml && grep -m1 '"version"' npm/package.json && git tag
-# 门禁三件套
-cargo check --workspace && cargo test -p pi-link && node npm/test/e2e.js
-# 架构守卫（行数/视图函数红线，非测试行数口径）
-scripts/check_arch.sh
+# 发版门禁（确认 HEAD 的 CI；不绿则本地兜底 cargo test ∥ e2e ∥ check_arch --static）
+scripts/gate.sh
+# 架构守卫本地快查（行数/视图函数红线，非测试行数口径；完整版在 CI 每次 push 跑）
+scripts/check_arch.sh --static
 # 官方源核对
 npm view pi-flash version dist-tags --registry=https://registry.npmjs.org/
 # 发布包人工验收通过标记（§3.2；release.sh 重跑即作废，ship.sh 缺它拒发）
