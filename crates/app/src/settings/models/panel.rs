@@ -129,6 +129,22 @@ impl Chat {
             return;
         }
         self.cfg.mc_probe.remove(&provider);
+        // 插件带的商（不在内置表、不在 models.json）往往没凭据可删，光走上面
+        // 等于没按；插件卸了它还会从磁盘源（pi models-store.json）每次启动
+        // 复活。三处一起清：内存目录+缓存、models-store 条目（pi 需要时重拉，
+        // 无损）、enabledModels 开关。插件还装着的商 sweep/RPC 会把模型带回，
+        // 只是开关已关。
+        if self.provider_is_unbacked(&provider) {
+            self.drop_provider_from_catalog(&provider);
+            let _ =
+                crate::startup::write_cache(&self.pool.globals.models, &self.pool.globals.commands);
+            if let Err(e) = pi_link::catalog::store_remove_provider(&[provider.clone()]) {
+                pi_link::client::ext_trace(&format!(
+                    "remove provider: store purge failed {provider}: {e}"
+                ));
+            }
+            self.mc_prune_patterns(&provider, None, cx);
+        }
         self.reload_settings_panel();
         let first = self.mc_provider_ids().first().cloned().unwrap_or_default();
         self.mc_select_provider(first, cx);

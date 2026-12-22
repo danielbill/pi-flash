@@ -82,6 +82,18 @@ impl Chat {
         provs
     }
 
+    /// 无内置表/账本佐证的商（= 扩展商桶；插件卸了就是幽灵）。【移除】据此
+    /// 决定要不要连磁盘残留一起清。注册表未装载时一律 false（拿不准不动）。
+    pub(crate) fn provider_is_unbacked(&self, p: &str) -> bool {
+        let Some(dump) = self.cfg.provider_registry.as_deref() else {
+            return false;
+        };
+        let in_models_json = pi_link::models_json::providers(&Self::mj_doc())
+            .iter()
+            .any(|(n, _)| n == p);
+        dump.is_extension_provider(p, in_models_json)
+    }
+
     /// **统一模型清单**（统一接口②，input panel 菜单与设置页同源）：
     /// 目录（cwd 语义由调用方定）经账本并入 + 已配置内置商静态并入，
     /// 再按**侧栏成员**过滤——picker 里不再出现设置页没有的商（无凭据的

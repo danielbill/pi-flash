@@ -265,6 +265,31 @@ pub(crate) fn merge_models(globals: &mut Globals, rpc: &[ModelInfo]) -> bool {
     changed
 }
 
+/// sweep 收敛会**整商摘掉**的商（扩展商桶里有条目、答复一条没带、无内置表/
+/// 账本佐证）。调用方据此清它们的磁盘残留——pi `models-store.json` 的远端
+/// 目录缓存：pi 不会自己删已消失的商，磁盘源每次启动又把它捞回内存，再被
+/// 任意一次回写塞回缓存（幽灵商复活循环，2026-12-22 llm7 实测）。
+/// **先于 [`replace_ext_provider_entries`] 调用**（那之后条目已没了）。
+pub(crate) fn ext_ghost_providers(
+    globals: &Globals,
+    sweep: &[ModelInfo],
+    registry_providers: &std::collections::HashSet<String>,
+    models_json_providers: &std::collections::HashSet<String>,
+) -> Vec<String> {
+    let backed = |p: &str| registry_providers.contains(p) || models_json_providers.contains(p);
+    let sweep_providers: std::collections::HashSet<&str> =
+        sweep.iter().map(|m| m.provider.as_str()).collect();
+    let mut out: Vec<String> = globals
+        .models
+        .iter()
+        .map(|m| m.provider.clone())
+        .filter(|p| !backed(p) && !sweep_providers.contains(p.as_str()))
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
 /// 启动期扩展目录 sweep 的替换语义（替代 2026-12-10 废除的 `purge_ghosts`）。
 ///
 /// sweep 进程（挂全部启用全局包的隐藏 pi 进程）的答复是扩展商条目的**全量
@@ -435,6 +460,47 @@ mod tests {
             &registry,
             &models_json
         ));
+    }
+
+    /// 幽灵商名单：只收「扩展商桶里有、答复一条没带」的商；答复还带着的
+    /// （同商只是下架了几个模型）与有佐证的不算。空答复把整个扩展商桶都算上。
+    #[test]
+    fn ext_ghost_providers_lists_only_unbacked_fully_dropped() {
+        let mk = |provider: &str, id: &str| ModelInfo {
+            id: id.into(),
+            name: id.into(),
+            provider: provider.into(),
+            context_window: None,
+            max_tokens: None,
+            reasoning: None,
+            thinking_level_map: None,
+            input: None,
+            cost: None,
+        };
+        let registry: std::collections::HashSet<String> =
+            ["deepseek".to_string()].into_iter().collect();
+        let models_json: std::collections::HashSet<String> =
+            ["dds".to_string()].into_iter().collect();
+        let mut g = Globals {
+            models: vec![
+                mk("llm7", "default"),
+                mk("llm7", "fast"),
+                mk("freeflow", "free-pro"),
+                mk("freeflow", "free-stale"),
+                mk("dds", "glm-5.3-flash"),
+                mk("deepseek", "deepseek-chat"),
+            ],
+            ..Default::default()
+        };
+        let sweep = vec![mk("freeflow", "free-pro")];
+        assert_eq!(
+            ext_ghost_providers(&g, &sweep, &registry, &models_json),
+            vec!["llm7".to_string()]
+        );
+        assert_eq!(
+            ext_ghost_providers(&g, &[], &registry, &models_json),
+            vec!["freeflow".to_string(), "llm7".to_string()]
+        );
     }
 
     #[test]

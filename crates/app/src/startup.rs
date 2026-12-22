@@ -145,8 +145,8 @@ mod pumps;
 mod restore;
 
 pub(crate) use globals::{
-    Globals, ProjectCtx, load_globals, load_project, load_skills, merge_commands, merge_models,
-    replace_ext_provider_entries, write_cache,
+    Globals, ProjectCtx, ext_ghost_providers, load_globals, load_project, load_skills,
+    merge_commands, merge_models, replace_ext_provider_entries, write_cache,
 };
 pub(crate) use pumps::spawn_boot_tasks;
 pub(crate) use restore::{restorable_session, spawn_boot_restore};

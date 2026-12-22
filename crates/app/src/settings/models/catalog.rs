@@ -253,12 +253,33 @@ impl Chat {
                         .into_iter()
                         .map(|(p, _)| p)
                         .collect();
+                let ghosts = crate::startup::ext_ghost_providers(
+                    &c.pool.globals,
+                    &sweep,
+                    &registry,
+                    &models_json,
+                );
                 let changed = crate::startup::replace_ext_provider_entries(
                     &mut c.pool.globals,
                     &sweep,
                     &registry,
                     &models_json,
                 );
+                // 整商掉线的（插件卸了）顺手清它在 pi models-store.json 的缓存
+                // 条目——不然下次启动磁盘源又把它捞回来（复活循环）。开关
+                // enabledModels 不动：项目级扩展商不在 sweep 进程里，误判成
+                // 幽灵时只丢一条可重拉的缓存，不能把用户的开关也抹了
+                if !ghosts.is_empty() {
+                    match pi_link::catalog::store_remove_provider(&ghosts) {
+                        Ok(true) => pi_link::client::ext_trace(&format!(
+                            "ext-sweep purged store: {ghosts:?}"
+                        )),
+                        Ok(false) => {}
+                        Err(e) => pi_link::client::ext_trace(&format!(
+                            "ext-sweep store purge failed: {e}"
+                        )),
+                    }
+                }
                 if changed {
                     let written = crate::startup::write_cache(
                         &c.pool.globals.models,

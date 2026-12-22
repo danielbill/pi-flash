@@ -178,6 +178,34 @@ pub fn store_path() -> PathBuf {
     crate::config::agent_dir().join("models-store.json")
 }
 
+/// 从 pi 的 `models-store.json` 摘掉若干商的远端目录缓存条目（幽灵商清场：
+/// 插件卸载后 pi 不会自己删已消失的商，而 PF 启动时磁盘源会把它捞回目录）。
+/// 条目只是缓存，商重新出现时 pi 会再拉回来，删了无损。文件缺失/坏掉报 Err，
+/// 没命中返回 `Ok(false)` 零写盘。
+pub fn store_remove_provider(providers: &[String]) -> Result<bool, String> {
+    store_remove_provider_from(&store_path(), providers)
+}
+
+/// [`store_remove_provider`] 的路径参数版（测试用同一实现，不碰进程环境）。
+pub fn store_remove_provider_from(
+    path: &std::path::Path,
+    providers: &[String],
+) -> Result<bool, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let mut value = crate::config::parse_lenient(&text)?;
+    let Some(obj) = value.as_object_mut() else {
+        return Ok(false);
+    };
+    let mut removed = false;
+    for p in providers {
+        removed |= obj.remove(p).is_some();
+    }
+    if removed {
+        crate::config::write_json(path, &value)?;
+    }
+    Ok(removed)
+}
+
 /// 磁盘模型目录 = `models.json`（用户/pi-web/PF 共同维护）+ `models-store.json`
 ///（pi 的远端目录缓存），按 `provider/id` 去重、保持 provider 出现顺序。
 /// 任一文件缺失/坏掉都只是少一份。
@@ -327,6 +355,29 @@ mod tests {
         let ids: Vec<_> = parse_models_json(&mj).into_iter().map(|m| m.id).collect();
         // 非字符串 type 按缺省 chat（pi 自己会拒整份文件，不替它校验）
         assert_eq!(ids, ["c", "bad-type"]);
+    }
+
+    /// 幽灵商清场：只摘点名的商，其余键原样；没命中零写盘（返回 false）。
+    #[test]
+    fn store_remove_provider_drops_only_named_keys() {
+        let dir = std::env::temp_dir().join(format!("pf-store-rm-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("models-store.json");
+        std::fs::write(
+            &p,
+            r#"{"llm7":{"models":[{"id":"default"}]},"zai":{"models":[]},"other":1}"#,
+        )
+        .unwrap();
+        assert!(store_remove_provider_from(&p, &["llm7".into(), "nope".into()]).unwrap());
+        let after: Value = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
+        assert!(after.get("llm7").is_none());
+        assert_eq!(
+            after.get("zai").unwrap(),
+            &serde_json::json!({ "models": [] })
+        );
+        assert_eq!(after.get("other").unwrap(), 1);
+        assert!(!store_remove_provider_from(&p, &["llm7".into()]).unwrap());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

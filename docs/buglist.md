@@ -4,6 +4,22 @@
 > 与 `docs/agents/*.md`。`待复验` 条目 = 当前待跑的手工清单。2026-11-11 全文压缩：过程
 > 叙事与返工史删去，需要时查 git 历史。
 
+## 已修（2026-12-22）——设置页幽灵商：插件卸了它的商还在，「移除」等于没按
+
+- 现象：卸掉带 provider 的插件（llm7）后，设置→模型侧栏仍有该商且开关 2/2；点「移除」、
+  重开两次都在（dev 实例实测）
+- 根因：三处残留互相拾活——pi 把扩展商的模型持久化进了 `~/.pi/agent/models-store.json`
+  （pi 不删已消失的商）；侧栏规则「不在内置表、不在 models.json → 扩展商 → 无凭据也入列」；
+  「移除」只删 api_key，没凭据的商等于没按。启动 sweep 成功时只清内存+缓存，磁盘源
+  下次启动又捞回内存，再被任意一次回写塞回缓存（复活循环）；sweep 超时则原样
+- 修法：①`catalog::store_remove_provider`（路径版 `store_remove_provider_from`）摘
+  models-store 条目（缓存性质，pi 需要时重拉）；②sweep 用 `startup::ext_ghost_providers`
+  先算「整商掉线」名单，收敛后顺手清它们的 store 条目——开关 enabledModels 不动（项目级
+  扩展商不在 sweep 进程里，误判只丢一条可重拉缓存）；③「移除」：`provider_is_unbacked`
+  为真时连清三处（内存目录+缓存、store 条目、`mc_prune_patterns` 清 enabledModels）
+- 验证：`cargo test -p pi-link --lib catalog`（13，含 store 摘键用例）+ `cargo test -p app
+  --bin pi-flash ext_ghost_providers` + `cargo check -p app`；真机待复验（dev 实例启动或点一次「移除」）
+
 ## 已修（2026-12-20）——限速一轮回 4 条错误卡 + 提示黄变红
 
 - 现象：429 限速一轮连回 4 条红色错误卡（用户：出错回 1 条就够）；且限速提示从记忆中的黄色变成红色。
