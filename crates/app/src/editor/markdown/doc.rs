@@ -178,7 +178,6 @@ impl DocSelectableText {
 impl gpui::RenderOnce for DocSelectableText {
     fn render(self, window: &mut gpui::Window, cx: &mut gpui::App) -> impl IntoElement {
         let spec = active_md_spec();
-        let t = crate::appearance::theme::theme();
         div()
             .w_full()
             .min_w(px(0.))

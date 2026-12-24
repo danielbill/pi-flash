@@ -30,6 +30,8 @@ use crate::i18n::tr;
 #[cfg(test)]
 mod real_file_tests;
 #[cfg(test)]
+mod serialize_tests;
+#[cfg(test)]
 mod tests;
 
 mod doc;
