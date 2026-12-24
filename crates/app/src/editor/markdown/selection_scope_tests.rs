@@ -5,7 +5,10 @@
 //!    ——用户报的「列表选中最后一项再往上选不动」；
 //! ② doc 预览表格单元格也挂同一 scope，跨格可拖选，Ctrl+C 合并文本
 //!    （同行单元格空格连接、行间换行，对齐 vendor table 口径）；
-//! ③ 点选区外清选，take_last_selected_text 回落 None。
+//! ③ 点选区外清选，take_last_selected_text 回落 None；
+//! ④ 三期报障：含 `$0/$0`（被解析成行内公式）的表格列必须可选可拷；
+//!    含行内 code/粗体的富段碎片与 code 盒同 scope，跨表向上拖选整段
+//!    连续可选且复制文本不丢词、不多空格。
 
 use super::MdBlock;
 use super::doc::{DOC_SELECTION_SCOPE, doc_blocks, render_doc_item};
@@ -258,4 +261,67 @@ fn doc_table_cells_selectable_and_copy_row_major(cx: &mut TestAppContext) {
     )
     .unwrap_or_else(|| panic!("单元格内应可选"));
     assert_eq!(sel, "c1");
+}
+
+struct ListProbe {
+    blocks: Rc<Vec<MdBlock>>,
+    list: gpui::ListState,
+}
+
+impl Render for ListProbe {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let blocks = self.blocks.clone();
+        div().w(px(820.)).h(px(700.)).flex().flex_col().child(
+            gpui::list(self.list.clone(), move |ix, _window, _cx| {
+                render_doc_item(&blocks, ix, None)
+            })
+            .flex_1()
+            .min_h_0(),
+        )
+    }
+}
+
+#[gpui::test]
+fn doc_rich_paragraph_and_math_cell_selectable_across_table(cx: &mut TestAppContext) {
+    cx.update(|cx| gpui_component::init(cx));
+    let md = "# 一、免费模型列表\n\n**本期免费榜 +1/-1：`particle-ai/particle-1:free` 回归免费榜（12-23），`scaledown/toolcall-fast:free` 摘牌转付费。**\n\n| 模型 | 免费上榜时间 | AA 指数 | 备注 |\n|---|---|---|---|\n| particle-ai/particle-1:free | 2026-12-23 回归（12-10 曾摘牌；模型本体 10-28 上线，非首发） | AA 未收录（Intelligence / Coding / Agentic 三项均未实测，无法参与 AA 排序，按惯例以厂商自报分占位） | $0/$0，1M ctx，文本+图像输入；上期 12-21 归档口径中未在榜（0 价差集为空），本期 API 复核 prompt /completion 均为 0，双源一致 |\n\nAA 未收录多源佐证（AA 官网本机直连被墙，HTTP 000，以下为替代核验）：smophy（镜像 AA 口径）三项指数均空；AI Tier 无数据。\n";
+    let blocks = doc_blocks(md);
+    let n = blocks.len();
+    let (_, window) = cx.add_window_view(|_, _| ListProbe {
+        blocks,
+        list: gpui::ListState::new(n, gpui::ListAlignment::Top, px(1000.)),
+    });
+    paint(window);
+    paint(window);
+    // 直接点表头第 1 格拖到正文第 4 格（含 $0/$0 公式的备注列）
+    let h1 = bounds(window, "md-sel-2048");
+    let c4 = bounds(window, "md-sel-2055");
+    let sel = drag(
+        window,
+        (f32::from(h1.left()) + 5., mid_y(h1)),
+        (f32::from(c4.right()) - 5., mid_y(c4)),
+    )
+    .expect("直接点表格内应能起选");
+    assert!(
+        sel.contains("0/0"),
+        "含 $0/$0 公式的备注列必须可选且拷贝含 0/0: {sel}"
+    );
+    // 从表格下方段落往上拖到标题：跨表 + 跨富段（含行内 code/粗体）连续可选
+    let bottom = bounds(window, "md-sel-3072");
+    let title = bounds(window, "md-sel-0");
+    let up = drag(
+        window,
+        (f32::from(bottom.left()) + 5., f32::from(bottom.top()) + 8.),
+        (f32::from(title.left()) + 5., f32::from(title.top()) + 8.),
+    )
+    .unwrap_or_else(|| panic!("向上跨表跨富段也应可选"));
+    assert!(
+        up.contains("本期免费榜 +1/-1：particle-ai/particle-1:free 回归免费榜（12-23），"),
+        "富段文本碎片与 code 盒应无缝拼接: {up}"
+    );
+    assert!(
+        up.contains("scaledown/toolcall-fast:free 摘牌转付费。"),
+        "富段第二行应可选: {up}"
+    );
+    assert!(up.contains("0/0"), "跨表选区应包含 0/0: {up}");
 }

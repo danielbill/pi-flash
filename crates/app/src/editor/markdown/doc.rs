@@ -4,7 +4,7 @@
 use super::runs::{highlight, runs_to_md};
 use super::*;
 use crate::appearance::theme::Theme;
-use gpui::{AnyElement, InteractiveElement, div, px, rgb};
+use gpui::{AnyElement, InteractiveElement, IntoElement, StatefulInteractiveElement, div, px, rgb};
 use gpui_component::ActiveTheme;
 use std::path::PathBuf;
 
@@ -23,14 +23,19 @@ pub(super) fn click_within_drag(
     dx * dx + dy * dy <= CLICK_MAX_DRAG * CLICK_MAX_DRAG
 }
 
-static DOC_MODE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+// 线程本地：doc 解析/渲染全在 UI 线程同步进行。全局 AtomicBool 下并行测试
+// 会互相翻转（一个测试的 set(false) 撞掉另一个正在渲染的 doc_mode），
+// 造成列表/表格偶发回退不可选。
+thread_local! {
+    static DOC_MODE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
 
 pub(super) fn doc_mode() -> bool {
-    DOC_MODE.load(std::sync::atomic::Ordering::Relaxed)
+    DOC_MODE.with(|m| m.get())
 }
 
 pub(super) fn set_doc_mode(on: bool) {
-    DOC_MODE.store(on, std::sync::atomic::Ordering::Relaxed);
+    DOC_MODE.with(|m| m.set(on));
 }
 
 static IMG_BASE: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mutex::new(None);
@@ -140,9 +145,39 @@ pub(crate) struct DocSelectableText {
     line_h: f32,
     weight: FontWeight,
     color: u32,
+    family: gpui::SharedString,
+    /// 块级成员占满容器宽（段落/标题/表格格）；行内富段碎片按内容宽
+    /// （`max_w_full`），否则每个碎片都会独占一行。
+    block_width: bool,
+    /// 同 scope 同视觉行合并时是否补空格（表格格 true，行内碎片 false）。
+    join_space: bool,
+    /// true → `TextView::plain`（行内 code 原样文本，不二次解析 markdown）。
+    plain: bool,
+    /// 套自研行内 code 盒外观（圆角底/描边/padding + mono 字体）。
+    code_box: bool,
+    /// 路径形 code 的可点击目标（点击开文件 tab，沿用 inline_code_box）。
+    click_path: Option<String>,
 }
 
 impl DocSelectableText {
+    fn base(md: String, size: f32, line_h: f32, weight: FontWeight, color: u32) -> Self {
+        let spec = active_md_spec();
+        Self {
+            seq: md_sel_next(),
+            md: md.into(),
+            size,
+            line_h,
+            weight,
+            color,
+            family: spec.family.into(),
+            block_width: true,
+            join_space: false,
+            plain: false,
+            code_box: false,
+            click_path: None,
+        }
+    }
+
     /// 段落/列表项正文：md = 序列化 runs，size = 规格字号（BASE 档），
     /// 行距 = --line-height-normal 1.5（同自研分支）。
     pub(crate) fn paragraph(runs: &[Run], color: u32) -> Option<Self> {
@@ -178,7 +213,9 @@ impl DocSelectableText {
 
     /// 表格单元格（ks7w 二期）：字号/字重/颜色沿用 render_table 原口径
     ///（表头 spec.size + SEMIBOLD、正文 spec.size-1 + NORMAL）。含公式
-    ///（Math/DisplayMath）时返回 None，调用方回退自研 sized_text。
+    /// （Math/DisplayMath）也走可选：公式 run 由 runs_to_md 按普通文本
+    /// 序列化（$0/$0 这类货币误判公式显示与拷贝一致）；同表同行成员
+    /// 拷贝时以空格连接。
     pub(crate) fn table_cell(
         runs: &[Run],
         size: f32,
@@ -186,55 +223,157 @@ impl DocSelectableText {
         weight: FontWeight,
         color: u32,
     ) -> Option<Self> {
-        if runs
-            .iter()
-            .any(|r| matches!(r.style, Style::Math | Style::DisplayMath))
-        {
+        let mut el = Self::build(runs_to_md(runs), size, line_h, weight, color)?;
+        el.join_space = true;
+        Some(el)
+    }
+
+    /// 行内富段（含 code 的段落）的文本碎片：`max_w_full` 不独占行，与
+    /// 自研 code 盒/公式图一起 flex_wrap；碎片间无补空格（原有空白已在
+    /// 文本里），选区仍走同一 scope。
+    pub(crate) fn rich_chunk(runs: &[Run], color: u32) -> Option<Self> {
+        let mut el = Self::build(
+            encode_edge_spaces(&runs_to_md(runs)),
+            active_md_spec().size,
+            1.5,
+            FontWeight::NORMAL,
+            color,
+        )?;
+        el.block_width = false;
+        Some(el)
+    }
+
+    /// 行内 code 盒（ks7w 三期）：外观沿用自研 inline_code_box（mono 字体/
+    /// 圆角底/描边/padding/路径可点），文本层换 plain TextView 可划选可拷贝。
+    pub(crate) fn inline_code(text: &str, t: &Theme) -> Option<Self> {
+        if text.is_empty() {
             return None;
         }
-        Self::build(runs_to_md(runs), size, line_h, weight, color)
+        let spec = active_md_spec();
+        let mut el = Self::base(
+            text.to_string(),
+            spec.size - 1.12,
+            1.5,
+            FontWeight::NORMAL,
+            t.text,
+        );
+        el.family = MONO_FAMILY.into();
+        el.block_width = false;
+        el.plain = true;
+        el.code_box = true;
+        el.click_path = as_file_path(text);
+        Some(el)
     }
 
     fn build(md: String, size: f32, line_h: f32, weight: FontWeight, color: u32) -> Option<Self> {
         if md.trim().is_empty() {
             return None;
         }
-        Some(Self {
-            seq: md_sel_next(),
-            md: md.into(),
-            size,
-            line_h,
-            weight,
-            color,
-        })
+        Some(Self::base(md, size, line_h, weight, color))
     }
 }
 
 impl gpui::RenderOnce for DocSelectableText {
     fn render(self, window: &mut gpui::Window, cx: &mut gpui::App) -> impl IntoElement {
         let spec = active_md_spec();
-        div()
+        let t = crate::appearance::theme::theme();
+        let mut outer = div()
             // 测试探针（仅 test-support 生效，生产 noop）：debug_bounds 定位
             .debug_selector(|| format!("md-sel-{}", self.seq))
-            .w_full()
-            .min_w(px(0.))
-            .font_family(spec.family)
+            .min_w(px(0.));
+        outer = if self.block_width {
+            outer.w_full()
+        } else {
+            outer.max_w_full()
+        };
+        outer = outer
+            .font_family(self.family)
             .text_size(px(self.size))
             .line_height(relative(self.line_h))
             .font_weight(self.weight)
-            .text_color(rgb(self.color))
-            .child(
-                gpui_component::text::TextView::markdown(
-                    gpui::ElementId::named_usize("md-sel", self.seq),
-                    self.md,
-                    window,
-                    cx,
-                )
-                .selectable()
-                .selection_scope(DOC_SELECTION_SCOPE)
-                .style(doc_text_view_style(cx)),
+            .text_color(rgb(self.color));
+        if self.code_box {
+            outer = outer
+                .rounded(px(5.))
+                .bg(rgba(t.bg_subtle))
+                .border_1()
+                .border_color(gpui::rgba((t.border << 8) | 0xb3))
+                .px(px(5.))
+                .py(px(1.));
+        }
+        let tv = if self.plain {
+            gpui_component::text::TextView::plain(
+                gpui::ElementId::named_usize("md-sel", self.seq),
+                self.md,
+                window,
+                cx,
             )
+        } else {
+            gpui_component::text::TextView::markdown(
+                gpui::ElementId::named_usize("md-sel", self.seq),
+                self.md,
+                window,
+                cx,
+            )
+        };
+        let child = tv
+            .selectable()
+            .selection_scope(DOC_SELECTION_SCOPE)
+            .selection_join_space(self.join_space)
+            .style(doc_text_view_style(cx));
+        if let Some(path) = self.click_path {
+            let target = md_target();
+            let accent = t.accent;
+            let mut hasher = std::hash::DefaultHasher::new();
+            use std::hash::{Hash, Hasher};
+            hasher.write(path.as_bytes());
+            return outer
+                .id(gpui::ElementId::named_usize(
+                    "md-code-path",
+                    hasher.finish() as usize,
+                ))
+                .cursor_pointer()
+                .hover(move |s| s.text_color(rgb(accent)))
+                .on_click(move |ev, _, cx| {
+                    let gpui::ClickEvent::Mouse(m) = ev else {
+                        return;
+                    };
+                    if !click_within_drag(m.down.position, m.up.position) {
+                        return;
+                    }
+                    cx.stop_propagation();
+                    open_path_with(target.clone(), path.clone(), cx);
+                })
+                .child(child)
+                .into_any_element();
+        }
+        outer.child(child).into_any_element()
     }
+}
+
+/// 行内富段碎片是独立解析的 markdown：CommonMark 会剥掉行首/行尾普通空格
+/// （及把两个行末空格当硬换行），而碎片边界上的空白（如行内 code 两侧）
+/// 正是原段落文本的一部分。把每行首尾 ASCII 空格编码成数值字符引用
+/// `&#32;`：vendor 的 markdown crate 会解码回普通空格，显示/拷贝不失真。
+fn encode_edge_spaces(md: &str) -> String {
+    let mut out = String::new();
+    for (i, line) in md.split('\n').enumerate() {
+        if i > 0 {
+            out.push('\n');
+        }
+        let body = line.trim_start_matches(' ');
+        let lead = line.len() - body.len();
+        let core = body.trim_end_matches(' ');
+        let trail = body.len() - core.len();
+        for _ in 0..lead {
+            out.push_str("&#32;");
+        }
+        out.push_str(core);
+        for _ in 0..trail {
+            out.push_str("&#32;");
+        }
+    }
+    out
 }
 
 /// doc 预览的 TextViewStyle：标题阶梯走 heading_font_size 闭包、块间距全在

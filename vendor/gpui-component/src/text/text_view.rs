@@ -107,6 +107,10 @@ pub struct TextView {
     /// pi-flash patch (ks7w 二期): shared selection scope id; `None` keeps the
     /// original single-view selection.
     selection_scope: Option<SharedString>,
+    /// pi-flash patch (2026-12-30): how this member joins the previous member
+    /// on the same visual row when copy text is merged (`true` → " ", the
+    /// table-cell format; `false` → "", inline paragraph fragments).
+    selection_join_space: bool,
 }
 
 pub(crate) struct ParsedContent {
@@ -321,6 +325,9 @@ pub(crate) struct TextViewState {
     is_selectable: bool,
     /// pi-flash patch (ks7w 二期): selection scope id of this view.
     selection_scope: Option<SharedString>,
+    /// pi-flash patch (2026-12-30): same-row merge separator policy, copied
+    /// from the TextView at paint time (see [`TextView::selection_join_space`]).
+    selection_join_space: bool,
 }
 
 impl TextViewState {
@@ -341,6 +348,7 @@ impl TextViewState {
             is_selecting: false,
             is_selectable: false,
             selection_scope: None,
+            selection_join_space: false,
         }
     }
 }
@@ -615,6 +623,7 @@ impl TextView {
             state,
             selectable: false,
             selection_scope: None,
+            selection_join_space: false,
         }
     }
 
@@ -678,6 +687,14 @@ impl TextView {
     /// [`take_last_selected_text`] 按文档顺序合并各成员文本。
     pub fn selection_scope(mut self, scope: impl Into<SharedString>) -> Self {
         self.selection_scope = Some(scope.into());
+        self
+    }
+
+    /// pi-flash patch (2026-12-30): 同 scope 成员同处一视觉行时的拷贝拼接
+    /// 符。默认 `false`（直接拼接，适合富段行内碎片）；表格单元格设
+    /// `true`（以空格分隔，vendor 表拷贝格式）。
+    pub fn selection_join_space(mut self, join_space: bool) -> Self {
+        self.selection_join_space = join_space;
         self
     }
 
@@ -749,13 +766,16 @@ fn scope_end_selection(cx: &mut App, scope: &SharedString) {
     }
 }
 
-/// Selected text of every scoped TextView, in document order (top→bottom,
-/// left→right). Members sharing a visual row (table cells) join with a space
-/// — the vendor table copy format — while block texts keep their trailing
-/// newline.
+/// Selected text of every scoped TextView, in document order. Members are
+/// grouped into visual rows by vertical overlap (top-aligned table cells and
+/// bottom-aligned inline fragments both qualify), rows sorted top→bottom,
+/// members within a row sorted left→right. Same-row members join with " "
+/// only when either side opted in via `selection_join_space` (table cells),
+/// otherwise they concatenate directly (inline paragraph fragments whose
+/// surrounding spaces are already in the text). Rows join with "\n".
 fn scope_selected_text(cx: &App) -> Option<String> {
     let gs = cx.try_global::<GlobalState>()?;
-    let mut parts: Vec<(f32, f32, String)> = Vec::new();
+    let mut parts: Vec<(f32, f32, f32, bool, String)> = Vec::new();
     for (_, weak) in gs.scope_members.iter() {
         let Some(state) = weak.upgrade() else {
             continue;
@@ -777,6 +797,8 @@ fn scope_selected_text(cx: &App) -> Option<String> {
         parts.push((
             f32::from(state.bounds.origin.y),
             f32::from(state.bounds.origin.x),
+            f32::from(state.bounds.size.height),
+            state.selection_join_space,
             text.to_string(),
         ));
     }
@@ -788,18 +810,47 @@ fn scope_selected_text(cx: &App) -> Option<String> {
             .unwrap_or(std::cmp::Ordering::Equal)
             .then(a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
     });
+    // 按纵向重叠分行：组首成员区间与候选区间交集 ≥ 较短高度一半即同行。
+    // 表头/正文行顶对齐（高矮不一行），富段 flex 段底对齐（top 略差），
+    // 两种都能归进同一行；相邻行不重叠。
+    let mut rows: Vec<Vec<usize>> = Vec::new();
+    let mut row_top: f32 = 0.;
+    let mut row_h: f32 = 0.;
+    for i in 0..parts.len() {
+        let (y, _, h, _, _) = parts[i];
+        let same_row = rows.last().is_some_and(|_| {
+            let overlap = (row_top + row_h).min(y + h) - row_top.max(y);
+            (y - row_top).abs() < 1.0 || overlap >= row_h.min(h) * 0.5
+        });
+        if same_row {
+            rows.last_mut().unwrap().push(i);
+        } else {
+            rows.push(vec![i]);
+            row_top = y;
+            row_h = h;
+        }
+    }
     let mut out = String::new();
-    let mut prev_row: Option<f32> = None;
-    for (y, _, text) in parts {
-        let same_row = prev_row.is_some_and(|py| (y - py).abs() < 1.0);
-        if same_row && !out.is_empty() {
-            // 同一行内的表格单元格：以空格连接（vendor table 同口径）
-            out.push(' ');
-        } else if !out.is_empty() && !out.ends_with('\n') {
+    for row in rows {
+        let mut members = row;
+        members.sort_by(|&a, &b| {
+            parts[a]
+                .1
+                .partial_cmp(&parts[b].1)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        let mut prev_join_space = false;
+        for (k, &i) in members.iter().enumerate() {
+            let (_, _, _, join_space, text) = &parts[i];
+            if k > 0 && (prev_join_space || *join_space) && !out.is_empty() {
+                out.push(' ');
+            }
+            out.push_str(text);
+            prev_join_space = *join_space;
+        }
+        if !out.is_empty() && !out.ends_with('\n') {
             out.push('\n');
         }
-        out.push_str(&text);
-        prev_row = Some(y);
     }
     let text = out.trim();
     (!text.is_empty()).then(|| text.to_string())
@@ -923,6 +974,7 @@ impl Element for TextView {
             state.update_bounds(bounds, line_height);
             state.is_selectable = is_selectable;
             state.selection_scope = self.selection_scope.clone();
+            state.selection_join_space = self.selection_join_space;
         });
 
         GlobalState::global_mut(cx)

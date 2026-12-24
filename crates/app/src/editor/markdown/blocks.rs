@@ -322,6 +322,13 @@ fn paragraph_element(runs: &[Run], t: &Theme, color: u32) -> AnyElement {
     let flush = |row: gpui::Div, tr: &mut Vec<Run>, t: &Theme, color: u32| -> gpui::Div {
         if !tr.is_empty() {
             let taken = std::mem::take(tr);
+            // ks7w 三期：doc 预览富段的文本碎片也交给 vendor TextView，
+            // 与 code 盒同 scope 连成可划选/可拷贝的整段。
+            if doc_mode() {
+                if let Some(el) = super::doc::DocSelectableText::rich_chunk(&taken, color) {
+                    return row.child(el);
+                }
+            }
             return row.child(div().max_w_full().child(sized_text(
                 &taken,
                 t,
@@ -339,6 +346,14 @@ fn paragraph_element(runs: &[Run], t: &Theme, color: u32) -> AnyElement {
         match r.style {
             Style::Code => {
                 row = flush(row, &mut text_run, t, color);
+                // ks7w 三期：doc 预览的 code 盒文本层换 plain TextView（外观
+                // 不变），可与周围文本一起划选、拷贝
+                if doc_mode() {
+                    if let Some(el) = super::doc::DocSelectableText::inline_code(&r.text, t) {
+                        row = row.child(el);
+                        continue;
+                    }
+                }
                 row = row.child(inline_code_box(&r.text, t));
             }
             Style::Math => {
