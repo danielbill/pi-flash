@@ -18,7 +18,7 @@ use smol::stream::StreamExt;
 
 use crate::highlighter::HighlightTheme;
 use crate::{
-    global_state::GlobalState,
+    global_state::{GlobalState, ScopeSelection},
     input::{self},
     text::{
         node::{self, NodeContext, Paragraph},
@@ -104,6 +104,9 @@ pub struct TextView {
     highlight_theme: Arc<HighlightTheme>,
     state: Entity<TextViewState>,
     selectable: bool,
+    /// pi-flash patch (ks7w 二期): shared selection scope id; `None` keeps the
+    /// original single-view selection.
+    selection_scope: Option<SharedString>,
 }
 
 pub(crate) struct ParsedContent {
@@ -316,6 +319,8 @@ pub(crate) struct TextViewState {
     /// Is current in selection.
     is_selecting: bool,
     is_selectable: bool,
+    /// pi-flash patch (ks7w 二期): selection scope id of this view.
+    selection_scope: Option<SharedString>,
 }
 
 impl TextViewState {
@@ -335,6 +340,7 @@ impl TextViewState {
             selection_positions: (None, None),
             is_selecting: false,
             is_selectable: false,
+            selection_scope: None,
         }
     }
 }
@@ -608,6 +614,7 @@ impl TextView {
             highlight_theme,
             state,
             selectable: false,
+            selection_scope: None,
         }
     }
 
@@ -664,6 +671,16 @@ impl TextView {
         self
     }
 
+    /// pi-flash patch (ks7w 二期): 划选作用域。同一 scope 下的 selectable
+    /// TextView 共享一套选区：任一成员起选会清掉其他成员的旧选区，拖动时
+    /// 全体成员的 head 同步更新。选区几何仍是窗口坐标的线性区间（见
+    /// selection.rs），所以跨成员拖动会自然选中中间整行；Ctrl+C 由
+    /// [`take_last_selected_text`] 按文档顺序合并各成员文本。
+    pub fn selection_scope(mut self, scope: impl Into<SharedString>) -> Self {
+        self.selection_scope = Some(scope.into());
+        self
+    }
+
     fn on_action_copy(state: &Entity<TextViewState>, cx: &mut App) {
         // no-selection guard: selection_text() returns Some("") otherwise,
         // which would clobber the clipboard with an empty string
@@ -686,12 +703,119 @@ struct LastSelectionOwner(Option<Entity<TextViewState>>);
 
 impl gpui::Global for LastSelectionOwner {}
 
+/// pi-flash patch (ks7w 二期): alive members of `scope` (dead weaks pruned).
+fn scope_members(cx: &mut App, scope: &SharedString) -> Vec<Entity<TextViewState>> {
+    let gs = GlobalState::global_mut(cx);
+    gs.scope_members.retain(|(_, w)| w.upgrade().is_some());
+    gs.scope_members
+        .iter()
+        .filter(|(s, _)| s == scope)
+        .filter_map(|(_, w)| w.upgrade())
+        .collect()
+}
+
+/// Register a scoped TextView (once) and drop dead members.
+fn register_scope_member(cx: &mut App, scope: &SharedString, state: &Entity<TextViewState>) {
+    let id = state.entity_id();
+    let gs = GlobalState::global_mut(cx);
+    gs.scope_members.retain(|(_, w)| w.upgrade().is_some());
+    if !gs.scope_members.iter().any(|(s, w)| {
+        s == scope && w.upgrade().is_some_and(|e| e.entity_id() == id)
+    }) {
+        gs.scope_members.push((scope.clone(), state.downgrade()));
+    }
+}
+
+/// Start a new drag: every member's local selection collapses to `pos`
+/// (window coordinates) as both anchor and head.
+fn scope_begin_selection(cx: &mut App, scope: &SharedString, pos: Point<Pixels>) {
+    for m in scope_members(cx, scope) {
+        m.update(cx, |state, _| {
+            state.clear_selection();
+            state.start_selection(pos);
+        });
+    }
+}
+
+fn scope_update_selection(cx: &mut App, scope: &SharedString, pos: Point<Pixels>) {
+    for m in scope_members(cx, scope) {
+        m.update(cx, |state, _| state.update_selection(pos));
+    }
+}
+
+fn scope_end_selection(cx: &mut App, scope: &SharedString) {
+    for m in scope_members(cx, scope) {
+        m.update(cx, |state, _| state.end_selection());
+    }
+}
+
+/// Selected text of every scoped TextView, in document order (top→bottom,
+/// left→right). Members sharing a visual row (table cells) join with a space
+/// — the vendor table copy format — while block texts keep their trailing
+/// newline.
+fn scope_selected_text(cx: &App) -> Option<String> {
+    let gs = cx.try_global::<GlobalState>()?;
+    let mut parts: Vec<(f32, f32, String)> = Vec::new();
+    for (_, weak) in gs.scope_members.iter() {
+        let Some(state) = weak.upgrade() else {
+            continue;
+        };
+        let state = state.read(cx);
+        if !state.has_selection() {
+            continue;
+        }
+        let Some(text) = state.selection_text() else {
+            continue;
+        };
+        // Root 节点会在子节点换行基础上再补一个 '\n'（单 TextView 拷贝靠
+        // 尾部 trim 消化）；跨成员拼接前先削掉各自尾部的换行，行距由
+        // 下面的合并逻辑统一给。
+        let text = text.trim_matches('\n');
+        if text.trim().is_empty() {
+            continue;
+        }
+        parts.push((
+            f32::from(state.bounds.origin.y),
+            f32::from(state.bounds.origin.x),
+            text.to_string(),
+        ));
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    parts.sort_by(|a, b| {
+        a.0.partial_cmp(&b.0)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then(a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
+    });
+    let mut out = String::new();
+    let mut prev_row: Option<f32> = None;
+    for (y, _, text) in parts {
+        let same_row = prev_row.is_some_and(|py| (y - py).abs() < 1.0);
+        if same_row && !out.is_empty() {
+            // 同一行内的表格单元格：以空格连接（vendor table 同口径）
+            out.push(' ');
+        } else if !out.is_empty() && !out.ends_with('\n') {
+            out.push('\n');
+        }
+        out.push_str(&text);
+        prev_row = Some(y);
+    }
+    let text = out.trim();
+    (!text.is_empty()).then(|| text.to_string())
+}
+
 /// Return the text of the most recent TextView mouse selection, if any.
 ///
 /// `None` when no selection was ever started, or when the owning view has
 /// cleared it (outside click / resize / content re-parse) — the check is
 /// live, so stale owners are safe.
 pub fn take_last_selected_text(cx: &App) -> Option<String> {
+    // pi-flash patch (ks7w 二期): 跨 TextView 的作用域选区优先（结合各成员
+    // 文本按文档序拼回），无则回落到单视图 owner。
+    if let Some(text) = scope_selected_text(cx) {
+        return Some(text);
+    }
     let owner = cx
         .try_global::<LastSelectionOwner>()
         .and_then(|g| g.0.clone())?;
@@ -798,6 +922,7 @@ impl Element for TextView {
             state.parent_entity = Some(entity_id);
             state.update_bounds(bounds, line_height);
             state.is_selectable = is_selectable;
+            state.selection_scope = self.selection_scope.clone();
         });
 
         GlobalState::global_mut(cx)
@@ -817,73 +942,155 @@ impl Element for TextView {
             // prepaint 插的自身 hitbox 判 is_hovered：hit_test 从后往前走，
             // 遇 BlockMouse break，被遮挡者进不了 ids → is_hovered false。
             let hitbox = prepaint_state.clone();
-            window.on_mouse_event({
-                let state = self.state.clone();
-                move |event: &MouseDownEvent, phase, window, cx| {
-                    if !bounds.contains(&event.position) || !phase.bubble() {
-                        return;
+            if let Some(scope) = self.selection_scope.clone() {
+                // pi-flash patch (ks7w 二期): 作用域划选（跨 TextView 共一条
+                // 选区）。成员登记进全局表；拖动期间只有 driver（起选者）
+                // 注册 move/up 监听，其余成员仅参与状态同步。
+                register_scope_member(cx, &scope, &self.state);
+                let my_id = self.state.entity_id();
+                window.on_mouse_event({
+                    let scope = scope.clone();
+                    move |event: &MouseDownEvent, phase, window, cx| {
+                        if !phase.bubble() || event.button != MouseButton::Left {
+                            return;
+                        }
+                        if bounds.contains(&event.position) && hitbox.is_hovered(window) {
+                            // 起选：全体成员 anchor = 点击点（各自换算本地
+                            // 坐标），旧选区一并清掉；driver = 自己。
+                            scope_begin_selection(cx, &scope, event.position);
+                            GlobalState::global_mut(cx).scope_selection = Some(ScopeSelection {
+                                scope: scope.clone(),
+                                driver: my_id,
+                                dragging: true,
+                            });
+                            // 单视图 owner 让位：避免陈旧选区串到 Ctrl+C 兑底
+                            cx.set_global(LastSelectionOwner(None));
+                            cx.notify(entity_id);
+                        } else {
+                            // 点不中任何成员 → 清本 scope 全体选区（幂等）
+                            let members = scope_members(cx, &scope);
+                            let any_hit = members
+                                .iter()
+                                .any(|m| m.read(cx).bounds.contains(&event.position));
+                            if !any_hit {
+                                let had = members.iter().any(|m| m.read(cx).has_selection());
+                                for m in members {
+                                    m.update(cx, |state, _| state.clear_selection());
+                                }
+                                if GlobalState::global(cx)
+                                    .scope_selection
+                                    .as_ref()
+                                    .is_some_and(|s| s.scope == scope)
+                                {
+                                    GlobalState::global_mut(cx).scope_selection = None;
+                                }
+                                if had {
+                                    cx.notify(entity_id);
+                                }
+                            }
+                        }
                     }
-                    // pi-flash patch: 仅左键起选区——右键留给宿主上下文
-                    // 菜单，且不得重置已有划选（浏览器同语义）
-                    if event.button != MouseButton::Left {
-                        return;
-                    }
-                    if !hitbox.is_hovered(window) {
-                        return;
-                    }
+                });
 
-                    state.update(cx, |state, _| {
-                        state.start_selection(event.position);
+                let dragging_here = GlobalState::global(cx)
+                    .scope_selection
+                    .as_ref()
+                    .is_some_and(|s| s.scope == scope && s.dragging && s.driver == my_id);
+                if dragging_here {
+                    window.on_mouse_event({
+                        let scope = scope.clone();
+                        move |event: &MouseMoveEvent, _, _, cx| {
+                            let dragging = GlobalState::global(cx)
+                                .scope_selection
+                                .as_ref()
+                                .is_some_and(|s| s.scope == scope && s.dragging);
+                            if !dragging {
+                                return;
+                            }
+                            scope_update_selection(cx, &scope, event.position);
+                            cx.notify(entity_id);
+                        }
                     });
-                    cx.set_global(LastSelectionOwner(Some(state.clone())));
-                    cx.notify(entity_id);
+
+                    window.on_mouse_event({
+                        let scope = scope.clone();
+                        move |_: &MouseUpEvent, _, _, cx| {
+                            scope_end_selection(cx, &scope);
+                            GlobalState::global_mut(cx).scope_selection = None;
+                            cx.notify(entity_id);
+                        }
+                    });
                 }
-            });
-
-            if is_selecting {
-                // move to update end position.
+            } else {
+                let state = self.state.clone();
                 window.on_mouse_event({
-                    let state = self.state.clone();
-                    move |event: &MouseMoveEvent, _, _, cx| {
+                    let state = state.clone();
+                    move |event: &MouseDownEvent, phase, window, cx| {
+                        if !bounds.contains(&event.position) || !phase.bubble() {
+                            return;
+                        }
+                        // pi-flash patch: 仅左键起选区——右键留给宿主上下文
+                        // 菜单，且不得重置已有划选（浏览器同语义）
+                        if event.button != MouseButton::Left {
+                            return;
+                        }
+                        if !hitbox.is_hovered(window) {
+                            return;
+                        }
+
                         state.update(cx, |state, _| {
-                            state.update_selection(event.position);
+                            state.start_selection(event.position);
                         });
+                        cx.set_global(LastSelectionOwner(Some(state.clone())));
                         cx.notify(entity_id);
                     }
                 });
 
-                // up to end selection
-                window.on_mouse_event({
-                    let state = self.state.clone();
-                    move |_: &MouseUpEvent, _, _, cx| {
-                        state.update(cx, |state, _| {
-                            state.end_selection();
-                        });
-                        cx.notify(entity_id);
-                    }
-                });
-            }
-
-            if has_selection {
-                // down outside to clear selection
-                window.on_mouse_event({
-                    let state = self.state.clone();
-                move |event: &MouseDownEvent, _, _, cx| {
-                    if bounds.contains(&event.position) {
-                        return;
-                    }
-                    // pi-flash patch: 仅左键清除选区——右键开上下文菜单
-                    // 不清划选（浏览器同语义）
-                    if event.button != MouseButton::Left {
-                        return;
-                    }
-
-                    state.update(cx, |state, _| {
-                        state.clear_selection();
+                if is_selecting {
+                    // move to update end position.
+                    window.on_mouse_event({
+                        let state = state.clone();
+                        move |event: &MouseMoveEvent, _, _, cx| {
+                            state.update(cx, |state, _| {
+                                state.update_selection(event.position);
+                            });
+                            cx.notify(entity_id);
+                        }
                     });
-                        cx.notify(entity_id);
-                    }
-                });
+
+                    // up to end selection
+                    window.on_mouse_event({
+                        let state = state.clone();
+                        move |_: &MouseUpEvent, _, _, cx| {
+                            state.update(cx, |state, _| {
+                                state.end_selection();
+                            });
+                            cx.notify(entity_id);
+                        }
+                    });
+                }
+
+                if has_selection {
+                    // down outside to clear selection
+                    window.on_mouse_event({
+                        let state = state.clone();
+                        move |event: &MouseDownEvent, _, _, cx| {
+                            if bounds.contains(&event.position) {
+                                return;
+                            }
+                            // pi-flash patch: 仅左键清除选区——右键开上下文菜单
+                            // 不清划选（浏览器同语义）
+                            if event.button != MouseButton::Left {
+                                return;
+                            }
+
+                            state.update(cx, |state, _| {
+                                state.clear_selection();
+                            });
+                            cx.notify(entity_id);
+                        }
+                    });
+                }
             }
         }
     }

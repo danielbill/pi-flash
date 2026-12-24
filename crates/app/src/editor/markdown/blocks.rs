@@ -169,25 +169,46 @@ fn render_table(head: &[Vec<Run>], rows: &[Vec<Vec<Run>>], t: &Theme) -> gpui::A
         .iter()
         .enumerate()
         .map(|(ci, cell)| {
-            cell_div(fracs[ci], min_ws[ci])
+            let head_color = crate::appearance::theme::mix_rgb(t.text, t.text_muted, 0.88);
+            let mut cell_el = cell_div(fracs[ci], min_ws[ci])
                 .bg(rgb(t.bg_panel))
                 .border_b_1()
                 .border_color(rgb(t.border))
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(rgb(crate::appearance::theme::mix_rgb(
-                    t.text,
-                    t.text_muted,
-                    0.88,
-                )))
-                .child(sized_text(
+                .text_color(rgb(head_color));
+            // ks7w 二期：doc 预览表头单元格换 vendor TextView 划选（spec.size
+            // + SEMIBOLD，与 sized_text(cell, t, BASE, ...) 同尺寸）；含公式/
+            // 空单元格回退自研
+            if doc_mode() {
+                if let Some(el) = super::doc::DocSelectableText::table_cell(
+                    cell,
+                    active_md_spec().size,
+                    1.5,
+                    FontWeight::SEMIBOLD,
+                    head_color,
+                ) {
+                    cell_el = cell_el.child(el);
+                } else {
+                    cell_el = cell_el.child(sized_text(
+                        cell,
+                        t,
+                        BASE,
+                        1.5,
+                        head_color,
+                        FontWeight::SEMIBOLD,
+                    ));
+                }
+            } else {
+                cell_el = cell_el.child(sized_text(
                     cell,
                     t,
                     BASE,
                     1.5,
-                    crate::appearance::theme::mix_rgb(t.text, t.text_muted, 0.88),
+                    head_color,
                     FontWeight::SEMIBOLD,
-                ))
-                .into_any_element()
+                ));
+            }
+            cell_el.into_any_element()
         })
         .collect();
     let head_row = div().flex().min_w(px(row_min_w)).children(head_cells);
@@ -210,8 +231,24 @@ fn render_table(head: &[Vec<Run>], rows: &[Vec<Vec<Run>>], t: &Theme) -> gpui::A
                     cell_el = cell_el.border_b_1().border_color(rgb(t.border));
                 }
                 if let Some(cell) = row.get(ci) {
-                    cell_el =
-                        cell_el.child(sized_text(cell, t, 13., 1.5, t.text, FontWeight::NORMAL));
+                    // ks7w 二期：doc 预览正文单元格换 vendor TextView 划选
+                    //（spec.size-1 + NORMAL，与 sized_text(cell, t, 13., ...)
+                    // 同尺寸）；含公式/空单元格回退自研
+                    let selectable = if doc_mode() {
+                        super::doc::DocSelectableText::table_cell(
+                            cell,
+                            active_md_spec().size - 1.,
+                            1.5,
+                            FontWeight::NORMAL,
+                            t.text,
+                        )
+                        .map(|el| el.into_any_element())
+                    } else {
+                        None
+                    };
+                    cell_el = cell_el.child(selectable.unwrap_or_else(|| {
+                        sized_text(cell, t, 13., 1.5, t.text, FontWeight::NORMAL)
+                    }));
                 }
                 line = line.child(cell_el);
             }

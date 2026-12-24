@@ -4,7 +4,7 @@
 use super::runs::{highlight, runs_to_md};
 use super::*;
 use crate::appearance::theme::Theme;
-use gpui::{AnyElement, div, px, rgb};
+use gpui::{AnyElement, InteractiveElement, div, px, rgb};
 use gpui_component::ActiveTheme;
 use std::path::PathBuf;
 
@@ -88,27 +88,43 @@ pub(super) fn doc_size_for_level(level: u8, base: f32) -> f32 {
 // 文本复用会话消息的同款链路（TextView::markdown().selectable()，选区几何
 // 与鼠标管线都在 vendor 补丁里），划选、Ctrl+C（chat 根 take_last_selected_text
 // 兑底）、链接点击（main.rs 全局 handler）全部现成。公式、行内 code、代码块、
-// mermaid、表格等特殊块保留自研渲染，观感不变。
+// mermaid 等特殊块保留自研渲染，观感不变。
+//
+// ks7w 二期：所有 doc 预览块挂同一 `selection_scope`（见 [`DOC_SELECTION_SCOPE`]）
+// ——vendor 侧按窗口坐标几何跨 TextView 共一条选区，列表跨条目、段落跨块、
+// 表格跨单元格都能拖选，Ctrl+C 合并成员文本（doc.rs 上文注释同款）。
 // ---------------------------------------------------------------------------
+
+/// doc 预览划选作用域 id（ks7w 二期）：段落/标题/列表项/表格单元格的
+/// TextView 全挂这一个 scope（PF 内容区同时只显示一个编辑器 tab，无需按
+/// 文件区分）。
+pub(crate) const DOC_SELECTION_SCOPE: &str = "md-doc-preview";
 
 thread_local! {
     /// DocSelectableText 的 id 序数作用域：每文档块（虚拟化 list 条目）重置，
-    /// 同条目内嵌套引用/列表递归续用自增。use_keyed_state 按全局 id 存解析
-    /// 树，id 必须位置稳定——内容哈希不行（两段相同文本会共享同一 state，
-    /// 划选串扰），用「文档块序号 + 条目内自增」（同 blocks.rs md_table_scope）。
-    static SEL_SCOPE: std::cell::Cell<usize> = std::cell::Cell::new(0);
+    /// 同条目内嵌套引用/列表/表格单元格递归续用自增。use_keyed_state 按全局
+    /// id 存解析树，id 必须位置稳定——内容哈希不行（两段相同文本会共享同一
+    /// state，划选串扰），用「文档块序号 + 条目内自增」（同 blocks.rs
+    /// md_table_scope）。块内序数拼到 base 后面（`ix * SEL_STRIDE + k`）：
+    /// 表格一个块会占多个 id（ks7w 二期每格一个 TextView），直接拿 ix 当
+    /// 起点会与下一块的 id 撞车（共享同一个 TextViewState）。
+    static SEL_SCOPE: std::cell::Cell<(usize, usize)> = std::cell::Cell::new((0, 0));
 }
+
+/// 每块最多 DocSelectableText 数（大于任何实际块：表格单元格计数远小于此；
+/// 防撞阀）。
+const SEL_STRIDE: usize = 1024;
 
 /// 进入划选块 id 作用域：`base_ix` = 文档块序号（虚拟化列表传块序号）。
 fn md_sel_scope(base_ix: usize) {
-    SEL_SCOPE.with(|c| c.set(base_ix));
+    SEL_SCOPE.with(|c| c.set((base_ix, 0)));
 }
 
 fn md_sel_next() -> usize {
     SEL_SCOPE.with(|c| {
-        let v = c.get();
-        c.set(v + 1);
-        v
+        let (base, k) = c.get();
+        c.set((base, k + 1));
+        base * SEL_STRIDE + k
     })
 }
 
@@ -160,6 +176,25 @@ impl DocSelectableText {
         Self::build(md, size, line_h, weight, color)
     }
 
+    /// 表格单元格（ks7w 二期）：字号/字重/颜色沿用 render_table 原口径
+    ///（表头 spec.size + SEMIBOLD、正文 spec.size-1 + NORMAL）。含公式
+    ///（Math/DisplayMath）时返回 None，调用方回退自研 sized_text。
+    pub(crate) fn table_cell(
+        runs: &[Run],
+        size: f32,
+        line_h: f32,
+        weight: FontWeight,
+        color: u32,
+    ) -> Option<Self> {
+        if runs
+            .iter()
+            .any(|r| matches!(r.style, Style::Math | Style::DisplayMath))
+        {
+            return None;
+        }
+        Self::build(runs_to_md(runs), size, line_h, weight, color)
+    }
+
     fn build(md: String, size: f32, line_h: f32, weight: FontWeight, color: u32) -> Option<Self> {
         if md.trim().is_empty() {
             return None;
@@ -179,6 +214,8 @@ impl gpui::RenderOnce for DocSelectableText {
     fn render(self, window: &mut gpui::Window, cx: &mut gpui::App) -> impl IntoElement {
         let spec = active_md_spec();
         div()
+            // 测试探针（仅 test-support 生效，生产 noop）：debug_bounds 定位
+            .debug_selector(|| format!("md-sel-{}", self.seq))
             .w_full()
             .min_w(px(0.))
             .font_family(spec.family)
@@ -194,6 +231,7 @@ impl gpui::RenderOnce for DocSelectableText {
                     cx,
                 )
                 .selectable()
+                .selection_scope(DOC_SELECTION_SCOPE)
                 .style(doc_text_view_style(cx)),
             )
     }
@@ -465,6 +503,23 @@ pub(crate) fn render_preview_body(
         // 键不再死角；Ctrl+←/→ 是无上下文壳层绑定，仍优先切 tab
         .track_focus(&chat.ws.md_preview_focus)
         .key_context("MdPreview")
+        // ks7w 二期：预览划选后右键 → 「复制」菜单（复用消息内容区
+        // msg_menu_layer，复制走 take_last_selected_text 的 scope 合并）。
+        // 仅当有选区时弹出，无选区右键不弹空菜单。TextView 的 scope
+        // mouse-down 只看左键，右键不会清掉既有划选。
+        .on_mouse_down(gpui::MouseButton::Right, {
+            let weak_menu = weak.clone();
+            move |ev: &gpui::MouseDownEvent, _, cx| {
+                if gpui_component::text::take_last_selected_text(cx).is_none() {
+                    return;
+                }
+                cx.stop_propagation();
+                let _ = weak_menu.update(cx, |c, cx| {
+                    c.dlg.msg_menu = Some((f32::from(ev.position.x), f32::from(ev.position.y)));
+                    cx.notify();
+                });
+            }
+        })
         .flex_1()
         .min_h_0()
         .min_w_0()

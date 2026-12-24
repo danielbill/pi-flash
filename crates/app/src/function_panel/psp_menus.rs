@@ -199,7 +199,8 @@ pub(crate) fn input_menu_layer(
     layer.child(card).into_any_element()
 }
 
-/// 消息内容区右键菜单：单项「复制」= 复制当前消息划选（样式同输入面板
+/// 消息内容区 / md 预览区右键菜单（ks7w 二期：预览容器右键也走这里）：
+/// 单项「复制」= 复制当前划选（样式同输入面板
 /// 右键菜单 menu_card/menu_item 套件）。文案取打开菜单当帧的划选快照——
 /// 菜单开着时没有会清选区的路径（TextView 已 vendor 补丁为仅左键起选/
 /// 清除，点菜单项本身有 stop_propagation），快照即点击时的真实选区；
