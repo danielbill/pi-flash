@@ -176,6 +176,10 @@ fn text_view_style(cx: &App) -> gpui_component::text::TextViewStyle {
             )
             .into_any_element()
         })),
+        // ks7w 新钩子：会话路径不用，None = vendor 原硬编码（强调映射 /
+        // 标题下边距 rems(0.3)）不变
+        mark_highlight: None,
+        heading_margin_bottom: None,
     }
 }
 

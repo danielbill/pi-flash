@@ -62,7 +62,7 @@ pub(crate) enum Style {
     DisplayMath,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Run {
     pub(crate) text: String,
     pub(crate) style: Style,
@@ -169,7 +169,7 @@ mod blocks;
 mod code_block;
 mod hscroll;
 
-pub(crate) use blocks::{local_img_probe, render_block};
+pub(crate) use blocks::{local_img_probe, render_block, rule_line};
 pub(crate) use code_block::{
     code_copy_button, inline_code_box, render_code_block, render_code_block_doc,
 };

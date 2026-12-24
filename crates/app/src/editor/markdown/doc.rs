@@ -1,9 +1,11 @@
 //! 文档预览模式（doc mode）：DOC_MODE/IMG_BASE 开关、wiki 图片展开、
 //! 文档渲染入口（render_doc_item/render_preview_body）与活动装饰同步。
 
+use super::runs::{highlight, runs_to_md};
 use super::*;
 use crate::appearance::theme::Theme;
 use gpui::{AnyElement, div, px, rgb};
+use gpui_component::ActiveTheme;
 use std::path::PathBuf;
 
 /// 预览区 click（进源码）与拖拽手势的分界：down→up 位移不超过
@@ -78,6 +80,164 @@ pub(super) fn doc_size_for_level(level: u8, base: f32) -> f32 {
         4 => base * 1.266,
         5 => base * 1.125,
         _ => base,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// doc 模式纯文本块 → vendor TextView 划选（pi-flash-ks7w）：段落/标题/列表
+// 文本复用会话消息的同款链路（TextView::markdown().selectable()，选区几何
+// 与鼠标管线都在 vendor 补丁里），划选、Ctrl+C（chat 根 take_last_selected_text
+// 兑底）、链接点击（main.rs 全局 handler）全部现成。公式、行内 code、代码块、
+// mermaid、表格等特殊块保留自研渲染，观感不变。
+// ---------------------------------------------------------------------------
+
+thread_local! {
+    /// DocSelectableText 的 id 序数作用域：每文档块（虚拟化 list 条目）重置，
+    /// 同条目内嵌套引用/列表递归续用自增。use_keyed_state 按全局 id 存解析
+    /// 树，id 必须位置稳定——内容哈希不行（两段相同文本会共享同一 state，
+    /// 划选串扰），用「文档块序号 + 条目内自增」（同 blocks.rs md_table_scope）。
+    static SEL_SCOPE: std::cell::Cell<usize> = std::cell::Cell::new(0);
+}
+
+/// 进入划选块 id 作用域：`base_ix` = 文档块序号（虚拟化列表传块序号）。
+fn md_sel_scope(base_ix: usize) {
+    SEL_SCOPE.with(|c| c.set(base_ix));
+}
+
+fn md_sel_next() -> usize {
+    SEL_SCOPE.with(|c| {
+        let v = c.get();
+        c.set(v + 1);
+        v
+    })
+}
+
+/// doc 模式纯文本块：runs 序列化回 md（[`runs_to_md`]）后交给 vendor
+/// TextView 划选。字号/行高/字重/颜色/字族全部挂在容器 div 上（gpui 0.2.2
+/// 的排版取容器继承链，与自研 sized_text/base_style 同规）。构造返回 None
+/// （空段）时调用方回退自研渲染。
+#[derive(gpui::IntoElement, Clone)]
+pub(crate) struct DocSelectableText {
+    seq: usize,
+    md: gpui::SharedString,
+    size: f32,
+    line_h: f32,
+    weight: FontWeight,
+    color: u32,
+}
+
+impl DocSelectableText {
+    /// 段落/列表项正文：md = 序列化 runs，size = 规格字号（BASE 档），
+    /// 行距 = --line-height-normal 1.5（同自研分支）。
+    pub(crate) fn paragraph(runs: &[Run], color: u32) -> Option<Self> {
+        Self::build(
+            runs_to_md(runs),
+            active_md_spec().size,
+            1.5,
+            FontWeight::NORMAL,
+            color,
+        )
+    }
+
+    /// 标题：md = `#`×level + 序列化 runs。行内 code 可喂（vendor code span
+    /// 底色高亮 = 自研「标题内 code 兖底」同规）；Math/DisplayMath 必须留在
+    /// 自研路径（调用方判定）。size/行高/字重由 render_block 标题分支按
+    /// Obsidian 阶梯传入。
+    pub(crate) fn heading(
+        level: u8,
+        runs: &[Run],
+        size: f32,
+        line_h: f32,
+        weight: FontWeight,
+        color: u32,
+    ) -> Option<Self> {
+        let mut md = String::new();
+        for _ in 0..level {
+            md.push('#');
+        }
+        md.push(' ');
+        md.push_str(&runs_to_md(runs));
+        Self::build(md, size, line_h, weight, color)
+    }
+
+    fn build(md: String, size: f32, line_h: f32, weight: FontWeight, color: u32) -> Option<Self> {
+        if md.trim().is_empty() {
+            return None;
+        }
+        Some(Self {
+            seq: md_sel_next(),
+            md: md.into(),
+            size,
+            line_h,
+            weight,
+            color,
+        })
+    }
+}
+
+impl gpui::RenderOnce for DocSelectableText {
+    fn render(self, window: &mut gpui::Window, cx: &mut gpui::App) -> impl IntoElement {
+        let spec = active_md_spec();
+        let t = crate::appearance::theme::theme();
+        div()
+            .w_full()
+            .min_w(px(0.))
+            .font_family(spec.family)
+            .text_size(px(self.size))
+            .line_height(relative(self.line_h))
+            .font_weight(self.weight)
+            .text_color(rgb(self.color))
+            .child(
+                gpui_component::text::TextView::markdown(
+                    gpui::ElementId::named_usize("md-sel", self.seq),
+                    self.md,
+                    window,
+                    cx,
+                )
+                .selectable()
+                .style(doc_text_view_style(cx)),
+            )
+    }
+}
+
+/// doc 预览的 TextViewStyle：标题阶梯走 heading_font_size 闭包、块间距全在
+/// 外层条目的外边距模型（paragraph_gap/heading_margin_bottom 归零）；行内
+/// 强调样式复用自研 runs::highlight 同款映射（消除 vendor 硬编码 bold/em
+/// 与 pi-web 规格的漂移），真链接色、code 路径检测仍由 vendor 分支接管。
+/// 优先级对齐自研解析器：Code 事件直接落 run（压掉样式栈）→ Strike 推栈
+/// 覆盖基样式 → Strong/Emphasis 组合。
+fn doc_text_view_style(cx: &gpui::App) -> gpui_component::text::TextViewStyle {
+    let t = crate::appearance::theme::theme();
+    gpui_component::text::TextViewStyle {
+        paragraph_gap: gpui::rems(0.),
+        heading_base_font_size: px(active_md_spec().size),
+        heading_font_size: Some(std::sync::Arc::new(|level, base| {
+            px(doc_size_for_level(level, f32::from(base)))
+        })),
+        highlight_theme: cx.theme().highlight_theme.clone(),
+        code_block: gpui::StyleRefinement::default(),
+        is_dark: t.dark,
+        code_block_chrome: None,
+        mark_highlight: Some(std::sync::Arc::new(
+            move |m: &gpui_component::text::TextMark, _cx| {
+                let style = if m.code {
+                    Style::Code
+                } else if m.strikethrough {
+                    Style::Strike
+                } else if m.bold && m.italic {
+                    Style::BoldItalic
+                } else if m.bold {
+                    Style::Bold
+                } else if m.italic {
+                    Style::Italic
+                } else {
+                    // 真链接的色/下划线由 vendor link 块覆盖，基样式给默认
+                    Style::Normal
+                };
+                highlight(style, &t).unwrap_or_default()
+            },
+        )),
+        heading_margin_bottom: Some(gpui::rems(0.)),
     }
 }
 
@@ -186,6 +346,8 @@ pub fn render_doc_item(
     // 列表逐块建作用域，id 跟随文档位置跨帧稳定）；嵌套表（引用块内）
     // 计数续走 ix+1…
     super::blocks::md_table_scope(ix);
+    // 划选块 id 作用域（pi-flash-ks7w）：base = 块文档序号，同 md_table_scope
+    md_sel_scope(ix);
     let el = render_doc_item_inner(blocks, ix, crate::appearance::theme::theme());
     super::blocks::md_table_scope_clear();
     set_doc_mode(false);

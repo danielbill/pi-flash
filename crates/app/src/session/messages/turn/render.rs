@@ -398,8 +398,9 @@ pub(crate) fn render_assistant_turn(
 
 /// c24: 轮内写文件陈列卡（pi-web TurnWrittenFiles parity：由成功的
 /// write/edit/apply_patch/bash 工具调用推导，绝不扫描回复文本）。
-/// 用户定稿 2026-12-21：代码块样式（整框圆角，抄 markdown 代码块）包住
-/// chips，无头栏——文件 chip 自带图标，不需要标题解释。
+/// 用户定稿 2026-12-21：无头栏，文件 chip 自带图标，不需要标题解释。
+/// 用户二定 2026-12-24：不再用代码块框装（代码块已带复制钮，复制的是
+/// 代码不是文件名），改用 markdown hr 同款分隔线（rule_line）隔开。
 fn written_files_card(
     start_ix: usize,
     weak: &gpui::WeakEntity<Chat>,
@@ -407,21 +408,18 @@ fn written_files_card(
     t: &theme::Theme,
 ) -> Option<gpui::AnyElement> {
     let chips = written_files_chips(start_ix, weak, written, t)?;
-    let body_bg = crate::appearance::theme::mix_rgb(t.bg, t.bg_panel, 0.92);
     let card = div()
         .w_full()
         .mt(px(10.))
-        .border_1()
-        .border_color(rgb(t.border))
-        .rounded(px(7.))
-        .overflow_hidden()
-        .bg(rgb(body_bg))
-        .shadow_xs()
-        .child(div().px(px(8.)).py(px(8.)).child(chips));
+        .flex()
+        .flex_col()
+        .gap(px(8.))
+        .child(crate::editor::markdown::rule_line(t))
+        .child(chips);
     Some(card.into_any_element())
 }
 
-/// c24: 轮内写文件 chips 横铺（由 written_files_card 套代码块框）。
+/// c24: 轮内写文件 chips 横铺（由 written_files_card 以分隔线引出）。
 fn written_files_chips(
     start_ix: usize,
     weak: &gpui::WeakEntity<Chat>,

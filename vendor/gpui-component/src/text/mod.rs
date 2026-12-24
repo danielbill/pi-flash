@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use gpui::App;
 use crate::highlighter::HighlightTheme;
+pub use node::{LinkMark, TextMark};
 pub use selection::*;
 pub use style::*;
 pub use text_view::*;

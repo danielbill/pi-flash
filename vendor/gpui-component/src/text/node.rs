@@ -660,19 +660,28 @@ impl Paragraph {
                 for (range, style) in &inline_node.marks {
                     let inner_range = (offset + range.start)..(offset + range.end);
 
-                    let mut highlight = HighlightStyle::default();
-                    if style.bold {
-                        highlight.font_weight = Some(FontWeight::BOLD);
-                    }
-                    if style.italic {
-                        highlight.font_style = Some(FontStyle::Italic);
-                    }
-                    if style.strikethrough {
-                        highlight.strikethrough = Some(gpui::StrikethroughStyle {
-                            thickness: gpui::px(1.),
-                            ..Default::default()
-                        });
-                    }
+                    let mut highlight = if let Some(f) = node_cx.style.mark_highlight.as_ref() {
+                        // pi-flash patch (2026-12-30): host hook owns the base
+                        // emphasis mapping; vendor-owned post-processing below
+                        // (path-link / real link / code background fallback)
+                        // still layers on top.
+                        f(style, cx)
+                    } else {
+                        let mut h = HighlightStyle::default();
+                        if style.bold {
+                            h.font_weight = Some(FontWeight::BOLD);
+                        }
+                        if style.italic {
+                            h.font_style = Some(FontStyle::Italic);
+                        }
+                        if style.strikethrough {
+                            h.strikethrough = Some(gpui::StrikethroughStyle {
+                                thickness: gpui::px(1.),
+                                ..Default::default()
+                            });
+                        }
+                        h
+                    };
                     if style.code {
                         // pi-flash patch: host path detector——形似本地文件
                         // 路径的 code span 标成链接（点击走 dispatch_link，
@@ -702,7 +711,12 @@ impl Paragraph {
                                 });
                             }
                             None if style.link.is_none() => {
-                                highlight.background_color = Some(cx.theme().secondary);
+                                // pi-flash patch (2026-12-30): only fall back to
+                                // the default background when the host hook left
+                                // none — the host may supply its own code-span bg.
+                                if highlight.background_color.is_none() {
+                                    highlight.background_color = Some(cx.theme().secondary);
+                                }
                             }
                             None => {}
                         }
@@ -1222,7 +1236,12 @@ impl Node {
 
                 h_flex()
                     .id(("h", *level as usize))
-                    .mb(rems(0.3))
+                    // pi-flash patch (2026-12-30): heading bottom margin is
+                    // overridable via `TextViewStyle::heading_margin_bottom`.
+                    .mb(node_cx
+                        .style
+                        .heading_margin_bottom
+                        .unwrap_or(rems(0.3)))
                     .whitespace_normal()
                     .text_size(text_size)
                     .font_weight(font_weight)

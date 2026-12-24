@@ -1,6 +1,8 @@
 use std::sync::Arc;
 
-use gpui::{px, rems, AnyElement, Pixels, Rems, SharedString, StyleRefinement};
+use gpui::{px, rems, AnyElement, App, HighlightStyle, Pixels, Rems, SharedString, StyleRefinement};
+
+use super::node::TextMark;
 
 use crate::highlighter::HighlightTheme;
 
@@ -52,6 +54,26 @@ pub struct TextViewStyle {
     /// Not part of `PartialEq`: a changed hook never triggers a re-parse.
     /// `None` keeps the upstream behaviour (no chrome).
     pub code_block_chrome: Option<Arc<dyn Fn(CodeBlockChrome) -> AnyElement + Send + Sync + 'static>>,
+    /// pi-flash patch (2026-12-30, pi-flash-ks7w): host hook for inline
+    /// emphasis base styling. When set, the upstream hardcoded mapping
+    /// (bold→BOLD / italic→italic / strike→1px) is replaced by the returned
+    /// [`HighlightStyle`] for every mark run. Vendor-owned post-processing
+    /// still runs on top afterwards: code-span path detection + real-link
+    /// color/underline, and the code-span background fallback only applies
+    /// when the hook left **no** background (so the host can supply its own).
+    /// The host is expected to return the default style for link marks —
+    /// link color/underline are owned by the link block regardless.
+    ///
+    /// Not part of `PartialEq`: a changed hook never triggers a re-parse.
+    /// `None` keeps the upstream mapping.
+    pub mark_highlight: Option<Arc<dyn Fn(&TextMark, &App) -> HighlightStyle + Send + Sync + 'static>>,
+    /// pi-flash patch (2026-12-30, pi-flash-ks7w): heading bottom margin
+    /// override. Upstream hardcodes `.mb(rems(0.3))` on headings; hosts that
+    /// drive block spacing from their own margin model (e.g. virtualized
+    /// one-block-per-item lists) pass `Some(rems(0.))` so the fixed +4.8px
+    /// drift doesn't accumulate inside each heading item. `None` keeps the
+    /// upstream 0.3rem.
+    pub heading_margin_bottom: Option<Rems>,
 }
 
 impl PartialEq for TextViewStyle {
@@ -72,6 +94,8 @@ impl Default for TextViewStyle {
             code_block: StyleRefinement::default(),
             is_dark: false,
             code_block_chrome: None,
+            mark_highlight: None,
+            heading_margin_bottom: None,
         }
     }
 }
@@ -104,6 +128,23 @@ impl TextViewStyle {
         f: impl Fn(CodeBlockChrome) -> AnyElement + Send + Sync + 'static,
     ) -> Self {
         self.code_block_chrome = Some(Arc::new(f));
+        self
+    }
+
+    /// pi-flash patch (2026-12-30, pi-flash-ks7w): Set the inline-emphasis
+    /// styling hook, see [`TextViewStyle::mark_highlight`].
+    pub fn mark_highlight(
+        mut self,
+        f: impl Fn(&TextMark, &App) -> HighlightStyle + Send + Sync + 'static,
+    ) -> Self {
+        self.mark_highlight = Some(Arc::new(f));
+        self
+    }
+
+    /// pi-flash patch (2026-12-30, pi-flash-ks7w): Override the heading
+    /// bottom margin, see [`TextViewStyle::heading_margin_bottom`].
+    pub fn heading_margin_bottom(mut self, margin: Rems) -> Self {
+        self.heading_margin_bottom = Some(margin);
         self
     }
 }

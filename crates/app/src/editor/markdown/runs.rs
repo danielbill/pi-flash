@@ -176,6 +176,131 @@ pub(super) fn runs_text(runs: &[Run]) -> String {
     runs.iter().map(|r| r.text.as_str()).collect()
 }
 
+// ---------------------------------------------------------------------------
+// runs → Markdown 序列化（pi-flash-ks7w，doc 预览划选一期）：纯文本块交给
+// vendor TextView::markdown().selectable() 复用会话划选链路，先把 runs 序列
+// 化回 md——样式 run 必须带回定界标记（**/ */***/~~），否则重解析后强调
+// 全丢。转义策略：文本段对全部 ASCII 标点前插反斜杠（CommonMark 规定任意
+// ASCII 标点均可转义并还原字面字符——行首 #、-、> 等结构性字符与可能粘连
+// 定界符的 * ` ~ [ ] < > 全部失效），成本可忽略、逐字还原；code run 用反
+// 引号包裹（内含
+// 反引号时按最长连击 +1 定界、两端补空格）；链接文本同转义、URL 走尖括号
+// 形（合法容纳空格；<> 本体按惯例百分号编码，Windows 文件名本就非法）。
+// 段内 \n（parser 把 Soft/HardBreak 统一折成 \n）发硬换行 `\`+换行还原。
+// ---------------------------------------------------------------------------
+
+/// 普通文本段转义：全部 ASCII 标点前插反斜杠 + \n 转硬换行。
+fn push_escaped_md(out: &mut String, text: &str) {
+    for (i, seg) in text.split('\n').enumerate() {
+        if i > 0 {
+            // 解析器把 SoftBreak/HardBreak 统一折成 \n，这里一律发硬换行，
+            // 两侧渲染器（自研/TextView）都把 \n 排成折行，语义对齐
+            out.push_str("\\\n");
+        }
+        for c in seg.chars() {
+            if c.is_ascii_punctuation() {
+                out.push('\\');
+            }
+            out.push(c);
+        }
+    }
+}
+
+/// code run → 反引号 code span：定界符 = 最长反引号连击 +1；内容含反引号
+/// 或起止贴反引号时两端补空格（CommonMark 会剥掉这对补位空格）。
+fn push_code_span_md(out: &mut String, text: &str) {
+    let (mut longest, mut cur) = (0usize, 0usize);
+    for c in text.chars() {
+        if c == '`' {
+            cur += 1;
+            longest = longest.max(cur);
+        } else {
+            cur = 0;
+        }
+    }
+    let fence = "`".repeat(longest + 1);
+    out.push_str(&fence);
+    let pad = longest > 0;
+    if pad {
+        out.push(' ');
+    }
+    out.push_str(text);
+    if pad {
+        out.push(' ');
+    }
+    out.push_str(&fence);
+}
+
+/// 链接 URL → 尖括号目的地形：空格/括号/CJK 原样合法；<> 本体按浏览器
+/// 惯例百分号编码（%3C/%3E——Windows 文件名不含这两字符，不影响路径打开）。
+fn push_url_md(out: &mut String, url: &str) {
+    out.push('<');
+    for c in url.chars() {
+        match c {
+            '<' => out.push_str("%3C"),
+            '>' => out.push_str("%3E"),
+            _ => out.push(c),
+        }
+    }
+    out.push('>');
+}
+
+/// runs → Markdown 文本（供 [`crate::editor::markdown::doc`] 的
+/// DocSelectableText 喂 vendor TextView）：相邻同 (style, url) run 合并
+/// （解析器在 `**a****b**` 这类源码上本就会产出相邻同款 run，不合并会
+/// 产生 `****` 定界歧义）。
+pub(crate) fn runs_to_md(runs: &[Run]) -> String {
+    let mut out = String::new();
+    let mut iter = runs.iter().filter(|r| !r.text.is_empty()).peekable();
+    while let Some(r) = iter.next() {
+        let mut text = r.text.clone();
+        // matches! 里借 peek、判定完即还，借用期不跨过 next() 消费
+        while matches!(iter.peek(), Some(n) if n.style == r.style && n.url == r.url) {
+            text.push_str(&iter.next().unwrap().text);
+        }
+        match (&r.style, &r.url) {
+            (Style::Code, _) => push_code_span_md(&mut out, &text),
+            (Style::Math | Style::DisplayMath, _) => {
+                // 公式 run 不该走到这（调用方已把含公式的块留在自研路径）；
+                // 防御性按普通文本转义发出
+                push_escaped_md(&mut out, &text);
+            }
+            (_, Some(url)) => {
+                out.push('[');
+                push_escaped_md(&mut out, &text);
+                out.push_str("](");
+                push_url_md(&mut out, url);
+                out.push(')');
+            }
+            (style, _) => push_emphasis_md(&mut out, &text, *style),
+        }
+    }
+    out
+}
+
+/// 强调样式 → 定界标记包裹（Bold `**` / Italic `*` / BoldItalic `***` /
+/// Strike `~~`）；首尾空白移到标记外（CommonMark 定界符不能紧贴空白，
+/// `** x **` 不会被解析成强调）。Normal 原样转义。
+fn push_emphasis_md(out: &mut String, text: &str, style: Style) {
+    let (open, close) = match style {
+        Style::Bold => ("**", "**"),
+        Style::Italic => ("*", "*"),
+        Style::BoldItalic => ("***", "***"),
+        Style::Strike => ("~~", "~~"),
+        _ => ("", ""),
+    };
+    if open.is_empty() {
+        return push_escaped_md(out, text);
+    }
+    let lead = text.len() - text.trim_start_matches([' ', '\n']).len();
+    let trail = text.len() - text.trim_end_matches([' ', '\n']).len();
+    out.push_str(&text[..lead]);
+    out.push_str(open);
+    push_escaped_md(out, &text[lead..text.len() - trail]);
+    out.push_str(close);
+    out.push_str(&text[text.len() - trail..]);
+}
+
 /// 各块的 CSS margin (mt, mb)，pi-web globals.css .markdown-body 规格。
 /// flex 不做外边距折叠——render_blocks 用 max(prev.mb, cur.mt) 复现 CSS
 /// 兄弟折叠，末块自然无 mb（= p:last-child { margin-bottom: 0 } 同效，

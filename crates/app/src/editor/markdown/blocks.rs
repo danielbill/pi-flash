@@ -271,6 +271,13 @@ fn paragraph_element(runs: &[Run], t: &Theme, color: u32) -> AnyElement {
         .iter()
         .any(|r| matches!(r.style, Style::Code | Style::Math | Style::DisplayMath));
     if !rich {
+        // pi-flash-ks7w：doc 预览纯文本段交给 vendor TextView 划选（会话同
+        // 链路，见 doc.rs DocSelectableText）；空段回退自研。行距 = 同款 1.5
+        if doc_mode() {
+            if let Some(el) = super::doc::DocSelectableText::paragraph(runs, color) {
+                return el.into_any_element();
+            }
+        }
         // 行距 = --line-height-normal 1.5（asar 提取；原 1.7 是臆造值，
         // 用户实测与 Obsidian 行距差一档，整页发松）
         return sized_text(runs, t, BASE, 1.5, color, FontWeight::NORMAL);
@@ -362,6 +369,26 @@ pub(crate) fn render_block(
             } else {
                 FontWeight::SEMIBOLD
             };
+            // pi-flash-ks7w：doc 标题（无公式 run）交给 vendor TextView 划选。
+            // 行内 code 可喂（vendor code span 底色高亮 = 自研「标题内 code
+            // 兑底」同规）；Math/DisplayMath 留自研路径。h6 字重 vendor 硬
+            // 编码 MEDIUM(500) vs Obsidian 600——微漂移接受（h6 军见）
+            if doc
+                && !runs
+                    .iter()
+                    .any(|r| matches!(r.style, Style::Math | Style::DisplayMath))
+            {
+                if let Some(el) = super::doc::DocSelectableText::heading(
+                    *level,
+                    runs,
+                    size,
+                    head_lh,
+                    head_weight,
+                    color,
+                ) {
+                    return el.into_any_element();
+                }
+            }
             div()
                 .w_full()
                 .font_weight(head_weight)
@@ -572,46 +599,50 @@ pub(crate) fn render_block(
             }
             render_code_block("mermaid", source, t, true).into_any_element()
         }
-        MdBlock::Rule => {
-            // pi-web hr: 渐变淡出线（linear-gradient 90deg transparent-border-
-            // transparent）。gpui 渐变仅两停靠点，用底线 + 两端 18% 遮罩复现
-            let base: gpui::Hsla = rgb(t.border).into();
-            let bg: gpui::Hsla = rgb(t.bg).into();
-            let bg_a0 = gpui::Hsla { a: 0., ..bg };
-            div()
-                .w_full()
-                .h(px(1.))
-                .relative()
-                .child(div().size_full().bg(base))
-                .child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .w(relative(0.18))
-                        .h_full()
-                        .bg(gpui::linear_gradient(
-                            90.,
-                            gpui::linear_color_stop(bg, 0.),
-                            gpui::linear_color_stop(bg_a0, 1.),
-                        )),
-                )
-                .child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .right_0()
-                        .w(relative(0.18))
-                        .h_full()
-                        .bg(gpui::linear_gradient(
-                            90.,
-                            gpui::linear_color_stop(bg_a0, 0.),
-                            gpui::linear_color_stop(bg, 1.),
-                        )),
-                )
-                .into_any_element()
-        }
+        MdBlock::Rule => rule_line(t),
     }
+}
+
+/// pi-web hr：渐变淡出线（linear-gradient 90deg transparent-border-
+/// transparent）。gpui 渐变仅两停靠点，用底线 + 两端 18% 遮罩复现。
+/// markdown `---` 分隔线与轮末文件卡片的隔线共用（2026-12-24 用户令：
+/// 文件卡片不再用代码块框装，改用同款分隔线）。
+pub(crate) fn rule_line(t: &Theme) -> gpui::AnyElement {
+    let base: gpui::Hsla = rgb(t.border).into();
+    let bg: gpui::Hsla = rgb(t.bg).into();
+    let bg_a0 = gpui::Hsla { a: 0., ..bg };
+    div()
+        .w_full()
+        .h(px(1.))
+        .relative()
+        .child(div().size_full().bg(base))
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .w(relative(0.18))
+                .h_full()
+                .bg(gpui::linear_gradient(
+                    90.,
+                    gpui::linear_color_stop(bg, 0.),
+                    gpui::linear_color_stop(bg_a0, 1.),
+                )),
+        )
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .right_0()
+                .w(relative(0.18))
+                .h_full()
+                .bg(gpui::linear_gradient(
+                    90.,
+                    gpui::linear_color_stop(bg_a0, 0.),
+                    gpui::linear_color_stop(bg, 1.),
+                )),
+        )
+        .into_any_element()
 }
 
 mod image;
