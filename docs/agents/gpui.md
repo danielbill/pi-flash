@@ -492,6 +492,46 @@ TextView、**id 必须逐段唯一**（`{id}#m{ix}`，use_keyed_state 按全局 
   Theme（背景/主节点/线/簇/时序槽位），git/pie 多色保持预设；主题色
   指纹进缓存键，换主题重渲。
 
+## mermaid 后台渲染管线 + 彩色节点 + Preview/Code 切换（ks7w 五期，2026-12-24）
+
+用户对比 Zed 截图后报三点：①Zed 有 Preview/Code 切换+复制钮我们没有；
+②Zed 节点彩色（蓝/红/橙）我们是单色淡粉；③Zed 开大文件 1-2s，我们
+5-6s。三条全修在 `render/mermaid.rs` 全量重写：
+
+- **后台管线**：布局+usvg 解析+resvg 栅格化全在后台线程
+  （`cx.spawn` → `background_executor`），产物直接构造 `gpui::RenderImage`
+  （`RenderImage::new(vec![Frame::new(buffer)])` 零解码，
+  `ImageSource::Render` 不进 loading_assets，img() 直绘）；UI 线程只剩
+  缓存查表与占位框。resvg 产出 premultiplied RGBA，gpui 按 BGRA 消费
+  （img.rs SVG 路径同款 swap 0↔2）。注意 resvg 0.45.1 的 `render` 收
+  `&mut PixmapMut`（0.45.0 是值传）。旧位图缓存驱逐改 `cx.drop_image`
+  （放 UI 线程 handle.update 里）——RenderImage 不进 loading_assets，
+  asset_evict 管不到它。
+- **彩色节点（哨兵色方案）**：mermaid-rs-renderer 0.3.1 把
+  flowchart/state 节点 fill/stroke 统一 fallback 到
+  theme.primary_color/primary_border_color——把它们设成哨兵品红
+  （#FE01FE/#FE02FE），SVG 产出后 `colorize_svg` 扫 fill/stroke 属性值
+  （属性名前必须带空白防撞 markerWidth），近哨兵（品红相 300°±10°、
+  高饱和高明度，含渲染器 adjust_color 派生变体——state 子图头/体是
+  哨兵派生的，不能只匹配精确哨兵）fill 按文档序轮换六色板、同标签内
+  随后的 stroke 配同索引描边（跨标签重置）。源码 style/classDef 指定的
+  真实颜色不含哨兵，原样保留。
+- **Preview/Code 切换 + 复制钮**：块头 [预览｜源码] tab_chip + 复制源码
+  钮（复制走 `cx.write_to_clipboard`，`block_mouse_except_scroll` 防冒泡）；
+  Code tab body 复用 `render_code_block_doc`（无头代码视图含复制钮）；
+  渲染失败（`failed` 标记）回退源码视图不再重试。
+- **缩放换档重栅格化期间旧位图兑底**：位图缓存键 = 源码+主题色指纹+
+  `zoom.to_bits()`+DPI 桶；未命中时 `MermaidView.last` 旧位图按新尺寸
+  继续显示（Zed fallback 语义），后台重栅格化完成再换装。
+- **陷阱**：(a) gpui 0.2 自定义 RenderOnce 元素转 AnyElement 必须
+  `#[derive(gpui::IntoElement)]`（包成 `Component<Self>` 才实现 Element），
+  手写 `impl RenderOnce` 调 `.into_any_element()` 报 E0599；
+  (b) `FluentBuilder` 在 `gpui::prelude::FluentBuilder`（`gpui::util` 模块
+  是私有的，只能走 prelude re-export）；(c) `AsyncApp` 没有
+  `background_executor`——先在 App 侧 clone 好 executor 再进 async 块；
+  (d) window 句柄从 render 闭包取：`window.window_handle()` →
+  `AnyWindowHandle::update(cx, |_, window, cx|..)`。
+
 ## group/group_hover 必须两元素分离（自引用永不显影，2026-11-22）
 
 `.group(x)` 与 `.group_hover(x, …)` 挂**同一个 div** 上永远不生效：paint 期

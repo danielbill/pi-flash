@@ -55,6 +55,8 @@ pub(super) const TABLE: &[(&str, &str, &str, &str)] = &[
     ("file_tree.execute_no_interpreter", "未找到解释器", "找不到解譯器", "no interpreter found"),
     ("file_tree.copy_path", "复制路径", "複製路徑", "Copy path"),
     ("file_view.preview", "预览", "預覽", "Preview"),
+    ("file_view.code", "源码", "原始碼", "Code"),
+    ("file_view.rendering", "正在渲染…", "正在渲染…", "Rendering…"),
     ("file_tree.insert_at_mention", "@到会话输入框", "@到會話輸入框", "Mention in composer"),
     ("file_tree.rename", "改名", "改名", "Rename"),
     ("file_tree.new_folder", "新建目录", "新增資料夾", "New folder"),

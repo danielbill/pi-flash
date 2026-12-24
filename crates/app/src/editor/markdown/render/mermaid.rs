@@ -1,23 +1,30 @@
-//! v57-3: mermaid 图渲染（mermaid-rs-renderer 纯 Rust 实现 → SVG）。
+//! v57-3: mermaid 图渲染（mermaid-rs-renderer 纯 Rust 实现）。
 //!
 //! 输入来自 markdown 代码块 ```mermaid（parse/block.rs 的 MdBlock::Mermaid）。
-//! 渲染为 SVG 交给 gpui `img()`（usvg 带系统字体解析，图内 <text> 可渲）。
 //!
-//! ks7w 四期（口径对齐 Zed #62115「Mermaid zoom」/#67920「editor theme」）：
-//! - **自然尺寸显示**：不再 `max_h(600)` 压扁——图按 SVG 原始尺寸 × 缩放系数
-//!   显示，宽出容器横向滚动（`restrict_scroll_to_axis` 让纵向滚轮穿透给
-//!   外层列表），配 gpui-component 横向滚动条（复用 hscroll 配方）。
-//! - **Ctrl/Cmd+滚轮缩放**：0.1/档，下限 = 容器宽适配（≤1.0），上限 2.0，
-//!   距 1.0 ±0.05 吸附回 1.0；缩放态存线程局部表（按源码哈希），跨帧保留；
-//!   缩放后右上角浮层显示百分比 + 点击复位。
-//! - **缩放栅格化**：把 SVG 根 width/height 属性改写成 natural×zoom（viewBox
-//!   不动）——usvg 按属性尺寸出图、gpui 再 2× 光栅化，任何缩放档都清晰。
-//!   mermaid 布局结果（SVG 串）单独缓存，缩放不重跑布局。
-//! - **主题配色**：编辑器主题色板映射进 mermaid Theme（背景/主节点/线/簇/
-//!   时序/文本），图随 UI 明暗与主题色变化；git/pie 多色保持预设。
+//! ks7w 四期+五期（口径对齐 Zed #62115「Mermaid zoom」/#67920「editor
+//! theme」+ Zed mermaid.rs 的后台渲染结构）：
+//! - **后台渲染管线**：mermaid 布局 + usvg 解析 + resvg 栅格化全部在后台
+//!   线程（App::spawn → background_executor），产物直接构造
+//!   `gpui::RenderImage`（零解码，img() 不走 loading_assets）；UI 线程
+//!   只做缓存查表与占位框，大文件首开不再卡主线程数秒。
+//! - **自然尺寸 + 缩放**：图按 SVG 原始尺寸 × 缩放显示，宽出容器横向
+//!   滚动（`restrict_scroll_to_axis` 让纵向滚轮穿透给外层列表）；栅格
+//!   尺寸 = 显示尺寸 × 窗口 DPI（总像素封顶防 VRAM 爆炸）。缩放态存
+//!   线程局部表（按源码哈希），换缩放档后台重栅格化期间旧位图按新
+//!   尺寸继续显示（Zed fallback 语义）。
+//! - **彩色节点**（对齐 Zed accent 轮换）：渲染器把 flowchart/state 节点
+//!   fill/stroke 统一 fallback 到 theme.primary_color /
+//!   primary_border_color——设成哨兵品红色，SVG 产出后把哨兵（含
+//!   adjust_color 派生变体）按出现顺序轮换成色板（fill+stroke 成对），
+//!   单色图变彩色；源码 style/classDef 指定的真实颜色不含哨兵，原样保留。
+//! - **主题配色**：背景/线/簇/时序槽位映射 PF 主题色板；git/pie 多色
+//!   保持预设；主题色指纹进缓存键，换主题重渲。
+//! - **Preview/Code 切换 + 复制**（对齐 Zed tab header）：块头 [预览｜源码]
+//!   切换 + 复制源码钮；渲染失败回退源码视图。
 //!
 //! 规则对齐 pi-web MermaidBlock：流式期间不渲染（调用方传 streaming=true
-//! 时直接回退源码块）；解析/渲染失败回退源码块（本模块返回 None）。
+//! 时直接回退源码块）。
 
 use std::cell::Cell;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -25,45 +32,55 @@ use std::num::NonZeroUsize;
 use std::rc::Rc;
 use std::sync::{Arc, LazyLock, Mutex};
 
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Image, InteractiveElement as _, IntoElement, ParentElement as _, ScrollDelta,
-    ScrollWheelEvent, StatefulInteractiveElement as _, Styled as _, div, px, rgba,
+    AnyElement, ImageSource, InteractiveElement as _, IntoElement, ParentElement as _, RenderImage,
+    RenderOnce, ScrollDelta, Styled as _, div, px, rgba,
 };
 use lru::LruCache;
 
 use crate::appearance::theme::{Theme, mix_rgb, rgba_a};
-use crate::editor::markdown::{active_md_spec, hscroll::HScroll};
+use crate::editor::markdown::active_md_spec;
+use crate::editor::markdown::hscroll::HScroll;
 
 const CACHE_CAP: usize = 64;
 
 /// Ctrl/Cmd+滚轮一档的缩放步长（Zed MERMAID_ZOOM_STEP 同款）。
 const MERMAID_ZOOM_STEP: f32 = 0.1;
-/// 缩放上限（Zed MERMAID_MAX_ZOOM 同款；栅格化按显示尺寸走，2× 内清晰）。
+/// 缩放上限（Zed MERMAID_MAX_ZOOM 同款）。
 const MERMAID_MAX_ZOOM: f32 = 2.0;
 /// 距 1.0 在此容差内吸附回自然尺寸（Zed 同款），方便回默认。
 const MERMAID_ZOOM_SNAP: f32 = 0.05;
 /// 触控板精确滚动多少像素算一档缩放。
 const PIXELS_PER_ZOOM_TICK: f32 = 20.0;
+/// 单张位图总像素封顶（≈5000×3200×4B=64MB）：超出按比例降采样，防超大图
+/// 在高 DPI 下把显存吃穿。
+const MAX_RASTER_PX: f32 = 16_000_000.0;
+/// 首图渲染中的占位框高度（布局完成后按真实尺寸换装）。
+const PLACEHOLDER_H: f32 = 200.0;
 
-/// 一张图的渲染产物：位图 + SVG 原始逻辑尺寸（缩放/适配的基准）。
-struct RenderedDiagram {
-    image: Arc<Image>,
-    natural: (f32, f32),
-}
+/// 节点色哨兵：渲染器把 flowchart/state 节点 fill/stroke 统一 fallback 到
+/// theme.primary_color / primary_border_color——设成极罕见的品红色，出图后
+/// colorize_svg 按出现顺序轮换成色板（源码 style 指定的真实颜色不含哨兵，
+/// 原样保留）。
+const SENT_FILL: &str = "#FE01FE";
+const SENT_STROKE: &str = "#FE02FE";
 
-// ---- 两级缓存：SVG 串（mermaid 布局，缩放无关） + 位图（按缩放档） ----
+/// 节点轮换色板：饱和填充 + 同系描边（对齐 Zed accent 轮换观感），明暗
+/// 主题同板可用；标签文字统一深色（Zed 深色 UI 也是深字配饱和底）。
+const NODE_FILLS: [&str; 6] = [
+    "#6C9FE0", "#D96C6C", "#D9A05B", "#6FBF8A", "#9F8CD9", "#5FB3C4",
+];
+const NODE_STROKES: [&str; 6] = [
+    "#4A7CC0", "#B54F4F", "#B57F3F", "#4F9F6A", "#7C6AB5", "#3F8FA0",
+];
+const NODE_LABEL: &str = "#16191F";
 
-struct SvgCache {
-    map: LruCache<u64, Option<(String, (f32, f32))>>,
-}
-static SVG_CACHE: LazyLock<Mutex<SvgCache>> = LazyLock::new(|| {
-    Mutex::new(SvgCache {
-        map: LruCache::new(NonZeroUsize::new(CACHE_CAP).expect("non-zero")),
-    })
-});
+// ---- 缓存：位图（源码+主题+缩放+DPI 档 → RenderImage；布局不单独缓存，
+// pipeline 一体完成） ----
 
 struct RasterCache {
-    map: LruCache<u64, Option<Arc<Image>>>,
+    map: LruCache<u64, Arc<RenderImage>>,
 }
 static RASTER_CACHE: LazyLock<Mutex<RasterCache>> = LazyLock::new(|| {
     Mutex::new(RasterCache {
@@ -86,11 +103,37 @@ fn theme_colors_key(t: &Theme) -> u64 {
     )
 }
 
-// ---- 缩放态（按源码哈希跨帧保留） ----
+/// 存入位图缓存；被挤出的旧位图返回给调用方（UI 线程 drop_image 释放
+/// GPU 纹理——RenderImage 不进 loading_assets，asset_evict 管不到）。
+fn raster_store(key: u64, image: Arc<RenderImage>) -> Vec<Arc<RenderImage>> {
+    let mut cache = RASTER_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut evicted = Vec::new();
+    while cache.map.len() >= CACHE_CAP {
+        match cache.map.pop_lru() {
+            Some((_, old)) => evicted.push(old),
+            None => break,
+        }
+    }
+    cache.map.put(key, image);
+    evicted
+}
+
+// ---- 每图视图态（按源码哈希跨帧保留；纯渲染函数没有实体，仿 hscroll
+// 的线程局部句柄表模式） ----
 
 struct MermaidView {
     /// 显示缩放（1.0 = SVG 自然尺寸）
     zoom: Cell<f32>,
+    /// 源码/图切换（Zed Preview|Code tab）
+    showing_code: Cell<bool>,
+    /// SVG 自然尺寸（后台布局完成后回填；占位期未知）
+    natural: Cell<Option<(f32, f32)>>,
+    /// 后台渲染任务在跑（防每帧重复 spawn）
+    in_flight: Cell<bool>,
+    /// 渲染失败（回退源码视图，不再重试）
+    failed: Cell<bool>,
+    /// 最近一张位图（缩放换档重栅格化期间按新尺寸继续显示）
+    last: std::cell::RefCell<Option<Arc<RenderImage>>>,
     /// 横向滚动句柄 + 滚动条状态（hscroll 配方）
     scroll: HScroll,
 }
@@ -110,6 +153,11 @@ fn mermaid_view(key: u64) -> Rc<MermaidView> {
             .or_insert_with(|| {
                 Rc::new(MermaidView {
                     zoom: Cell::new(1.0),
+                    showing_code: Cell::new(false),
+                    natural: Cell::new(None),
+                    in_flight: Cell::new(false),
+                    failed: Cell::new(false),
+                    last: std::cell::RefCell::new(None),
                     scroll: HScroll {
                         handle: gpui::ScrollHandle::new(),
                         bar_state: gpui_component::scroll::ScrollbarState::default(),
@@ -135,7 +183,7 @@ fn fit_zoom(container_w: f32, natural_w: f32) -> f32 {
 fn on_zoom_wheel(
     view: Rc<MermaidView>,
     natural_w: f32,
-) -> impl Fn(&ScrollWheelEvent, &mut gpui::Window, &mut gpui::App) + 'static {
+) -> impl Fn(&gpui::ScrollWheelEvent, &mut gpui::Window, &mut gpui::App) + 'static {
     move |event, window, cx| {
         if !(event.modifiers.control || event.modifiers.platform) {
             return;
@@ -162,14 +210,11 @@ fn on_zoom_wheel(
     }
 }
 
-/// 缩放态浮层（右上角）：百分比读数 + 点击复位回 1.0。
+/// 缩放态指示（块头右侧）：百分比读数 + 点击复位回 1.0。
 fn zoom_chip(id: u64, view: Rc<MermaidView>, t: &Theme) -> gpui::Stateful<gpui::Div> {
     let zoom = view.zoom.get();
     let label: gpui::SharedString = format!("{:.0}%", zoom * 100.).into();
     div()
-        .absolute()
-        .top(px(crate::ui::tokens::space::SP3))
-        .right(px(crate::ui::tokens::space::SP4))
         .id(gpui::ElementId::named_usize("md-mermaid-zoom", id as usize))
         .cursor_pointer()
         .flex()
@@ -178,8 +223,13 @@ fn zoom_chip(id: u64, view: Rc<MermaidView>, t: &Theme) -> gpui::Stateful<gpui::
         .rounded(px(crate::ui::tokens::radius::INLINE))
         .px(px(crate::ui::tokens::space::SP2 + 2.))
         .py(px(crate::ui::tokens::space::SP1))
-        .bg(rgba(rgba_a(t.bg, 0.8)))
-        .block_mouse_except_scroll()
+        .hover(|s| s.bg(rgba(rgba_a(t.bg_hover, 0.7))))
+        .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
+            // 阻断冒泡：预览容器把任何 mouse_down 当「退出预览」
+            cx.stop_propagation();
+            view.zoom.set(1.0);
+            window.refresh();
+        })
         .child(crate::ui::icon(
             "rotate-ccw",
             crate::ui::tokens::icon::XS,
@@ -191,12 +241,6 @@ fn zoom_chip(id: u64, view: Rc<MermaidView>, t: &Theme) -> gpui::Stateful<gpui::
                 .text_color(gpui::rgb(t.text_muted))
                 .child(label),
         )
-        .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
-            // 阻断冒泡：预览容器把任何 mouse_down 当「退出预览回源码态」
-            cx.stop_propagation();
-            view.zoom.set(1.0);
-            window.refresh();
-        })
 }
 
 // ---- 主题映射：编辑器色板 → mermaid Theme ----
@@ -211,16 +255,16 @@ fn theme_for_diagram(t: &Theme) -> mermaid_rs_renderer::Theme {
     } else {
         mermaid_rs_renderer::Theme::mermaid_default()
     };
-    let primary = mix_rgb(t.bg, t.accent, 0.92);
-    let primary_border = mix_rgb(t.border, t.accent, 0.55);
     let line = mix_rgb(t.border, t.text, 0.22);
     let family = active_md_spec().family;
     mermaid_rs_renderer::Theme {
         font_family: format!("'{family}', 'Segoe UI', sans-serif"),
+        // 主色 = 哨兵：节点 fill/stroke 全部 fallback 到这里，出图后
+        // colorize_svg 轮换成彩色色板
+        primary_color: SENT_FILL.to_string(),
+        primary_border_color: SENT_STROKE.to_string(),
+        primary_text_color: NODE_LABEL.to_string(),
         background: hex(t.bg),
-        primary_color: hex(primary),
-        primary_text_color: hex(t.text),
-        primary_border_color: hex(primary_border),
         line_color: hex(line),
         text_color: hex(t.text),
         secondary_color: hex(t.bg_panel),
@@ -240,7 +284,7 @@ fn theme_for_diagram(t: &Theme) -> mermaid_rs_renderer::Theme {
     }
 }
 
-// ---- SVG 尺寸解析 / 缩放改写 ----
+// ---- SVG 尺寸解析 / 缩放改写 / 哨兵上色 ----
 
 /// 从标签里取属性值（` name="…"`，要求 name 前有空白，避免撞上
 /// markerWidth 这类驼峰名）。
@@ -280,8 +324,7 @@ fn svg_natural_size(svg: &str) -> (f32, f32) {
 }
 
 /// 把根 width/height 属性改写成 natural×zoom（viewBox 不动）——usvg 按
-/// 属性尺寸渲染，gpui 以 2× SMOOTH 因子光栅化，显示尺寸 = 属性尺寸时
-/// 设备像素足够（窗口缩放 ≤2 不发虚）。zoom 1.0 原串返回零改写。
+/// 属性尺寸建树，resvg 再按窗口 DPI 缩放栅格化。zoom 1.0 原串返回零改写。
 fn svg_rescaled(svg: &str, natural: (f32, f32), zoom: f32) -> String {
     if (zoom - 1.0).abs() < 1e-3 {
         return svg.to_string();
@@ -310,94 +353,379 @@ fn svg_rescaled(svg: &str, natural: (f32, f32), zoom: f32) -> String {
     svg.replacen(root, &out, 1)
 }
 
-// ---- 渲染 ----
-
-/// mermaid 布局（SVG 串）缓存读取；未命中时跑布局。
-fn svg_cached(source: &str, t: &Theme) -> Option<(String, (f32, f32))> {
-    let key = hash2(source, theme_colors_key(t));
-    let hit = {
-        let mut cache = SVG_CACHE.lock().unwrap_or_else(|e| e.into_inner());
-        cache.map.get(&key).cloned()
+/// hex 颜色是否近似哨兵（哨兵经渲染器 adjust_color 派生出的子图头/体等
+/// 变体也算）：品红相 300°±10°、高饱和高明度。普通主题色/白/灰/黄底均
+/// 不落入。
+fn near_sentinel(value: &str) -> bool {
+    let Some(hex) = value.strip_prefix('#') else {
+        return false;
     };
-    if let Some(hit) = hit {
-        return hit;
+    if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return false;
     }
+    let v = u32::from_str_radix(hex, 16).unwrap_or(0);
+    let (r, g, b) = (
+        (v >> 16 & 0xFF) as f32 / 255.,
+        (v >> 8 & 0xFF) as f32 / 255.,
+        (v & 0xFF) as f32 / 255.,
+    );
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    if max < 0.85 || max == 0. || (max - min) / max < 0.72 {
+        return false;
+    }
+    let d = max - min;
+    let mut hue = 60.
+        * if max == r {
+            ((g - b) / d) % 6.
+        } else if max == g {
+            (b - r) / d + 2.
+        } else {
+            (r - g) / d + 4.
+        };
+    if hue < 0. {
+        hue += 360.;
+    }
+    (hue - 300.).abs() < 10.
+}
+
+/// 下一个 fill/stroke 颜色属性的值区间（要求属性名前有空白，防撞
+/// markerWidth 等驼峰名）；返回 (值起点, 值终点, 是否 fill)。
+fn next_color_attr(s: &str) -> Option<(usize, usize, bool)> {
+    let fp = s.find(" fill=\"");
+    let sp = s.find(" stroke=\"");
+    let (p, is_fill, name_len) = match (fp, sp) {
+        (Some(a), Some(b)) => {
+            if a <= b {
+                (a, true, 7)
+            } else {
+                (b, false, 9)
+            }
+        }
+        (Some(a), None) => (a, true, 7),
+        (None, Some(b)) => (b, false, 9),
+        (None, None) => return None,
+    };
+    let vs = p + name_len;
+    let ve = vs + s[vs..].find('"')?;
+    Some((vs, ve, is_fill))
+}
+
+/// 哨兵色 → 彩色色板：逐属性扫描，近哨兵 fill 按文档序轮换，同一标签里
+/// 随后的近哨兵 stroke 配同系描边；跨标签（>）重置配对，孤立近哨兵
+/// stroke 用下一档描边兜底。普通颜色原样保留。
+fn colorize_svg(svg: &str) -> String {
+    let mut out = String::with_capacity(svg.len() + 128);
+    let mut rest = svg;
+    let mut ix = 0usize;
+    let mut pair_ix: Option<usize> = None;
+    while let Some((vs, ve, is_fill)) = next_color_attr(rest) {
+        let seg = &rest[..vs];
+        if seg.contains('>') {
+            pair_ix = None;
+        }
+        out.push_str(seg);
+        if near_sentinel(&rest[vs..ve]) {
+            if is_fill {
+                let i = ix % NODE_FILLS.len();
+                out.push_str(NODE_FILLS[i]);
+                pair_ix = Some(i);
+                ix += 1;
+            } else {
+                let i = pair_ix.unwrap_or(ix) % NODE_STROKES.len();
+                out.push_str(NODE_STROKES[i]);
+            }
+        } else {
+            out.push_str(&rest[vs..ve]);
+        }
+        rest = &rest[ve..];
+    }
+    out.push_str(rest);
+    out
+}
+
+// ---- 后台渲染管线 ----
+
+/// usvg 选项：系统字体库（mermaid SVG 内 <text> 按字体家族解析，与 gpui
+/// svg_renderer 同配方）。构建一次，全程共享。
+fn usvg_options() -> &'static usvg::Options<'static> {
+    static OPTS: LazyLock<usvg::Options<'static>> = LazyLock::new(|| {
+        let mut db = usvg::fontdb::Database::new();
+        db.load_system_fonts();
+        usvg::Options {
+            fontdb: Arc::new(db),
+            ..Default::default()
+        }
+    });
+    &OPTS
+}
+
+/// 全管线（后台线程跑）：mermaid 布局 → 缩放改写 → 哨兵上色 →
+/// usvg/resvg 栅格化 → BGRA RenderImage。None = 解析/渲染失败。
+fn pipeline(
+    source: &str,
+    theme: &mermaid_rs_renderer::Theme,
+    zoom: f32,
+    window_scale: f32,
+) -> Option<((f32, f32), Arc<RenderImage>)> {
     let options = mermaid_rs_renderer::RenderOptions {
-        theme: theme_for_diagram(t),
+        theme: theme.clone(),
         ..Default::default()
     };
     let svg = mermaid_rs_renderer::render_with_options(source, options).ok()?;
     let natural = svg_natural_size(&svg);
-    let value = Some((svg, natural));
-    let mut cache = SVG_CACHE.lock().unwrap_or_else(|e| e.into_inner());
-    cache.map.put(key, value.clone());
-    value
+    let svg = svg_rescaled(&svg, natural, zoom);
+    let svg = colorize_svg(&svg);
+
+    // 设备栅格缩放 = 显示尺寸 × 窗口 DPI；总像素封顶（降采样换内存）
+    let mut s = window_scale.max(0.5);
+    let (w0, h0) = (natural.0 * zoom, natural.1 * zoom);
+    if w0 * h0 * s * s > MAX_RASTER_PX {
+        s *= (MAX_RASTER_PX / (w0 * h0 * s * s)).sqrt();
+    }
+    let tree = usvg::Tree::from_str(&svg, usvg_options()).ok()?;
+    let size = tree.size();
+    let w = ((size.width() * s).ceil() as u32).max(1);
+    let h = ((size.height() * s).ceil() as u32).max(1);
+    let mut pixmap = resvg::tiny_skia::Pixmap::new(w, h)?;
+    resvg::render(
+        &tree,
+        resvg::tiny_skia::Transform::from_scale(s, s),
+        &mut pixmap.as_mut(),
+    );
+
+    // resvg 产出 premultiplied RGBA；gpui 位图帧按 BGRA 消费（img.rs SVG
+    // 解码路径同款换序），构造 RenderImage 零解码直达绘制
+    let mut buf = pixmap.take();
+    for px_ in buf.chunks_exact_mut(4) {
+        px_.swap(0, 2);
+    }
+    let buffer =
+        image::ImageBuffer::from_raw(w, h, buf).expect("pixmap buffer length matches dims");
+    Some((
+        natural,
+        Arc::new(RenderImage::new(vec![image::Frame::new(buffer)])),
+    ))
 }
 
-/// 位图缓存读取；未命中时改写 SVG 尺寸重栅格化（不重跑 mermaid 布局）。
-fn rendered_image(source: &str, t: &Theme, zoom: f32) -> Option<RenderedDiagram> {
-    let (svg, natural) = svg_cached(source, t)?;
-    let svg_key = hash2(source, theme_colors_key(t));
-    let raster_key = hash2(svg_key, zoom.to_bits());
-    let image = {
-        let mut cache = RASTER_CACHE.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(hit) = cache.map.get(&raster_key) {
-            hit.clone()
-        } else {
-            let scaled = svg_rescaled(&svg, natural, zoom);
-            let image = Arc::new(Image::from_bytes(
-                gpui::ImageFormat::Svg,
-                scaled.into_bytes(),
-            ));
-            if let Some(Some(evicted)) = cache.map.put(raster_key, Some(image.clone())) {
-                // gpui 侧解码位图同步放掉（loading_assets 只进不出，见
-                // services::asset_evict）；缩放/流式每次都是新键，不摘的
-                // 话旧位图整场常驻
-                crate::services::asset_evict::queue_evicted(evicted);
+/// 图体元素：查位图缓存（当前缩放/DPI 档）→ 命中显示；未命中用旧位图按
+/// 新尺寸兜着（Zed fallback），都没有显示占位框并 spawn 后台渲染。
+#[derive(gpui::IntoElement)]
+struct MermaidBody {
+    view: Rc<MermaidView>,
+    source: Arc<str>,
+    /// 渲染期快照（后台管线入参；App 线程构建时取，Send）
+    theme: Arc<mermaid_rs_renderer::Theme>,
+    /// 缓存键的 DPI 无关部分（源码 + 主题色指纹 + zoom）
+    key_base: u64,
+    zoom: f32,
+}
+
+impl MermaidBody {
+    fn spawn_job(&self, window: &mut gpui::Window, cx: &mut gpui::App) {
+        let handle = window.window_handle();
+        let ws = window.scale_factor();
+        let bg = cx.background_executor().clone();
+        let source = self.source.clone();
+        let theme = self.theme.clone();
+        let zoom = self.zoom;
+        let key = hash2(self.key_base, (ws * 100.).round() as i64);
+        let view = self.view.clone();
+        cx.spawn(async move |cx| {
+            let result = bg
+                .spawn(async move { pipeline(&source, &theme, zoom, ws) })
+                .await;
+            let mut evicted = Vec::new();
+            match result {
+                Some((natural, image)) => {
+                    view.natural.set(Some(natural));
+                    *view.last.borrow_mut() = Some(image.clone());
+                    evicted = raster_store(key, image);
+                }
+                None => view.failed.set(true),
             }
-            Some(image)
-        }
-    }?;
-    Some(RenderedDiagram { image, natural })
+            view.in_flight.set(false);
+            let _ = handle.update(cx, |_, window, cx| {
+                for old in evicted {
+                    cx.drop_image(old, None);
+                }
+                window.refresh();
+            });
+        })
+        .detach();
+    }
 }
 
-/// 图元素。None = 失败（调用方回退源码块）。`dark` 形参保留兼容旧调用方，
-/// 配色统一走当前主题（theme_for_diagram）。
+impl RenderOnce for MermaidBody {
+    fn render(self, window: &mut gpui::Window, cx: &mut gpui::App) -> impl IntoElement {
+        let key = hash2(self.key_base, (window.scale_factor() * 100.).round() as i64);
+        let cached = {
+            let mut cache = RASTER_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+            cache.map.get(&key).cloned()
+        };
+        let shown = cached.clone().or_else(|| self.view.last.borrow().clone());
+        if cached.is_some() {
+            *self.view.last.borrow_mut() = cached;
+        }
+        if shown.is_none() && !self.view.in_flight.replace(true) {
+            self.spawn_job(window, cx);
+        }
+        match (self.view.natural.get(), shown) {
+            (Some((nw, nh)), Some(image)) => gpui::img(ImageSource::Render(image))
+                .w(px(nw * self.zoom))
+                .h(px(nh * self.zoom))
+                .into_any_element(),
+            _ => div()
+                .w_full()
+                .h(px(PLACEHOLDER_H))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    div()
+                        .text_size(px((active_md_spec().size - 1.).max(10.)))
+                        .text_color(gpui::rgb(crate::appearance::theme::theme().text_faint))
+                        .child(crate::i18n::tr("file_view.rendering")),
+                )
+                .into_any_element(),
+        }
+    }
+}
+
+/// 图元素（含 Preview/Code 块头）。None 永不返回（失败在后台任务里标记
+/// 后回退源码视图）——签名保 Option 以兼容旧调用方。
 pub(crate) fn diagram_element(source: &str, _dark: bool) -> Option<AnyElement> {
     let t = crate::appearance::theme::theme();
     let view_key = hash2(source, ());
     let view = mermaid_view(view_key);
     let zoom = view.zoom.get();
-    let rendered = rendered_image(source, t, zoom)?;
-    let (nw, nh) = rendered.natural;
-    let w = px(nw * zoom);
-    let h = px(nh * zoom);
+    let showing_code = view.showing_code.get() || view.failed.get();
     let zoomed = (zoom - 1.0).abs() > 1e-3;
+    let vid = view_key as usize;
+    let spec_size = (active_md_spec().size - 2.).max(10.);
 
-    let scroll_div = div()
-        .id(gpui::ElementId::named_usize(
-            "md-mermaid",
-            view_key as usize,
+    // 块头：[预览｜源码] + （缩放指示）+ 复制源码
+    let header = div()
+        .flex()
+        .items_center()
+        .gap(px(crate::ui::tokens::space::SP2))
+        .px(px(crate::ui::tokens::space::SP3))
+        .py(px(crate::ui::tokens::space::SP2))
+        .child(tab_chip(
+            "md-mermaid-tab",
+            vid * 2,
+            crate::i18n::tr("file_view.preview"),
+            !showing_code,
+            false,
+            view.clone(),
+            spec_size,
+            t,
         ))
-        .w_full()
-        .overflow_x_scroll()
-        .track_scroll(&view.scroll.handle)
-        // 纵向滚轮穿透给外层列表（gpui 默认把纵向增量映射到 x 轴）
-        .restrict_scroll_to_axis(true)
-        .on_scroll_wheel(on_zoom_wheel(view.clone(), nw))
-        .child(gpui::img(rendered.image).w(w).h(h));
+        .child(tab_chip(
+            "md-mermaid-tab",
+            vid * 2 + 1,
+            crate::i18n::tr("file_view.code"),
+            showing_code,
+            true,
+            view.clone(),
+            spec_size,
+            t,
+        ))
+        .child(div().flex_1().when(zoomed && !showing_code, |el| {
+            el.child(zoom_chip(view_key, view.clone(), t))
+        }))
+        .child(header_copy(vid, source, t));
 
-    let mut host = div().w_full().my(px(8.)).relative().child(scroll_div);
-    host = host.child(super::super::hscroll::h_scrollbar_guarded(
-        &view.scroll,
-        px(0.),
-        px(4.),
-        gpui::ElementId::named_usize("md-mermaid-bar", view_key as usize),
-    ));
-    if zoomed {
-        host = host.child(zoom_chip(view_key, view, t));
+    let body: AnyElement = if showing_code {
+        super::super::code_block::render_code_block_doc("mermaid", source, t)
+    } else {
+        MermaidBody {
+            key_base: hash2(hash2(view_key, theme_colors_key(t)), zoom.to_bits()),
+            source: Arc::from(source),
+            theme: Arc::new(theme_for_diagram(t)),
+            zoom,
+            view: view.clone(),
+        }
+        .into_any_element()
+    };
+
+    let mut frame = div()
+        .w_full()
+        .my(px(8.))
+        .relative()
+        .rounded(px(crate::ui::tokens::radius::CARD))
+        .border_1()
+        .border_color(gpui::rgb(t.border))
+        .bg(gpui::rgb(t.bg))
+        .overflow_hidden()
+        .child(header)
+        .child(body);
+    if !showing_code {
+        frame = frame.child(super::super::hscroll::h_scrollbar_guarded(
+            &view.scroll,
+            px(0.),
+            px(4.),
+            gpui::ElementId::named_usize("md-mermaid-bar", vid),
+        ));
     }
-    Some(host.into_any_element())
+    Some(frame.into_any_element())
+}
+
+/// 块头切换 tab（Zed Preview|Code）：激活态 accent 字色 + hover 底。
+fn tab_chip(
+    name: &'static str,
+    ix: usize,
+    label: &'static str,
+    active: bool,
+    to_code: bool,
+    view: Rc<MermaidView>,
+    text_size: f32,
+    t: &Theme,
+) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(gpui::ElementId::named_usize(name, ix))
+        .cursor_pointer()
+        .px(px(crate::ui::tokens::space::SP2 + 2.))
+        .py(px(crate::ui::tokens::space::SP1))
+        .rounded(px(crate::ui::tokens::radius::INLINE))
+        .text_size(px(text_size))
+        .text_color(if active {
+            gpui::rgb(t.accent)
+        } else {
+            gpui::rgb(t.text_muted)
+        })
+        .when(active, |el| el.bg(rgba(rgba_a(t.bg_hover, 0.9))))
+        .hover(|s| s.bg(rgba(rgba_a(t.bg_hover, 0.7))))
+        .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
+            cx.stop_propagation();
+            if view.showing_code.get() != to_code {
+                view.showing_code.set(to_code);
+                window.refresh();
+            }
+        })
+        .child(label)
+}
+
+/// 块头复制钮：复制 mermaid 源码（Zed copy button 语义；inline 版，代码
+/// 块的 code_copy_button 是 absolute 定位配方，不适配 flex 头）。
+fn header_copy(id: usize, code: &str, t: &Theme) -> gpui::Stateful<gpui::Div> {
+    let code = code.to_string();
+    div()
+        .id(gpui::ElementId::named_usize("md-mermaid-copy", id))
+        .cursor_pointer()
+        .rounded(px(crate::ui::tokens::radius::INLINE))
+        .p(px(crate::ui::tokens::space::SP2))
+        .hover(|s| s.bg(rgba(rgba_a(t.bg_hover, 0.7))))
+        .block_mouse_except_scroll()
+        .child(crate::ui::icon(
+            "copy",
+            crate::ui::tokens::icon::SM,
+            t.text_muted,
+        ))
+        .on_mouse_down(gpui::MouseButton::Left, move |_, _, cx| {
+            cx.stop_propagation();
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(code.clone()));
+        })
 }
 
 /// 探针（automation snapshot）：（位图缓存条数，位图字节合计）
@@ -408,7 +736,7 @@ pub(crate) fn mermaid_probe() -> (usize, usize) {
         cache
             .map
             .iter()
-            .map(|(_, v)| v.as_ref().map(|i| i.bytes.len()).unwrap_or(0))
+            .map(|(_, v)| v.as_bytes(0).map(|b| b.len()).unwrap_or(0))
             .sum(),
     )
 }
@@ -489,34 +817,80 @@ pub(crate) fn split_mermaid_segments(src: &str) -> Vec<MermaidSegment> {
 mod tests {
     use super::*;
 
+    // ---- 后台管线（真实渲染，锁行为） ----
+
     #[test]
-    fn flowchart_renders_svg() {
-        let src = "flowchart TD\n  A[Start] --> B[End]";
-        let el = diagram_element(src, false);
-        assert!(el.is_some(), "simple flowchart should render");
+    fn pipeline_renders_small_flowchart() {
+        let theme = theme_for_diagram(crate::appearance::theme::theme());
+        let out = pipeline("flowchart TD\n  A[Start] --> B[End]", &theme, 1.0, 1.0);
+        let (natural, image) = out.expect("simple flowchart should render");
+        assert!(natural.0 > 10. && natural.1 > 10., "natural {natural:?}");
+        assert!(image.size(0).width.0 > 10, "raster dims");
     }
 
     #[test]
-    fn cache_hits_same_pointer() {
-        let src = "sequenceDiagram\n  A->>B: hi";
-        let a = diagram_element(src, false);
-        let b = diagram_element(src, false);
-        assert!(a.is_some() && b.is_some());
+    fn pipeline_colorizes_nodes() {
+        // 节点 fill 走哨兵 → 色板；背景/文本不走哨兵
+        let theme = theme_for_diagram(crate::appearance::theme::theme());
+        let options = mermaid_rs_renderer::RenderOptions {
+            theme: theme.clone(),
+            ..Default::default()
+        };
+        let svg =
+            mermaid_rs_renderer::render_with_options("flowchart TD\n  A --> B --> C", options)
+                .expect("layout");
+        let colorized = colorize_svg(&svg);
+        for fill in NODE_FILLS.iter().take(3) {
+            assert!(colorized.contains(*fill), "should contain {fill}");
+        }
+        assert!(!colorized.contains(SENT_FILL), "sentinel must be replaced");
     }
 
     #[test]
-    fn dark_theme_renders() {
-        let src = "flowchart LR\n  A --> B";
-        assert!(diagram_element(src, true).is_some());
+    fn pipeline_invalid_syntax_is_none() {
+        let theme = theme_for_diagram(crate::appearance::theme::theme());
+        assert!(pipeline("this is not mermaid at all {{{", &theme, 1.0, 1.0).is_none());
+    }
+
+    // ---- 哨兵上色 ----
+
+    #[test]
+    fn colorize_cycles_fill_and_stroke_pairs() {
+        let svg = format!(
+            "<rect fill=\"{SENT_FILL}\" stroke=\"{SENT_STROKE}\"/><rect fill=\"{SENT_FILL}\" stroke=\"{SENT_STROKE}\"/>"
+        );
+        let out = colorize_svg(&svg);
+        assert!(
+            out.contains(NODE_FILLS[0]) && out.contains(NODE_STROKES[0]),
+            "{out}"
+        );
+        assert!(
+            out.contains(NODE_FILLS[1]) && out.contains(NODE_STROKES[1]),
+            "{out}"
+        );
+        assert!(!out.contains("FE01FE") && !out.contains("FE02FE"), "{out}");
     }
 
     #[test]
-    fn invalid_syntax_returns_none() {
-        // 乱语法应当失败回退（不 panic）
-        let _ = diagram_element("this is not mermaid at all {{{", false);
+    fn colorize_near_sentinel_derived_variants() {
+        // 渲染器 adjust_color 派生（子图头/体）也算哨兵
+        let svg = "<rect fill=\"#FA01FA\"/><rect fill=\"#6C9FE0\"/>";
+        let out = colorize_svg(svg);
+        assert!(out.contains(NODE_FILLS[0]), "{out}");
+        assert!(out.contains("#6C9FE0"), "普通颜色必须原样保留 {out}");
     }
 
-    // ---- svg 尺寸解析 / 缩放改写 ----
+    #[test]
+    fn colorize_resets_pair_across_tags() {
+        // 跨标签（>）后孤立 stroke 不再沿用上一个 fill 的索引
+        let svg = format!("<rect fill=\"{SENT_FILL}\"/><g><path stroke=\"{SENT_STROKE}\"/>");
+        let out = colorize_svg(&svg);
+        assert!(out.contains(NODE_FILLS[0]), "{out}");
+        // 孤立 stroke 兑底用下一档（ix 已被前面的 fill 推进）
+        assert!(out.contains(NODE_STROKES[1]), "孤立 stroke 兜底轮换 {out}");
+    }
+
+    // ---- SVG 尺寸解析 / 缩放改写 ----
 
     const SAMPLE_SVG: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100%\" height=\"100%\" viewBox=\"0 0 860 1120\"><marker markerWidth=\"8\" width=\"8\"></marker><rect width=\"1\"/></svg>";
 
@@ -555,13 +929,17 @@ mod tests {
 
     #[test]
     fn view_zoom_state_roundtrip() {
-        let a = mermaid_view(0xfeed);
-        let b = mermaid_view(0xfeed);
+        let a = mermaid_view(0xfeee);
+        let b = mermaid_view(0xfeee);
         assert!(Rc::ptr_eq(&a, &b), "同键应拿到同一视图态");
         assert_eq!(a.zoom.get(), 1.0, "初始自然尺寸");
+        assert!(!a.showing_code.get(), "初始图视图");
         a.zoom.set(1.3);
-        assert_eq!(mermaid_view(0xfeed).zoom.get(), 1.3);
+        a.showing_code.set(true);
+        assert_eq!(mermaid_view(0xfeee).zoom.get(), 1.3);
+        assert!(mermaid_view(0xfeee).showing_code.get());
         a.zoom.set(1.0);
+        a.showing_code.set(false);
     }
 
     #[test]

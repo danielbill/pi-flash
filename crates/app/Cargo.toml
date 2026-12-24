@@ -30,6 +30,10 @@ chrono = "0.4"
 base64 = "0.22"
 # ui.screenshot 的 PNG 编码（gpui 内部同版 0.25，共用一份编译）
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
+# mermaid 后台栅格化（ks7w 五期）：usvg+resvg 版本与 vendored gpui 对齐，
+# 编译产物共享；text+system-fonts 供 SVG 内 <text> 系统字体解析
+resvg = { version = "0.45", default-features = false, features = ["text", "system-fonts"] }
+usvg = { version = "0.45", default-features = false, features = ["text", "system-fonts"] }
 pulldown-cmark = "0.13"
 syntect = { version = "5", default-features = false, features = ["default-fancy"] }
 alacritty_terminal = "0.26"
