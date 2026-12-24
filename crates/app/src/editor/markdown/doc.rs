@@ -275,7 +275,6 @@ impl DocSelectableText {
 
 impl gpui::RenderOnce for DocSelectableText {
     fn render(self, window: &mut gpui::Window, cx: &mut gpui::App) -> impl IntoElement {
-        let spec = active_md_spec();
         let t = crate::appearance::theme::theme();
         let mut outer = div()
             // 测试探针（仅 test-support 生效，生产 noop）：debug_bounds 定位
@@ -325,7 +324,7 @@ impl gpui::RenderOnce for DocSelectableText {
             let target = md_target();
             let accent = t.accent;
             let mut hasher = std::hash::DefaultHasher::new();
-            use std::hash::{Hash, Hasher};
+            use std::hash::Hasher;
             hasher.write(path.as_bytes());
             return outer
                 .id(gpui::ElementId::named_usize(

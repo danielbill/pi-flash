@@ -466,6 +466,32 @@ TextView、**id 必须逐段唯一**（`{id}#m{ix}`，use_keyed_state 按全局 
 存解析树，同 id 撞树）。缩进围栏不抽——留给 TextView 兑底，与旧行为
 一致，别试图在拆段器里做完整嵌套解析。
 
+## mermaid 大图自然尺寸 + 缩放 + 主题配色（ks7w 四期，beads pi-flash-mfyz，2026-12-24）
+
+对齐 Zed #62115/#67920：`render/mermaid.rs` 旧实现 `max_h(600)` 把大图压扁，
+改为自然尺寸 × 缩放显示。四个关键点：
+
+- **SVG 缩放靠改写根属性，不是改 gpui**：gpui 的 SVG 光栅化恒在
+  `ScaleFactor(SMOOTH=2)`（img.rs），位图固定在「属性尺寸 ×2」，img 元素
+  拉大就模糊。`svg_rescaled` 把根 `width`/`height` 属性改写成
+  natural×zoom（viewBox 不动，只动第一个 `<svg…>` 标签、属性名前必须
+  带空格防撞 `markerWidth`），usvg 按新属性尺寸出图 → 任何缩放档都
+  清晰。自然尺寸优先读 viewBox（C4/gitgraph/mindmap/pie 走
+  `width="100%"` 分支时唯一可靠来源），退路 width/height 属性。
+- **缩放态/滚动句柄存线程局部表**：`diagram_element` 是纯渲染函数没有
+  实体，仿 hscroll 的 `H_SCROLLS` 建 `VIEWS`（键 = 源码哈希，Cell<f32>
+  zoom + ScrollHandle + ScrollbarState），超过 256 整表清空。滚动容器
+  `overflow_x_scroll + track_scroll + restrict_scroll_to_axis(true)`：
+  不 restrict 的话 gpui 会把纵向增量映射到 x 轴（div.rs
+  `paint_scroll_listener`），页面竖滚被图劫持；restrict 后纵向滚轮
+  穿透给外层列表，横向才被图吃掉（Zed 同款）。
+- **两级缓存**：mermaid 布局（SVG 串 + 自然尺寸）按（源码 + 主题色指纹）
+  缓存，位图按（再叠 `zoom.to_bits()`）缓存——缩放不重跑布局；驱逐条目
+  照旧投 `asset_evict`（zoom 每档都是新键，不摘的话旧位图整场常驻）。
+- **主题配色**：`theme_for_diagram` 把 PF 主题色板映射进 mermaid
+  Theme（背景/主节点/线/簇/时序槽位），git/pie 多色保持预设；主题色
+  指纹进缓存键，换主题重渲。
+
 ## group/group_hover 必须两元素分离（自引用永不显影，2026-11-22）
 
 `.group(x)` 与 `.group_hover(x, …)` 挂**同一个 div** 上永远不生效：paint 期
