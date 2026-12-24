@@ -227,7 +227,13 @@ pub(crate) fn main_column(
         .text_color(rgb(t.text))
         .font_family(sf.family.clone())
         .when(!new_session_page, |d| {
-            d.child(session_fn_bar(chat, page_skin, cx))
+            // 栏首项目名/会话目录跟**会话自身项目**（rt.cwd）走，不跟 ws.cwd
+            // ——2026-12-06 定案「项目切了 ≠ 新开会话」后，跑着的会话可以在
+            // ws.cwd 已切到别的项目时仍连着原项目（用户 2026-12-30 报障：
+            // 会话跑着打开另一项目，FN bar 项目名跟着变成新项目）。会话页
+            // 归属会话，归属口径一律 rt.cwd。
+            let session_cwd = rt.read(cx).cwd.clone();
+            d.child(session_fn_bar(chat, &session_cwd, page_skin, cx))
         })
         .child({
             // 033 导航条（轮次刻度）：面板居左挂行尾（会话区右缘）；居右时

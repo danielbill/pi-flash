@@ -15,28 +15,32 @@ pub(crate) mod panel;
 /// 钮）；钮间淡色 `|` 区隔。终端视图开着时终端钮点亮 accent。
 pub(crate) fn session_fn_bar(
     chat: &mut Chat,
+    // 会话自身项目（rt.cwd）：栏首项目名/会话目录钮的口径。2026-12-06
+    // 定案「项目切了 ≠ 新开会话」后 ws.cwd 可与会话项目分离（跑着的会话
+    // + 打开另一项目浏览），会话页归属会话 → 一律跟 rt.cwd，不跟 ws.cwd。
+    session_cwd: &std::path::Path,
     skin: &template::SessionPageSkin,
     cx: &mut gpui::Context<Chat>,
 ) -> gpui::AnyElement {
     let t = T();
-    // 栏首项目名（2026-10-14）：当前工作区基名（ws.cwd），粗体亮色，后随
-    // 淡色 chevron（编辑器面包屑同款 ">"），再接原有三钮。（2026-10-20
-    // 用户定案：改回一直展示，不再随功能面板收拢态切换）。无项目态显示占位名。
+    // 栏首项目名（2026-10-14）：**会话自身项目**（rt.cwd）基名，粗体亮色，
+    // 后随淡色 chevron（编辑器面包屑同款 ">"），再接原有三钮。2026-10-20
+    // 用户定案：改回一直展示，不再随功能面板收拢态切换。2026-12-30 起从
+    // ws.cwd 改跟 rt.cwd：ws.cwd 是工作区全局口径，项目切换保留进行中会
+    // 话后两者可分离，栏首展示会话页归属会话的项目。无项目态显示占位名
+    // （仅防御：真实 rt.cwd 恒非空）。
     let project: Option<SharedString> = Some(
-        chat.ui_project()
-            .map(|p| {
-                p.file_name()
-                    .map(|n| n.to_string_lossy().to_string())
-                    .unwrap_or_else(|| p.to_string_lossy().to_string())
-            })
-            .unwrap_or_else(|| tr("statusbar.no_project").to_string())
+        session_cwd
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| session_cwd.to_string_lossy().to_string())
             .into(),
     );
-    // 会话组目录（sfbar-sessdir）：pi sessions 根下按 cwd 编码的组目录，
-    // 还没建（无落盘会话）退回 sessions 根——与 psp 项目详情卡同口径；
-    // 无项目态直接开 sessions 根
+    // 会话组目录（sfbar-sessdir）：pi sessions 根下按**会话自身 cwd** 编码
+    // 的组目录（会话文件落盘位置），还没建（无落盘会话）退回 sessions 根
+    // ——与 psp 项目详情卡同口径；跟 rt.cwd 不跟 ws.cwd（同栏首项目名）
     let sess_dir_btn = {
-        let cwd = chat.ui_project().map(|p| p.to_path_buf());
+        let cwd = Some(session_cwd.to_path_buf());
         move |_: &gpui::MouseDownEvent, _w: &mut gpui::Window, _cx: &mut gpui::App| {
             let dir = pi_link::sessions::sessions_root().map(|root| {
                 match cwd.as_deref() {
@@ -108,7 +112,9 @@ pub(crate) fn session_fn_bar(
             false,
             true,
             cx.listener({
-                // 终端起点跟界面当前项目
+                // 终端起点跟界面当前项目（工作区全局口径 ws.cwd）——终端是
+                // 工作区级视图，跟随浏览所在项目，不跟会话归属（与栏首项目
+                // 名/会话目录的 rt.cwd 口径不同，特此留痕）
                 let term_cwd = chat.ui_project().map(|p| p.to_path_buf());
                 move |this, _: &gpui::MouseDownEvent, window, cx| {
                     this.open_terminal(term_cwd.clone(), window, cx);
