@@ -1,8 +1,21 @@
 use std::sync::Arc;
 
-use gpui::{px, rems, Pixels, Rems, StyleRefinement};
+use gpui::{px, rems, AnyElement, Pixels, Rems, SharedString, StyleRefinement};
 
 use crate::highlighter::HighlightTheme;
+
+/// pi-flash patch (2026-12-21): 入参 of the host's code-block chrome hook
+/// ([`TextViewStyle::code_block_chrome`]) — everything the host needs to
+/// render a code block's chrome (e.g. a copy button at the top-right corner).
+#[derive(Clone)]
+pub struct CodeBlockChrome {
+    /// Full code of the block (the copy target; grows while streaming).
+    pub code: SharedString,
+    /// Fence language; empty string when the fence carries no info string.
+    pub lang: SharedString,
+    /// Per-block key (the node's address): the host uses it to seed element ids.
+    pub key: usize,
+}
 
 /// TextViewStyle used to customize the style for [`TextView`].
 #[derive(Clone)]
@@ -21,6 +34,24 @@ pub struct TextViewStyle {
     /// The style refinement for code blocks.
     pub code_block: StyleRefinement,
     pub is_dark: bool,
+    /// pi-flash patch (2026-12-21): host hook for code-block chrome (copy
+    /// button etc.). `CodeBlock::render` appends the returned element as the
+    /// **last** child of the block's `relative` container, so the host positions
+    /// it itself (`absolute`). Being painted last puts its hitboxes in front of
+    /// everything painted earlier, the code body included.
+    ///
+    /// The hook is expected to block non-scroll mouse interactions for what is
+    /// behind it (`block_mouse_except_scroll`), and here is why `stop_propagation`
+    /// in a mouse-down listener is not enough: `TextViewElement` registers its
+    /// selection-start listener *after* the subtree is painted, and the bubble
+    /// phase dispatches listeners in reverse registration order — so TextView
+    /// sees the mouse-down *before* the button does. The selection guard checks
+    /// TextView's own hitbox `is_hovered`, which is exactly what the blocking
+    /// hitbox turns off.
+    ///
+    /// Not part of `PartialEq`: a changed hook never triggers a re-parse.
+    /// `None` keeps the upstream behaviour (no chrome).
+    pub code_block_chrome: Option<Arc<dyn Fn(CodeBlockChrome) -> AnyElement + Send + Sync + 'static>>,
 }
 
 impl PartialEq for TextViewStyle {
@@ -40,6 +71,7 @@ impl Default for TextViewStyle {
             highlight_theme: HighlightTheme::default_light().clone(),
             code_block: StyleRefinement::default(),
             is_dark: false,
+            code_block_chrome: None,
         }
     }
 }
@@ -62,6 +94,16 @@ impl TextViewStyle {
     /// Set style for code blocks.
     pub fn code_block(mut self, style: StyleRefinement) -> Self {
         self.code_block = style;
+        self
+    }
+
+    /// pi-flash patch (2026-12-21): Set the code-block chrome hook, see
+    /// [`TextViewStyle::code_block_chrome`].
+    pub fn code_block_chrome(
+        mut self,
+        f: impl Fn(CodeBlockChrome) -> AnyElement + Send + Sync + 'static,
+    ) -> Self {
+        self.code_block_chrome = Some(Arc::new(f));
         self
     }
 }

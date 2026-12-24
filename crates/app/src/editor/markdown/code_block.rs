@@ -22,8 +22,9 @@ fn push_color(
 
 /// 代码块：外框圆角 7px + 头部（语言名 / 复制）+ 行号 + 高亮体（字号 =
 /// 槽位字号 -1，字体大小设置.md「代码块内容」；pi-web 行高 1.62）。
-/// 文档模式代码块（Zed/GitHub 预览形制）：无语言标签/复制/行号 chrome，
-/// 圆角框 + 语法高亮 + 横向滚动。
+/// 文档模式代码块（Zed/GitHub 预览形制）：无语言标签/行号 chrome，
+/// 圆角框 + 语法高亮 + 横向滚动 + 右上角复制钮（[`code_copy_button`]，
+/// Obsidian 阅读视图同款）。
 pub(crate) fn render_code_block_doc(lang: &str, code: &str, t: &Theme) -> gpui::AnyElement {
     let code = code.trim_end_matches('\n');
     // Obsidian 代码块底色 = --code-background = --background-secondary-alt
@@ -53,31 +54,11 @@ pub(crate) fn render_code_block_doc(lang: &str, code: &str, t: &Theme) -> gpui::
     };
     let hash = hash_str(&format!("doc\0{lang}\0{code}"));
     let scroll = h_scroll(hash);
-    // Obsidian 阅读视图代码块 chrome：右上角复制图标钮（hover 变色），无
-    // 语言标签/边框（--code-background 即底色）；预览版一直可见（聊天区版
-    // 是 header 文本钮，形制不同）
-    let copy_code = code.to_string();
-    let copy_btn = div()
-        .absolute()
-        .top(px(crate::ui::tokens::space::SP3))
-        .right(px(crate::ui::tokens::space::SP4))
-        .id(SharedString::from(format!("md-code-copy-{hash:016x}")))
-        .cursor_pointer()
-        .rounded(px(crate::ui::tokens::radius::INLINE))
-        .p(px(crate::ui::tokens::space::SP2))
-        .bg(rgba(crate::appearance::theme::rgba_a(t.bg, 0.8)))
-        .child(crate::ui::icon_hover_hc(
-            "copy",
-            crate::ui::tokens::icon::SM,
-            t.text_muted,
-            Some(t.text),
-        ))
-        .on_mouse_down(gpui::MouseButton::Left, move |_, _, cx| {
-            // 阻断冒泡：预览容器把任何 mouse_down 当「退出预览回源码态」，
-            // 复制是页内动作不应连带退出（链接点击同理但不经这里）
-            cx.stop_propagation();
-            cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy_code.clone()));
-        });
+    let copy_btn = code_copy_button(
+        SharedString::from(format!("md-code-copy-{hash:016x}")),
+        code,
+        t,
+    );
     div()
         .relative()
         .w_full()
@@ -113,6 +94,48 @@ pub(crate) fn render_code_block_doc(lang: &str, code: &str, t: &Theme) -> gpui::
         // 横向滑块：细条配方见 hscroll::h_scrollbar（内容不超宽时自隐藏）
         .child(h_scrollbar(&scroll, px(3.)))
         .into_any_element()
+}
+
+/// 代码块右上角复制图标钮（Obsidian 阅读视图 chrome：hover 变色、常显、
+/// 点击只写剪贴板无反馈）。文档预览（[`render_code_block_doc`]）与会话
+/// 消息 TextView 代码块（session/messages/textview.rs 经 vendor
+/// `code_block_chrome` 钩子挂载）**共用这一份配方**——两处代码块向 Preview
+/// 对齐的落点，改这里两边同步变。
+///
+/// 挂载方必须把它放在代码块容器的**最后**（最后绘制者 hit-test 在最前，
+/// 先画的 absolute 钮会被后画的滚动容器吞掉点击）。`block_mouse_except_scroll`
+/// 让身后 hitbox 在钮面不 hovered——会话侧 TextView 的划选起手守卫靠的
+/// 就是它（起选监听注册在子树之后，冒泡相位先于本钮收到 mouse-down，
+/// `stop_propagation` 拦不住，只能遮挡）；预览侧则是「点击退出预览」容器。
+/// 滚轮照旧放行给外层列表。
+pub(crate) fn code_copy_button(
+    id: impl Into<gpui::ElementId>,
+    code: &str,
+    t: &Theme,
+) -> gpui::Stateful<gpui::Div> {
+    let copy_code = code.to_string();
+    div()
+        .absolute()
+        .top(px(crate::ui::tokens::space::SP3))
+        .right(px(crate::ui::tokens::space::SP4))
+        .id(id)
+        .cursor_pointer()
+        .rounded(px(crate::ui::tokens::radius::INLINE))
+        .p(px(crate::ui::tokens::space::SP2))
+        .bg(rgba(crate::appearance::theme::rgba_a(t.bg, 0.8)))
+        .block_mouse_except_scroll()
+        .child(crate::ui::icon_hover_hc(
+            "copy",
+            crate::ui::tokens::icon::SM,
+            t.text_muted,
+            Some(t.text),
+        ))
+        .on_mouse_down(gpui::MouseButton::Left, move |_, _, cx| {
+            // 阻断冒泡：预览容器把任何 mouse_down 当「退出预览回源码态」，
+            // 复制是页内动作不应连带退出（链接点击同理但不经这里）
+            cx.stop_propagation();
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy_code.clone()));
+        })
 }
 
 pub(crate) fn render_code_block(lang: &str, code: &str, t: &Theme, streaming: bool) -> gpui::Div {

@@ -170,7 +170,9 @@ mod code_block;
 mod hscroll;
 
 pub(crate) use blocks::{local_img_probe, render_block};
-pub(crate) use code_block::{inline_code_box, render_code_block, render_code_block_doc};
+pub(crate) use code_block::{
+    code_copy_button, inline_code_box, render_code_block, render_code_block_doc,
+};
 
 /// pi-web MAX_MARKDOWN_CHARS（v56-3 c16）：超限跳过管线，退纯文本。
 /// 只约束聊天气泡；文件预览走 doc_blocks/render_doc_item 虚拟化，不设上限。

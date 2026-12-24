@@ -22,7 +22,7 @@ use crate::{
     v_flex, ActiveTheme as _, Icon, IconName, StyledExt,
 };
 
-use super::{utils::list_item_prefix, TextViewStyle};
+use super::{utils::list_item_prefix, CodeBlockChrome, TextViewStyle};
 
 #[allow(unused)]
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -400,7 +400,7 @@ impl CodeBlock {
     fn render(&self, node_cx: &NodeContext, _: &mut Window, cx: &mut App) -> AnyElement {
         let style = &node_cx.style;
 
-        div()
+        let mut block = div()
             .id("codeblock")
             .mb(style.paragraph_gap)
             .p_3()
@@ -415,8 +415,19 @@ impl CodeBlock {
                 self.state.clone(),
                 vec![],
                 self.styles.clone(),
-            ))
-            .into_any_element()
+            ));
+        // pi-flash patch (2026-12-21): host chrome (copy button etc.) goes last
+        // — see `TextViewStyle::code_block_chrome`. Key = the node's address,
+        // the same trick `render_table` uses for its scroll handle.
+        if let Some(chrome) = style.code_block_chrome.as_ref() {
+            let key = self as *const _ as usize;
+            block = block.child(chrome(CodeBlockChrome {
+                code: self.code(),
+                lang: self.lang.clone().unwrap_or_default(),
+                key,
+            }));
+        }
+        block.into_any_element()
     }
 }
 
