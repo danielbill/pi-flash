@@ -33,7 +33,7 @@ impl Section for Updates {
     }
 }
 
-/// 界面杂项：部分操作隐藏（dock 两操作栏 icon 常态透明）+ 提示音。
+/// 界面杂项：部分操作隐藏（dock 两操作栏 icon 常态透明）+ 提示音 + 开机自启。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(default, rename_all = "snake_case")]
 pub struct Shell {
@@ -51,6 +51,10 @@ pub struct Shell {
     /// 休眠（ES_CONTINUOUS|ES_SYSTEM_REQUIRED；防不了合盖/手动睡眠）。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub keep_awake: Option<bool>,
+    /// 开机自动启动（默认关）：on = HKCU Run 值存在（生效层在 pi-link
+    /// `autostart`，落盘只记意图）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub autostart: Option<bool>,
 }
 
 impl Section for Shell {
@@ -72,10 +76,12 @@ impl Section for Shell {
             .and_then(|v| v.as_str())
             .map(|s| s.to_string());
         let keep_awake = map.get("keep_awake").and_then(|v| v.as_bool());
+        let autostart = map.get("autostart").and_then(|v| v.as_bool());
         if autohide_icons.is_none()
             && sound.is_none()
             && terminal_shell.is_none()
             && keep_awake.is_none()
+            && autostart.is_none()
         {
             return None;
         }
@@ -84,6 +90,7 @@ impl Section for Shell {
             sound,
             terminal_shell,
             keep_awake,
+            autostart,
         })
     }
 
@@ -99,6 +106,9 @@ impl Section for Shell {
         }
         if let Some(v) = self.keep_awake {
             map.insert("keep_awake".into(), serde_json::Value::from(v));
+        }
+        if let Some(v) = self.autostart {
+            map.insert("autostart".into(), serde_json::Value::from(v));
         }
     }
 }

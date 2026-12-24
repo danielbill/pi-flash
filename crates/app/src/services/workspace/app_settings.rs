@@ -75,6 +75,9 @@ pub struct AppSettings {
     /// 防休眠（设置-其他「防休眠」）：on = 运行期间阻止系统闲置休眠
     /// （ZCode keepAwakeWhileRunning parity；防不了合盖/手动睡眠）
     pub keep_awake: Option<bool>,
+    /// 其他页: 开机自动启动（默认关）——真源 shell 段；生效层 = HKCU Run 值
+    /// （pi-link `autostart`），落盘只记意图
+    pub autostart: Option<bool>,
     /// 044-0 模块设置（兼容视图字段）：当前生效值恒 Some（真源 = hub
     /// `subagents` section，写入口在 subagent_prefs）
     pub subagent_capacity: Option<u64>,
@@ -116,6 +119,7 @@ pub fn app_settings() -> AppSettings {
         send_mode: c.send_mode.clone(),
         terminal_shell: sh.terminal_shell.clone(),
         keep_awake: sh.keep_awake,
+        autostart: sh.autostart,
         subagent_capacity: Some(sub.capacity),
         subagent_enabled: Some(sub.enabled),
     }
@@ -187,12 +191,14 @@ pub fn save_app_settings(s: &AppSettings) {
         || cur.sound != s.sound
         || cur.terminal_shell != s.terminal_shell
         || cur.keep_awake != s.keep_awake
+        || cur.autostart != s.autostart
     {
         st.set::<Shell>(|sh| {
             sh.autohide_icons = s.autohide_icons;
             sh.sound = s.sound;
             sh.terminal_shell = s.terminal_shell.clone();
             sh.keep_awake = s.keep_awake;
+            sh.autostart = s.autostart;
         });
     }
 }
@@ -256,6 +262,24 @@ pub fn save_keep_awake(on: bool) {
     let mut s = app_settings();
     s.keep_awake = Some(on);
     save_app_settings(&s);
+}
+
+/// 其他页「开机自动启动」读取（默认关）。
+pub fn autostart() -> bool {
+    app_settings().autostart.unwrap_or(false)
+}
+
+/// 开机自动启动写入：注册表先生效，成功才落盘（UI 态恒等于真实态，
+/// 注册表失败时开关回弹）。返回是否成功。
+pub fn save_autostart(on: bool) -> bool {
+    if !pi_link::autostart::set_enabled(on) {
+        eprintln!("[app-settings] 开机自动启动注册表写入失败");
+        return false;
+    }
+    let mut s = app_settings();
+    s.autostart = Some(on);
+    save_app_settings(&s);
+    true
 }
 
 /// 042-3：默认模型写入（设置页五角星 / inputpanel 星标 / pfctx 工具共用；

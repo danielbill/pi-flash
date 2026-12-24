@@ -10,6 +10,7 @@
 pub mod agents;
 pub mod auth_json;
 pub mod automation;
+pub mod autostart;
 pub mod catalog;
 pub mod client;
 pub mod config;

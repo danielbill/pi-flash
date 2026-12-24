@@ -131,6 +131,13 @@ pub(super) const TABLE: &[(&str, &str, &str, &str)] = &[
     ("skills.failed_to_toggle_count", "{total} 个技能中有 {count} 个未能更改", "{total} 個技能中有 {count} 個未能更改", "{count} of {total} skills failed to toggle"),
     ("settings.restore_hint", "启动时恢复上次激活的项目与会话", "啟動時恢復上次激活的項目與會話", "Restore the last active project and session at startup"),
     ("settings.restore_title", "启动恢复", "啟動恢復", "Startup restore"),
+    ("settings.autostart_title", "开机自动启动", "開機自動啟動", "Launch at startup"),
+    (
+        "settings.autostart_hint",
+        "登录 Windows 时自动启动 Pi-Flash（写入当前用户注册表 Run 项，换目录或重装后需重新开关一次）",
+        "登入 Windows 時自動啟動 Pi-Flash（寫入目前使用者登錄檔 Run 項，換目錄或重裝後需重新開關一次）",
+        "Start Pi-Flash automatically when you sign in to Windows (writes a per-user registry Run entry; toggle again after moving or reinstalling)",
+    ),
     // 082 设置「快捷键」页
     ("shortcuts.count", "{n} 条", "{n} 條", "{n} keys"),
     ("shortcuts.double_tap", "双击", "雙擊", "Double"),

@@ -1,4 +1,4 @@
-//! 设置「其他」页 (v54): pi 版本 / 启动恢复 / 加载时间窗口 / 自动折叠时间 /
+//! 设置「其他」页 (v54): pi 版本 / 启动恢复 / 开机自启 / 加载时间窗口 / 自动折叠时间 /
 //! 会话显示数 / 提示音 / 自检调试。set-row 版式（标题+描述左，控件右）。
 //! 展示思考 / 文件树 Git 标识已挪至「界面」页。
 //!
@@ -31,6 +31,28 @@ pub(crate) fn mc_misc_view(_chat: &mut Chat, weak: &gpui::WeakEntity<Chat>) -> g
                         crate::services::workspace::save_app_settings(&s);
                         cx.notify();
                     });
+                }
+            },
+            t,
+        ),
+        t,
+    ));
+
+    // 开机自动启动：写/删 HKCU CurrentVersion\Run 值（用户级，无需管理员）。
+    // 注册表失败时不落盘 pref，开关态保持真实（回弹）。
+    let autostart_on = crate::services::workspace::autostart();
+    col = col.child(set_row(
+        tr("settings.autostart_title"),
+        tr("settings.autostart_hint"),
+        switch(
+            "misc-autostart",
+            autostart_on,
+            {
+                let weak = weak.clone();
+                move |on, cx| {
+                    if crate::services::workspace::save_autostart(on) {
+                        let _ = weak.update(cx, |_c, cx| cx.notify());
+                    }
                 }
             },
             t,
