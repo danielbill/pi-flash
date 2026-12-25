@@ -8,6 +8,9 @@ pub(super) const TABLE: &[(&str, &str, &str, &str)] = &[
     ("model.select_title", "选择模型", "選擇模型", "Select model"),
     ("model.switch_failed", "切换模型失败", "切換模型失敗", "Model switch failed"),
     ("model.switch_stale_respawn", "模型目录已过期，正在重连会话完成切换…", "模型目錄已過期，正在重連會話完成切換…", "Model catalog is stale; reconnecting the session to apply the switch…"),
+    ("model.switch_not_found", "模型不在目录里", "模型不在目錄裡", "Model not in catalog"),
+    ("model.switch_ext_timeout", "模型切换扩展未应答", "模型切換擴展未應答", "Model switch extension did not respond"),
+    ("model.switch_ext_missing", "模型切换扩展未挂载", "模型切換擴展未掛載", "Model switch extension is not loaded"),
     // models tab
     ("models.enabled_models", "已启用模型", "已啟用模型", "Enabled models"),
     ("models.enable_all", "全部启用", "全部啟用", "Enable all"),

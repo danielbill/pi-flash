@@ -16,6 +16,7 @@ pub(crate) mod menu_rows;
 pub(crate) mod menu_views;
 pub(crate) mod messages;
 pub(crate) mod model_picker;
+pub(crate) mod model_switch;
 pub(crate) mod nav_panel;
 pub(crate) mod new_session;
 pub(crate) mod pi_extension_picker;

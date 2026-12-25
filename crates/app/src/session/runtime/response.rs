@@ -116,6 +116,28 @@ impl SessionRuntime {
             cx.notify();
             return true;
         }
+        // 模型就地切换的回执（session/model_switch.rs）：handled 只证明扩展
+        // 真的执行了，结果以广播为准（广播通常先到，已暂存在 outcome）。
+        if command == "prompt"
+            && self
+                .model_switch_inflight
+                .as_ref()
+                .is_some_and(|f| f.cmd_id == id)
+        {
+            let handled = success
+                && data
+                    .as_ref()
+                    .and_then(pi_link::protocol::prompt_disposition)
+                    == Some("handled");
+            // 非 handled 立即 abort 退回；handled 先记下，广播到了再结算
+            let settle = self
+                .model_switch_inflight
+                .as_mut()
+                .map(|f| f.note_receipt(handled))
+                .flatten();
+            self.settle_model_switch(settle, cx);
+            return true;
+        }
         if command == "prompt" && self.flush_in_flight.as_ref().is_some_and(|f| f.id == id) {
             // 090 flush 关联（queue.rs flush_local_queue）：队首/打断槽
             // 消息以 Prompt{None} 发出后的回执。success = pi 接受并开跑
@@ -274,13 +296,14 @@ impl SessionRuntime {
             let reason = error.clone().unwrap_or_else(|| "unknown".into());
             let idle = !self.agent_running && !self.compacting;
             match stale_model_from_error(&reason) {
-                Some((provider, id)) if idle => {
-                    self.pending_model = Some((provider, id));
-                    self.spawn_attached(cx); // 失败时已置 status.disconnected
-                    // ensure_spawned 同口径：新进程起来先拉一次状态
-                    //（首个 session_start/get_state 到达即清账 pending）
-                    self.refresh_state();
-                    self.notify_toast(tr("model.switch_stale_respawn").to_string(), cx);
+                // 2026-12-25（会话 01a2a7fe）：第一选择改为**就地切换**——发扩展命令
+                // 同进程重读目录再切，不重绑、不杀后台任务（重绑的
+                // session_shutdown(quit) 会让 pf-taskrunner stopAll 且不发通知）。
+                // 运行中也允许。失败/超时由 select_model_inplace 自己退回原路径。
+                Some((provider, id)) if self.select_model_inplace(&provider, &id, cx) => {}
+                Some((provider, id)) => {
+                    // 没进程可发（已断）：原路径
+                    self.select_model_fallback(&provider, &id, None, cx);
                 }
                 // pi-flash-7f3d：Unknown session = sid 不在 mux 表（池换车/
                 // 重建窗口），重绑救得了；手选已在 select_model 落账，

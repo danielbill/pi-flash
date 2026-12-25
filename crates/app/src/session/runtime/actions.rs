@@ -179,6 +179,126 @@ impl SessionRuntime {
         cx.notify();
     }
 
+    /// `set_model` 被拒（"Model not found: p/id"）后的第一选择：就地切换。
+    ///
+    /// 发 `/pf-model-switch p id`（扩展命令：同进程重读本地目录 → ctx.setModel），
+    /// 不重绑进程、不动后台任务。运行中也允许——扩展命令在流式期间照常
+    /// 执行，pi 的 setModel 只换下一轮的模型引用（2026-12-25 会话 01a2a7fe：
+    /// 旧路径重绑杀掉了在跑的编译，agent 死等 13 分钟）。
+    ///
+    /// 成功 = 广播 ok；失败（not-found/no-auth/错误）或超时 = 退回
+    /// [`Self::select_model_fallback`]（原路径：空闲重绑 / 否则报错）。
+    /// 返回 false = 没进程可发，调用方直接走原路径。
+    pub(crate) fn select_model_inplace(
+        &mut self,
+        provider: &str,
+        id: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        use crate::session::model_switch::{InflightModelSwitch, command_text};
+        let Some(cmd_id) = self.rpc_id(&Command::Prompt {
+            message: command_text(provider, id),
+            images: Vec::new(),
+            streaming_behavior: None,
+        }) else {
+            return false;
+        };
+        let inflight = InflightModelSwitch::new(cmd_id, provider.to_string(), id.to_string());
+        let deadline = inflight.deadline;
+        self.model_switch_inflight = Some(inflight);
+        // 超时兜底：扩展挂了/没应答也不能让用户「点了没反应」
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(crate::session::model_switch::BROADCAST_TIMEOUT)
+                .await;
+            let _ = this.update(cx, |s, cx| {
+                // 只结算仍在途且就是这棵的那一次（期间已被回执/广播结算掉的不动）
+                if s.model_switch_inflight
+                    .as_ref()
+                    .is_some_and(|f| f.deadline == deadline)
+                {
+                    let settle = s.model_switch_inflight.as_mut().unwrap().note_timeout();
+                    s.settle_model_switch(settle, cx);
+                }
+            });
+        })
+        .detach();
+        // 不乐观改标签——真值以广播 + 随后的 get_state 为准
+        cx.notify();
+        true
+    }
+
+    /// 结算在途的就地切换。三个入口各自先调 `note_receipt` / `note_outcome` /
+    /// `note_timeout` 得到判定，再传进来执行；None = 还没到齐，不动。
+    /// 判定核在 [`crate::session::model_switch::InflightModelSwitch`]（纯函数）。
+    pub(crate) fn settle_model_switch(
+        &mut self,
+        settle: Option<crate::session::model_switch::Settle>,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::session::model_switch::Settle;
+        let Some(settle) = settle else {
+            return;
+        };
+        let Some((provider, model)) = self
+            .model_switch_inflight
+            .as_ref()
+            .map(|f| (f.provider.clone(), f.model.clone()))
+        else {
+            return;
+        };
+        self.model_switch_inflight = None;
+        match settle {
+            Settle::Switched => {
+                // 同进程切完：同步 state（模型标签 + thinking level）
+                self.refresh_state();
+            }
+            Settle::FallbackAbort => {
+                // 扩展没挂：命令被当普通消息发给了模型，先拦下那一轮
+                if let Some(s) = self.agent.session.as_ref() {
+                    let _ = s.send(&Command::Abort);
+                }
+                // 与「超时」分开报：扩展没装 ≠ 没应答
+                self.select_model_fallback(&provider, &model, Some("not-installed"), cx);
+            }
+            Settle::FallbackReason(r) => {
+                self.select_model_fallback(&provider, &model, Some(&r), cx);
+            }
+            Settle::FallbackTimeout => {
+                self.select_model_fallback(&provider, &model, None, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// 原路径（就地切换不可用/失败时的退路）：空闲 → pending_model + 重绑；
+    /// 运行中 → 只报错（打断输出换模型不值）。`reason` 是扩展给的失败原因
+    /// （not-found / no-auth / 错误详情），None = 扩展没应答。
+    pub(crate) fn select_model_fallback(
+        &mut self,
+        provider: &str,
+        id: &str,
+        reason: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.agent_running && !self.compacting {
+            self.pending_model = Some((provider.to_string(), id.to_string()));
+            self.spawn_attached(cx); // 失败时已置 status.disconnected
+            self.refresh_state();
+            self.notify_toast(tr("model.switch_stale_respawn").to_string(), cx);
+        } else {
+            // 运行中不能重绑：把扩展看到的原因报给用户（目录里没有 / 没凭据 / 超时）
+            let detail = match reason {
+                Some("not-found") => tr("model.switch_not_found").to_string(),
+                Some("no-auth") => format!("No API key for {provider}"),
+                Some("not-installed") => tr("model.switch_ext_missing").to_string(),
+                Some(d) if !d.is_empty() => d.to_string(),
+                _ => tr("model.switch_ext_timeout").to_string(),
+            };
+            self.notify_toast(format!("{}: {detail}", tr("model.switch_failed")), cx);
+        }
+    }
+
     /// 034 状态带可点项：执行一条扩展命令（如 `/usage`）。
     ///
     /// 与 composer 手打**同一条漏斗**：同一个 `Command::Prompt`（命令相位、

@@ -113,6 +113,31 @@ impl Chat {
                     cx.notify();
                 }
             }
+            // 模型就地切换的结果广播（session/model_switch.rs）：必须在通用
+            // SetStatus 之前拦下（JSON 载荷不入状态带）。只投影给在途的那一次
+            // （provider/model 都匹配才算），其他来源的同名广播当没看见。
+            ExtUiMethod::SetStatus {
+                ref status_key,
+                ref status_text,
+            } if status_key == crate::session::model_switch::STATUS_KEY => {
+                if let Some((provider, model, outcome)) = status_text
+                    .as_deref()
+                    .and_then(crate::session::model_switch::parse_outcome)
+                {
+                    self.rt().update(cx, |r, cx| {
+                        let settle = r
+                            .model_switch_inflight
+                            .as_mut()
+                            .filter(|f| f.matches(&provider, &model))
+                            .map(|f| f.note_outcome(outcome));
+                        match settle {
+                            Some(s) => r.settle_model_switch(s, cx),
+                            None => cx.notify(), // 不匹配或在途已清：当没看见
+                        }
+                    });
+                    cx.notify();
+                }
+            }
             // 034 R7 档位广播（同上：不入状态带，只投影 runtime record）：gate
             // 扩展 session_start/切档后广播当前档位键——重启后 runtime 默认
             // custom，会话里存的可能是只读，以广播为准。草稿同步窗口期同

@@ -31,6 +31,7 @@
 - `get_commands` 只回扩展 + skill 命令，**无内置**——升级时复核 `catalog.rs`。
 - RPC 模式不支持 custom 扩展 UI；`extension_ui_response` 的 id 必须是请求 id（pi 在 raw-line 层按 id 关联）。
 - 1.2.0 起 `getAllTools` 输出多可选键 `namespace` / `reachesTools`（codemode/tool_search 声明用）；pi-link 无 `deny_unknown_fields`，直接容忍。
+- **模型就地切换扩展依赖面（1.11.0，2026-12-25；升级后跑 `node scripts/smoke-model-switch.mjs`）**：`ExtensionAPI.setModel`（根对象，非 `ctx`）、`ExtensionContext.modelRegistry.refresh({allowNetwork})`、扩展命令在 `agent-session.prompt()` 的 isStreaming 检查之前执行且回执 `disposition:"handled"`、`setStatus` 广播先于 prompt 回执到达、rpc-mode `"Model not found: "` 前缀串（PF 拒绝臂识别）。任一变了就地切换失效，退回重绑（杀后台任务的那条老路）。
 
 ## 1.3.0 升级复核（2026-10-16，实测 + dist diff）
 
@@ -352,8 +353,22 @@ futures-timer Windows 实现与管道句柄交互）。**后继在本仓等待 p
 
 `rpc set_model` 的模型查找域 = **本进程可用快照**（rpc-mode.js `session.modelRuntime.getAvailableSnapshot()`，provider+id 精确匹配），查无即回错 `"Model not found: p/id"`；`session.setModel` 还会 `checkAuth` 失败抛 `"No API key for p/i"`（rpc-mode 兜底捕获转 error 回执）。两个陷阱：
 
-- **活进程目录快照永不刷新**：pi 只在 spawn 时读一次 models.dev 目录缓存（`models-store.json`，TTL 过期才在新 spawn 重取），长驻进程的新 spawn 之后上架的模型**永远不存在**于其快照——而 PF 菜单目录来自 `models_by_cwd`（同 cwd 后写进程覆盖）与 PF 自有缓存（启动即刷），可能比目标进程的新。于是菜单里有、点击被 pi 拒、旧版 PF 只落 catch-all 状态行（`set_model failed: …`，用户感知即「点了没反应」）。PF 兜底（response.rs set_model 错误臂）：识别 `Model not found` 串 → 空闲（`!agent_running && !compacting`）时记 `pending_model` + `spawn_attached` 重绑（spawn 重读磁盘目录，`--model` 必可解析；`--session` 复接不丢消息）；运行中/其余错误只 toast。**升级复核点**：`"Model not found: "` 前缀串变了兜底就退化成只报错（无害），在 rpc-mode.js `case "set_model"` 处复核文案。
+- **活进程目录快照永不刷新**：pi 只在 spawn 时读一次 models.dev 目录缓存（`models-store.json`，TTL 过期才在新 spawn 重取），长驻进程的新 spawn 之后上架的模型**永远不存在**于其快照——而 PF 菜单目录来自 `models_by_cwd`（同 cwd 后写进程覆盖）与 PF 自有缓存（启动即刷），可能比目标进程的新。于是菜单里有、点击被 pi 拒、旧版 PF 只落 catch-all 状态行（`set_model failed: …`，用户感知即「点了没反应」）。PF 兜底（response.rs set_model 错误臂）：识别 `Model not found` 串 → **第一选择就地切换**（见下节）→ 不可用/失败才退回重绑：空闲（`!agent_running && !compacting`）时记 `pending_model` + `spawn_attached` 重绑（spawn 重读磁盘目录，`--model` 必可解析；`--session` 复接不丢消息）；运行中只 toast。**升级复核点**：`"Model not found: "` 前缀串变了兜底就退化成只报错（无害），在 rpc-mode.js `case "set_model"` 处复核文案。
 - **错误串解析唯一落点** = response.rs `stale_model_from_error`（商 id 不含 `/`，模型 id 可含——openrouter `thinkingmachines/inkling-2-small`，`split_once` 取商）。
+
+### 就地切换扩展 `/pf-model-switch`（2026-12-25，会话 01a2a7fe 事故）
+
+**为什么不能再默认重绑**：重绑 = `session_close` 旧实例 → pi 发 `session_shutdown(reason=quit)` → pf-taskrunner `stopAll()` 杀掉在跑的后台任务**且按设计不发完成通知**（index.ts「退出全杀不该再往正在关闭的会话发通知」）→ 新实例重放台账只认 running 行、终态行静默跳过 → agent 刚说完「等编译结果」就永远等不到唤醒（实测死等 13 分钟）。用户正常切模型即触发，非测试环境特例。
+
+**做法**（`crates/app/src/session/model_switch.rs` + `.ts`）：`set_model` 被拒 → 发扩展命令 `/pf-model-switch <provider> <modelId>` → 扩展 `await ctx.modelRegistry.refresh({ allowNetwork: false })`（只重读本地 models.json / models-store.json，`ModelRuntime.refresh` 是 pi 自己 registerNativeProvider 时也走的轻量路径）→ `findModel` → `ctx.setModel(target)` → `ctx.ui.setStatus("pf-model-switch", JSON)` 广播结果 `{v:1, ok, provider, model, reason?: "not-found"|"no-auth"|"error", detail?}`。
+
+**pi 侧能力事实（vendor 1.11.0，升级复核）**：RPC 无「刷新目录」命令、无命令拦截钩子；`ExtensionContext.setModel` 返回 false = 该商无凭据；`ExtensionCommandContext extends ExtensionContext`（handler 内能拿到 `modelRegistry`）；扩展命令经 RPC `prompt("/cmd args")` 触发，`agent-session.js` `_tryExecuteExtensionCommand` 在 isStreaming 检查**之前**执行（流式期间照常），回执带 `disposition: "handled"`、不进转录、不起 turn；**找不到命令返回 false → 文本被当普通消息发给模型**（PF 侧必须对账 disposition，非 handled 立即 Abort）。广播（`setStatus`）先于 prompt 回执到达。
+
+**PF 侧对账**（`InflightModelSwitch`）：各自记回执（`note_receipt`）/ 广播（`note_outcome`）/ 超时（`note_timeout`），内部 `judge` 两件到齐才出结果。回执 `handled` + 广播 `ok` → `refresh_state()`；回执非 handled → Abort + 退回原路径；广播 `ok:false` / 3s 超时 → 退回原路径（`select_model_fallback`：空闲重绑 / 运行中 toast，toast 带扩展给的原因）。`spawn_attached` 时清在途；广播只投影给 provider+model 都匹配的那一次。
+
+**两个只有真跑才能抓到的坑（2026-12-25，都写进了单测）**：① `setModel` 在扩展 API **根对象 `pi`** 上（`ExtensionActions`），不在 handler 的 `ctx`（`ExtensionContextActions`）上——`ctx.setModel` 报 `is not a function`，单测字符串契约测不出，靠 `scripts/smoke-model-switch.mjs` 真 pi 进程冒烟抓到；② 对账必须**记住回执已到**——首版把回执当参数传进 `settle`，广播后到的顺序永远等不齐直到超时，靠 GPUI 接线测试（`runtime/model_switch_tests.rs`）抓到。升级 vendor/pi 或改 `.ts` 后重跑冒烟脚本。
+
+**硬约束**：`-e` 清单进共车池键（`multiplex_pool.rs` `PoolKey.extensions_fp`）→ 本扩展**全档位恒挂**（`spawn.rs` `mount_args()`），条件挂载会让池键漂移。副作用：`/pf-model-switch` 会出现在 pi `/` 命令列表，用户手打触发一次广播，无在途时 PF 按匹配忽略，无害。
 
 ## 扩展能力边界（095-1-T0 spike 实测，2026-11-29）
 

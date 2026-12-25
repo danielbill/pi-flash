@@ -311,6 +311,10 @@ impl SessionRuntime {
         // 零注册——注册门在扩展头部（PF_TASK_ENDPOINT/TOKEN 缺席即返），
         // 见 crate::tasks::schedule_task。
         extra.extend(crate::tasks::schedule_task::mount_args());
+        // 模型就地切换扩展（全档位 `-e` 恒挂，自身零注册门）：set_model 被拒时
+        // 同进程重读目录再切，不重绑进程——重绑会杀掉在跑的后台任务。恒挂
+        // 是硬约束：-e 清单进共车池键，条件挂载会让池键漂移。
+        extra.extend(crate::session::model_switch::mount_args());
         // pi 原则：不逐次审批工具调用（vendor security.md），任何档位都
         // 不挂 permission 门禁；扩展自己的 ctx.ui.* 请求仍照常呈现（060 翻案）。
         // draft picks made before the process existed ride the spawn flags

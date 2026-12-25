@@ -421,6 +421,15 @@ pub(crate) struct SessionRuntime {
     /// 034 R7 草稿意图窗口：无进程时切的档位尚未同步给 gate 扩展——spawn
     /// 后由 spawn_attached 补发 `/pf-preset <key>`。
     pub preset_sync_pending: bool,
+    /// 模型就地切换（session/model_switch.rs）的在途对账：`set_model` 被拒
+    /// （"Model not found"）后改发 `/pf-model-switch p id`，等扩展广播。
+    /// 字段 = (命令回执 id, 目标 provider, 目标 id)。到齐条件：prompt 回执
+    /// disposition=handled **且** 收到匹配的 `pf-model-switch` 广播。
+    /// 广播先到（handler 内 setStatus 先于 prompt 回执）→ 记 `Some(outcome)`
+    /// 等回执；回执非 handled（扩展没挂，pi 把命令当普通消息）→ abort +
+    /// 退回原路径。超时（[`crate::session::model_switch::BROADCAST_TIMEOUT`]）
+    /// 同样退回原路径。
+    pub model_switch_inflight: Option<crate::session::model_switch::InflightModelSwitch>,
 
     /// (下标, 点亮时刻) — 复制 pill 的「已复制」反馈（032 恢复）：下标对
     /// 用户栏是 msg_ix、对 agent 轮栏是轮头 start_ix（两者互不重叠）。
@@ -619,6 +628,7 @@ impl SessionRuntime {
             plan_sync_pending: false,
             preset_cmd_inflight: None,
             preset_sync_pending: false,
+            model_switch_inflight: None,
 
             pending_locate: None,
 
@@ -782,6 +792,8 @@ impl SessionRuntime {
                 // entry 恢复档位并广播，PF 的 tools_preset 以广播为准
                 // （重启后 runtime 默认 custom，会话里存的可能是只读）。
                 self.preset_cmd_inflight = None;
+                // 模型切换在途对账随进程作废：新进程按 --model/pending_model 兑现
+                self.model_switch_inflight = None;
                 if self.preset_sync_pending {
                     let key = self.tools_preset.clone();
                     let _ = self.rpc(&pi_link::protocol::Command::Prompt {
@@ -926,6 +938,8 @@ mod ext_source_registered_tests;
 mod ext_status_ttl_tests;
 #[cfg(test)]
 mod leaf_repair_tests;
+#[cfg(test)]
+mod model_switch_tests;
 #[cfg(test)]
 mod open_loading_tests;
 #[cfg(test)]
