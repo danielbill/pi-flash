@@ -51,6 +51,19 @@
   按 mtime 留最近 `--dist-keep` 个（默认 3），更旧且早于 `--dist-age-days`
   （默认 7 天）的删。`--trash` 时 dist 与 tmp 一样走回收站。
 
+**H. 换工具链孤儿（`target/<profile>/{deps,.fingerprint,build}`）**
+  cargo 把编译每个单元的 rustc 版本哈希记在该单元的指纹 JSON 里
+  （`.fingerprint/<crate>-<hash>/*.json` 的 `"rustc": <u64>`）。换过
+  rust-toolchain.toml（或默认链）之后，旧值的单元永远失配，cargo 却从不清理
+  （2026-12-25 1.90 → 1.95 实录：debug 13.2G + release 6.1G 的死产物，A 档
+  按 mtime/份数判不出——旧 rlib 可能不到 3 天、也可能同组只有一份）。
+  判据不靠 mtime：指纹哈希 ≠ 当前值 = 铁定死，连同 deps 里同 `<crate>-<hash>`
+  的全家、`build/<crate>-<hash>/` 整目录一起删。「当前值」不是猜的：从 rlib/
+  rmeta 元数据头内嵌的 `rustc X.Y.Z (短哈希 日期)` 版本串与仓库根 `rustc -vV`
+  对上的单元反查，两个独立来源互为佐证；没有指纹的 rlib 直接按内嵌版本串判，
+  只有 exe 的单元与没有指纹的 build 目录按可执行文件里的 `/rustc/<hash>/` 路径判，
+  三者都读不到就不动（记入「未判定」）。**换过工具链后跑一次。**
+
 判龄口径：D/E/F 用「目录 + 三层子孙的最新 mtime」（`fresh_mtime`），
 构建进行中必有深层新文件，不会命中；A 按文件自身 mtime。
 
@@ -60,6 +73,9 @@
 - 删除清单逐条写入 `target/clean-cache.log`（dry-run 写 `.dry.log`）。
 - `--trash`：tmp 部分改走回收站（PowerShell Shell.Application），防手滑；
   注意回收站仍在同一块盘上，**不清空回收站不返还空间**。
+- H 另有年龄阀：最近 `--orphan-min-age-min` 分钟（默认 10）内改动过的单元不碰——
+  死产物再新也不会自己长出来，刚被写过说明有人正拿另一个工具链在同一个
+  target 里干活；`--no-orphans` 整条规则关掉。
 
 ## 用法
 
@@ -69,6 +85,7 @@ python scripts/clean-cache.py --dry-run        # 体检：看看能省多少
 python scripts/clean-cache.py --tmp-only       # 只清 tmp（最安全）
 python scripts/clean-cache.py --target-only    # 只清 target（不含 dist/外部）
 python scripts/clean-cache.py --aggressive     # 连过期 rlib/rmeta 一起清
+python scripts/clean-cache.py --target-only    # 换过 rust-toolchain.toml 后跑：清 H 的孤儿
 python scripts/clean-cache.py --min-age-days 7 --tmp-age-days 7
 python scripts/clean-cache.py --no-ext --no-dist   # 只管本仓 target + tmp
 python scripts/clean-cache.py --ext-roots "D:/github"   # 换外部扫描根
@@ -83,6 +100,7 @@ from __future__ import annotations
 
 import argparse
 import glob
+import mmap
 import os
 import re
 import shutil
@@ -221,11 +239,15 @@ class Cleaner:
         self.apply = apply
         self.log = log
         self.items: list[tuple[str, int, str]] = []   # (path, size, why)
+        self._seen: set[str] = set()                  # 多条规则命中同一路径只记一次
 
     def plan(self, path: str, why: str) -> None:
+        if path in self._seen:
+            return
         size = path_size(path)
         if size <= 0:
             return
+        self._seen.add(path)
         self.items.append((path, size, why))
         self.log.write(("DEL " if self.apply else "DRY ") + f"{path}\t{size}\t{why}\n")
 
@@ -349,6 +371,186 @@ def scan_stray_targets(cl: Cleaner, min_age_days: float) -> None:
             cl.plan(p, "旁挂 cargo target 目录（下次自动重建）")
 
 
+# ---------------------------------------------------------------- H：换工具链孤儿
+
+# 指纹目录 / build 目录 / deps 文件名共用的单元哈希：.fingerprint/<crate>-<hash>/、
+# build/<crate>-<hash>/、deps/[lib]<crate>-<hash>.<ext>。bin/测试单元的两侧前缀不同
+# （指纹 app-<hash>，产物 pi_flash-<hash>.exe），所以归组按哈希、不按名字。
+UNIT_RE = re.compile(r"^(.+)-([0-9a-f]{16})$")
+LIB_TAG_RE = re.compile(rb"rustc (\d+\.\d+\.\d+) \(([0-9a-f]{9}) ")     # rlib/rmeta 元数据头
+EXE_TAG_RE = re.compile(rb"/rustc/([0-9a-f]{9})[0-9a-f]{31}[/\\]")   # std 重映射的 panic 路径（1.90 分隔符是 \）
+FP_RUSTC_RE = re.compile(rb'"rustc":(\d{1,20})')                        # 指纹 JSON 的首字段
+SCRIPT_EXE_RE = re.compile(r"^(build_script_build|build-script-build)(-[0-9a-f]{16})?\.exe$")
+
+
+def active_rustc():
+    """当前工具链的 (版本号, 提交短哈希)：在仓库根跑 rustc -vV，认 rust-toolchain.toml。"""
+    try:
+        r = subprocess.run(["rustc", "-vV"], cwd=ROOT, capture_output=True,
+                           text=True, timeout=30, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    ver = re.search(r"^release: (\S+)$", r.stdout, re.M)
+    h = re.search(r"^commit-hash: ([0-9a-f]{9})", r.stdout, re.M)
+    return (ver.group(1), h.group(1)) if ver and h else None
+
+
+def _search_file(path: str, pattern) -> "tuple[str, ...] | None":
+    """mmap 搜索并当场取出各捕获组（rlib 可达上百 MB，不整读）；空文件 / 读不了返回 None。
+    Match 不能带出 with：它引用着缓冲区，mmap 就关不掉（BufferError）。"""
+    try:
+        with open(path, "rb") as f:
+            with mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as mm:
+                mv = memoryview(mm)
+                try:
+                    m = pattern.search(mv)
+                    return tuple(bytes(g).decode() for g in m.groups()) if m else None
+                finally:
+                    mv.release()
+    except (OSError, ValueError):
+        return None
+
+
+def lib_tag(path: str):
+    """rlib/rmeta 里嵌的编译器 (版本号, 短哈希)。"""
+    g = _search_file(path, LIB_TAG_RE)
+    return (g[0], g[1]) if g else None
+
+
+def exe_tag(path: str):
+    """可执行文件里 /rustc/<提交哈希>/ 路径的 9 位短哈希。"""
+    g = _search_file(path, EXE_TAG_RE)
+    return g[0] if g else None
+
+
+def fp_rustc(unit_fp: str) -> set[int]:
+    """指纹目录下各 *.json 记的 rustc 版本哈希集合（空 = 没有 JSON 或都没记）。"""
+    vals: set[int] = set()
+    try:
+        with os.scandir(unit_fp) as it:
+            for e in it:
+                if not (e.is_file() and e.name.endswith(".json")):
+                    continue
+                try:
+                    with open(e.path, "rb") as f:
+                        m = FP_RUSTC_RE.search(f.read(8192))
+                except OSError:
+                    continue
+                if m:
+                    vals.add(int(m.group(1)))
+    except OSError:
+        pass
+    return vals
+
+
+def _dirs_by_hash(parent: str) -> dict[str, str]:
+    """<crate>-<hash> 形式的子目录 → {hash: 路径}。"""
+    out: dict[str, str] = {}
+    try:
+        with os.scandir(parent) as it:
+            for e in it:
+                m = UNIT_RE.match(e.name) if e.is_dir(follow_symlinks=False) else None
+                if m:
+                    out[m.group(2)] = e.path
+    except OSError:
+        pass
+    return out
+
+
+def scan_toolchain_orphans(cl: Cleaner, target_dir: str, min_age_min: float) -> None:
+    """H：换工具链后永远失配的单元——deps 全家 + .fingerprint/<unit>/ + build/<unit>/。"""
+    active = active_rustc()
+    if active is None:
+        print("  ! 取不到当前 rustc 版本（rustc -vV 失败），跳过换工具链孤儿")
+        return
+    fresh = time.time() - min_age_min * 60
+
+    def files_by_hash(deps: str) -> dict[str, list[str]]:
+        groups: dict[str, list[str]] = defaultdict(list)
+        for name in os.listdir(deps):
+            m = FAMILY_RE.match(name)
+            if m:
+                groups[m.group(3)].append(os.path.join(deps, name))
+        return groups
+
+    layout: dict[str, dict] = {}
+    lib_orphan: dict[str, set[str]] = {}
+    cur_u64: set[int] = set()          # 当前工具链在指纹里的哈希（两个 profile 共用）
+    # 第一遍：rlib/rmeta 按内嵌版本串分类；内嵌串 == 当前 rustc 的单元，其指纹哈希就是当前值
+    for prof in PROFILES:
+        deps = os.path.join(target_dir, prof, "deps")
+        if not os.path.isdir(deps):
+            continue
+        fp = os.path.join(target_dir, prof, ".fingerprint")
+        layout[prof] = {"files": files_by_hash(deps), "fp": _dirs_by_hash(fp),
+                        "build": _dirs_by_hash(os.path.join(target_dir, prof, "build"))}
+        dead: set[str] = set()
+        for h, paths in layout[prof]["files"].items():
+            libs = [p for p in paths if p.endswith((".rlib", ".rmeta"))]
+            exes = [p for p in paths if p.endswith(".exe")]
+            probe = libs or exes
+            if not probe or max(mtime(p) for p in probe) >= fresh:
+                continue                     # 年龄阀：刚被写过的不碰
+            # 先看 rlib/rmeta 的版本串；没有库只有 exe（测试/探针二进制的遗留）看 exe 里的路径
+            tag = next((t for t in map(lib_tag, libs) if t), None)
+            if tag is not None:
+                is_cur = tag == active
+            else:
+                tag = next((t for t in map(exe_tag, exes) if t), None)
+                if tag is None:
+                    continue
+                is_cur = tag == active[1]
+            if is_cur:
+                vals = fp_rustc(layout[prof]["fp"].get(h, ""))
+                if len(vals) == 1:
+                    cur_u64 |= vals
+            else:
+                dead.add(h)
+        lib_orphan[prof] = dead
+    if len(cur_u64) > 1:
+        print(f"  ! 当前 rustc {active[0]} 的单元在指纹里对应多个哈希 {sorted(cur_u64)}，"
+              f"指纹判据作废，只按 rlib 内嵌版本串判")
+        cur_u64 = set()
+    elif not cur_u64:
+        print("  ! 没找到当前 rustc 编出的 rlib，指纹判据不可用，只按 rlib 内嵌版本串判")
+
+    why = f"换工具链孤儿（当前 rustc {active[0]}）"
+    undecided = 0
+    for prof, lay in layout.items():
+        orphans = set(lib_orphan[prof])
+        # 指纹哈希不是当前值的单元 = 铁定死（含 exe / build-script / run 等没有 rlib 的单元）
+        for h, fp_dir in lay["fp"].items():
+            vals = fp_rustc(fp_dir)
+            if cur_u64 and vals and not (vals & cur_u64):
+                orphans.add(h)
+        for h in sorted(orphans):
+            paths = lay["files"].get(h, [])
+            extra = [d for d in (lay["fp"].get(h), lay["build"].get(h)) if d]
+            if any(mtime(p) >= fresh for p in paths) or any(fresh_mtime(d, 2) >= fresh for d in extra):
+                continue                     # 年龄阀：这一单元刚被写过，整组不动
+            for p in paths + extra:
+                cl.plan(p, f"{prof}/{why}")
+        # 没有指纹的 build 目录：按 build-script exe 里的 rustc 路径判
+        for h, bdir in lay["build"].items():
+            if h in orphans or h in lay["fp"]:
+                continue
+            tag = None
+            try:
+                with os.scandir(bdir) as it:
+                    for f in it:
+                        if f.is_file() and SCRIPT_EXE_RE.match(f.name):
+                            tag = exe_tag(f.path)
+                            break
+            except OSError:
+                pass
+            if tag is None:
+                undecided += 1
+            elif tag != active[1] and fresh_mtime(bdir, 2) < fresh:
+                cl.plan(bdir, f"{prof}/{why}")
+    if undecided:
+        print(f"  ! {undecided} 个 build 目录既无指纹也读不到 rustc 版本，未动")
+
+
 # ---------------------------------------------------------------- C：tmp
 
 def tmp_keep(name: str) -> bool:
@@ -408,6 +610,10 @@ def main() -> int:
                     help="连过期的 rlib/rmeta/lib/dll/exp 也清（下次构建可能重编几个 crate）")
     ap.add_argument("--keep-libs", type=int, default=2,
                     help="--aggressive 下每个 crate 保留几份中间产物，默认 2")
+    ap.add_argument("--no-orphans", action="store_true",
+                    help="跳过换工具链孤儿（H：指纹里 rustc 版本 ≠ 当前工具链的单元）")
+    ap.add_argument("--orphan-min-age-min", type=float, default=10.0,
+                    help="H：单元最近 N 分钟内被写过就不动，默认 10")
     ap.add_argument("--trash", action="store_true",
                     help="tmp 部分走回收站（同盘仍占空间，需清空回收站才返还）")
     args = ap.parse_args()
@@ -435,6 +641,8 @@ def main() -> int:
         dist_cl = Cleaner(args.apply, log)
 
         if do_target:
+            if not args.no_orphans:
+                scan_toolchain_orphans(target_cl, TARGET, args.orphan_min_age_min)
             scan_target(target_cl, TARGET, args.min_age_days,
                         args.aggressive, args.keep_libs)
             if not args.no_stray:
