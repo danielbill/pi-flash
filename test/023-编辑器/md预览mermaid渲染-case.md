@@ -77,8 +77,8 @@ Zed 的实现（`crates/markdown/src/mermaid.rs`，渲染器自研 `merman`）�
 1. **根因 = mermaid-rs-renderer 子图布局能力不行**。探针把它出的
    SVG 用 Chrome headless 截图确认布局本身稀烂（且渲染 6.5s）。换 Zed
    同款 merman 0.8.0-alpha.5：同图 0.28s，与 Zed 同结构。
-2. **merman 钉法**：要 rustc 1.95（`rustup toolchain install 1.95.0
-   --profile minimal`，用 `cargo +1.95.0`）；子 crate merman-core/
+2. **merman 钉法**：要 rustc 1.95（仓库根 rust-toolchain.toml 钉
+   1.95.0，进仓库自动切）；子 crate merman-core/
    merman-render 必须同钉 `=0.8.0-alpha.5`（否则 cargo 解析到 0.8.0
    正式版，API 不匹配）。
 3. **渲染配方**（Zed render.rs 同款）：HeadlessRenderer + resvg_safe
@@ -114,8 +114,8 @@ Zed 的实现（`crates/markdown/src/mermaid.rs`，渲染器自研 `merman`）�
 
 ## 四、自动化回归
 
-`cargo +1.95.0 test -p app --bin pi-flash editor::markdown::render::mermaid`
-（merman 要 rustc 1.95）：
+`cargo test -p app --bin pi-flash editor::markdown::render::mermaid`
+（仓库 rust-toolchain.toml 已钉 1.95）：
 
 - `pipeline_renders_small_flowchart` / `render_svg_applies_accents_and_theme`
   （pf-accent-N 类 + CSS 注入 + 无 foreignObject，端到端）/ 

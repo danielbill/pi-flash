@@ -545,8 +545,8 @@ TextView、**id 必须逐段唯一**（`{id}#m{ix}`，use_keyed_state 按全局 
   **merman 0.8.0-alpha.5**（Zed crates/mermaid_render 钉同版）：同一张
   图布局 0.28s，natural 1866×1581，与 Zed 同结构（5 子图各归其位）。
 - **merman 依赖钉法**（三个坑）：(a) 要 **rustc 1.95**（本机默认 1.90，
-  `rustup toolchain install 1.95.0 --profile minimal` 后 `cargo +1.95.0`，
-  仓库无 rust-toolchain.toml，不动他人默认链）；(b) 子 crate **
+  仓库根 `rust-toolchain.toml` 钉 1.95.0 minimal——进仓库自动切，
+  不动全局默认链；其他项目不受影响）；(b) 子 crate **
   merman-core / merman-render 必须同钉 `=0.8.0-alpha.5`**——cargo 把
   `^0.8.0-alpha.5` 解析到 0.8.0 正式版，报 E0432 unresolved imports
   （`ClassComplexity`/`VendoredFontMetricsTextMeasurer`）+ E0599

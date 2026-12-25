@@ -6,7 +6,7 @@
 
 ```bash
 cd vendor/pi && npm ci && cd ../..              # 首次；node_modules 不入库
-cargo run -p app                                # 运行（bin: pi-flash）
+cargo run -p app                                # 运行（bin: pi-flash；仓库钉 rustc 1.95）
 cargo test -p pi-link                           # 协议/路径测试都在 pi-link（deep_tree 用例自抬 32MB 栈，无需配 env）
 ```
 
