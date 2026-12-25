@@ -68,8 +68,36 @@ Zed 的实现（`crates/markdown/src/mermaid.rs`，渲染器自研 `merman`）�
    zoom.to_bits()+DPI 桶；未命中时 MermaidView.last 旧位图按新尺寸继续
    显示（Zed fallback），后台完成再换装。
 
+## 二点七五、六期：换 merman（布局对齐 Zed）+ 图体双向滚动
+
+用户用真实大图（architecture.md，flowchart TB 5 subgraph）对比 Zed：
+①预览没滚动条；②「不是颜色问题，是排列问题」——子图互压、节点飘出
+框外、标题消失。
+
+1. **根因 = mermaid-rs-renderer 子图布局能力不行**。探针把它出的
+   SVG 用 Chrome headless 截图确认布局本身稀烂（且渲染 6.5s）。换 Zed
+   同款 merman 0.8.0-alpha.5：同图 0.28s，与 Zed 同结构。
+2. **merman 钉法**：要 rustc 1.95（`rustup toolchain install 1.95.0
+   --profile minimal`，用 `cargo +1.95.0`）；子 crate merman-core/
+   merman-render 必须同钉 `=0.8.0-alpha.5`（否则 cargo 解析到 0.8.0
+   正式版，API 不匹配）。
+3. **渲染配方**（Zed render.rs 同款）：HeadlessRenderer + resvg_safe
+   管线 + strip_existing_important → PF 后处理四道（strip_foreignobject
+   → element_fixup → accent 上色 → inject_css，`mermaid_post/`，Zed
+   postprocess 忠实移植拆 4 文件）。
+4. **accent 上色替代哨兵色**：按节点出现顺序打 `pf-accent-N` 类 + 注入
+   CSS；哨兵方案整套删除。
+5. **陷阱**：bg_subtle 是 8 位 RRGGBBAA，当实色传给 merman 会变深棕 →
+   子图黑底；cluster/tertiary/activation 背景一律用 bg_panel。
+   `json!` 58 对键值超递归上限 128，切两个 merge。
+6. **预览滚动条**：图体 `.max_h(720).overflow_scroll()` 双向滚动（原
+   `overflow_x_scroll + restrict_scroll_to_axis` 只横不纵）。
+
 ## 三、验收清单
 
+0. **（六期）**多 subgraph 大图（如 architecture.md）：子图各归其位、
+   节点全在框内、子图标题可见、子图淡底——与 Zed 同结构；首开 ≤1s。
+   图高 > 720px 时图内出纵向滚动条（横向滚动条照旧）。
 1. 大图（如 40+ 节点 flowchart）：按自然尺寸显示、文字清晰不缩瘪；
    宽出容器出横向滚动条，可拖拽/滚轮横移。
 2. 图区域内纵向滚轮滚动页面（不被图劫持）；Ctrl+滚轮放大/缩小，
@@ -86,12 +114,14 @@ Zed 的实现（`crates/markdown/src/mermaid.rs`，渲染器自研 `merman`）�
 
 ## 四、自动化回归
 
-`cargo test -p app --bin pi-flash editor::markdown::render::mermaid`：
+`cargo +1.95.0 test -p app --bin pi-flash editor::markdown::render::mermaid`
+（merman 要 rustc 1.95）：
 
-- `pipeline_renders_small_flowchart` / `pipeline_colorizes_nodes`（哨兵→
-  色板，端到端真实渲染）/ `pipeline_invalid_syntax_is_none`
-- `colorize_cycles_fill_and_stroke_pairs` /
-  `colorize_near_sentinel_derived_variants` / `colorize_resets_pair_across_tags`
+- `pipeline_renders_small_flowchart` / `render_svg_applies_accents_and_theme`
+  （pf-accent-N 类 + CSS 注入 + 无 foreignObject，端到端）/ 
+  `render_svg_invalid_syntax_is_none`；`probe_arch_svg`（#[ignore] 探针，
+  真实大图出 SVG 落 tmp/，Chrome 看布局）
+- ~~`pipeline_colorizes_nodes` / `colorize_*` 三例~~（六期哨兵方案已删）
 - `natural_size_prefers_viewbox` / `natural_size_falls_back_to_width_height`
 - `rescale_zoom_one_is_identity` / `rescale_rewrites_root_width_height_only`
   （viewBox / markerWidth / body 不被误改）

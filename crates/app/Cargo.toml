@@ -49,6 +49,16 @@ ratex-render = { version = "0.1.14", features = ["embed-fonts"] }
 lru = "0.18.5"
 ratex-types = "0.1.14"
 mermaid-rs-renderer = { version = "0.3.1", default-features = false }
+# mermaid 渲染（ks7w 六期，Zed mermaid_render 同款）：merman 0.8 与 Zed 钉同版，
+# layout-cytoscape + svg；子图布局/主题变量体系与 Zed 一致。要求 rustc 1.95
+merman = { version = "=0.8.0-alpha.5", default-features = false, features = [
+    "layout-cytoscape",
+    "svg",
+] }
+# alpha 版的子 crate 必须同钉：cargo 会把 ^0.8.0-alpha.5 解析到 0.8.0 正式版，与 alpha.5 API 不匹配
+merman-core = "=0.8.0-alpha.5"
+merman-render = "=0.8.0-alpha.5"
+quick-xml = "0.41"
 # canonicalize 去除 Windows \\?\ verbatim 前缀（std 版必带，会漏进技能路径显示；Zed 同款）
 dunce = "1"
 # 项目搜索（083）：内容正则（Zed search.rs 用 fancy_regex，本项目只需

@@ -532,6 +532,56 @@ TextView、**id 必须逐段唯一**（`{id}#m{ix}`，use_keyed_state 按全局 
   (d) window 句柄从 render 闭包取：`window.window_handle()` →
   `AnyWindowHandle::update(cx, |_, window, cx|..)`。
 
+## mermaid 换 merman：布局对齐 Zed + 图体双向滚动（ks7w 六期，2026-12-25）
+
+用户用 D:/github/dsh-go-command-docs 的 architecture.md（flowchart TB，
+5 个 subgraph）对比 Zed 截图：①预览没滚动条（源码视图有）；②「不是
+颜色问题，是排列问题，我们的绘制乱七八糟」——子图互压、节点飘出
+框外、子图标题消失。
+
+- **根因 = mermaid-rs-renderer 0.3.1 的子图布局能力不行**。探针
+  （`probe_arch_svg -- --ignored`）把它出的 SVG 用 Chrome headless 截图
+  复现：布局本身稀烂，不是上色问题；且渲染 6.5s。换 Zed 同款
+  **merman 0.8.0-alpha.5**（Zed crates/mermaid_render 钉同版）：同一张
+  图布局 0.28s，natural 1866×1581，与 Zed 同结构（5 子图各归其位）。
+- **merman 依赖钉法**（三个坑）：(a) 要 **rustc 1.95**（本机默认 1.90，
+  `rustup toolchain install 1.95.0 --profile minimal` 后 `cargo +1.95.0`，
+  仓库无 rust-toolchain.toml，不动他人默认链）；(b) 子 crate **
+  merman-core / merman-render 必须同钉 `=0.8.0-alpha.5`**——cargo 把
+  `^0.8.0-alpha.5` 解析到 0.8.0 正式版，报 E0432 unresolved imports
+  （`ClassComplexity`/`VendoredFontMetricsTextMeasurer`）+ E0599
+  `TextMeasurementPolicy::parity`；(c) `features = ["layout-cytoscape",
+  "svg"]`，`default-features = false`。mermaid-rs-renderer 依赖暂留
+  （未删，防他人分支引用）。
+- **渲染配方**（`render_svg`，Zed render.rs 同款）：
+  `HeadlessRenderer::new().with_site_config(config).with_vendored_text_measurer()`
+  + `SvgPipeline::resvg_safe().with_postprocessor(
+  CssOverridePostprocessor::strip_existing_important())` →
+  `render_svg_with_pipeline_sync`。resvg-safe 把 foreignObject 换成原生
+  text、剥不支持 CSS、清非法属性；strip_important 让我们的主题 CSS
+  赢。然后 `render/mermaid_post.rs` + `mermaid_post/{strip_foreignobject,
+  accent,inject_css}.rs` 四道后处理（Zed postprocess 忠实移植，按 Zed
+  原始边界拆 4 文件，单文件 ≤1000 行红线）：strip_foreignobject →
+  element_fixup → accent 上色 → inject_css。
+- **accent 上色替代哨兵色**：merman 没有哨兵 fallback 行为，哨兵方案
+  整套删除（SENT_FILL/NODE_FILLS/colorize_svg）。Zed 做法：按节点出现
+  顺序给 `<g class="node">` 打 `pf-accent-N` 类，节点标签按位置归
+  节点（`NodeTracker` 中心±半高），`<style>` 注入 N 套 fill/stroke；
+  fill 是 accent 底色与背景 15% 混的淡色。
+- **陷阱：bg_subtle 是 8 位 RRGGBBAA**（`0x241c140a` = 黑 4% 透明），
+  当实色 RGB 传给 merman 会变成深棕 `#241c14` → 子图黑底 + 标题被吞。
+  merman 的 cluster/tertiary/activation 背景一律用 `bg_panel`。
+- **陷阱：`serde_json::json!` 默认递归上限 128**，`merman_config` 58 对
+  键值超限——切两个 `json!` 再 merge（模块级 `#![recursion_limit]`
+  无效，只能 crate 根设）。quick-xml 0.41 没有
+  `Error::UnexpectedToken`，UTF-8 错误用 `Error::Encoding(e.into())`。
+- **预览滚动条**：图体容器改 `.max_h(px(720)).overflow_scroll().
+  track_scroll(..)`（原 `overflow_x_scroll + restrict_scroll_to_axis`
+  只横不纵，图高出视口无纵向滚动条），超高图在图内双向滚动。
+- **委派教训**：Zed postprocess 2000+ 行机械移植，模型直接 write 会混进
+  垃圾 token（试了 3 次都废），改 subagent 带详细规则一次过；长 heredoc
+  在本 shell 会被截断，大段追加用 edit/write 整文件。
+
 ## group/group_hover 必须两元素分离（自引用永不显影，2026-11-22）
 
 `.group(x)` 与 `.group_hover(x, …)` 挂**同一个 div** 上永远不生效：paint 期
