@@ -551,8 +551,10 @@ TextView、**id 必须逐段唯一**（`{id}#m{ix}`，use_keyed_state 按全局 
   `^0.8.0-alpha.5` 解析到 0.8.0 正式版，报 E0432 unresolved imports
   （`ClassComplexity`/`VendoredFontMetricsTextMeasurer`）+ E0599
   `TextMeasurementPolicy::parity`；(c) `features = ["layout-cytoscape",
-  "svg"]`，`default-features = false`。mermaid-rs-renderer 依赖暂留
-  （未删，防他人分支引用）。
+  "svg"]`，`default-features = false`。旧渲染库 mermaid-rs-renderer 依赖
+  2026-12-25 已移除（换库后源码零引用、不进 exe，只是白编译；此前暂留是
+  防他人分支引用——查过各本地分支，引用都只在已被重写的 mermaid.rs 里，
+  合回 main 即消失；仍带旧引用的分支 rebase 后自行改用 merman）。
 - **渲染配方**（`render_svg`，Zed render.rs 同款）：
   `HeadlessRenderer::new().with_site_config(config).with_vendored_text_measurer()`
   + `SvgPipeline::resvg_safe().with_postprocessor(

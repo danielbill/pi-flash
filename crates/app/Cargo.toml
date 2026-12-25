@@ -48,7 +48,6 @@ ratex-layout = "0.1.14"
 ratex-render = { version = "0.1.14", features = ["embed-fonts"] }
 lru = "0.18.5"
 ratex-types = "0.1.14"
-mermaid-rs-renderer = { version = "0.3.1", default-features = false }
 # mermaid 渲染（ks7w 六期，Zed mermaid_render 同款）：merman 0.8 与 Zed 钉同版，
 # layout-cytoscape + svg；子图布局/主题变量体系与 Zed 一致。要求 rustc 1.95
 merman = { version = "=0.8.0-alpha.5", default-features = false, features = [
