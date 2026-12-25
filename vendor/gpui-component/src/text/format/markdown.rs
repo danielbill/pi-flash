@@ -216,6 +216,16 @@ fn parse_paragraph(paragraph: &mut Paragraph, node: &mdast::Node, cx: &mut NodeC
                 },
             )]));
         }
+        Node::Break(_) => {
+            // pi-flash patch: 硬换行（行尾 `\` 或两个空格 → mdast Break）
+            // 此前落入 _ 分支被整段丢弃——段内折行全被拼成一行（PF doc
+            // 预览 runs_to_md 把段内 \n 一律序列化成硬换行，CHANGELOG
+            // 「0、…；1、…」条目全部连排即此因）。与下方 <br> 的 Html
+            // 分支同型：把 \n 并入段落文本，shape_text 按 \n 分行显示，
+            // 划选拷贝同步带上换行。
+            text = "\n".to_owned();
+            paragraph.push(InlineNode::new(&text));
+        }
         _ => {
             if cfg!(debug_assertions) {
                 tracing::warn!("unsupported inline node: {:#?}", node);
@@ -401,5 +411,58 @@ fn ast_to_node(
             }
             node::Node::Unknown
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// pi-flash patch 回归测试
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod pf_break_tests {
+    use super::*;
+
+    // 硬换行（行尾 `\`，runs_to_md 把段内 \n 一律序列化成这种）此前在
+    // parse_paragraph 落入 _ 分支被丢弃，段内折行全拼成一行。补 Break
+    // 分支后，\n 必须并入段落文本（shape_text 按 \n 分行显示，拷贝同步）。
+    #[test]
+    fn hard_break_kept_in_paragraph_text() {
+        let style = TextViewStyle::default();
+        let mut cx = NodeContext {
+            link_refs: Default::default(),
+            style,
+        };
+        let highlight = HighlightTheme::default_light();
+        let node = parse("行一\\\n行二", &TextViewStyle::default(), &mut cx, &highlight)
+            .expect("parse markdown");
+        let node::Node::Root { children } = node else {
+            panic!("expected root");
+        };
+        let node::Node::Paragraph(paragraph) = children.into_iter().next().unwrap() else {
+            panic!("expected paragraph");
+        };
+        let joined: String = paragraph.children.iter().map(|c| c.text.as_str()).collect();
+        assert_eq!(joined, "行一\n行二");
+    }
+
+    // 行尾双空格硬换行同路径（CommonMark 另一种硬换行写法）。
+    #[test]
+    fn trailing_spaces_hard_break_kept() {
+        let style = TextViewStyle::default();
+        let mut cx = NodeContext {
+            link_refs: Default::default(),
+            style,
+        };
+        let highlight = HighlightTheme::default_light();
+        let node = parse("行一  \n行二", &TextViewStyle::default(), &mut cx, &highlight)
+            .expect("parse markdown");
+        let node::Node::Root { children } = node else {
+            panic!("expected root");
+        };
+        let node::Node::Paragraph(paragraph) = children.into_iter().next().unwrap() else {
+            panic!("expected paragraph");
+        };
+        let joined: String = paragraph.children.iter().map(|c| c.text.as_str()).collect();
+        assert_eq!(joined, "行一\n行二");
     }
 }
