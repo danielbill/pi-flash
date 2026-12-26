@@ -1,5 +1,8 @@
 //! Locating the bundled runaway-guard extension (`extensions/pf-runaway-guard`).
 //!
+//! 定位：Agent 输出类问题的唯一护栏插件——以后所有「拦截 Agent 输出出错」的
+//! 能力都写在这个扩展里，不另起新插件（规则出口 = `src/index.ts`）。
+//!
 //! 背景（pi-flash-42wm）：glm-5.3-flash 两次在工具参数流里退化成空白复读
 //! （2026-12-21 bash 780KB/6min 人工停；2026-12-26 edit 1MB/25min），整条
 //! 链路无一处能掐断——antiloop 只在回合边界生效、只防"反复调同一工具"；
