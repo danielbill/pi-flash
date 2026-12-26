@@ -1,7 +1,7 @@
 {
 	"name": "pf-runaway-guard",
 	"version": "0.1.0",
-	"description": "Runaway guard for Pi: cut a tool-call argument stream that degenerated into whitespace / size runaway, tell the model, let it retry.",
+	"description": "Agent output guardrails for Pi: host + rules that cut a bad output stream (runaway whitespace / oversized tool-call args), tell the model, let it retry.",
 	"type": "module",
 	"main": "src/index.ts",
 	"exports": {

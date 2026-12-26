@@ -1,4 +1,8 @@
-//! Locating the bundled runaway-guard extension (`extensions/pf-runaway-guard`).
+//! Locating the bundled pf-runaway-guard extension (`extensions/pf-runaway-guard`).
+//!
+//! 插件定位：PF 的 **Agent 输出护栏**（宿主统一管拾断→通知→告知模型重做，
+//! 规则清单在 `src/rules.ts` 的 `DEFAULT_RULES`，以后输出类错误都加在那里；
+//! 目前第一条规则是工具参数流失控）。
 //!
 //! 背景（pi-flash-42wm）：glm-5.3-flash 两次在工具参数流里退化成空白复读
 //! （2026-12-21 bash 780KB/6min 人工停；2026-12-26 edit 1MB/25min），整条

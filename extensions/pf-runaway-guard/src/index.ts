@@ -1,7 +1,14 @@
 /**
- * pf-runaway-guard —— 工具参数流失控刹车。
+ * pf-runaway-guard —— Agent 输出护栏（宿主）。
  *
- * ## 为什么需要
+ * ## 定位
+ *
+ * 不只是"空白复读刹车"：这是 PF 的 Agent 输出护栏插件，宿主统一负责
+ * 「逐 delta 采样 → 规则命中 → ctx.abort → 通知 → agent_settled 告知模型
+ * 重做（有上限）」。以后 Agent 输出时的各类错误（乱码、重复调用、越界…）
+ * 都写成一条 GuardRule 加进 `src/rules.ts` 的 DEFAULT_RULES。
+ *
+ * ## 为什么需要（第一条规则：参数流失控）
  *
  * 模型（两次都是 glm-5.3-flash）在工具参数流里退化成空白复读：一次 bash
  * `    \n` 13 万遍（6 分钟人工停），一次 edit 裸换行 98 万遍（25 分钟）。
@@ -11,8 +18,8 @@
  *
  * ## 怎么做（与 antiloop 同构：掐断 → 告知模型 → 让它重试）
  *
- * 1. `message_update` 逐 delta 累计（按 contentIndex），`verdict` 命中即
- *    `ctx.abort()`——流被掐，pi 把这条 assistant 消息标 aborted 落盘。
+ * 1. `message_update` 逐 delta 累计（按 contentIndex），依次问规则；命中
+ *    即 `ctx.abort()`——流被掐，pi 把这条 assistant 消息标 aborted 落盘。
  * 2. `agent_settled`（abort 后仍会触发，此时 agent 空闲）：若是本扩展掐的，
  *    `pi.sendUserMessage()` 告知模型"上一个调用失控，请重做"，起下一轮。
  *    pi 构建 provider 请求时**整条跳过 aborted 消息**（transformMessages），
@@ -23,18 +30,20 @@
  *
  * ## 不做什么
  *
- * 不调采样参数、不改提示词、不按模型分档——刹车只对已经坏掉的输出
+ * 不调采样参数、不改提示词、不按模型分档——护栏只对已经坏掉的输出
  * 动手，对不坏的模型零影响（2026-12-26 用户拍板：工具固定、模型会进化，
  * 不能把针对某个模型的提示固化下来）。
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { DEFAULT_THRESHOLDS, createTracker, feed, fmtBytes, verdict, type Tracker, type Verdict } from "./detect.ts";
+import { DEFAULT_THRESHOLDS, createTracker, feed, type Tracker } from "./detect.ts";
+import type { GuardHit, GuardRule, GuardSample } from "./rule.ts";
+import { DEFAULT_RULES } from "./rules.ts";
 
 const TAG = "runaway-guard";
 
 interface Pending {
-	readonly what: Verdict;
+	readonly hit: GuardHit;
 	readonly toolName: string;
 }
 
@@ -51,13 +60,9 @@ interface State {
 
 /** 给模型的重试消息：只陈述事实，不给建议（不固化针对模型的提示）。 */
 export function retryMessage(p: Pending, attempt: number, maxRetries: number): string {
-	const what =
-		p.what.kind === "whitespace"
-			? `累计 ${fmtBytes(p.what.bytes)}，最近一段空白占比 ${Math.round(p.what.tailWsRatio * 100)}%`
-			: `累计 ${fmtBytes(p.what.bytes)}`;
 	const tool = p.toolName ? `（${p.toolName}）` : "";
 	return (
-		`[${TAG}] 上一个工具调用${tool}的参数输出失控：${what}，已被自动中止。\n` +
+		`[${TAG}] 上一个工具调用${tool}的参数输出失控：${p.hit.detail}，已被自动中止。\n` +
 		`请重新执行这一步。` +
 		(attempt < maxRetries ? `（第 ${attempt}/${maxRetries} 次重试）` : `（第 ${attempt}/${maxRetries} 次重试，再失控将停止）`)
 	);
@@ -65,11 +70,10 @@ export function retryMessage(p: Pending, attempt: number, maxRetries: number): s
 
 /** 给人的通知文案。 */
 export function notifyText(p: Pending): string {
-	const what = p.what.kind === "whitespace" ? "空白复读" : "超限";
-	return `${TAG}: 已中止——${p.toolName || "工具调用"} 参数${what}，累计 ${fmtBytes(p.what.bytes)}`;
+	return `${TAG}: 已中止——${p.toolName || "工具调用"} 参数${p.hit.label}，${p.hit.detail}`;
 }
 
-export default function pfRunawayGuard(pi: ExtensionAPI): void {
+export default function pfRunawayGuard(pi: ExtensionAPI, rules: readonly GuardRule[] = DEFAULT_RULES): void {
 	const cfg = DEFAULT_THRESHOLDS;
 	const st: State = { perCall: new Map(), pending: null, retries: 0, cut: false };
 
@@ -89,11 +93,16 @@ export default function pfRunawayGuard(pi: ExtensionAPI): void {
 			st.perCall.set(ev.contentIndex, t);
 		}
 		feed(t, ev.delta, cfg.tailWindow);
-		const v = verdict(t, cfg);
-		if (!v) return;
-		st.cut = true;
 		const toolName = ev.partial?.content?.[ev.contentIndex]?.name ?? "";
-		st.pending = { what: v, toolName };
+		const sample: GuardSample = { contentIndex: ev.contentIndex, toolName, bytes: t.bytes, tail: t.tail, delta: ev.delta };
+		let hit: GuardHit | null = null;
+		for (const rule of rules) {
+			hit = rule.check(sample);
+			if (hit) break;
+		}
+		if (!hit) return;
+		st.cut = true;
+		st.pending = { hit, toolName };
 		try {
 			ctx.abort();
 		} catch {
