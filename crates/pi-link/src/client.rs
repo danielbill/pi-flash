@@ -159,6 +159,11 @@ pub fn host_mount_extensions(
     if let Some(ext) = crate::taskrunner::mount_target(mount_taskrunner) {
         out.push(ext);
     }
+    // 42wm：失控刹车——保险丝而非功能，没有设置页开关，只看开发旗标；
+    // 放在 taskrunner 之后，两条 spawn 路径（solo / 池化）自动都挂上。
+    if let Some(ext) = crate::runaway_guard::mount_target() {
+        out.push(ext);
+    }
     out
 }
 

@@ -42,6 +42,7 @@ pub mod protocol;
 pub mod recents;
 pub mod register_to_sys;
 pub mod registry;
+pub mod runaway_guard;
 pub mod service_ext;
 pub mod session_ext;
 pub mod session_names;

@@ -28,6 +28,7 @@ pub const KNOWN: &[&str] = &[
     "session_auto_clean",
     "multiplex_pool",
     "pool_prewarm",
+    "runaway_guard",
 ];
 
 /// 键默认值（044-0 拍板 subagents 默认开——发布包子代理可见；046 任务管理
@@ -50,12 +51,15 @@ pub(crate) fn default_for(key: &str) -> bool {
         || key == "taskrunner"
         || key == "multiplex_pool"
         || key == "pool_prewarm"
+        // 42wm：失控刹车只对已坏掉的输出动手，对正常模型零影响——保险丝没有
+        // 默认关的道理。
+        || key == "runaway_guard"
         || (key == "session_auto_clean" && !cfg!(debug_assertions))
 }
 
 /// 某模块旗标是否开启：env 覆盖 > dev-flags.json 键值 > 默认值（subagents /
-/// auto_tasks / taskrunner / multiplex_pool 开；session_auto_clean 按档位——
-/// release 开 / debug 关）。
+/// auto_tasks / taskrunner / multiplex_pool / runaway_guard 开；session_auto_clean
+/// 按档位——release 开 / debug 关）。
 pub fn enabled(key: &str) -> bool {
     let env_name = format!("PI_FLASH_{}", key.to_uppercase());
     if let Ok(flag) = std::env::var(&env_name) {
@@ -153,6 +157,7 @@ mod tests {
         assert!(from_file("subagents"));
         assert!(from_file("auto_tasks"));
         assert!(from_file("taskrunner"));
+        assert!(from_file("runaway_guard"), "42wm 失控刹车默认开");
         assert!(!from_file("pi_native_market"));
         assert_eq!(
             from_file("session_auto_clean"),
@@ -163,6 +168,7 @@ mod tests {
         assert!(empty.contains("subagents=on"), "{empty}");
         assert!(empty.contains("auto_tasks=on"), "{empty}");
         assert!(empty.contains("taskrunner=on"), "{empty}");
+        assert!(empty.contains("runaway_guard=on"), "{empty}");
         assert!(empty.contains("pi_native_market=off"), "{empty}");
         // true（注释与尾逗号都认）/ false / 缺键 = 默认；未知键进 summary 提示
         let path = crate::paths::dev_flags_file().unwrap();

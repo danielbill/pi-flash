@@ -1,0 +1,22 @@
+{
+	"name": "pf-runaway-guard",
+	"version": "0.1.0",
+	"description": "Runaway guard for Pi: cut a tool-call argument stream that degenerated into whitespace / size runaway, tell the model, let it retry.",
+	"type": "module",
+	"main": "src/index.ts",
+	"exports": {
+		".": "./src/index.ts"
+	},
+	"files": [
+		"src"
+	],
+	"scripts": {
+		"test": "node --test test/*.test.ts"
+	},
+	"peerDependencies": {
+		"@earendil-works/pi-coding-agent": "*"
+	},
+	"engines": {
+		"node": ">=22.19.0"
+	}
+}

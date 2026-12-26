@@ -3,6 +3,43 @@
 use super::subagent::render_subagent_card;
 use super::*;
 
+/// [perf] 哨兵门槛：流式工具参数累计到此字节数才记每帧耗时（42wm）。
+///
+/// 背景：2026-12-26 事故 1MB 参数流把 PF 拖到无响应。静态排查每帧路径——
+/// `notify_list` 限频 33ms、本函数 `args_partial` 时既不解析也不 hash 也不
+/// clone args、`classify_block` 对非 subagent 工具早退——找不到热点。找不到
+/// 就先立哨兵：`PI_FLASH_PERF=1` 下每帧打一行，下次再出事有数可查而不是
+/// 靶猜。参数低于门槛时零开销（一个 len 比较 + 空 String 不分配）。
+const PARTIAL_ARGS_PERF_FLOOR_BYTES: usize = 64 * 1024;
+
+/// RAII 计时：active 才起表，Drop 时经 [`crate::perf_span`] 输出（受
+/// `PI_FLASH_PERF` 门控）。覆盖本函数所有早退路径。
+struct PartialArgsPerf {
+    start: Option<std::time::Instant>,
+    label: String,
+}
+
+impl PartialArgsPerf {
+    fn new(active: bool, name: &str, args_len: usize) -> Self {
+        Self {
+            start: active.then(std::time::Instant::now),
+            label: if active {
+                format!("render_tool_card partial name={name} args={args_len}B")
+            } else {
+                String::new()
+            },
+        }
+    }
+}
+
+impl Drop for PartialArgsPerf {
+    fn drop(&mut self) {
+        if let Some(start) = self.start {
+            crate::perf_span(&self.label, start);
+        }
+    }
+}
+
 /// 「工作详情」组内的 pi-web ToolCallBlock 卡片（v56-2 c8/c9）。
 #[allow(clippy::too_many_arguments)]
 #[allow(clippy::too_many_arguments)]
@@ -25,6 +62,11 @@ pub(crate) fn render_tool_card(
     t: &theme::Theme,
 ) -> gpui::Div {
     let _ = images; // c11 渲染
+    let _perf = PartialArgsPerf::new(
+        args_partial && args.len() >= PARTIAL_ARGS_PERF_FLOOR_BYTES,
+        name,
+        args.len(),
+    );
     // 031-1：present_plan 审批弹窗专用工具——调用与结果都对用户隐藏
     // （结果文案是给模型的反馈「用户否决/批准」，用户视角的裁决 UI 是
     // 弹窗本身；真机反馈：不应看到工具返回行）。

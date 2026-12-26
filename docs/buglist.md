@@ -1568,3 +1568,39 @@
   cargo test 对齐 vendored gpui）。
 - 验收：cargo test wrap_map 10 例全绿 / cargo check -p app 绿；真机：搜索框
   打开状态下编辑 tools.ts 长行（含全角标点）不再崩（待用户复验）。
+
+## 模型工具参数流失控（空白复读）→ 25 分钟洪流把 PF 拖到无响应（2026-12-26 修，pi-flash-42wm，待真机验收）
+
+- 现象：观宏知微会话（glm-5.3-flash，长上下文）后台跑 `edit`，25.5 min 后 PF 无
+  响应。落盘：`stopReason: aborted`、`durationMs: 1528167`、`argumentsError:
+  Expected ':' after property name in JSON at position 1028759`、原始参数
+  1,028,760 B / 984,065 裸换行。有效内容仅 1,575 字——第一处 edit 写完多吐一个
+  引号，第二处该写键名时开始吐换行，再也停不下来。历史同款：12-21 同模型 bash
+  `    \n` ×130,065 = 780 KB，350 s 人工停。其余 argumentsError 都 <1 KB，是普通语法错。
+- 根因（模型侧）：flash 档小模型长上下文在 JSON 结构衔接处崩；空白是 JSON/bash
+  里唯一"写多少都合法"的字符，吐一个后上文自我强化爬不出来。
+- 根因（链路侧）：全链无刹车——zai 输出上限未触发；pi-antiloop 只在 turn_end
+  判"反复调同一工具"，单次调用写不完不防，steer 在 abort 后失效；PF 看门狗
+  `stall.rs` 只测静默 25 s / TTFT 45 s，洪流不算静默。
+- 排查中推翻的一条：一度怀疑 `classify_block` 对 1 MB 参数无缓存解析 + `tool_preview`
+  缓存 miss 是卡死主因。读码后不成立：`classify_block` 对非 subagent 工具早退
+  不解析；流式期 `args_partial` 既不走 `tool_preview` 也不 hash；`notify_list`
+  限频 33 ms；`on_message_update` 只 `push_str`。每帧路径对 1 MB 是干净的。
+  事故窗口 PF 日志已轮转，无法复核心跳节奏。
+- 修法（用户拍板：不在第一层调 penalty、不在第二层加提示词——工具固定、模型会进化，
+  不能把针对某模型的提示固化；只在第三层踩刹车）：新增 pi 扩展
+  `extensions/pf-runaway-guard`，`message_update` 逐 delta 按 contentIndex 累计，
+  累计 ≥16 KB 且最近 2,048 字符空白占比 ≥98%（或累计 ≥1 MB）即 `ctx.abort()` +
+  notify；`agent_settled(aborted)` 时 `sendUserMessage` 告知模型"参数输出失控，请
+  重做"（同 antiloop：掐断 → 告知 → 重试），连续 >2 次只停不重试；用户 Esc 不干预。
+  pi 发请求时整条跳过 aborted 消息，模型看不到垃圾，无需清上下文。
+- 接线：`crates/pi-link/src/runaway_guard.rs` 四步定位（env > exe 旁 > 上两级 >
+  vendor 反推），dev-flag `runaway_guard` 默认开（回滚 `PI_FLASH_RUNAWAY_GUARD=0`），
+  `client.rs host_mount_extensions` 追加（solo / 池化两条 spawn 自动都挂），
+  `scripts/release.sh SHIP_EXTS` 登记。`tool_card/tool.rs render_tool_card` 加
+  `[perf]` 哨兵：流式参数 ≥64 KB 时记每帧耗时（`PI_FLASH_PERF=1`），下次再出事
+  有数可查；低于门槛一个 len 比较零开销。
+- 验收：扩展 `node --test` 26 例全绿（含两次事故原文模式、中文 Markdown / 英文
+  代码不误伤、多 contentIndex 分账、Esc 不投递、超限只停）；`cargo test -p pi-link
+  --lib runaway dev_flags` 绿；`cargo check -p app` 绿。真机：待下次 flash 失控
+  实录验证"≤16 KB 即掐 + 自动重试"。
