@@ -2,6 +2,36 @@
 
 All notable changes to released versions live here; see `docs/CHANGELOG规范.md` for the format.
 
+## [0.11.1] - 2026-12-26
+
+Highlights of this update:
+Runaway brake on tool-argument streams (blank-line loops are cut off + auto-retry) + pi 1.12.0 kernel upgrade (bash timeout fix) + runaway notices follow the UI language + ext-ui diagnostic log rotation + type icons on run-log rows
+
+0. New runaway brake on tool-argument streams: when a model degenerates into repeating whitespace while writing tool arguments (1 MB / 25 minutes that left PF unresponsive, as recorded), it is now cut off at 1 KB and the model is told to redo the step — previously nothing in the whole chain could stop it;
+1. pi 1.11.0 → 1.12.0: RPC wire layer is byte-for-byte identical, zero changes; bash tool timeout accounting fixed (startup time now counts toward the deadline, so `sleep 0.2` under a slow start no longer fails with "exited with code 3 after 0 seconds"); semver security upgrade fixing a ReDoS;
+2. Runaway notices / retry messages follow the UI language (Simplified Chinese / Traditional Chinese / English) — previously they were still Chinese under the English UI;
+3. ext-ui diagnostic log rotation: 1 MiB cap per file, at most 2 files, so oversized legacy logs no longer grow without bound;
+4. Run-log rows gain a type icon before the task name (Agent=bot / Script=file-code), shared by the task page's log area and the system messages panel.
+
+### Install & Update
+
+```bash
+npm install -g pi-flash@latest   # same command for first install and updates
+pi-flash
+```
+
+Requires Node.js ≥ 22.19. Alternatively, download the zip portable build, unzip and double-click `pi-flash.exe`. Windows x64 only.
+
+### New
+- Runaway brake on tool-argument streams: a model writing tool arguments can degenerate into "whitespace repetition" (`\n\n\n…`, `    \n    \n…`) and run for tens of minutes until it drags the host down — recorded twice (glm-5.3-flash): bash arguments of 780 KB / 350 seconds stopped by hand, and edit arguments of 1 MB / 25 minutes that left PF unresponsive; and nothing in the chain could stop it (the model-side output cap never triggered, antiloop only guards "calling the same tool repeatedly" at turn boundaries, and PF's watchdog only detects silence, not floods). The new bundled extension `pf-runaway-guard` watches the argument stream delta by delta inside the pi process (it brakes whether or not the UI is frozen): once the accumulated size reaches ≥ 1 KB and the last 1,024 characters are ≥ 98% whitespace (or the accumulated size reaches the ≥ 1 MB hard cap), it aborts → automatically tells the model to redo the step (up to 2 retries; more than 2 consecutive runaways just stops and notifies you); a manual Esc is left alone; pi skips the aborted message entirely when sending requests, so the model never sees the junk and no context cleanup is needed. The rule looks only at objective byte counts: 1 KB of whitespace is over a thousand blank lines, which does not occur in normal arguments, and real Markdown / code stays far below 98% whitespace, so nothing legitimate is hit. The dev flag is on by default; roll back with `PI_FLASH_RUNAWAY_GUARD=0`. (11adad3e, 2737196b)
+
+### Bug fixes
+- Runaway notices / retry messages follow the UI language: PF had never passed the UI language to the pi process, so under the English UI the runaway-brake notice and the retry message to the model were still Chinese — PF now injects `PI_FLASH_LANG` (zh-CN / zh-TW / en, same source for both the solo and pooled spawn paths) when starting pi, and the extension's strings are extracted into a full three-language table in `messages.ts` (unknown language values fall back to zh-CN); takes effect for newly started processes after a language switch (same semantics as module toggles). (f7890b5d, 29f256cc)
+
+### Improvements
+- Kernel upgrade pi 1.11.0 → 1.12.0: bash tool timeout accounting fixed (upstream #11613: the clock now starts when `spawn()` returns, so startup setup time counts toward the deadline and `sleep 0.2` under a slow start no longer fails with "exited with code 3 after 0 seconds"); semver 7.8.5 → 7.8.6 fixes a ReDoS (GHSA-rfgr-cjwv-66j6, security upgrade); the model catalog adds Copilot's claude-opus-5.6 / claude-sonnet-5.6; the RPC wire layer is byte-for-byte identical to 1.11.0 (zero changes), with pi-link's 375 unit tests + 3 integration tests green and the full live probe set green. (87502c8c)
+- ext-ui diagnostic log rotation: `<PF data dir>/logs/ext-ui.log` was append-only and never rotated (76 MB / 42 MB single files on record) — now capped at 1 MiB per file with at most 2 files (`ext-ui.log` + `ext-ui.log.1`), rotating when full for a disk footprint of ≈ 2 MiB; oversized legacy files are dropped on rotation rather than carried into `.1`. (ff3bf7a1)
+- Type icon before the task name on run-log rows: the run-log row shared by the task page's log area and the system messages panel gains a type icon before the task name (Agent=bot / Script=file-code), with the same mapping and size as the task list rows. (d2d0cdcd)
 ## [0.11.0] - 2026-12-25
 
 Highlights of this update:
