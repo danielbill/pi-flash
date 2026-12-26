@@ -1569,7 +1569,7 @@
 - 验收：cargo test wrap_map 10 例全绿 / cargo check -p app 绿；真机：搜索框
   打开状态下编辑 tools.ts 长行（含全角标点）不再崩（待用户复验）。
 
-## 模型工具参数流失控（空白复读）→ 25 分钟洪流把 PF 拖到无响应（2026-12-26 修，pi-flash-42wm，待真机验收）
+## 模型工具参数流失控（空白复读）→ 25 分钟洪流把 PF 拖到无响应（2026-12-26 修，pi-flash-42wm，真机已验收）
 
 - 现象：观宏知微会话（glm-5.3-flash，长上下文）后台跑 `edit`，25.5 min 后 PF 无
   响应。落盘：`stopReason: aborted`、`durationMs: 1528167`、`argumentsError:
@@ -1602,5 +1602,5 @@
   有数可查；低于门槛一个 len 比较零开销。
 - 验收：扩展 `node --test` 26 例全绿（含两次事故原文模式、中文 Markdown / 英文
   代码不误伤、多 contentIndex 分账、Esc 不投递、超限只停）；`cargo test -p pi-link
-  --lib runaway dev_flags` 绿；`cargo check -p app` 绿。真机：待下次 flash 失控
-  实录验证"≤1 KB 即掐 + 自动重试"。
+  --lib runaway dev_flags` 绿；`cargo check -p app` 绿。真机（2026-12-26）：edit
+  参数灌裸换行，1.0 KB / 尾窗空白占比 98% 即掐并自动投递重试，文案与设计一致。
