@@ -587,7 +587,9 @@ fn tasks_detail(
 }
 
 /// 单条运行日志行（组间分隔线 + 主行 + 产出行），任务页日志区与系统
-/// 消息面板（015）共用：「同组件，同内容」。dim = 行文字灰显（系统
+/// 消息面板（015）共用：「同组件，同内容」。主行 = 结果点 + 类型 icon
+/// （Agent=bot / 脚本=file-code，046 任务行 tico 同款）+ 任务名 + mono
+/// 时间。dim = 行文字灰显（系统
 /// 消息面板的已阅旧消息；任务页恒 false——日志是已发生的历史，不随
 /// 态变灰，2026-11-22 用户令）。id_prefix 两处挂载点防撞 element id。
 pub(crate) fn run_log_row(
@@ -619,7 +621,7 @@ pub(crate) fn run_log_row(
                 crate::ui::tokens::space::SP6,
             ))
         })
-        // 主行（结果点 + 任务名 + mono 时间，形制同前）
+        // 主行（结果点 + 类型 icon + 任务名 + mono 时间，形制同前）
         .child(
             div()
                 .id(id)
@@ -655,6 +657,25 @@ pub(crate) fn run_log_row(
                         })
                         .with_tip_text(run_tip(r)),
                 )
+                // 类型 icon（title 前，2026-12-18 用户令）：Agent=bot /
+                // 脚本=file-code，046 任务行 tico 同款映射与 MD 档。类型判据
+                // = 定义表 kind（def 已删回落 session_path——Agent 任务才
+                // 落会话路径，脚本恒 None）。dim 行随名灰显（与 tico gray
+                // 档同色对）
+                .child({
+                    let agent = chat
+                        .tasks
+                        .defs
+                        .iter()
+                        .find(|d| d.def.id == r.def_id)
+                        .map(|d| matches!(d.spec.kind, TaskKind::Agent))
+                        .unwrap_or_else(|| r.session_path.is_some());
+                    icon(
+                        if agent { "bot" } else { "file-code" },
+                        crate::ui::tokens::icon::MD,
+                        if dim { t.text_faint } else { t.text_dim },
+                    )
+                })
                 // 一行：名正常色（日志=历史，不随任务启停变灰，2026-11-22
                 // 用户令；系统消息面板往日已阅旧消息 dim、今日不 dim
                 // （2026-12-18 用户令）——015 文档口径）+
@@ -702,7 +723,8 @@ pub(crate) fn run_log_row(
 /// （壳：rounded 6 + 1px 边框 + 行间内缩淡分隔线），只呈现选中
 /// 任务的运行记录。行 = 结果点 + 任务名（**恒正常色**——日志是已发生的
 /// 历史，与任务启停态无关，2026-11-22 用户令：dim 只表无效/注释，日志不
-/// 是注释）+ 右缘 mono 时间；Agent 任务行名可点 = 开该次会话只读观察窗。
+/// 是注释）+ title 前类型 icon（Agent=bot / 脚本=file-code）+ 右缘 mono
+/// 时间；Agent 任务行名可点 = 开该次会话只读观察窗。
 /// 有产出文件的运行行下另起**产出行**（046：结算后处理摘出的改动文件
 /// 清单，chips 复刻轮末写文件块形制，点文件名直接开编辑器页签）。
 /// 未选中任务/无记录出空态。列表 = 普通滚动 div（产出行打破等高行，
