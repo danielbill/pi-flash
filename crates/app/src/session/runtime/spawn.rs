@@ -357,6 +357,10 @@ impl SessionRuntime {
         // 044-0 模块设置传导：并发/深度从设置页到 pf-subagents（env 覆盖
         // 扩展默认值；模块开关关着 = 空 vec，委派停用无意义）。
         envs.extend(crate::services::workspace::subagent_envs());
+        // 界面语言传导：pf-runaway-guard 等扩展的用户可见文案（重试消息/通知）
+        // 靠它选语言（zh-CN/zh-TW/en，缺省 zh-CN）。spawn 参数语义：切换语言后
+        // 新起进程生效（同模块开关），已存活进程不变。
+        envs.push(("PI_FLASH_LANG".into(), crate::i18n::pi_lang_env().into()));
         // 046 会话 type（2026-11-22 拍板 user/sub/task）：session_type.ts
         // 扩展据此落 pf/session-type custom entry；None = user 不传 env。
         if let Some(t) = self.session_type {

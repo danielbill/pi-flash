@@ -184,9 +184,31 @@ test("i18n：文案全部出自 messages.ts，zh 缺省不变，en 完整成句�
 		"[runaway-guard] The previous tool call produced a runaway argument stream: 1.0 MB total. It was aborted automatically.\nPlease retry this step. (retry 2/2; will stop if it runs away again)",
 	);
 	assert.equal(notifyText(size, "en"), "runaway-guard: aborted — tool call args oversized, 1.0 MB total");
+	// zh-TW：PF 三语之繁体（PF 传 PI_FLASH_LANG=zh-TW）
+	assert.equal(
+		retryMessage(ws, 1, 2, "zh-TW"),
+		"[runaway-guard] 上一個工具呼叫（edit）的參數輸出失控：累計 1.1 KB，最近一段空白佔比 100%，已被自動中止。\n請重新執行這一步。（第 1/2 次重試）",
+	);
+	assert.equal(notifyText(ws, "zh-TW"), "runaway-guard: 已中止——edit 參數空白複讀，累計 1.1 KB");
 	// stopped 键（zh/en）
 	assert.equal(msg("stopped", { n: "3" }), "runaway-guard: 连续 3 次失控，已停止——请检查模型或手动重试");
 	assert.equal(msg("stopped", { n: "3" }, "en"), "runaway-guard: 3 runaways in a row, stopped — check the model or retry manually");
+	// 环境变量选语言：PI_FLASH_LANG=en / zh-TW / 未设 → 缺省 zh-CN
+	const saved = process.env.PI_FLASH_LANG;
+	try {
+		process.env.PI_FLASH_LANG = "en";
+		assert.equal(retryMessage(ws, 1, 2), retryMessage(ws, 1, 2, "en"));
+		assert.equal(notifyText(ws), notifyText(ws, "en"));
+		process.env.PI_FLASH_LANG = "zh-TW";
+		assert.equal(notifyText(ws), notifyText(ws, "zh-TW"));
+		process.env.PI_FLASH_LANG = "ja";
+		assert.equal(notifyText(ws), notifyText(ws, "zh-CN"), "未知值回 zh-CN");
+		delete process.env.PI_FLASH_LANG;
+		assert.equal(notifyText(ws), notifyText(ws, "zh-CN"));
+	} finally {
+		if (saved === undefined) delete process.env.PI_FLASH_LANG;
+		else process.env.PI_FLASH_LANG = saved;
+	}
 });
 
 // ---------------------------------------------------------------------------

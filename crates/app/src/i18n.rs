@@ -31,6 +31,19 @@ pub fn lang_ix() -> usize {
     LANG_IX.load(Ordering::Relaxed)
 }
 
+/// 界面语言 → 传给 pi 子进程的 `PI_FLASH_LANG` 值。
+///
+/// 扩展侧用户可见文案（如 pf-runaway-guard 重试消息）按它选语言；三语与
+/// [`LANG_LABELS`] 一一对应。spawn 参数语义：切换语言后新起进程生效，
+/// 已存活进程不变（同模块开关）。
+pub fn pi_lang_env() -> &'static str {
+    match lang_ix() {
+        1 => "zh-TW",
+        2 => "en",
+        _ => "zh-CN",
+    }
+}
+
 /// Translate a **semantic key** for the active language.
 ///
 /// - 键不存在 → 原样返回（未知字符串穿透，新 UI 优雅降级）
@@ -93,6 +106,18 @@ mod tests {
         assert_eq!(tr("project.search_placeholder"), "Search projects…");
         assert_eq!(tr("action.open_folder"), "Open folder");
         assert_eq!(tr("not.in.table"), "not.in.table");
+        set_lang(0);
+    }
+
+    #[test]
+    fn pi_lang_env_maps_three_languages() {
+        let _g = LOCK.lock();
+        set_lang(0);
+        assert_eq!(pi_lang_env(), "zh-CN");
+        set_lang(1);
+        assert_eq!(pi_lang_env(), "zh-TW");
+        set_lang(2);
+        assert_eq!(pi_lang_env(), "en");
         set_lang(0);
     }
 

@@ -70,5 +70,6 @@ cd extensions/pf-runaway-guard && node --test test/*.test.ts   # Node ≥ 22.19�
 ```
 
 文案（给人的通知 + 给模型的重试消息）统一在 `src/messages.ts`，zh-CN 为源、
-en 备齐，禁止在逻辑里写死。语言取 `PI_FLASH_LANG`（`zh-CN`/`en`，缺省 zh-CN）；
-PF 尚未注入该变量，接 UI 语言时在 spawn pi 的 env 里带上即可。
+zh-TW / en 备齐，禁止在逻辑里写死。语言取 `PI_FLASH_LANG`（`zh-CN`/`zh-TW`/`en`，
+缺省 zh-CN）：PF spawn pi 时按界面语言注入（`i18n::pi_lang_env` →
+`session/runtime/spawn.rs`），切语言后新起进程生效（同模块开关语义）。
