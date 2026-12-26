@@ -1,28 +1,8 @@
-# pf-runaway-guard — Agent 输出护栏
-
-PF 的 **Agent 输出护栏插件**：在 pi 进程内盯 Agent 的输出流，命中规则即
-`ctx.abort()` 掐断、通知人、告知模型重做（同 `pi-antiloop` 模式）。
-
-目前只有第一条规则：**工具参数流失控**（空白复读 / 累计超限）。以后 Agent
-输出时的各类错误——乱码、重复调用、越界……——都作为新规则加进
-`src/rules.ts` 的 `DEFAULT_RULES`。
-
-## 加一条新护栏（三步）
-
-1. 写规则：实现 `src/rule.ts` 的 `GuardRule`——`check(sample)` 看
-   `bytes / tail / delta / toolName`，命中返回 `{ rule, label, detail }`，
-   否则 `null`。规则只看客观信号，不猜语义、不针对具体模型。
-2. 注册：加进 `src/rules.ts` 的 `DEFAULT_RULES`（宿主按序问，先命中先赢）。
-3. 测试：`test/runaway-guard.test.ts` 加规则单测 + 用 `mountFakePi([规则])`
-   走一遍钩子流程（abort → 通知 → agent_settled 重试）。
-
-宿主（`src/index.ts`）统一管：按 tool contentIndex 分账的字节/尾窗累计器、
-`cut` 防重复 abort、连续失控计数与重试上限、用户 Esc 不干预。
-
-## 规则一：工具参数流失控
+# pf-runaway-guard — 工具参数流失控刹车
 
 模型在写工具参数时退化成"空白复读"（ `\n\n\n…`、`    \n    \n…` ），能跑
-几十分钟直到把宿主拖死。
+几十分钟直到把宿主拖死。本扩展在 pi 进程内逐 delta 盯参数流，命中即掐断，
+并告知模型重做（同 `pi-antiloop` 模式）。
 
 ## 事故实录
 
@@ -49,7 +29,7 @@ pi 进程不受界面卡顿影响，`message_update` 钩子里能看到每个 de
 
 ## 判定规则（客观字节量，不猜语义）
 
-| 规则 | 条件 | 处理 |
+| 规则 | 条件 | 默认 |
 | --- | --- | --- |
 | 软：空白复读 | 累计 ≥ 1 KB **且** 最近 1,024 字符空白占比 ≥ 98% | 掐 + 重试 |
 | 硬：超限 | 累计 ≥ 1 MB | 掐 + 重试 |

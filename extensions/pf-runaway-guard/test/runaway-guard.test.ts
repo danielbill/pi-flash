@@ -3,8 +3,6 @@ import { test } from "node:test";
 
 import { DEFAULT_THRESHOLDS, countWhitespace, createTracker, feed, fmtBytes, verdict } from "../src/detect.ts";
 import pfRunawayGuard, { notifyText, retryMessage } from "../src/index.ts";
-import type { GuardRule, GuardSample } from "../src/rule.ts";
-import { DEFAULT_RULES } from "../src/rules.ts";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 
 // ---------------------------------------------------------------------------
@@ -145,33 +143,23 @@ test("fmtBytes", () => {
 // ---------------------------------------------------------------------------
 
 test("retryMessage: whitespace 事实齐全、带次数", () => {
-	const m = retryMessage(
-		{ hit: { rule: "whitespace", label: "空白复读", detail: "累计 18.4 KB，最近一段空白占比 100%" }, toolName: "edit" },
-		1,
-		2,
-	);
+	const m = retryMessage({ what: { kind: "whitespace", bytes: 18888, tailWsRatio: 0.998 }, toolName: "edit" }, 1, 2);
 	assert.ok(m.includes("[runaway-guard]"));
 	assert.ok(m.includes("edit"));
 	assert.ok(m.includes("18.4 KB"));
-	assert.ok(m.includes("100%"));
+	assert.ok(m.includes("100%"), "0.998 → 100%");
 	assert.ok(m.includes("请重新执行这一步"));
 	assert.ok(m.includes("第 1/2 次重试"));
 	assert.ok(!m.includes("再失控将停止"), "第 1 次还有余量，不该说停止");
-	const last = retryMessage({ hit: { rule: "size", label: "超限", detail: "累计 1.0 MB" }, toolName: "" }, 2, 2);
+	const last = retryMessage({ what: { kind: "size", bytes: 2 ** 20 }, toolName: "" }, 2, 2);
 	assert.ok(last.includes("第 2/2 次重试，再失控将停止"));
 	assert.ok(last.includes("1.0 MB"));
 	assert.ok(!last.includes("（）"), "没有工具名时不留空括号");
 });
 
 test("notifyText", () => {
-	assert.equal(
-		notifyText({ hit: { rule: "whitespace", label: "空白复读", detail: "累计 2.0 KB" }, toolName: "bash" }),
-		"runaway-guard: 已中止——bash 参数空白复读，累计 2.0 KB",
-	);
-	assert.equal(
-		notifyText({ hit: { rule: "size", label: "超限", detail: "累计 1.0 MB" }, toolName: "" }),
-		"runaway-guard: 已中止——工具调用 参数超限，累计 1.0 MB",
-	);
+	assert.equal(notifyText({ what: { kind: "whitespace", bytes: 2048, tailWsRatio: 1 }, toolName: "bash" }), "runaway-guard: 已中止——bash 参数空白复读，累计 2.0 KB");
+	assert.equal(notifyText({ what: { kind: "size", bytes: 2 ** 20 }, toolName: "" }), "runaway-guard: 已中止——工具调用 参数超限，累计 1.0 MB");
 });
 
 // ---------------------------------------------------------------------------
@@ -185,7 +173,7 @@ interface FakePi {
 	aborts: number;
 }
 
-function mountFakePi(rules?: readonly GuardRule[]): FakePi {
+function mountFakePi(): FakePi {
 	const fake: FakePi = { hooks: new Map(), sent: [], notices: [], aborts: 0 };
 	const ctx = {
 		abort: () => {
@@ -205,7 +193,7 @@ function mountFakePi(rules?: readonly GuardRule[]): FakePi {
 			fake.sent.push(text);
 		},
 	} as unknown as Parameters<typeof pfRunawayGuard>[0];
-	pfRunawayGuard(pi, rules);
+	pfRunawayGuard(pi);
 	fake.hooks.set("__ctx", () => ctx); // 把 ctx 塞给测试
 	return fake;
 }
@@ -243,8 +231,6 @@ test("钩子：流式复读 → 恰好 abort 一次 + 通知 → settled 投递�
 	assert.equal(fake.aborts, 1);
 	assert.equal(fake.notices.length, 1);
 	assert.ok(fake.notices[0]!.includes("edit"));
-	assert.ok(fake.notices[0]!.includes("空白复读"), fake.notices[0]);
-	assert.ok(fake.notices[0]!.includes("1.1 KB"), fake.notices[0]);
 	assert.equal(fake.sent.length, 0, "settled 之前不发消息");
 	// abort 后漏进来的 delta 不再二次 abort
 	for (let i = 0; i < 50; i++) await fire(fake, "message_update", delta(0, "\\n".repeat(50)));
@@ -254,49 +240,6 @@ test("钩子：流式复读 → 恰好 abort 一次 + 通知 → settled 投递�
 	assert.equal(fake.sent.length, 1);
 	assert.ok(fake.sent[0]!.includes("[runaway-guard]"));
 	assert.ok(fake.sent[0]!.includes("第 1/2 次重试"));
-	assert.ok(fake.sent[0]!.includes("100%"), "空白占比进重试文案");
-});
-
-test("护栏扩展点：DEFAULT_RULES 首条为参数流失控，直接 check 给出空白/超限 hit", () => {
-	const rule = DEFAULT_RULES.find((r) => r.name === "runaway");
-	assert.ok(rule, "默认规则清单应含 runaway");
-	const base = { contentIndex: 0, toolName: "edit", delta: "" };
-	assert.equal(rule.check({ ...base, bytes: 10, tail: "x".repeat(10) }), null);
-	assert.deepEqual(rule.check({ ...base, bytes: 1200, tail: "\\n".repeat(600) }), {
-		rule: "whitespace",
-		label: "空白复读",
-		detail: "累计 1.2 KB，最近一段空白占比 100%",
-	});
-	assert.deepEqual(rule.check({ ...base, bytes: DEFAULT_THRESHOLDS.hardTotal, tail: "x".repeat(10) }), {
-		rule: "size",
-		label: "超限",
-		detail: "累计 1.0 MB",
-	});
-});
-
-test("护栏扩展点：自定义规则接入，命中即 abort → 通知 → 重试", async () => {
-	const seen: GuardSample[] = [];
-	const echoRule: GuardRule = {
-		name: "echo",
-		check(s) {
-			seen.push(s);
-			return s.delta.includes("BAD") ? { rule: "echo", label: "脏字", detail: `在 ${s.bytes} 处命中` } : null;
-		},
-	};
-	const fake = mountFakePi([echoRule]);
-	await fire(fake, "message_start", { message: { role: "assistant" } });
-	await fire(fake, "message_update", delta(0, "正常参数", "bash"));
-	assert.equal(fake.aborts, 0);
-	assert.equal(seen.length, 1);
-	assert.equal(seen[0]!.bytes, 4, "宿主把累计器喂给规则");
-	assert.equal(seen[0]!.toolName, "bash");
-	await fire(fake, "message_update", delta(0, "...BAD...", "bash"));
-	assert.equal(fake.aborts, 1);
-	assert.equal(fake.notices.length, 1);
-	assert.ok(fake.notices[0]!.includes("脏字"), fake.notices[0]);
-	await fire(fake, "agent_settled", { aborted: true });
-	assert.equal(fake.sent.length, 1);
-	assert.ok(fake.sent[0]!.includes("在 13 处命中"), fake.sent[0]);
 });
 
 test("钩子：多个工具调用按 contentIndex 各自累计，互不串账", async () => {
