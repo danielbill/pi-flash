@@ -25,18 +25,11 @@
  * 3. 连续失控计数：干净一轮归零；超过 maxRetries 只停不重试，告知人。
  *
  * 用户手动 Esc 触发的 abort 不是本扩展掐的（pending 为空），不干预。
- *
- * ## 不做什么
- *
- * 不调采样参数、不改提示词、不按模型分档——刹车只对已经坏掉的输出
- * 动手，对不坏的模型零影响（2026-12-26 用户拍板：工具固定、模型会进化，
- * 不能把针对某个模型的提示固化下来）。
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { DEFAULT_THRESHOLDS, createTracker, feed, fmtBytes, verdict, type Tracker, type Verdict } from "./detect.ts";
-
-const TAG = "runaway-guard";
+import { currentLang, msg, type Lang } from "./messages.ts";
 
 interface Pending {
 	readonly what: Verdict;
@@ -54,24 +47,23 @@ interface State {
 	cut: boolean;
 }
 
-/** 给模型的重试消息：只陈述事实，不给建议（不固化针对模型的提示）。 */
-export function retryMessage(p: Pending, attempt: number, maxRetries: number): string {
+/** 给模型的重试消息：只陈述事实，不给建议（不固化针对模型的提示）。文案见 messages.ts。 */
+export function retryMessage(p: Pending, attempt: number, maxRetries: number, lang?: Lang): string {
+	const L = lang ?? currentLang();
+	const vars = { n: String(attempt), max: String(maxRetries) };
 	const what =
 		p.what.kind === "whitespace"
-			? `累计 ${fmtBytes(p.what.bytes)}，最近一段空白占比 ${Math.round(p.what.tailWsRatio * 100)}%`
-			: `累计 ${fmtBytes(p.what.bytes)}`;
-	const tool = p.toolName ? `（${p.toolName}）` : "";
-	return (
-		`[${TAG}] 上一个工具调用${tool}的参数输出失控：${what}，已被自动中止。\n` +
-		`请重新执行这一步。` +
-		(attempt < maxRetries ? `（第 ${attempt}/${maxRetries} 次重试）` : `（第 ${attempt}/${maxRetries} 次重试，再失控将停止）`)
-	);
+			? msg("wsDetail", { bytes: fmtBytes(p.what.bytes), ratio: String(Math.round(p.what.tailWsRatio * 100)) }, L)
+			: msg("sizeDetail", { bytes: fmtBytes(p.what.bytes) }, L);
+	const tool = p.toolName ? (L === "en" ? ` (${p.toolName})` : `（${p.toolName}）`) : "";
+	return msg("retryPrefix", { tool, what }, L) + msg(attempt < maxRetries ? "retryCount" : "retryLast", vars, L);
 }
 
 /** 给人的通知文案。 */
-export function notifyText(p: Pending): string {
-	const what = p.what.kind === "whitespace" ? "空白复读" : "超限";
-	return `${TAG}: 已中止——${p.toolName || "工具调用"} 参数${what}，累计 ${fmtBytes(p.what.bytes)}`;
+export function notifyText(p: Pending, lang?: Lang): string {
+	const L = lang ?? currentLang();
+	const what = p.what.kind === "whitespace" ? msg("whatWs", {}, L) : msg("whatSize", {}, L);
+	return msg("notify", { tool: p.toolName || msg("toolCall", {}, L), what, detail: fmtBytes(p.what.bytes) }, L);
 }
 
 export default function pfRunawayGuard(pi: ExtensionAPI): void {
@@ -119,7 +111,7 @@ export default function pfRunawayGuard(pi: ExtensionAPI): void {
 		if (!p) return; // 用户手动 Esc：不干预
 		if (st.retries >= cfg.maxRetries) {
 			st.retries = 0;
-			ctx.ui.notify(`${TAG}: 连续 ${cfg.maxRetries + 1} 次失控，已停止——请检查模型或手动重试`, "error");
+			ctx.ui.notify(msg("stopped", { n: String(cfg.maxRetries + 1) }), "error");
 			return;
 		}
 		st.retries += 1;

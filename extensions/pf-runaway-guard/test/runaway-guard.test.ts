@@ -3,6 +3,7 @@ import { test } from "node:test";
 
 import { DEFAULT_THRESHOLDS, countWhitespace, createTracker, feed, fmtBytes, verdict } from "../src/detect.ts";
 import pfRunawayGuard, { notifyText, retryMessage } from "../src/index.ts";
+import { msg } from "../src/messages.ts";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 
 // ---------------------------------------------------------------------------
@@ -160,6 +161,32 @@ test("retryMessage: whitespace 事实齐全、带次数", () => {
 test("notifyText", () => {
 	assert.equal(notifyText({ what: { kind: "whitespace", bytes: 2048, tailWsRatio: 1 }, toolName: "bash" }), "runaway-guard: 已中止——bash 参数空白复读，累计 2.0 KB");
 	assert.equal(notifyText({ what: { kind: "size", bytes: 2 ** 20 }, toolName: "" }), "runaway-guard: 已中止——工具调用 参数超限，累计 1.0 MB");
+});
+
+test("i18n：文案全部出自 messages.ts，zh 缺省不变，en 完整成句（含工具名括号）", () => {
+	const ws = { what: { kind: "whitespace", bytes: 1126, tailWsRatio: 1 }, toolName: "edit" } as const;
+	// zh（缺省，即 PI_FLASH_LANG 未设）：与旧行为逐字一致
+	assert.equal(
+		retryMessage(ws, 1, 2),
+		"[runaway-guard] 上一个工具调用（edit）的参数输出失控：累计 1.1 KB，最近一段空白占比 100%，已被自动中止。\n请重新执行这一步。（第 1/2 次重试）",
+	);
+	assert.equal(notifyText(ws), "runaway-guard: 已中止——edit 参数空白复读，累计 1.1 KB");
+	// en：显式传 lang
+	assert.equal(
+		retryMessage(ws, 1, 2, "en"),
+		"[runaway-guard] The previous tool call (edit) produced a runaway argument stream: 1.1 KB total, 100% whitespace in the recent tail. It was aborted automatically.\nPlease retry this step. (retry 1/2)",
+	);
+	assert.equal(notifyText(ws, "en"), "runaway-guard: aborted — edit args whitespace runaway, 1.1 KB total");
+	// en 最后一次重试 + 无工具名（toolCall 键 + retryLast 键）
+	const size = { what: { kind: "size", bytes: 1048576 }, toolName: "" } as const;
+	assert.equal(
+		retryMessage(size, 2, 2, "en"),
+		"[runaway-guard] The previous tool call produced a runaway argument stream: 1.0 MB total. It was aborted automatically.\nPlease retry this step. (retry 2/2; will stop if it runs away again)",
+	);
+	assert.equal(notifyText(size, "en"), "runaway-guard: aborted — tool call args oversized, 1.0 MB total");
+	// stopped 键（zh/en）
+	assert.equal(msg("stopped", { n: "3" }), "runaway-guard: 连续 3 次失控，已停止——请检查模型或手动重试");
+	assert.equal(msg("stopped", { n: "3" }, "en"), "runaway-guard: 3 runaways in a row, stopped — check the model or retry manually");
 });
 
 // ---------------------------------------------------------------------------

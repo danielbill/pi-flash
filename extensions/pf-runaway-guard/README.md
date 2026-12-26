@@ -68,3 +68,7 @@ PF 启动 pi 时 `-e extensions/pf-runaway-guard/src/index.ts`（`crates/pi-link
 ```bash
 cd extensions/pf-runaway-guard && node --test test/*.test.ts   # Node ≥ 22.19，直跑 .ts
 ```
+
+文案（给人的通知 + 给模型的重试消息）统一在 `src/messages.ts`，zh-CN 为源、
+en 备齐，禁止在逻辑里写死。语言取 `PI_FLASH_LANG`（`zh-CN`/`en`，缺省 zh-CN）；
+PF 尚未注入该变量，接 UI 语言时在 spawn pi 的 env 里带上即可。
