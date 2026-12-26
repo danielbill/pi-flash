@@ -1590,7 +1590,7 @@
 - 修法（用户拍板：不在第一层调 penalty、不在第二层加提示词——工具固定、模型会进化，
   不能把针对某模型的提示固化；只在第三层踩刹车）：新增 pi 扩展
   `extensions/pf-runaway-guard`，`message_update` 逐 delta 按 contentIndex 累计，
-  累计 ≥16 KB 且最近 2,048 字符空白占比 ≥98%（或累计 ≥1 MB）即 `ctx.abort()` +
+  累计 ≥1 KB 且最近 1,024 字符空白占比 ≥98%（或累计 ≥1 MB）即 `ctx.abort()` +
   notify；`agent_settled(aborted)` 时 `sendUserMessage` 告知模型"参数输出失控，请
   重做"（同 antiloop：掐断 → 告知 → 重试），连续 >2 次只停不重试；用户 Esc 不干预。
   pi 发请求时整条跳过 aborted 消息，模型看不到垃圾，无需清上下文。
@@ -1603,4 +1603,4 @@
 - 验收：扩展 `node --test` 26 例全绿（含两次事故原文模式、中文 Markdown / 英文
   代码不误伤、多 contentIndex 分账、Esc 不投递、超限只停）；`cargo test -p pi-link
   --lib runaway dev_flags` 绿；`cargo check -p app` 绿。真机：待下次 flash 失控
-  实录验证"≤16 KB 即掐 + 自动重试"。
+  实录验证"≤1 KB 即掐 + 自动重试"。

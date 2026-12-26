@@ -49,7 +49,7 @@ function feedAll(t: ReturnType<typeof createTracker>, text: string, step = 7): v
 
 test("verdict: 累计不过软门槛一律 null（哪怕全是空白）", () => {
 	const t = createTracker();
-	feedAll(t, "\\n".repeat(4000)); // 8K 字节 < 16K
+	feedAll(t, "\\n".repeat(400)); // 800 字节 < 1K
 	assert.equal(verdict(t, DEFAULT_THRESHOLDS), null);
 });
 
@@ -222,12 +222,12 @@ test("钩子：流式复读 → 恰好 abort 一次 + 通知 → settled 投递�
 	const fake = mountFakePi();
 	assert.deepEqual([...fake.hooks.keys()].filter((k) => !k.startsWith("__")).sort(), ["agent_settled", "message_start", "message_update"]);
 	await fire(fake, "message_start", { message: { role: "assistant" } });
-	// 16K 门槛：先喂 15K 不该 abort
-	for (let i = 0; i < 150; i++) await fire(fake, "message_update", delta(0, "\\n".repeat(50)));
-	assert.equal(fake.aborts, 0, "15K 以前不该 abort");
+	// 1K 门槛：先喂 1000 字节不该 abort（窗口 1024 未满）
+	for (let i = 0; i < 10; i++) await fire(fake, "message_update", delta(0, "\\n".repeat(50)));
+	assert.equal(fake.aborts, 0, "1K 以前不该 abort");
 	assert.equal(fake.notices.length, 0);
-	// 再喂 2K 全空白 → 过门槛 + 窗口满 → abort
-	for (let i = 0; i < 20; i++) await fire(fake, "message_update", delta(0, "\\n".repeat(50)));
+	// 再喂 100 → 过门槛 + 窗口满 → abort
+	await fire(fake, "message_update", delta(0, "\\n".repeat(50)));
 	assert.equal(fake.aborts, 1);
 	assert.equal(fake.notices.length, 1);
 	assert.ok(fake.notices[0]!.includes("edit"));
