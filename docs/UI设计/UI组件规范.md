@@ -173,12 +173,13 @@
 | SW_MD（默认） | 28×16 | 8（半高） | 10 | ml2 / ml14 |
 | SW_SM | 24×14 | 7 | 8 | ml2 / ml10 |
 
+- 双色互换制（2026-10-12 定稿）：开关只用 accent + bg_panel（未选中 chip 同款底色）两色，两态对调：
 - 三态（`SwitchMark`：Off / Mixed / On）：
-  - **On（全选）** = accent 实底 + bg 色 knob，knob 在开位；
-  - **Mixed（部分选中）** = accent 减淡铺底（`tokens::switch::MD_MIXED_ALPHA`）+ 同色调略深描边 + knob 在开位；
-  - **Off** = bg_selected 底 + border，knob 在关位；
+  - **On（全选）** = accent 实底 + bg_panel 色 knob，knob 在开位；
+  - **Mixed（部分选中）** = accent 减淡铺底（`tokens::switch::MD_MIXED_ALPHA`）+ 同色调略深描边 + knob（bg_panel 色）在开位；
+  - **Off** = bg_panel 底 + border + accent 色 knob，knob 在关位；
   - 用于「一组若干项」的总开关（技能分组 / 扩展全局 / MCP 全局）：部分看轨道浓度，具体数字交给旁边的 `{enabled}/{total}`。禁用仍是整体 opacity 0.5（别拿减淡轨道当禁用）。
-- 选中 = accent 底 + bg 色 knob；未选 = bg_selected 底 + border；禁用整体 opacity 0.5。
+- 选中 = accent 底 + bg_panel 色 knob；未选 = bg_panel 底 + border + accent 色 knob；禁用整体 opacity 0.5。
 - 开关唯一画法 = `ui/kit/switch.rs`（`switch_base` / `switch_base_sm` / `config_switch` / `group_switch`；settings 侧为转发）。
   - **SW_MD 28×16**：默认档（设置页、组头、模型页）。
   - **SW_SM 24×14**：紧凑档，用于 28px 行高的行内件 —— 当前唯一消费方 = 034 会话区底部状态栏开关（composer 功能栏 MCP 右侧）。需要更小开关必须用它，**禁止自造第三种尺寸**。
@@ -422,7 +423,7 @@ thread_local——paint 期每帧重注册闭包，局部变量活不过一次�
 | 控件 | 值 | 落点 |
 |---|---|---|
 | 按钮 | **small = §5.1 MD(28/px12/ui12)、默认 = LG(32/px14/ui12)**；设置页表单主按钮一律 LG，行内/列表小按钮 MD | `config_button` → `ui::button` |
-| 开关 | **28×16** r8、knob **10**（关 `ml 2` / 开 `ml 14`）；关 = `bg_selected`+border+`text_muted` knob，开 = `accent`+`t.bg` knob，**Mixed = accent×0.45 轨道 + knob 开位**；禁用整体 opacity 0.5 | `switch_base` / `config_switch` / `group_switch` |
+| 开关 | **28×16** r8、knob **10**（关 `ml 2` / 开 `ml 14`）；双色互换：关 = `bg_panel`+border+`accent` knob，开 = `accent`+`bg_panel` knob，**Mixed = accent×0.45 轨道 + knob 开位**；禁用整体 opacity 0.5 | `switch_base` / `config_switch` / `group_switch` |
 | 输入框 | 单行 **30**、多行 **170**、**紧凑 20**（行内改名/过滤，内件 XSmall 零富余）；r**5**、1px（聚焦 `accent`）、底 `bg_panel`、ui(12)（compact ui(11)）、placeholder `text_faint` | `TextInput`（`ui/text_input.rs`） |
 | 下拉/选择器触发器 | **250×30**（字体槽 **100×30**）×1px r**5**、`px 9`；开态边框 `accent`；标签真居中（绝对定位铺满，箭头贴右） | general 字体/字号、agents 下拉 |
 | 菜单行（页内小菜单） | h**28**、`px 8~10`、r**5**、gap **6~8**、ui(12)；容器 `p 4~6` + r8 + `shadow_lg` | 排序/字体/语言菜单 |

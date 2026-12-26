@@ -63,9 +63,12 @@ fn switch_el_mark_sized(mark: SwitchMark, size: SwitchSize) -> gpui::Div {
         SwitchSize::Md => (sw::MD_W, sw::MD_H, sw::MD_KNOB, sw::MD_ON_ML, sw::MD_OFF_ML),
         SwitchSize::Sm => (sw::SM_W, sw::SM_H, sw::SM_KNOB, sw::SM_ON_ML, sw::SM_OFF_ML),
     };
+    // 双色互换制（2026-10-12 定稿）：两个状态共用 accent + bg_panel（未选中
+    // chip 同款底色）两色，只是对调——开 = accent 轨道 + bg_panel knob，
+    // 关 = bg_panel 轨道 + accent knob；Mixed 沿用开位的 knob 色。
     // 部分选中：轨道填色减淡（accent 半透明），knob 照旧停在开位
     let track: gpui::Hsla = match mark {
-        SwitchMark::Off => rgb(t.bg_selected).into(),
+        SwitchMark::Off => rgb(t.bg_panel).into(),
         SwitchMark::On => rgb(t.accent).into(),
         SwitchMark::Mixed => {
             let a: gpui::Hsla = rgb(t.accent).into();
@@ -95,7 +98,7 @@ fn switch_el_mark_sized(mark: SwitchMark, size: SwitchSize) -> gpui::Div {
                 .ml(px(if lit { on_ml } else { off_ml }))
                 .size(px(knob))
                 .rounded_full()
-                .bg(if lit { rgb(t.bg) } else { rgb(t.text_muted) }),
+                .bg(if lit { rgb(t.bg_panel) } else { rgb(t.accent) }),
         )
 }
 

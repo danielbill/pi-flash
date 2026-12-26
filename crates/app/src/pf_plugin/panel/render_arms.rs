@@ -78,10 +78,12 @@ pub(super) fn render_switch(
     // 点击翻转 → onCommand(command, {value: 新布尔})；声明式：
     // 插件收到回调改自己的数据，重渲后 value 自然到位
     let t_ = *t;
+    // 双色互换制与 ui/kit/switch.rs 同口径（§5.3）：开 = accent 轨道 +
+    // bg_panel knob；关 = bg_panel 轨道 + accent knob。
     let (track, knob_x, knob_color) = if *value {
-        (rgb(t_.accent), 28. - 16. + 3., t_.bg)
+        (rgb(t_.accent), 28. - 16. + 3., t_.bg_panel)
     } else {
-        (rgb(t_.text_faint), 3., t_.bg)
+        (rgb(t_.bg_panel), 3., t_.accent)
     };
     let weak = weak.clone();
     let cmd = command.clone();
