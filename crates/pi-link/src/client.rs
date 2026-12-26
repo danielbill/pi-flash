@@ -35,7 +35,33 @@ static DROPPED_WIRE: AtomicU64 = AtomicU64::new(0);
 /// ext-ui 全链路留痕（#问题卡不弹，2026-11-04 真机两次复现）：wire 送达锚点 /
 /// pool 路由与 parked 队列 / bind 迁移碰撞 / ask_card 分支统一走这里。
 /// release 无控制台 stderr 不可见——必须落盘 `<PF dir>/logs/ext-ui.log`，
-/// 追加写、全局互斥防多线程交错；路径不可得时退 stderr。事件低频，无热路径。
+/// 追加写、全局互斥防多线程交错；路径不可得时退 stderr。
+/// 滚动为 log 类内部默认设定：单文件 1 MiB 上限、至多 2 份（base.log + base.log.1），
+/// 写满即滚动；历史遗留的超大旧文件滚动时直接丢弃，不带入 .1。
+const TRACE_LOG_MAX_BYTES: u64 = 1024 * 1024;
+
+/// 滚动追加：`base.log` 达到 `max_bytes` 前移入 `base.log.1`（旧 .1 让位），
+/// 磁盘占用封顶 ≈ 2×max；历史遗留超限 2 倍的旧文件直接删除。
+fn append_rolling(logs_dir: &Path, base: &str, line: &str, max_bytes: u64) -> std::io::Result<()> {
+    let cur = logs_dir.join(format!("{base}.log"));
+    let old = logs_dir.join(format!("{base}.log.1"));
+    let cur_len = std::fs::metadata(&cur).map(|m| m.len()).unwrap_or(0);
+    if cur_len + line.len() as u64 > max_bytes {
+        let _ = std::fs::remove_file(&old);
+        if cur_len > 2 * max_bytes {
+            // 历史遗留超大文件（滚动上线前的 76M/42M）不带入 .1，直接丢弃
+            let _ = std::fs::remove_file(&cur);
+        } else {
+            std::fs::rename(&cur, &old)?;
+        }
+    }
+    let mut f = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&cur)?;
+    f.write_all(line.as_bytes())
+}
+
 pub fn ext_trace(msg: &str) {
     static LOCK: Mutex<()> = Mutex::new(());
     let _g = LOCK.lock();
@@ -46,15 +72,10 @@ pub fn ext_trace(msg: &str) {
     let line = format!("[ext-ui] ts={ts} {msg}\n");
     if let Some(dir) = crate::paths::dir() {
         let logs = dir.join("logs");
-        if std::fs::create_dir_all(&logs).is_ok() {
-            if let Ok(mut f) = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(logs.join("ext-ui.log"))
-            {
-                let _ = f.write_all(line.as_bytes());
-                return;
-            }
+        if std::fs::create_dir_all(&logs).is_ok()
+            && append_rolling(&logs, "ext-ui", &line, TRACE_LOG_MAX_BYTES).is_ok()
+        {
+            return;
         }
     }
     eprint!("{line}");
