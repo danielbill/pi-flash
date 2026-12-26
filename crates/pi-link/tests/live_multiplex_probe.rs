@@ -226,7 +226,16 @@ fn probe_multiplex_two_sessions_one_process() {
 fn probe_pool_three_sessions_one_process() {
     use std::sync::Arc;
     use std::thread;
-    let pool = Arc::new(pi_link::multiplex_pool::pool_for(&[], &[]).expect("pool_for"));
+    // 独立池键：池表是进程级单例，上一个探针 shutdown() 后 Ready(死会话) 仍留表，
+    // 同键 pool_for 会拿到僵尸池（字母序 prewarm 先跑，本测试 12-09 起整集顺序跑必挂）。
+    // key_envs 只参与哈希分池、不存不转给 mux，被注入 env 由 session_new 的 params.env 另传。
+    let pool = Arc::new(
+        pi_link::multiplex_pool::pool_for(
+            &[],
+            &[("PF_SESSION_TYPE".into(), "probe-three-sessions".into())],
+        )
+        .expect("pool_for"),
+    );
     let tmp = std::env::temp_dir().join("pf-multiplex-pool-probe");
     std::fs::create_dir_all(&tmp).unwrap();
     let params = serde_json::json!({ "cwd": tmp.to_string_lossy(), "noExtensions": true });
@@ -355,7 +364,12 @@ fn probe_pool_three_sessions_one_process() {
 #[test]
 #[ignore]
 fn probe_pool_prewarm_deep_then_first_session() {
-    let pool = pi_link::multiplex_pool::pool_for(&[], &[]).expect("pool_for");
+    // 独立池键（同上，两池探针互不共享单例池，顺序无关）。
+    let pool = pi_link::multiplex_pool::pool_for(
+        &[],
+        &[("PF_SESSION_TYPE".into(), "probe-prewarm".into())],
+    )
+    .expect("pool_for");
     let tmp = std::env::temp_dir().join("pf-multiplex-pool-prewarm");
     std::fs::create_dir_all(&tmp).unwrap();
     let params = serde_json::json!({ "cwd": tmp.to_string_lossy(), "noExtensions": true });
