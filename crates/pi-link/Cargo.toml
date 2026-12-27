@@ -26,6 +26,8 @@ toml = "0.8"
 # 090-4 插件安装：tarball sha512 SRI + base64 编码
 sha2 = "0.10"
 base64 = "0.22"
+# 101 远程 APP：配对码/口令随机源
+getrandom = "0.3"
 # 私域索引验签（090-3 §3.2 只认签名；仅 VerifyingKey，无随机源）
 ed25519-dalek = { version = "2", default-features = false }
 

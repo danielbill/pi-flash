@@ -216,7 +216,13 @@ pub fn app_settings_file() -> Option<PathBuf> {
     file("app-settings.json")
 }
 
-/// `<PF数据目录>/dev-flags.json` — 开发旗标（功能总开关，默认关；改动重启
+/// `<PF数据目录>/remote.json` — 101 远程 APP 配对凭据（会话码/口令/中继地址；
+/// 首次启用 `PI_FLASH_REMOTE=1` 时自动生成，用户手改的口令保留不覆盖）。
+pub fn remote_pairing_file() -> Option<PathBuf> {
+    file("remote.json")
+}
+
+/// `~/.pi-flash/dev-flags.json` — 开发旗标（功能总开关，默认关；改动重启
 /// 生效）。debug 构建目录 = `./pi-flash-dev/`（gitignore，开发机各自建），
 /// release = `~/.pi-flash/`（用户机器无此文件 = 功能恒关，发布包即关态）。
 pub fn dev_flags_file() -> Option<PathBuf> {

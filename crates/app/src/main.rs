@@ -40,6 +40,7 @@ mod i18n_audit;
 mod market;
 mod mode;
 mod pf_plugin;
+mod remote;
 mod search;
 mod services;
 mod session;

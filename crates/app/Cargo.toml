@@ -28,6 +28,12 @@ futures = "0.3"
 serde_json = "1"
 chrono = "0.4"
 base64 = "0.22"
+# 101 远程 APP：PF 侧出站 WS 客户端（rustls + 系统根证书；与 ureq 的 ring 统一，
+# 不引入 aws-lc-rs）
+tungstenite = { version = "0.30", default-features = false, features = [
+    "handshake",
+    "rustls-tls-native-roots",
+] }
 # ui.screenshot 的 PNG 编码（gpui 内部同版 0.25，共用一份编译）
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
 # mermaid 后台栅格化（ks7w 五期）：usvg+resvg 版本与 vendored gpui 对齐，

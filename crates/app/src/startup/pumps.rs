@@ -94,6 +94,8 @@ pub(crate) fn spawn_boot_tasks(cx: &mut gpui::Context<Chat>) {
         crate::services::task_endpoint::start();
     }
     crate::services::scheduler::spawn(cx);
+    // 101 远程 APP：PF 侧远程服务外壳（`PI_FLASH_REMOTE=1` 才启动；未启用零开销）
+    crate::remote::start(cx);
 }
 
 /// fs 监听泵（Zed worktree 扫描器的轻量对应物）：watcher 事件经后台
@@ -175,6 +177,8 @@ fn spawn_pump_120ms(cx: &mut gpui::Context<Chat>, poll_external: bool) {
             // 执行域 outbox 泵（90-6）：120ms 一拍（设计 §4-D：svc 信箱
             // 120ms 优先——此前借 %3 抽到 ~360ms，远程消息呈现延迟偏大）
             let _ = this.update(cx, |c, cx| crate::pf_plugin::svc::svc_pump(c, cx));
+            // 101 远程 APP：订阅会话变化推送（未启用/未订阅时零成本返回）
+            let _ = this.update(cx, |c, cx| crate::remote::tick(c, cx));
             // 插件弹窗 1s 重取（超时白遮/新码/开关态）：内部 1s 自限
             let _ = this.update(cx, |c, cx| c.plugin_popup_tick(cx));
             // 095-0-A：事件总线批次抽干 + 唤醒投递（正常 0 批，微秒级）
