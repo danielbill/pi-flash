@@ -16,6 +16,8 @@ impl Chat {
             let is_active = rt.read(cx).key == chat.pool.active_key;
             match ev {
                 SessionEvent::Changed => {
+                    // 101 远程APP：订阅中的会话状态变了 → 标脏，由节拍合并推送
+                    crate::remote::note_runtime_changed(rt.entity_id());
                     // recents (003-session管理): message-level activity on
                     // this runtime is "recently updated" — promote its file
                     // in the recent-activity list (persist throttled)
@@ -46,6 +48,7 @@ impl Chat {
                     cx.notify();
                 }
                 SessionEvent::TurnSettled => {
+                    crate::remote::note_runtime_changed(rt.entity_id());
                     // 轮终提示音（闩与旗都在 runtime，选音在这里）：本会话
                     // 仍有后台任务（044 子代理 / 095-1 异步任务）在跑 →
                     // 短促首拍【agent空闲】「还有活」；彻底无后台 → 完整
