@@ -37,10 +37,12 @@ impl Chat {
         // 分隔符先归一（2026-11-15 报障，pi-flash-8db3）：chips/markdown/
         // 插件常传来 `文章/7 前沿论文\x.md`、`D:/x/y.md` 这类形态，相对
         // join 与绝对直传都会把混写带进 tab 身份、状态条与资源管理器
-        // ——统一到平台分隔符再走
-        let path = std::path::PathBuf::from(crate::services::workspace::normalize_seps(
-            &path.to_string_lossy(),
-        ));
+        // ——统一到平台分隔符再走。挂载式路径（git-bash `/d/x`、WSL
+        // `/mnt/d/x`）先转盘符再归一：`is_absolute()` 与下面相对 join
+        // 都在转换后的形态上判定（2026-12-27 报障，点击文件「读取失败
+        // D:\d\...」os error 3）
+        let raw = crate::services::workspace::msys_to_win(&path.to_string_lossy());
+        let path = std::path::PathBuf::from(crate::services::workspace::normalize_seps(&raw));
         let path = if path.is_absolute() {
             path
         } else {

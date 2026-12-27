@@ -174,15 +174,19 @@ impl Ctx {
     /// 相对路径按 cur（没 cd 过则 cwd）拼成绝对；解析不动（没 cd 也没 cwd）
     /// 返回 None，调用方原样保留相对路径。
     fn resolve(&self, raw: &str) -> Option<String> {
-        if std::path::Path::new(raw).is_absolute() {
-            return Some(raw.to_string());
+        // git-bash/WSL 挂载式路径先转盘符（/d/x → D:\x）：这种形态在
+        // Windows 上判非绝对，join 会保留盘符替换其余部分，产出
+        // `D:\d\x`（2026-12-27 报障，os error 3）
+        let raw = crate::services::workspace::msys_to_win(raw);
+        if std::path::Path::new(&raw).is_absolute() {
+            return Some(raw);
         }
         let base = self
             .cur
             .as_deref()
             .map(std::path::Path::new)
             .or(self.cwd.as_deref())?;
-        Some(clean(&base.join(raw)).to_string_lossy().to_string())
+        Some(clean(&base.join(&raw)).to_string_lossy().to_string())
     }
 
     /// `cd 目标`：绝对目标直接用；相对目标接在当前目录（或 cwd）后面。
@@ -193,7 +197,10 @@ impl Ctx {
             self.cur = None;
             return;
         }
-        let p = std::path::Path::new(t);
+        // 挂载式目标先转盘符（cd /d/x 在 Windows 上判非绝对，join 会
+        // 拼成 D:\d\x，之后所有相对写入都落在错目录）
+        let t = crate::services::workspace::msys_to_win(t);
+        let p = std::path::Path::new(&t);
         self.cur = if p.is_absolute() {
             Some(clean(p).to_string_lossy().to_string())
         } else {
@@ -962,6 +969,37 @@ mod tests {
         assert_eq!(paths("echo > x.md"), vec!["x.md"]);
         // 没 cwd 但 cd 到绝对目录：仍能拼
         assert_eq!(paths("cd D:/a && echo > x.md"), exps(&["D:/a/x.md"]));
+    }
+
+    /// 2026-12-27 报障：git-bash/WSL 挂载式路径（/d/x）在 Windows 上判非
+    /// 绝对，join 会保留盘符替换其余部分产出 `D:\d\x`。cd 目标与写入
+    /// 目标都要先转盘符。
+    #[test]
+    fn unix_mount_paths_converted() {
+        if !cfg!(windows) {
+            return;
+        }
+        let cwd = "D:/ai_workspace/pi-flash";
+        // 挂载式 cd 目标 + 相对写入：落在转出的目录里
+        assert_eq!(
+            paths_in(
+                "cd /d/ai_workspace/pi-flash/tmp && echo x > home_wait.png",
+                cwd
+            ),
+            exps(&["D:/ai_workspace/pi-flash/tmp/home_wait.png"])
+        );
+        // 挂载式写入目标：绝对直传不 join
+        assert_eq!(
+            paths_in("echo x > /d/proj/tmp/a.png", cwd),
+            exps(&["D:/proj/tmp/a.png"])
+        );
+        // WSL 形态
+        assert_eq!(
+            paths_in("touch /mnt/d/proj/b.md", cwd),
+            exps(&["D:/proj/b.md"])
+        );
+        // 非挂载形态（多字母首段）不转，维持有根无盘符语义
+        assert_eq!(paths_in("touch /tmp/c.md", cwd), exps(&["D:/tmp/c.md"]));
     }
 
     #[test]

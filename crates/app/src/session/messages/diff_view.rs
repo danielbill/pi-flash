@@ -134,12 +134,16 @@ pub(super) fn turn_written_files(turn: &[&Msg], cwd: Option<&std::path::Path>) -
     let mut out = Vec::new();
     let push =
         |raw: String, seen: &mut std::collections::HashSet<String>, out: &mut Vec<String>| {
+            // 挂载式路径先转盘符（/d/x → D:\x）：这种形态在 Windows 上判
+            // 非绝对，join 会保留盘符替换其余部分，产出 `D:\d\x`（2026-12-27
+            // 报障：chips 点开「读取失败 D:\d\...」os error 3）
+            let raw = crate::services::workspace::msys_to_win(&raw);
             let path = std::path::Path::new(&raw);
             let resolved = if path.is_absolute() {
-                raw.clone()
+                raw
             } else {
                 match cwd {
-                    Some(c) => c.join(raw).to_string_lossy().to_string(),
+                    Some(c) => c.join(&raw).to_string_lossy().to_string(),
                     None => return,
                 }
             };
@@ -456,6 +460,34 @@ mod written_files_tests {
         };
         let m = write_call("write", "文章/7 前沿论文/x.md");
         assert_eq!(turn_written_files(&[&m], Some(&cwd)), vec![expected]);
+    }
+
+    /// 2026-12-27 报障：git-bash/WSL 挂载式路径（/d/x）不能当相对路径
+    /// join —— Windows 上会产出 `D:\d\x`，chips 点开「读取失败」。
+    #[test]
+    fn unix_mount_paths_converted_not_joined() {
+        if !cfg!(windows) {
+            return;
+        }
+        let cwd = std::path::PathBuf::from(r"D:\ai_workspace\pi-flash");
+        // MSYS/git-bash 形态：绝对直传，转盘符不 join
+        let m1 = write_call("write", "/d/ai_workspace/pi-flash/tmp/home_wait.png");
+        assert_eq!(
+            turn_written_files(&[&m1], Some(&cwd)),
+            vec![r"D:\ai_workspace\pi-flash\tmp\home_wait.png"]
+        );
+        // WSL 形态同理
+        let m2 = write_call("write", "/mnt/d/proj/a.md");
+        assert_eq!(
+            turn_written_files(&[&m2], Some(&cwd)),
+            vec![r"D:\proj\a.md"]
+        );
+        // 非挂载形态维持原语义（有根无盘符按相对 join）
+        let m3 = write_call("write", "/tmp/x.png");
+        assert_eq!(
+            turn_written_files(&[&m3], Some(&cwd)),
+            vec![r"D:\tmp\x.png"]
+        );
     }
 
     /// 绝对路径正斜杠形态（模型常发 `D:/x/y.md`）同样归一。

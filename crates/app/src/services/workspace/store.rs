@@ -162,6 +162,35 @@ pub fn normalize_seps(p: &str) -> String {
     }
 }
 
+/// git-bash（MSYS）/ WSL 挂载式路径 → Windows 盘符路径（仅 Windows；其余
+/// 平台原样返回）。bash 工具的命令与模型产出常把 D 盘文件写成 `/d/a/b.png`
+/// （MSYS/git-bash 挂载）或 `/mnt/d/a/b.png`（WSL 挂载）——Rust 在 Windows
+/// 上把这种「有根无盘符」形态判为**非绝对**，`PathBuf::join` 会保留盘符、
+/// 其余整体替换，拼出 `D:\d\a\b.png`（2026-12-27 报障：chips 点开
+/// 「读取失败 D:\d\ai_workspace\...」，os error 3）。
+/// 只认「首段恰为单个 ASCII 字母」的挂载形态：`/tmp/x`、`//srv/share`、
+/// `/mntd/x`、已带盘符的 `D:/x` 都不动，维持原语义。**调用时机：在
+/// `is_absolute()` / `join` 之前**——凡是模型/工具产出可能带 unix 风格
+/// 路径进 Windows 路径解析的入口（chips 收集、bash 写文件推断、markdown
+/// 链接、open_file_tab）都要先过这里，join 完再转已无法还原。
+pub fn msys_to_win(p: &str) -> String {
+    if !cfg!(windows) || !p.starts_with('/') || p.starts_with("//") {
+        return p.to_string();
+    }
+    // WSL 挂载形态先剥 /mnt/，剥完与 MSYS 形态同构（首段即盘符）；剥不动
+    // （/mntd/、/mnt/ 一级非盘符目录）走 MSYS 分支自然不动
+    let body = p.strip_prefix("/mnt/").unwrap_or(&p[1..]);
+    if let Some((first, rest)) = body.split_once('/') {
+        let mut chars = first.chars();
+        if let (Some(c), None) = (chars.next(), chars.next()) {
+            if c.is_ascii_alphabetic() {
+                return format!("{}:\\{}", c.to_ascii_uppercase(), normalize_seps(rest));
+            }
+        }
+    }
+    p.to_string()
+}
+
 /// `path` 是否在 `root` 之下（含 root 本身）：与 same_path 同一套字符串级
 /// 规范化（分隔符统一为 `\`、去尾分隔符、大小写折叠），所以 Windows 上
 /// `d:/a\b` 与 `D:\A` 的层级关系判得对。023 用它决定「这个目录是否已被
@@ -262,5 +291,37 @@ mod tests {
             assert_eq!(normalize_seps(r"D:\proj\a.md"), r"D:\proj\a.md");
         }
         assert_eq!(normalize_seps(""), "");
+    }
+
+    /// pi-flash-8db3 后续：git-bash/WSL 挂载式路径转盘符；非挂载形态
+    /// （多字母首段 / UNC / 带盘符 / 裸根）一律原样。
+    #[test]
+    fn msys_to_win_converts_mount_paths() {
+        if cfg!(windows) {
+            // MSYS/git-bash：/d/... → D:\...
+            assert_eq!(
+                msys_to_win("/d/ai_workspace/pi-flash/tmp/home_wait.png"),
+                r"D:\ai_workspace\pi-flash\tmp\home_wait.png"
+            );
+            // WSL：/mnt/d/... → D:\...
+            assert_eq!(msys_to_win("/mnt/c/Users/x/a.md"), r"C:\Users\x\a.md");
+            // 大小写盘符都认
+            assert_eq!(msys_to_win("/C/Users"), r"C:\Users");
+            // 带盘符 / UNC / 多字母首段 / 裸根：不动
+            assert_eq!(msys_to_win("D:/proj/a.md"), "D:/proj/a.md");
+            assert_eq!(msys_to_win(r"\\srv\share\a.md"), r"\\srv\share\a.md");
+            assert_eq!(msys_to_win("/tmp/x"), "/tmp/x");
+            assert_eq!(msys_to_win("/mntd/x"), "/mntd/x");
+            assert_eq!(msys_to_win("/mnt/cdrom/x"), "/mnt/cdrom/x");
+            assert_eq!(msys_to_win("/"), "/");
+            assert_eq!(msys_to_win("/d"), "/d");
+        } else {
+            // POSIX 上 `/d/x` 就是普通绝对路径，原样返回
+            assert_eq!(
+                msys_to_win("/d/ai_workspace/x.png"),
+                "/d/ai_workspace/x.png"
+            );
+            assert_eq!(msys_to_win("/mnt/c/x"), "/mnt/c/x");
+        }
     }
 }

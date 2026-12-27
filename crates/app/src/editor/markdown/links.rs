@@ -36,6 +36,9 @@ pub(super) fn md_target() -> Option<MdTarget> {
 pub(super) fn open_path_with(target: Option<MdTarget>, path: String, cx: &mut gpui::App) {
     if let Some(MdTarget { chat, base }) = target {
         let _ = chat.update(cx, |c, cx| {
+            // 挂载式路径先转盘符（/d/x → D:\x）：这种形态在 Windows 上判
+            // 非绝对，join 会产出 `D:\d\x`（2026-12-27 报障）
+            let path = crate::services::workspace::msys_to_win(&path);
             let p = std::path::Path::new(&path);
             let p = if p.is_absolute() {
                 p.to_path_buf()
