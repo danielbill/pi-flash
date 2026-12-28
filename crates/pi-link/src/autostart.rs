@@ -2,9 +2,12 @@
 //! `Software\Microsoft\Windows\CurrentVersion\Run` 单值的开关层。
 //!
 //! 标准用户级自启（无需管理员）：值名固定 [`RUN_VALUE_NAME`]，数据 =
-//! 引号包裹的当前 exe 全路径（写入时取 `std::env::current_exe()`——dev
-//! 会写 dev 路径，正式包再开关一次即自愈漂移）。off = 删值，值不存在
-//! 视为已是目标态。发版只出 Windows x64，非 Windows 恒 false。
+//! 引号包裹的当前 exe 全路径（写入时取 `std::env::current_exe()`）。
+//! 生效语义 =「谁 on 谁注册」：设置页开开关、以及**每次启动 pref 为 on**
+//! 时都写当前 exe（幂等，见 app `startup::boot`）——路径漂移/被同机另一
+//! 实例误删都由下一次 on 实例启动自然覆盖。off = 删值（只在设置页关开关
+//! 时发生，启动 off 不碰注册表），值不存在视为已是目标态。发版只出
+//! Windows x64，非 Windows 恒 false。
 
 /// Run 值名（注册表里唯一标识 PF 自启项）。
 pub const RUN_VALUE_NAME: &str = "pi-flash";

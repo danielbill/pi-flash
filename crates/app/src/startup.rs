@@ -134,6 +134,13 @@ pub(crate) fn boot() {
     // reconcile 启动语义）。off = 零 API 调用幂等。主线程调用（ES_CONTINUOUS
     // 挂调用线程，主线程 = 进程生命周期最长线程）。
     crate::services::keep_awake::set_enabled(crate::services::workspace::keep_awake());
+    // 开机自动启动（幂等注册，同 keep_awake 启动语义）：pref on → 当前 exe
+    // 写 HKCU Run（谁 on 谁注册——安装场景只有一套，on 的实例启动即把 Run
+    // 值写成本机 exe，dev 测试期写歪的路径/被另一实例关掉的删除都自然覆
+    // 盖，无对账）；pref off → 启动不碰注册表（删除只发生在设置页关开关）。
+    if crate::services::workspace::autostart() {
+        pi_link::autostart::set_enabled(true);
+    }
 }
 
 // ---------------------------------------------------------------------------
