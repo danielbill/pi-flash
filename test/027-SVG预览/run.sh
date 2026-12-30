@@ -48,12 +48,14 @@ echo "ok 1 svg 打开默认源码态（编辑器就位，未栅格化）"
 
 # ---- 2：切预览 → 后台栅格化 ----
 "$PUI" exec file.view_mode --arg "path=$DIR/ws/circle.svg" --arg mode=preview >/dev/null
-"$PUI" wait --surface files --path 'file_tabs[0].svg.raster_rev' --truthy --timeout 15 >/dev/null
+# rev 从 0 起数，raster_rev=0 时 --truthy 判假：等 ready（当前版本已出结果）
+"$PUI" wait --surface files --path 'file_tabs[0].svg.ready' --truthy --timeout 15 >/dev/null
 snap | python -c '
 import json,sys
 t=json.load(sys.stdin)["file_tabs"][0]
 assert t["md_source"] is False, t
 s=t["svg"]
+assert s["ready"] is True, s
 assert s["error"] is None, ("渲染不该报错", s)
 assert s["natural"]==[64,32], ("width/height 属性 = 自然尺寸", s)
 assert s["in_flight"] is None, ("已出图不该还在飞", s)
@@ -84,7 +86,7 @@ import json,sys
 t=json.load(sys.stdin)["file_tabs"][0]
 s=t["svg"]
 assert s["natural"]==[128,64], ("改动后应按新 rev 重栅格化", s)
-assert s["raster_rev"]==s["rev"] and s["rev"]>=1, s
+assert s["raster_rev"]==s["rev"] and s["rev"]>=1 and s["ready"] is True, s
 assert s["error"] is None, s
 assert t["dirty"] is True, t
 ' || die "编辑后重栅格化失败"
@@ -102,7 +104,7 @@ t=[x for x in tabs if x["file"].endswith("broken.svg")][0]
 s=t["svg"]
 assert t["md_source"] is False, t
 assert s["natural"] is None and s["error"], ("非法 SVG 应落错误态", s)
-assert s["raster_rev"] is not None, ("错误也是一次结果，记键防重复发起", s)
+assert s["ready"] is True, ("错误也是一次结果，记键防重复发起", s)
 ' || die "非法 SVG 错误态失败"
 "$PUI" shot "$DIR/svg-broken.png" >/dev/null 2>&1 || true
 echo "ok 4 非法 SVG：错误文本展示、不崩、不重复发起"
@@ -110,7 +112,7 @@ echo "ok 4 非法 SVG：错误文本展示、不崩、不重复发起"
 # ---- 5：无 width/height 取 viewBox ----
 "$PUI" exec file.open --arg "path=$DIR/ws/viewbox.svg" >/dev/null
 "$PUI" exec file.view_mode --arg "path=$DIR/ws/viewbox.svg" --arg mode=preview >/dev/null
-"$PUI" wait --surface files --path 'file_tabs[2].svg.raster_rev' --truthy --timeout 15 >/dev/null
+"$PUI" wait --surface files --path 'file_tabs[2].svg.ready' --truthy --timeout 15 >/dev/null
 snap | python -c '
 import json,sys
 tabs=json.load(sys.stdin)["file_tabs"]

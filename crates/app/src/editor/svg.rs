@@ -83,22 +83,17 @@ pub(crate) fn render_svg_body(
     cx: &mut Context<Chat>,
 ) -> gpui::AnyElement {
     // 1) 状态槽 + 是否需要（重新）栅格化
-    let key = match chat.ws.file_cache.get(path) {
-        Some(ft) => raster_key(ft.rev, window.scale_factor()),
-        None => return div().into_any_element(),
-    };
-    let need = match chat
-        .ws
-        .file_cache
-        .get_mut(path)
-        .and_then(|ft| ft.svg.as_mut())
-    {
-        Some(sv) => {
+    // 槽位懒建（同 table 的 get_or_insert_with）：FileTab.svg 初值 None，
+    // 第一次进预览态才落 SvgView；此前用 as_mut() 槽位 None 直接早退 → 整片空白
+    let (key, need) = match chat.ws.file_cache.get_mut(path) {
+        Some(ft) => {
+            let key = raster_key(ft.rev, window.scale_factor());
+            let sv = ft.svg.get_or_insert_with(SvgView::default);
             let need = sv.raster_key != Some(key) && sv.in_flight != Some(key);
             if need {
                 sv.in_flight = Some(key);
             }
-            need
+            (key, need)
         }
         None => return div().into_any_element(),
     };
@@ -251,13 +246,16 @@ impl Chat {
         cx.notify();
     }
 
-    /// 自动化观测面（pif-ui `files` 快照）：`rev` / `raster_rev`（已出位图的
-    /// 版本）/ `in_flight` / `natural`（[w,h]）/ `error`；非 svg 预览态为 null。
+    /// 自动化观测面（pif-ui `files` 快照）：`rev` / `ready`（当前版本已出
+    /// 结果，图或错都算；`raster_rev` 从 0 起数，`--truthy` 判不了 0，等待用
+    /// `ready`）/ `raster_rev` / `in_flight` / `natural`（[w,h]）/ `error`；
+    /// 非 svg 预览态为 null。
     pub(crate) fn svg_snapshot(&self, path: &Path) -> Option<serde_json::Value> {
         let ft = self.ws.file_cache.get(path)?;
         let sv = ft.svg.as_ref()?;
         Some(serde_json::json!({
             "rev": ft.rev,
+            "ready": sv.raster_key.is_some(),
             "raster_rev": sv.raster_key.map(|k| k.0),
             "in_flight": sv.in_flight.map(|k| k.0),
             "natural": sv.raster.as_ref().and_then(|r| r.as_ref().ok()).map(|r| serde_json::json!([r.natural.0, r.natural.1])),
