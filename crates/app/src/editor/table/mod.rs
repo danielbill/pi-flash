@@ -43,14 +43,14 @@ pub(crate) struct TableView {
 }
 
 /// 后台解析的文本输入：未脏走磁盘缓存字符串；源码态脏缓冲走编辑器 Rope
-/// 克隆（O(log n)，物化挪到后台线程做）。
-enum TextInput {
+/// 克隆（O(log n)，物化挪到后台线程做）。027 SVG 预览栅格化输入同款，共用。
+pub(crate) enum TextInput {
     Rope(gpui_component::input::Rope),
     Owned(String),
 }
 
 impl TextInput {
-    fn into_string(self) -> String {
+    pub(crate) fn into_string(self) -> String {
         match self {
             TextInput::Rope(rope) => rope.to_string(),
             TextInput::Owned(s) => s,

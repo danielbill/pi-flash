@@ -57,6 +57,8 @@ pub(super) const TABLE: &[(&str, &str, &str, &str)] = &[
     ("file_view.preview", "预览", "預覽", "Preview"),
     ("file_view.code", "源码", "原始碼", "Code"),
     ("file_view.rendering", "正在渲染…", "正在渲染…", "Rendering…"),
+    // 027 SVG 预览（Zed svg_preview 错误文本同构：Err 原样展示）
+    ("file_view.svg_render_failed", "SVG 渲染失败：{e}", "SVG 渲染失敗：{e}", "Failed to render SVG: {e}"),
     ("file_tree.insert_at_mention", "@到会话输入框", "@到會話輸入框", "Mention in composer"),
     ("file_tree.rename", "改名", "改名", "Rename"),
     ("file_tree.new_folder", "新建目录", "新增資料夾", "New folder"),

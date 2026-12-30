@@ -12,6 +12,8 @@
 //!   └─ wysiwyg：Markdown 所见即所得（Live Preview，024 设计）
 //! - table：CSV/TSV/PSV/SSV 表格视图（026，对齐 zed tabular_data_preview
 //!   数据层 + gpui-component Table 渲染）
+//! - svg：027 SVG 预览（SvgKind 预览态主体：usvg+resvg 后台栅格化 →
+//!   RenderImage 直绘，对齐 Zed svg_preview）
 //! - file_content：文件字节 ↔ 文本解码/编码（Zed file_content.rs 逐字
 //!   移植：BOM/二进制判定/chardetng 嗅探），打开与保存共用
 //! - stats：编辑器状态栏统计（x 行 y 字 z 字符，小说文稿字数口径）
@@ -25,6 +27,7 @@ pub(crate) mod kind;
 pub mod markdown;
 pub(crate) mod stats;
 pub(crate) mod statusbar;
+pub(crate) mod svg;
 pub(crate) mod table;
 pub(crate) mod tabs;
 pub mod view;

@@ -558,6 +558,8 @@ pub(crate) struct FileTab {
     pub(crate) rev: u64,
     /// 026 表格视图状态（csv/tsv/psv/ssv：解析结果 + 排序态 + Table 实体）
     pub(crate) table: Option<crate::editor::table::TableView>,
+    /// 027 SVG 预览状态（svg：栅格化键 + 位图/错误；按 `rev` + DPI 重栅格化）
+    pub(crate) svg: Option<crate::editor::svg::SvgView>,
 }
 
 impl FileTab {
@@ -586,6 +588,7 @@ impl FileTab {
             sel_cache: None,
             rev: 0,
             table: None,
+            svg: None,
         }
     }
 }

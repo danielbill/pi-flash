@@ -18,7 +18,9 @@
 //! "html"）——「在浏览器中打开」是**路径判据**（[`browser_openable`]）
 //! 而不是一个专门 kind，编辑器右键菜单与文件树菜单（021）共用同一处
 //! 判断；`csv/tsv/psv/ssv` 注册为 [`CsvKind`]（026 表格视图，默认表格态
-//! + eye 切源码编辑），其余未注册后缀自然落 TextKind。
+//! + eye 切源码编辑），`svg` 注册为 [`SvgKind`]（027 预览，默认源码态 +
+//! eye 切栅格化预览，对齐 zed svg_preview），其余未注册后缀自然落
+//! TextKind。
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -283,6 +285,52 @@ impl FileKind for CsvKind {
     }
 }
 
+/// SVG（027，对齐 Zed `crates/svg_preview`）：双态——默认**源码态**（svg 是
+/// 文本，zed `is_image_file` 显式排除它、不进图片查看器），源码态 = ts
+/// "html" 高亮编辑器（与并入 MARKUP 时零差异）；eye / 右键「预览」切预览
+/// 态 = 后台 usvg+resvg 栅格化位图（`svg::render_svg_body`）。Zed 的预览是
+/// 独立 pane 项「Preview {file}」并订阅编辑事件刷新；PF 没有同文件双 tab，
+/// 落到既有的 kind 双态模型（同 md/csv）——内容版本 `rev` 变动即重栅格化，
+/// 语义等价。
+struct SvgKind;
+
+impl FileKind for SvgKind {
+    fn name(&self) -> &'static str {
+        "svg"
+    }
+    fn editor_config(&self) -> Option<EditorConfig> {
+        Some(EditorConfig {
+            ts_lang: "html",
+            soft_wrap: true,
+            image_paste: false,
+        })
+    }
+    fn supports_view_mode(&self) -> bool {
+        true
+    }
+    /// zed 同款：svg 默认开源码，预览是显式动作
+    fn default_source_mode(&self) -> bool {
+        true
+    }
+    fn toolbar(&self) -> &'static [ToolButton] {
+        &[ToolButton::Eye, ToolButton::Search]
+    }
+    fn menu_file_actions(&self, source_mode: bool) -> &'static [MenuAction] {
+        if source_mode {
+            SOURCE_FILE_ACTIONS
+        } else {
+            DEFAULT_FILE_ACTIONS
+        }
+    }
+    fn render_body(&self, cx: &mut Context<Chat>, body: BodyCtx<'_>) -> AnyElement {
+        if body.source_mode {
+            super::view::render_editor_surface(body.chat, body.weak, body.path, cx)
+        } else {
+            super::svg::render_svg_body(body.chat, body.weak, body.path, body.window, cx)
+        }
+    }
+}
+
 impl FileKind for ImageKind {
     fn name(&self) -> &'static str {
         "image"
@@ -318,6 +366,7 @@ impl FileKind for ImageKind {
 static TEXT: TextKind = TextKind;
 static MARKDOWN: MarkdownKind = MarkdownKind;
 static CSV: CsvKind = CsvKind;
+static SVG: SvgKind = SvgKind;
 static IMG_PNG: ImageKind = ImageKind {
     format: gpui::ImageFormat::Png,
 };
@@ -354,8 +403,9 @@ static TYPESCRIPT: CodeKind = CodeKind {
 static TSX: CodeKind = CodeKind { ts_lang: "tsx" };
 static GO: CodeKind = CodeKind { ts_lang: "go" };
 static JSON: CodeKind = CodeKind { ts_lang: "json" };
-/// 树状标记语言共用实例（html/htm/xml/vue/svg → ts_lang "html"）：后几者
-/// 的高亮语言随 html，且都不享浏览器菜单（那是 [`browser_openable`]）
+/// 树状标记语言共用实例（html/htm/xml/vue → ts_lang "html"）：高亮语言随
+/// html，且都不享浏览器菜单（那是 [`browser_openable`]）。svg 自 027 起
+/// 独立为 [`SvgKind`]（双态：源码态仍走这个语言配置 + eye 切预览）
 static MARKUP: CodeKind = CodeKind { ts_lang: "html" };
 static CSS: CodeKind = CodeKind { ts_lang: "css" };
 static TOML: CodeKind = CodeKind { ts_lang: "toml" };
@@ -387,8 +437,9 @@ fn registry() -> &'static HashMap<&'static str, &'static dyn FileKind> {
         put(&["md", "markdown"], &MARKDOWN);
         // 026 表格视图：csv=逗号 tsv=制表 psv=竖线 ssv=分号（zed TabularFormat 同口径）
         put(&["csv", "tsv", "psv", "ssv"], &CSV);
-        // svg 不进图片类（zed is_image_file 显式排除 `!ext.contains("svg")`
-        // ——svg 是文本，默认开源码，预览走单独动作）：并入树状标记语言
+        // svg 不进图片类（zed is_image_file 显式排除 `!ext.contains("svg")`）：
+        // 文本，默认开源码；027 起独立 SvgKind——eye/右键「预览」切栅格化预览
+        put(&["svg"], &SVG);
         put(&["png"], &IMG_PNG);
         put(&["jpg", "jpeg"], &IMG_JPEG);
         put(&["gif"], &IMG_GIF);
@@ -406,10 +457,10 @@ fn registry() -> &'static HashMap<&'static str, &'static dyn FileKind> {
         put(&["tsx"], &TSX);
         put(&["go"], &GO);
         put(&["json", "jsonc"], &JSON);
-        // html/htm/xml/vue/svg：树状标记语言共用一个 CodeKind（源码进编辑器，
+        // html/htm/xml/vue：树状标记语言共用一个 CodeKind（源码进编辑器，
         // tree-sitter html 高亮；html 二改拍板起不再旁路系统浏览器）。
         // 「在浏览器中打开」不是 kind 差异 → [`browser_openable`] 路径判据
-        put(&["html", "htm", "xml", "vue", "svg"], &MARKUP);
+        put(&["html", "htm", "xml", "vue"], &MARKUP);
         put(&["css", "scss"], &CSS);
         put(&["toml"], &TOML);
         put(&["yaml", "yml"], &YAML);

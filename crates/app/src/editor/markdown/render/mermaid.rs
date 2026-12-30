@@ -390,8 +390,9 @@ fn render_svg(source: &str, theme: &MermaidTheme) -> Option<String> {
 // ---- 后台渲染管线 ----
 
 /// usvg 选项：系统字体库（mermaid SVG 内 <text> 按字体家族解析，与 gpui
-/// svg_renderer 同配方）。构建一次，全程共享。
-fn usvg_options() -> &'static usvg::Options<'static> {
+/// svg_renderer 同配方）。构建一次，全程共享——027 SVG 预览（editor::svg）
+/// 复用同一份，系统字体只加载一次。
+pub(crate) fn usvg_options() -> &'static usvg::Options<'static> {
     static OPTS: LazyLock<usvg::Options<'static>> = LazyLock::new(|| {
         let mut db = usvg::fontdb::Database::new();
         db.load_system_fonts();

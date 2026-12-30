@@ -273,7 +273,13 @@ impl Chat {
         };
         let was_active = self.ws.active_panel_tab == Some(ix);
         self.close_panel_tab(ix, cx);
-        self.ws.file_cache.remove(path);
+        // 027：svg 预览位图是 RenderImage（不进 loading_assets，asset_evict
+        // 管不到），随 tab 摘除显式释放 GPU 纹理
+        if let Some(ft) = self.ws.file_cache.remove(path)
+            && let Some(sv) = ft.svg
+        {
+            sv.drop_raster(cx);
+        }
         // 关掉后可能没人再需要这个目录的监听：卸掉
         self.retain_file_watches();
         if was_active && self.layout.content_view == ContentView::File {

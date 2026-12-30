@@ -751,3 +751,11 @@ vendored gpui-component `input/state.rs` 的 `push_history` 用 `text.slice(rang
 - IME 组合串 caret 落点（3090 区段）同钳。
 
 **教训**：①字节区间跨函数传递时，「消费方各自消毒」不如「生产入口统一消毒」——replace 与 push_history 拿同一区间的不同口径就是本次事故；②vendor 里凡是 `text.slice/chars_at` 接 `selected_range`/IME/utf16 来源的偏移，默认它是脏的；③测试放 app 侧 `tests/vendor_input_backspace.rs`（vendor 无测试基建，workspace 排除），公开 API `set_selected_range` 造脏光标 + `replace` 走真实管线。
+
+## SVG 预览位图显示尺寸：`RenderImage.scale_factor` 是 pub(crate)，走显式逻辑尺寸（2026-12-30，027，beads pi-flash-zyl2）
+
+Zed HEAD 的 svg_renderer 栅格化 2× 像素后写 `image.scale_factor = 2`（`img` 的 `render_size = size / scale_factor`，2× 位图按 1× 逻辑尺寸显示，HiDPI 仍清晰）。vendored gpui 0.2.2 的 `RenderImage.scale_factor` 是 **`pub(crate)`**，app 侧 `RenderImage::new` 出来的永远是 1.0——不设盒尺寸直接 `img()`，位图像素尺寸就是逻辑尺寸，DPI 1.5 的屏上 svg 会放大 1.5 倍显示。
+
+**配方（mermaid / 027 SVG 预览同款，不加 vendor patch）**：按 `window.scale_factor()` 出像素，`img(image).w(px(nw)).h(px(nh))` 显式钉**自然逻辑尺寸**，GPU 缩回逻辑尺寸；大图钳进视口用图片查看器的 `max_w_full().max_h(relative(1.0))`——Taffy 两轴独立 `maybe_clamp`，盒被钳后不保纵横比，靠 `img` 绘制期默认 `ObjectFit::Contain` 在盒内保比居中留白（不能指望布局盒本身）。
+
+**配套**：`ImageSource::Render` 不进 loading_assets / asset_evict，换图与关 tab 两处都要 `cx.drop_image(old, None)`（`FileTab.svg` 的释放挂在 `discard_file_tab` 唯一的 `file_cache.remove` 点）。usvg 选项用 `markdown::render::mermaid::usvg_options`（`load_system_fonts` 只跑一次，两处共享）；resvg 产出 premultiplied RGBA，须 swap 0↔2 成 BGRA（img.rs SVG 解码路径同款），首像素断言见 `editor::svg::tests`。

@@ -40,8 +40,10 @@ fn html_opens_as_source() {
     assert_eq!(kind("html").name(), "code");
     assert_eq!(kind("htm").name(), "code");
     assert_eq!(kind("xml").name(), "code");
-    // svg 同为树状标记文本（zed is_image_file 排除 svg，默认开源码）
-    assert_eq!(kind("svg").name(), "code");
+    assert_eq!(kind("xml").name(), "code");
+    // svg 自 027 起独立 SvgKind（zed is_image_file 排除 svg、默认开源码的
+    // 语义不变，只是多了 eye 预览双态）
+    assert_eq!(kind("svg").name(), "svg");
     let cfg = kind("html").editor_config().unwrap();
     assert_eq!(cfg.ts_lang, "html");
     assert!(cfg.soft_wrap);
@@ -131,13 +133,17 @@ fn editor_configs() {
     assert!(kind("png").editor_config().is_none());
 }
 
-/// 工具栏：默认只有搜索；仅 markdown 追加预览切换（023/024）。
+/// 工具栏：默认只有搜索；markdown / svg 追加预览切换（023/024/027）。
 #[test]
 fn toolbars() {
     let default_btns = kind("txt").toolbar();
     assert_eq!(default_btns, &[ToolButton::Search]);
     assert_eq!(kind("rs").toolbar(), &[ToolButton::Search]);
     assert_eq!(kind("md").toolbar(), &[ToolButton::Eye, ToolButton::Search]);
+    assert_eq!(
+        kind("svg").toolbar(),
+        &[ToolButton::Eye, ToolButton::Search]
+    );
 }
 
 /// 右键菜单文件动作块：默认骨架；md 源码态带预览项（浏览器项是路径
@@ -151,13 +157,15 @@ fn menus() {
     assert_eq!(kind("html").menu_file_actions(true), DEFAULT_FILE_ACTIONS);
 }
 
-/// 双态：仅 markdown 支持 view_mode（file.view_mode op 门控）。
+/// 双态：markdown / csv / svg 支持 view_mode（file.view_mode op 门控）。
 #[test]
 fn view_mode_support() {
     assert!(kind("md").supports_view_mode());
     assert!(!kind("txt").supports_view_mode());
     assert!(!kind("rs").supports_view_mode());
     assert!(!kind("png").supports_view_mode());
+    assert!(!kind("html").supports_view_mode());
+    assert!(kind("svg").supports_view_mode());
 }
 
 /// 图片格式实例：后缀 → gpui ImageFormat。
@@ -182,4 +190,31 @@ fn csv_table_kind_shape() {
     assert!(cfg.soft_wrap);
     assert_eq!(DEFAULT_FILE_ACTIONS, k.menu_file_actions(false));
     assert_eq!(MenuAction::PreviewToggle, k.menu_file_actions(true)[0]);
+}
+
+/// 027 SVG 预览 kind（对齐 zed svg_preview）：双态、**默认源码态**（svg 是
+/// 文本，不进图片查看器）、源码态配置与并入 MARKUP 时零差异（ts "html"
+/// + 软换行）、eye+search 工具栏、源码态菜单带预览项（= zed 编辑器右键
+/// 「Open SVG Preview」）；后缀大小写不敏感；不认领二进制。
+#[test]
+fn svg_preview_kind_shape() {
+    let k = kind("svg");
+    assert_eq!(k.name(), "svg");
+    assert!(std::ptr::eq(kind("SVG"), k), "后缀大小写不敏感");
+    assert!(k.supports_view_mode());
+    assert!(k.default_source_mode());
+    assert_eq!(k.toolbar(), &[ToolButton::Eye, ToolButton::Search]);
+    let cfg = k.editor_config().unwrap();
+    assert_eq!(cfg.ts_lang, "html");
+    assert!(cfg.soft_wrap);
+    assert!(!cfg.image_paste);
+    assert_eq!(k.menu_file_actions(true), SOURCE_FILE_ACTIONS);
+    assert_eq!(MenuAction::PreviewToggle, k.menu_file_actions(true)[0]);
+    assert_eq!(DEFAULT_FILE_ACTIONS, k.menu_file_actions(false));
+    // svg 是文本：不走图片字节认领（decode_text 文本管线）
+    assert_eq!(
+        k.try_binary(b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>"),
+        None
+    );
+    assert!(!browser_openable(Path::new("a.svg")));
 }

@@ -219,6 +219,9 @@ pub(super) fn files_surface(chat: &Chat, cx: &Context<Chat>) -> Value {
                     // 026 表格视图断言面：cols/rows/visible_rows/headers/
                     // sort_col/sort_dir/parsed（csv/tsv/psv/ssv 才非 null）
                     "table": chat.table_snapshot(p, cx),
+                    // 027 SVG 预览断言面：rev/raster_rev/in_flight/natural/
+                    // error（进过 svg 预览态才非 null）
+                    "svg": chat.svg_snapshot(p),
                 }))
             }
             _ => None,
