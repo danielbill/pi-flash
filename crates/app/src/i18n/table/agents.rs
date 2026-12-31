@@ -72,7 +72,7 @@ pub(super) const TABLE: &[(&str, &str, &str, &str)] = &[
     ("subagent.ago_mins", "分钟前", "分鐘前", "m ago"),
     ("subagent.ago_hours", "小时前", "小時前", "h ago"),
     // -- 046 自动任务（task.*：§1.7 清单 + 入口钮/下拉后缀/错误注记）
-    ("task.entry", "任务", "任務", "Task"),
+    ("task.entry", "计划任务", "計劃任務", "Scheduled Tasks"),
     ("task.manager", "任务管理", "任務管理", "Task Manager"),
     ("task.new", "新建", "新建", "New"),
     ("task.filter_all", "全部任务", "全部任務", "All tasks"),
@@ -112,7 +112,7 @@ pub(super) const TABLE: &[(&str, &str, &str, &str)] = &[
     ("task.log_none_sel", "选择任务后查看其运行日志", "選擇任務後查看其執行日誌", "Select a task to view its run log"),
     ("task.log_empty", "暂无运行记录", "暫無執行記錄", "No runs yet"),
     // 015 系统消息面板
-    ("sysmsg.empty", "暂无系统消息", "暫無系統訊息", "No system messages"),
+    ("sysmsg.empty", "暂无计划任务日志", "暫無計劃任務日誌", "No scheduled task logs"),
     ("task.remove", "移除", "移除", "Remove"),
     ("task.run_at", "于", "於", "at"),
     ("task.minute_nth", "第", "第", "at"),

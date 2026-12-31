@@ -244,9 +244,10 @@ pub(crate) fn psp_view(
     panel.into_any_element()
 }
 
-/// 020-1 会话子面板控制栏（38px、无下 border）：左三 icon+文字（大图标
-/// LG18）= 项目（打开项目）/ 会话（新建会话）/ 任务（046 入口，dev-flag）
-/// ——三颗常驻 text_soft（2026-11-30 用户令：与栏首项目名、文件树操作栏
+/// 020-1 会话子面板控制栏（38px、无下 border）：左二 icon+文字（大图标
+/// LG18）= 项目（打开项目）/ 会话（新建会话）——原第三颗任务入口已迁往
+/// 计划任务面板操作栏（2026-12 用户令）
+/// ——两颗常驻 text_soft（2026-11-30 用户令：与栏首项目名、文件树操作栏
 /// 项目名三处统一 psp dock title 色，同日复审弃 accent）；右三纯 icon（小图标 MD16）
 /// = 搜索 + 列表切换（下拉菜单：项目分组/最近会话/标记会话，图标随模式
 /// 换，锚点=钮 paint 期 bounds）+ 最大化（本面板
@@ -262,13 +263,12 @@ pub(crate) fn psp_view(
 fn psp_ctrl_bar(chat: &Chat, weak: &gpui::WeakEntity<Chat>, t: &'static Theme) -> gpui::AnyElement {
     let w_open = weak.clone();
     let w_new = weak.clone();
-    let w_tasks = weak.clone();
     let w_search = weak.clone();
     let w_toggle = weak.clone();
     let w_max = weak.clone();
     // 钮盒：h30（tokens::panel_ctrl::BTN_H）px8 gap6，左二带文字（ui_size
     // 12.5 Semibold），右三定宽 26 纯 icon（与文件树操作栏钮盒同宽，列对
-    // 齐见下方注释）；前景色/hover 前景参数化：左三入口钮（项目/会话/任务）
+    // 齐见下方注释）；前景色/hover 前景参数化：左二入口钮（项目/会话）
     // 传 text_soft（2026-11-30 用户令：与栏首项目名、文件树操作栏项目名
     // 三处统一 psp dock title 色，同日复审弃 accent——太亮）；hover 前景
     // 提到 text；右三纯 icon 钮维持 text_dim→text 亮化不受影响
@@ -360,23 +360,6 @@ fn psp_ctrl_bar(chat: &Chat, weak: &gpui::WeakEntity<Chat>, t: &'static Theme) -
                 .child(icon("icon-new-chat", 19., t.text_soft, t.text))
                 .child(tr("psp.session_label")),
         )
-        // 046 任务入口第三颗（dev-flag `auto_tasks` 关 = 不渲染，§1.0；
-        // 窗口自然不可达——与按钮/弹窗/source 注册三处同源）
-        .when(crate::services::workspace::auto_tasks_enabled(), |d| {
-            d.child(
-                btn("psp-open-tasks", t.text_soft, t.text)
-                    .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                        let _ = w_tasks.update(cx, |c, cx| c.open_tasks_page(cx));
-                    })
-                    .child(icon(
-                        "calendar-clock",
-                        crate::ui::tokens::icon::LG,
-                        t.text_soft,
-                        t.text,
-                    ))
-                    .child(tr("task.entry")),
-            )
-        })
         .child(div().flex_1())
         // 右三：纯 icon（钮盒 26 = 文件树操作栏 bar_btn 同款，bar gap 2 →
         // 与下方操作栏右缘逐列对齐：最大化列、次列图标中心严格同 x）。

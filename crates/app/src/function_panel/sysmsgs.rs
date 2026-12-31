@@ -1,11 +1,13 @@
-//! 015 系统消息面板（DockPanel::SystemMsg）：左列 dock 视图。消息聚合
-//! （渠道订阅者，0.9.6 = 定时任务日志 sche_task_log），行渲染与任务页
+//! 015 计划任务面板（DockPanel::SystemMsg，原「系统消息面板」改语义，
+//! 2026-12 用户令：tab icon mail→calendar-clock、列表上方加唯一「计划任务」
+//! 入口钮的操作栏；面板内代码名 SystemMsg/sysmsgs 暂不改）：左列 dock 视图。
+//! 消息聚合（渠道订阅者，0.9.6 = 定时任务日志 sche_task_log），行渲染与任务页
 //! 日志区同源（run_log_row：「同组件，同内容」），差异 = 汇聚**所有**
 //! 任务运行日志、按时间倒序；晚于已阅线的往日消息 dim，今日消息
 //! 与晚于已阅线的消息正常样式（2026-12-18 用户令）。
 //! tab 红点判据见 status_bar sysmsg_tab；已阅线维护见 services/system_msgs。
 
-use gpui::{div, prelude::*, px, rgb};
+use gpui::{MouseButton, div, prelude::*, px, rgb};
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -15,6 +17,7 @@ use crate::appearance::theme::theme as T;
 use crate::appearance::ui_size;
 use crate::i18n::tr;
 use crate::tasks::view::{is_today, run_log_row};
+use crate::ui::tokens::align;
 
 use super::psp_row_slot::session_live_flags;
 
@@ -25,6 +28,7 @@ pub(crate) fn sysmsg_view(
 ) -> gpui::AnyElement {
     let t = T();
     let last_close = chat.sys_msgs.last_close;
+    let weak_tasks = weak.clone();
     // 行数据预解析（run_log_panel 同款：结果点/开话路径/产出文件全预解析，
     // 列表闭包不借 chat）
     let rows: Vec<(pf_context::domain::tasks::TaskRun, String, bool)> = chat
@@ -120,6 +124,52 @@ pub(crate) fn sysmsg_view(
         .flex()
         .flex_col()
         .bg(rgb(t.bg))
+        // 操作栏（2026-12 用户令：psp 顶栏任务入口迁入本面板，唯一一颗
+        // 「计划任务」= 打开任务页；dev-flag `auto_tasks` 关 = 不渲染，
+        // §1.0 与按钮/弹窗/source 注册三处同源）。样式对齐 psp 控制栏：
+        // 38px、无下 border、左缘 ICON_LINE（4+钮内边距 8）、钮盒 h30、
+        // Semibold 12.5 text_soft→hover text
+        .child(
+            div()
+                .id("sysmsg-ctrl")
+                .w_full()
+                .flex_shrink_0()
+                .h(px(crate::ui::tokens::panel_ctrl::BAR_H))
+                .flex()
+                .items_center()
+                .gap(px(crate::ui::tokens::space::SP1))
+                .pl(px(crate::ui::tokens::space::SP2))
+                .pr(px(align::LIST_PX))
+                .when(crate::services::workspace::auto_tasks_enabled(), |d| {
+                    d.child(
+                        div()
+                            .id("sysmsg-open-tasks")
+                            .h(px(crate::ui::tokens::panel_ctrl::BTN_H))
+                            .px(px(crate::ui::tokens::space::SP4))
+                            .flex()
+                            .items_center()
+                            .gap(px(crate::ui::tokens::space::SP3))
+                            .rounded(px(crate::ui::tokens::radius::CARD))
+                            .cursor_pointer()
+                            .group("sm-btn")
+                            .text_size(ui_size(12.5))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(rgb(t.text_soft))
+                            .hover(|s| s.bg(rgb(t.bg_hover)).text_color(rgb(t.text)))
+                            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                                let _ = weak_tasks.update(cx, |c, cx| c.open_tasks_page(cx));
+                            })
+                            .child(
+                                gpui::svg()
+                                    .path("icons/calendar-clock.svg")
+                                    .text_color(rgb(t.text_soft))
+                                    .group_hover("sm-btn", |s| s.text_color(rgb(t.text)))
+                                    .size(px(crate::ui::tokens::icon::LG)),
+                            )
+                            .child(tr("task.entry")),
+                    )
+                }),
+        )
         // 无标题行（2026-12-17 用户令：面板名不占行，列表即面板）；左右
         // 两侧 padding 缩至 5px
         .child(

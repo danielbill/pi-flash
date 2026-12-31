@@ -209,7 +209,8 @@ fn project_tab(_chat: &Chat, cx: &mut gpui::Context<Chat>) -> impl gpui::IntoEle
         ))
 }
 
-/// 「系统消息」tab（015）：mail icon 连体卡（「项目」tab 同形，2 号位
+/// 「计划任务」tab（015，原系统消息面板 tab 改语义，2026-12 用户令）：
+/// calendar-clock icon 连体卡（「项目」tab 同形，2 号位
 /// 排「项目」右侧、插件之前），点击切 DockPanel::SystemMsg（
 /// set_dock_panel 收口）。未读红点 = 消息盒 unread() > 0 且面板未开
 /// （打开即已阅，红点随开随消；已阅线维护见 services/system_msgs）。
@@ -245,7 +246,7 @@ fn sysmsg_tab(chat: &Chat, cx: &mut gpui::Context<Chat>) -> impl gpui::IntoEleme
         )
         // 大图标档 LG18（020-1 图标两档定夺：与设置钮同档）
         .child(crate::ui::icon(
-            "mail",
+            "calendar-clock",
             18.,
             if active { t.accent } else { t.text_muted },
         ))

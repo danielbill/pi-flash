@@ -254,8 +254,8 @@ assets! {
     // 分组态=folder-list（原 icon-project 形）、子面板最大化=lucide maximize
     "icons/icon-folder-list.svg",
     "icons/maximize.svg",
-    // 015 系统消息面板 tab（lucide mail，用户供图）
-    "icons/mail.svg",
+    // 015 计划任务面板 tab 原用 lucide mail（2026-12 用户令换 calendar-clock，
+    // mail.svg 已随入口迁称清退）
     // v54 UI: composer context ring（进度弧 ring-p{1-99} 运行时生成）
     "icons/spark.svg",
     "icons/ring-track.svg",

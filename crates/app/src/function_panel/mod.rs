@@ -82,7 +82,8 @@ pub(crate) fn dock(
             .child(crate::pf_plugin::plugin_panel_view(chat, ix, weak))
             .into_any_element();
     }
-    // 015 系统消息面板：消息聚合视图（渠道订阅者），互斥于整合面板/插件
+    // 015 计划任务面板（原系统消息面板，2026-12 用户令改语义）：任务运行
+    // 日志聚合视图，互斥于整合面板/插件
     if chat.layout.dock_panel == DockPanel::SystemMsg {
         return div()
             .id("dock")
