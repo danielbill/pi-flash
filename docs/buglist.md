@@ -4,6 +4,13 @@
 > 与 `docs/agents/*.md`。`待复验` 条目 = 当前待跑的手工清单。2026-11-11 全文压缩：过程
 > 叙事与返工史删去，需要时查 git 历史。
 
+## 已修（2026-12-31）——断线自动重试时等待行翻出屏幕、整屏刷新（m00001）
+
+- 现象：断线重试（第 2/3 次）时「出错，5s 后自动重试」那一行一下子被推出屏幕、像向上翻了一页，随后整屏刷新；很少出现。
+- 根因：失败回复流式长过一屏（跟尾态）→ AutoRetryStart 把它从屏幕上 pop → 内容骤缩到不足一屏；本该翻回钉顶，但 `settle_spacer`/`follow_decision_stale` 的运行态拦截（防轮中工具卡缩水乱跳）把「跟尾→钉顶」回翻挡住，重试期间 `agent_running` 恒 true → 卡在「跟尾 + 垫片 0 + 内容短」的中间态整个退避窗：Bottom 对齐把整块内容拽到屏底、顶部露出上一轮、等待行推到屏底边（探针 `[pop]` 实测 top=170/phase=810）；重试重启再跳一次、轮末才重钉。屏幕 pop 本身是多余的——pi 的 `context_edit(null)` 只剔模型上下文，它 TUI 活体重开都不摘。
+- 修法：`on_event.rs` AutoRetryStart 不再 pop 尾部失败尝试（不摘、不重钉顶，用户定夺）；中间失败回复留在屏幕上（红框数回 3-4 条）；`turn_outcome_tests` 改锁「屏幕上全留」；`docs/agents/pi-rpc.md` 重试剔除条改口径。磁盘回放读路径仍应用投影（重开后中间失败尝试不显示），与 pi TUI 不一致，暂留未定夺。
+- 验证：`cargo test -p app --bin pi-flash turn_outcome_tests`。
+
 ## 已修（2026-12-22）——设置页幽灵商：插件卸了它的商还在，「移除」等于没按
 
 - 现象：卸掉带 provider 的插件（llm7）后，设置→模型侧栏仍有该商且开关 2/2；点「移除」、
@@ -24,7 +31,7 @@
 
 - 现象：429 限速一轮连回 4 条红色错误卡（用户：出错回 1 条就够）；且限速提示从记忆中的黄色变成红色。
 - 根因：pi 对可重试错误自动重试（默认 3 次），每次退避前把失败尝试 `context_edit(replacement:null)` 从模型投影永久剔除；PF 两侧都没投影——活体 MessageEnd 照单全收、盘上回放（read.rs）把 context_edit 落 `_=>None` 丢弃、原样渲染全部 raw 消息；fb2635ea（12-13）的尾随兑底循环把这 4 条全画成红框。黄字倒计时（等待行/TTFT 副行）一直在，只是被红框抢戏；限速本就该是黄档（pi-ai retry.js 可重试类）。
-- 修法：①pi-link `read.rs` 尾窗/叶链两遍法应用 context_edit 投影（replacement:null 剔除目标；edit 紧跟目标条目窗口内即闭环；叶链拓扑注册不跳过防断链）；②app AutoRetryStart 同步摘尾部失败尝试（对齐 pi 投影）+ 旗标回溯最后一条 assistant 重算；③镜像 retry.js 的 `is_transient_error`（429/5xx/过载/上游断流，状态码词边界）+ `friendly_error_message`（抽 metadata.raw 人话），终局错误框瞬时类降档黄字「限流或服务波动（已自动重试仍未成功）」，402/401 等不可重试保持红档——fb2635ea 的 402 终局可见性不受影响。
+- 修法：①pi-link `read.rs` 尾窗/叶链两遍法应用 context_edit 投影（replacement:null 剔除目标；edit 紧跟目标条目窗口内即闭环；叶链拓扑注册不跳过防断链）；②app AutoRetryStart 同步摘尾部失败尝试（对齐 pi 投影）+ 旗标回溯最后一条 assistant 重算（**2026-12-31 已撤**：屏幕上不再摘，见顶部条目）；③镜像 retry.js 的 `is_transient_error`（429/5xx/过载/上游断流，状态码词边界）+ `friendly_error_message`（抽 metadata.raw 人话），终局错误框瞬时类降档黄字「限流或服务波动（已自动重试仍未成功）」，402/401 等不可重试保持红档——fb2635ea 的 402 终局可见性不受影响。
 - 验证：`cargo test -p pi-link --lib`（364，含 context_edit 投影回放用例）+ `cargo test -p app --bin pi-flash turn_outcome_tests`（18，含 ARS 摘除/终局保留）+ `transient_tests`（4）+ i18n 审计（7）全绿。
 
 ## 已修（2026-12-19）——md 编辑器退格删全角括号崩进程（crash-1797691024）

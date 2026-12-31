@@ -555,13 +555,14 @@ fn ttft_cleared_on_first_packet(cx: &mut TestAppContext) {
     });
 }
 
-/// 2026-12-20 现场回归：限速一轮回 4 条错误卡（初次 + 3 次自动重试全败）。
-/// pi 在每次退避前用 context_edit(null) 把失败尝试从投影剔除；对齐——
-/// AutoRetryStart 摘掉尾部失败尝试。耗尽后的第 4 次失败 pi 不剔除 → 可见
-/// =「出错只回一条」。事件序列：fail#1 → ARS#1 → fail#2 → ARS#2 →
-/// fail#3 → ARS#3 → fail#4（终局，无 ARS）。
+/// 限速一轮回 4 条错误卡（初次 + 3 次自动重试全败）：**屏幕上全留**。
+/// pi 的 context_edit(null) 只剔模型上下文，它自己的 TUI 也把失败回复留在
+/// 聊天区；此前对齐到屏幕（AutoRetryStart pop）是多余的，且摘掉长回复会让
+/// 列表骤缩、等待行被贴底胶水推出屏幕（2026-12-31 用户报障，定夺：不摘）。
+/// 事件序列：fail#1 → ARS#1 → fail#2 → ARS#2 → fail#3 → ARS#3 →
+/// fail#4（终局，无 ARS）。
 #[gpui::test]
-fn auto_retry_pops_failed_attempt_final_error_stays(cx: &mut TestAppContext) {
+fn auto_retry_keeps_failed_attempts_on_screen(cx: &mut TestAppContext) {
     let rt = runtime(cx);
     feed(&rt, cx, ev_start("user", false));
     feed(&rt, cx, ev_start("assistant", false));
@@ -590,7 +591,12 @@ fn auto_retry_pops_failed_attempt_final_error_stays(cx: &mut TestAppContext) {
             },
         );
         rt.read_with(cx, |r, _| {
-            assert!(!r.turn_error, "退避等待窗不挂红档");
+            assert_eq!(
+                r.messages.len(),
+                (attempt as usize) + 1,
+                "失败尝试留在屏幕上"
+            );
+            assert!(r.turn_error, "失败回复还在屏幕上 → 红档保持");
         });
         feed(&rt, cx, Event::AgentStart);
         feed(&rt, cx, ev_start("assistant", false));
@@ -615,7 +621,7 @@ fn auto_retry_pops_failed_attempt_final_error_stays(cx: &mut TestAppContext) {
     }
     feed(&rt, cx, Event::AgentSettled);
     rt.read_with(cx, |r, _| {
-        assert_eq!(r.messages.len(), 2, "user + 唯一终局错误");
+        assert_eq!(r.messages.len(), 5, "user + 4 条失败尝试全留");
         assert!(r.turn_error, "终局红档点位");
         let last = r.messages.last().unwrap();
         assert_eq!(last.stop_reason.as_deref(), Some("error"));
@@ -624,9 +630,8 @@ fn auto_retry_pops_failed_attempt_final_error_stays(cx: &mut TestAppContext) {
     });
 }
 
-/// 重试中途被新消息打断（退避窗未跑完）：失败尝试未被 AutoRetryStart 摘过
-/// 的场景不存在（打断发生在装填之后 → 已摘），但乐观 willRetry 不装退避窗
-/// 时消息保持——回归 1 的不变量在摘除逻辑下仍成立。
+/// 乐观 willRetry 之后没有 AutoRetryStart（退避被中止）：消息照常保持、
+/// 红档不丢（AutoRetryStart 本就不动消息，这里锁的是「没有它也不丢」）。
 #[gpui::test]
 fn error_stays_without_auto_retry_start(cx: &mut TestAppContext) {
     let rt = runtime(cx);
@@ -638,7 +643,7 @@ fn error_stays_without_auto_retry_start(cx: &mut TestAppContext) {
         ev_end("assistant", "error", Some("Connection error.")),
     );
     feed(&rt, cx, Event::AgentEnd { will_retry: true });
-    // 没有 AutoRetryStart（退避被中止）：消息不摘、红档不丢
+    // 没有 AutoRetryStart（退避被中止）：消息保持、红档不丢
     feed(&rt, cx, Event::AgentSettled);
     rt.read_with(cx, |r, _| {
         assert_eq!(r.messages.len(), 2, "无剔除事件 → 消息保持");

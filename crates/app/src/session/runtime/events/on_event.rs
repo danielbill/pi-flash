@@ -222,43 +222,14 @@ impl SessionRuntime {
                     attempt,
                     max: max_attempts,
                 });
-                // pi 同帧已把这次失败尝试 appendContextEdit(targetId,null)
-                // 从模型投影永久剔除（agent-session.js _prepareRetry →
-                // _omitRecoveryAttempt，退避前）——中间失败尝试不应出现在
-                // 转写区。对齐投影：摘掉尾部这条 stopReason=error 的失败
-                // 尝试。耗尽后的最后一条错误 pi 不剔除（
-                // _retryAttempt > maxRetries 直接 return false），保持可见
-                // = 「出错只回一条」；限速一轮回 4 个红框即由此而来
-                // （2026-12-20 现场：初次 + 3 次自动重试全败）。
-                let drop = self.messages.last().is_some_and(|m| {
-                    m.role == Role::Assistant
-                        && m.stop_reason.as_deref() == Some("error")
-                        && !m.is_abort_error()
-                });
-                if drop {
-                    self.messages.pop();
-                    self.nav_dirty = true;
-                    // 结局旗标重算：失败尝试摘除后回溯最后一条 assistant
-                    // 重新定档（新尾部常是 user，此时两旗归零），红档不挂
-                    // 在退避等待窗里（下一跳 MessageEnd 会重写真结局）。
-                    // 与 on_message_end 同一口径。
-                    let last_asst = self
-                        .messages
-                        .iter()
-                        .rev()
-                        .find(|m| m.role == Role::Assistant);
-                    if let Some(last) = last_asst {
-                        let abort_err = last.is_abort_error();
-                        self.turn_error =
-                            last.stop_reason.as_deref() == Some("error") && !abort_err;
-                        self.turn_interrupted =
-                            matches!(last.stop_reason.as_deref(), Some("length" | "aborted"))
-                                || abort_err;
-                    } else {
-                        self.turn_error = false;
-                        self.turn_interrupted = false;
-                    }
-                }
+                // 屏幕上**不**摘这条失败尝试（2026-12-31 定夺）。pi 的
+                // appendContextEdit(targetId,null) 只剔模型上下文
+                // （agent-session.js _prepareRetry → _omitRecoveryAttempt），
+                // 它自己的 TUI 也照常把失败回复留在聊天区、只挂一个倒计时条。
+                // 此前对齐到屏幕（messages.pop()）是多余的：整条长回复被摘
+                // 会让列表内容骤缩到不足一屏，而运行态又拦住「跟尾→钉顶」回翻，
+                // 贴底胶水把整块内容拽到屏底——等待行被推出屏幕、上一轮露出
+                // （用户报障：断线重试时这一行翻到屏幕外、整屏刷新）。
                 let secs = (delay_ms / 1000).max(1);
                 self.status = crate::i18n::tf(
                     "status.auto_retry",
