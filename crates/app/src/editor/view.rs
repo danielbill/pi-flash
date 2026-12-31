@@ -269,6 +269,9 @@ pub(crate) fn file_view(
     }
 
     let kind = kind_of(&path);
+    // 专注态：路径栏（file_nav_bar）不建，编辑器页只剩编辑区/预览区 + 底部
+    // 状态栏（2026-XX 用户定稿）；冲突横幅、Ctrl+S on_action 照旧
+    let focus_on = chat.layout.focus_level == crate::FocusLevel::Focus;
     let mut host = div()
         .id("file-view")
         .flex_1()
@@ -277,7 +280,9 @@ pub(crate) fn file_view(
         .flex_col()
         .bg(rgb(t.bg))
         // 023：导航操作栏由壳统一渲染（面包屑 + handler 声明的工具栏按钮）
-        .child(file_nav_bar(chat, weak, kind, &path, cx))
+        .when(!focus_on, |d| {
+            d.child(file_nav_bar(chat, weak, kind, &path, cx))
+        })
         // Ctrl+S 保存：action 绑定在 "Input" 上下文（编辑器聚焦时命中），
         // 由本容器 on_action 接住
         .on_action(cx.listener(|this, _: &crate::FileSave, _w, cx| {

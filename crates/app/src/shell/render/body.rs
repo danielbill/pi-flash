@@ -18,6 +18,9 @@ impl Chat {
         let entity_for_body = entity.clone();
         let weak_for_body = weak.clone();
         let panes_hidden = self.layout.panes_hidden;
+        // 专注态（FocusLevel::Focus）：真全屏 + 只渲染内容视图（无 topbar_r；
+        // panel-col 整列与分隔线都不建）。宽幅态（Wide）复用 panes_hidden 分支
+        let focus_on = self.layout.focus_level == crate::FocusLevel::Focus;
         let panel_right = self.layout.panel_right;
         let slp_dragging = self.layout.slp_drag.is_some();
         let slp_hovered = self.layout.slp_hover;
@@ -86,7 +89,28 @@ impl Chat {
             // 最深目标优先，tab/滚动区的真 drop 先处理并 stop_propagation，
             // 轮不到这里。
             .on_drop::<crate::titlebar::TabDrag>(move |_, _, _| {});
-        if !panes_hidden {
+        // 专注态（FocusLevel::Focus）：单列 = content-main 直通窗缘（topbar_r
+        // 也不渲染，全部 Tabs / 窗口钮随之消失；content-main 仍是 track_focus
+        // 锚点宿主）。resizer / panel-col 在此分支不建；宽幅态（Wide）复用
+        // panes_hidden 分支，只多 topbar_r
+        if focus_on {
+            let content_col = div()
+                .id("content-col")
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .relative()
+                .bg(rgb(t.bg))
+                .child(content::content_main(
+                    self,
+                    entity_for_body,
+                    &weak,
+                    window,
+                    cx,
+                ));
+            body = body.child(content_col);
+        } else if !panes_hidden {
             // 分隔线响应区（跨线）：统一感应厚度 divider::HIT=12，面板侧只
             // 占 3px（避让列表滚动条命中区），其余落在内容侧；可视线由
             // ui::divider 统一画（§5.13）。面板居右时贴右缘（镜像同位）
@@ -208,6 +232,40 @@ impl Chat {
         }
         body
     }
+
+    /// F11 三态循环（ToggleFocusMode 唯一出口）：正常 → 宽幅 → 专注 → 正常。
+    /// - →宽幅：暂记 panes_hidden 原值后收起（不写 ws_state，退出循环原样
+    ///   还原——面板手动收放偏好不被专注循环污染）
+    /// - →专注：`window.toggle_fullscreen()` 真全屏（gpui 内部异步执行：剥
+    ///   边框样式 + 铺满显示器 physical_bounds，任务栏一并盖住）；状态以
+    ///   本枚举为准，不回读 is_fullscreen（见 docs/agents/gpui.md）
+    /// - →正常：退出全屏 + 还原面板
+    pub(crate) fn cycle_focus_mode(
+        &mut self,
+        window: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        use crate::FocusLevel::*;
+        self.layout.focus_level = match self.layout.focus_level {
+            Normal => {
+                self.layout.focus_restore_panes = Some(self.layout.panes_hidden);
+                self.layout.panes_hidden = true;
+                Wide
+            }
+            Wide => {
+                window.toggle_fullscreen();
+                Focus
+            }
+            Focus => {
+                window.toggle_fullscreen();
+                if let Some(v) = self.layout.focus_restore_panes.take() {
+                    self.layout.panes_hidden = v;
+                }
+                Normal
+            }
+        };
+        cx.notify();
+    }
 }
 
 /// 根外壳：全局 action 兜底（Composer 四键 / psp 三动作 / 最大化两键 /
@@ -261,6 +319,10 @@ pub(super) fn root_shell(
         }))
         .on_action(cx.listener(|this, _: &NewSession, _window, cx| {
             let _ = this.new_session(cx);
+        }))
+        // 专注模式 F11 三态循环（绑定见 main.rs；无上下文 = 任意焦点可用）
+        .on_action(cx.listener(|this, _: &ToggleFocusMode, window, cx| {
+            this.cycle_focus_mode(window, cx);
         }))
         .on_action(cx.listener(|this, _: &OpenSessionSearch, _window, cx| {
             this.open_session_search_panel(cx);

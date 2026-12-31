@@ -228,13 +228,19 @@ pub(crate) fn main_column(
         .text_color(rgb(t.text))
         .font_family(sf.family.clone())
         .when(!new_session_page, |d| {
-            // 栏首项目名/会话目录跟**会话自身项目**（rt.cwd）走，不跟 ws.cwd
-            // ——2026-12-06 定案「项目切了 ≠ 新开会话」后，跑着的会话可以在
-            // ws.cwd 已切到别的项目时仍连着原项目（用户 2026-12-30 报障：
-            // 会话跑着打开另一项目，FN bar 项目名跟着变成新项目）。会话页
-            // 归属会话，归属口径一律 rt.cwd。
-            let session_cwd = rt.read(cx).cwd.clone();
-            d.child(session_fn_bar(chat, &session_cwd, page_skin, cx))
+            // 专注态（FocusLevel::Focus）：Fn Bar 整条不建，会话区只剩消息
+            // 流 + composer（017 定案那 38px 操作条是 chrome，不属于内容）
+            if chat.layout.focus_level == crate::FocusLevel::Focus {
+                d
+            } else {
+                // 栏首项目名/会话目录跟**会话自身项目**（rt.cwd）走，不跟 ws.cwd
+                // ——2026-12-06 定案「项目切了 ≠ 新开会话」后，跑着的会话可以在
+                // ws.cwd 已切到别的项目时仍连着原项目（用户 2026-12-30 报障：
+                // 会话跑着打开另一项目，FN bar 项目名跟着变成新项目）。会话页
+                // 归属会话，归属口径一律 rt.cwd。
+                let session_cwd = rt.read(cx).cwd.clone();
+                d.child(session_fn_bar(chat, &session_cwd, page_skin, cx))
+            }
         })
         .child({
             // 033 导航条（轮次刻度）：面板居左挂行尾（会话区右缘）；居右时
@@ -242,7 +248,10 @@ pub(crate) fn main_column(
             // 持 wrap→gutter 不变**（gpui 按树序绘制，gutter 恒末子 = 摘要
             // 卡面板恒盖在会话内容之上；曾改真实子序导致 flyout 被消息列
             // 表盖住，2026-11-26 用户报障）。刻度贴边与摘要卡弹出方向由
-            // gutter 内部按 panel_right 翻转
+            // gutter 内部按 panel_right 翻转。
+            // 专注态：刻度条与对侧配宽透明 pad 一并去掉（消息列归中需两侧
+            // 等宽，只藏一侧会偏轴）
+            let focus_on = chat.layout.focus_level == crate::FocusLevel::Focus;
             let gutter = nav_gutter(chat, rt_entity.clone(), weak.clone(), t, cx);
             let mut host = div().id("chat-and-nav").flex_1().min_h_0().flex();
             if chat.layout.panel_right {
@@ -329,7 +338,12 @@ pub(crate) fn main_column(
                         // 底缘（最后绘制，压在消息列表之上），不参与 flex 流
                         // —— 开闭都不推挤 Inputpanel（胶囊底距恒为条高）。
                         // 无白名单项或开关关闭时整条不建 element。
-                        .children(footer_bar::bar(chat, cx));
+                        // 专注态同样整条不建（034 状态带是 chrome）
+                        .children(if focus_on {
+                            None
+                        } else {
+                            footer_bar::bar(chat, cx)
+                        });
                 }
                 // ── 会话域居中浮层槽（机制）──────────────────────────
                 // 所有「以 InputPanel 为居中基准」的会话弹窗统一挂
@@ -385,15 +399,20 @@ pub(crate) fn main_column(
             // 一侧，内容列（消息列 + 胶囊 + 各居中浮层）在 wrap 内居中 →
             // 相对会话区整体偏 12/2=6px。在背离刻度条一侧补同宽透明
             // 占位，两缘等距；消息列与胶囊一起归中，相互对齐关系不变。
-            let nav_pad = div()
-                .w(px(crate::session::nav_panel::NAV_GUTTER_W))
-                .h_full()
-                .flex_shrink_0();
             // DOM 序固定 pad→wrap→gutter（wrap 仍在 gutter 之前 = 摘要卡
             // 仍后绘制盖在会话内容上）；panel_right 靠 flex_row_reverse
             // 镜像成「gutter | wrap | pad」。两分支同形，故不分支。
+            // 专注态：只剩 wrap（消息列 + composer 全宽居中，无刻度无 pad）
             // 表达式收尾（无分号）：本块即外层 .child({...) 的实参
-            host.child(nav_pad).child(wrap).child(gutter)
+            if focus_on {
+                host.child(wrap)
+            } else {
+                let nav_pad = div()
+                    .w(px(crate::session::nav_panel::NAV_GUTTER_W))
+                    .h_full()
+                    .flex_shrink_0();
+                host.child(nav_pad).child(wrap).child(gutter)
+            }
         })
 }
 

@@ -112,7 +112,8 @@ actions!(
         PreviewEnd,
         PlanFocusNext,
         SearchOpenExcerpt,
-        ToggleEditPreview
+        ToggleEditPreview,
+        ToggleFocusMode
     ]
 );
 use crate::appearance::theme::theme as T;
@@ -382,6 +383,9 @@ fn main() {
                 // 082 子面板最大化键（无上下文 = 任意焦点可用，与上面三键
                 // 同款；tooltip 键位 chip 反查这里）
                 KeyBinding::new("alt-1", MaximizeSessionList, None),
+                // 专注模式：F11 三态循环（正常→宽幅→专注→正常），无上下文 =
+                // 任意焦点可用（含终端/编辑器/composer 持焦时）
+                KeyBinding::new("f11", ToggleFocusMode, None),
             ]);
             perf_mark("font catalog + component init + keymap");
             appearance::sync_gpui_tokens(cx);

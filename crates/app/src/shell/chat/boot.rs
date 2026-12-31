@@ -138,7 +138,10 @@ impl Chat {
                 nav_preview_tick: None,
                 nav_flyout_list: gpui::ListState::new(0, gpui::ListAlignment::Top, px(1000.)),
                 tabs_scroll: gpui::ScrollHandle::new(),
+                // 双击 Ctrl 上次轻敲时刻
                 last_ctrl_tap: None,
+                focus_level: crate::FocusLevel::Normal,
+                focus_restore_panes: None,
             },
             composer: ComposerUi {
                 input: String::new(),

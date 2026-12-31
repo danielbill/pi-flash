@@ -520,4 +520,9 @@ pub(crate) struct LayoutUi {
     pub(crate) focus: FocusHandle,
     /// 双击 Ctrl 上次轻敲时刻（editor/tabs.rs on_ctrl_tap 双击窗口判定）
     pub(crate) last_ctrl_tap: Option<std::time::Instant>,
+    /// 专注模式三态（FocusLevel 文档）。会话级内存态，不持久化
+    pub(crate) focus_level: FocusLevel,
+    /// 进入专注循环前的 panes_hidden（Focus→Normal 还原用；None = 不在
+    /// 循环中）。循环全程不写 ws_state，退出时原样还回
+    pub(crate) focus_restore_panes: Option<bool>,
 }

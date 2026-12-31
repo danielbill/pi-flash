@@ -111,6 +111,21 @@ impl DockPanel {
     }
 }
 
+/// 专注模式三态（F11 循环：正常 → 宽幅 → 专注 → 正常）。
+/// - Normal：现状窗口（面板收放随 panes_hidden）
+/// - Wide：侧栏收起（复用 panes_hidden，原值暂记不落盘）
+/// - Focus：真全屏（gpui `toggle_fullscreen` 剥边框铺满显示器）+ 只渲染
+///   内容视图（对话页 = 消息流+composer；编辑器页 = 编辑区+底部状态栏），
+///   标题栏/窗口钮/dock/控制条/所有 Tabs/Fn Bar/路径栏/导航条全部隐藏
+/// 循环态**不持久化**：每次启动从 Normal 开始。
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub(crate) enum FocusLevel {
+    #[default]
+    Normal,
+    Wide,
+    Focus,
+}
+
 /// 内容区视图状态机 (v54): chat 默认；terminal / markdown 预览以 topbar tab 打开。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ContentView {
