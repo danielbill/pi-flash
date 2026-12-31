@@ -17,6 +17,7 @@ use crate::appearance::theme::theme as T;
 use crate::appearance::ui_size;
 use crate::i18n::tr;
 use crate::tasks::view::{is_today, run_log_row};
+use crate::ui::WithTip;
 use crate::ui::tokens::align;
 
 use super::psp_row_slot::session_live_flags;
@@ -29,12 +30,63 @@ pub(crate) fn sysmsg_view(
     let t = T();
     let last_close = chat.sys_msgs.last_close;
     let weak_tasks = weak.clone();
+    let weak_filter = weak.clone();
+    // 右组筛选钮（2026-12 用户令）：只看当日 / 所有日志两态直切，图标随
+    // 当前态换（当日 = calendar-1、全部 = calendar-days），tip = 点击后
+    // 切入的另一态；切换即落盘（UiState.sysmsg_today_only，跨重启记住，
+    // 默认所有日志）。自动隐藏同 psp 控制栏右组（autohide_icons 总开关）
+    let autohide = |b: gpui::Stateful<gpui::Div>| {
+        if crate::services::workspace::autohide_icons() {
+            b.opacity(0.)
+                .group_hover("sm-bar-reveal", |s| s.opacity(1.))
+        } else {
+            b
+        }
+    };
+    let filter_btn = autohide(
+        div()
+            .id("sysmsg-filter")
+            .h(px(crate::ui::tokens::panel_ctrl::BTN_H))
+            .w(px(crate::ui::tokens::panel_ctrl::BTN_W))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(crate::ui::tokens::radius::CARD))
+            .cursor_pointer()
+            .group("sm-btn")
+            .text_color(rgb(t.text_dim))
+            .hover(|s| s.bg(rgb(t.bg_hover)).text_color(rgb(t.text)))
+            .with_tip(if chat.sys_msgs.today_only {
+                "sysmsg.filter_all"
+            } else {
+                "sysmsg.filter_today"
+            })
+            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                let _ = weak_filter.update(cx, |c, cx| {
+                    c.sys_msgs.today_only = !c.sys_msgs.today_only;
+                    crate::services::workspace::set_sysmsg_today_only(c.sys_msgs.today_only);
+                    cx.notify();
+                });
+            })
+            .child(
+                gpui::svg()
+                    .path(if chat.sys_msgs.today_only {
+                        "icons/calendar-1.svg"
+                    } else {
+                        "icons/calendar-days.svg"
+                    })
+                    .text_color(rgb(t.text_dim))
+                    .group_hover("sm-btn", |s| s.text_color(rgb(t.text)))
+                    .size(px(crate::ui::tokens::icon::MD)),
+            ),
+    );
     // 行数据预解析（run_log_panel 同款：结果点/开话路径/产出文件全预解析，
-    // 列表闭包不借 chat）
+    // 列表闭包不借 chat）；右组筛选在预解析前过滤（只看当日 = is_today）
     let rows: Vec<(pf_context::domain::tasks::TaskRun, String, bool)> = chat
         .sys_msgs
         .items
         .iter()
+        .filter(|m| !chat.sys_msgs.today_only || is_today(m.ts))
         .map(|m| {
             (
                 m.run.clone(),
@@ -132,6 +184,8 @@ pub(crate) fn sysmsg_view(
         .child(
             div()
                 .id("sysmsg-ctrl")
+                // 右组低频钮的显影组（autohide 同 psp 控制栏右组）
+                .group("sm-bar-reveal")
                 .w_full()
                 .flex_shrink_0()
                 .h(px(crate::ui::tokens::panel_ctrl::BAR_H))
@@ -168,7 +222,10 @@ pub(crate) fn sysmsg_view(
                             )
                             .child(tr("task.entry")),
                     )
-                }),
+                })
+                // 右组：筛选钮（弹栏同款右缘对齐，flex_1 撑开后贴 LIST_PX）
+                .child(div().flex_1())
+                .child(filter_btn),
         )
         // 无标题行（2026-12-17 用户令：面板名不占行，列表即面板）；左右
         // 两侧 padding 缩至 5px

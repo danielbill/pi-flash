@@ -208,6 +208,9 @@ pub struct UiState {
     /// 015 系统消息面板已阅线 = 面板最后关闭时刻（ms epoch；0 = 从未关过
     /// 全算新）。关闭面板时刷（Chat::set_dock_panel 收口），启动读回。
     pub sysmsg_close: i64,
+    /// 015 计划任务面板「只看当日」筛选态（false = 所有日志，产品默认）。
+    /// 操作栏右组切换时落盘，启动读回（SysMsgBox::new_with_close 装载）。
+    pub sysmsg_today_only: bool,
 }
 
 impl Default for UiState {
@@ -231,6 +234,7 @@ impl Default for UiState {
             ext_status_muted: Vec::new(),
             panel_side: "right".into(),
             sysmsg_close: 0,
+            sysmsg_today_only: false,
         }
     }
 }
@@ -331,6 +335,11 @@ pub fn ui_state() -> UiState {
             .to_string(),
         // 015 系统消息面板已阅线（缺键 = 0，从未关过全算新）
         sysmsg_close: v.get("sysmsg_close").and_then(|x| x.as_i64()).unwrap_or(0),
+        // 015 计划任务面板筛选态（缺键 = false 所有日志）
+        sysmsg_today_only: v
+            .get("sysmsg_today_only")
+            .and_then(|x| x.as_bool())
+            .unwrap_or(false),
         ext_status_muted: v
             .get("ext_status_muted")
             .and_then(|c| c.as_array())
@@ -382,6 +391,18 @@ pub fn set_sysmsg_close(ms: i64) {
     save_ui_state(&st);
 }
 
+/// 015 计划任务面板「只看当日」筛选态读口（缺字段/读失败 = false 所有日志）。
+pub fn sysmsg_today_only() -> bool {
+    ui_state().sysmsg_today_only
+}
+
+/// 015 计划任务面板「只看当日」筛选态落盘（操作栏右组切换时刷）。
+pub fn set_sysmsg_today_only(on: bool) {
+    let mut st = ui_state();
+    st.sysmsg_today_only = on;
+    save_ui_state(&st);
+}
+
 /// dock 最大化态 ↔ layout 两标志的**唯一映射**（两端共用，防漂移）。
 ///
 /// 语义陷阱：`sess_min` / `files_min` 表示该面板**最小化**（收缩成控制栏），
@@ -423,6 +444,7 @@ pub fn save_ui_state(s: &UiState) {
             "ext_status_muted": s.ext_status_muted,
             "panel_side": s.panel_side,
             "sysmsg_close": s.sysmsg_close,
+            "sysmsg_today_only": s.sysmsg_today_only,
         }),
     );
     set_memory(&map);

@@ -49,6 +49,9 @@ pub(crate) struct SysMsgBox {
     pub items: Vec<SysMsg>,
     /// 已阅线 = 面板最后关闭时刻（ms epoch；0 = 从未关过，全部算新）。
     pub last_close: i64,
+    /// 操作栏右组筛选态：true = 只看当日，false = 所有日志（产品默认）。
+    /// 启动自 UiState.sysmsg_today_only 读回，切换即落盘（ws_state 同节）。
+    pub today_only: bool,
     /// 面板列表滚动句柄（track_scroll 挂载，任务页 log_scroll 同机制）。
     pub scroll: gpui::ScrollHandle,
 }
@@ -58,6 +61,7 @@ impl SysMsgBox {
         Self {
             items: Vec::new(),
             last_close,
+            today_only: crate::services::workspace::sysmsg_today_only(),
             scroll: gpui::ScrollHandle::new(),
         }
     }

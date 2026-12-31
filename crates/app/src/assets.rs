@@ -211,6 +211,11 @@ assets! {
     // 任务管理-原型.html pc-btn/c-tab 的日历时钟逐字落资产——2026-11-17
     // 用户拍板「icon 用设计 html 的」）
     "icons/calendar-clock.svg",
+    // 015 计划任务面板操作栏右组筛选钮（2026-12 用户令）：只看当日 /
+    // 所有日志两态直切，图标随态换（lucide calendar-1 / calendar-days，
+    // 用户供图）
+    "icons/calendar-1.svg",
+    "icons/calendar-days.svg",
     // 095-1 fn_bar【后台任务】钮 icon（lucide monitor-play——2026-11-30
     // 用户令，替换原 rotate-clock）
     "icons/monitor-play.svg",

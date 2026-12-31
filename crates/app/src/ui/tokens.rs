@@ -181,6 +181,9 @@ pub mod scrollbar {
 pub mod panel_ctrl {
     pub const BAR_H: f32 = 38.;
     pub const BTN_H: f32 = 30.;
+    /// 右组纯 icon 钮盒宽（= 文件树操作栏 bar_btn 同款 26；psp 控制栏右组
+    /// 存量裸 26 待清偿时改引本常量）。
+    pub const BTN_W: f32 = 26.;
 }
 
 /// §5.13 分隔线（统一规范，2026-10-23 定夺）：常驻 1px 细线；hover 与拖拽
