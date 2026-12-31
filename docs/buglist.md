@@ -8,8 +8,9 @@
 
 - 现象：断线重试（第 2/3 次）时「出错，5s 后自动重试」那一行一下子被推出屏幕、像向上翻了一页，随后整屏刷新；很少出现。
 - 根因：失败回复流式长过一屏（跟尾态）→ AutoRetryStart 把它从屏幕上 pop → 内容骤缩到不足一屏；本该翻回钉顶，但 `settle_spacer`/`follow_decision_stale` 的运行态拦截（防轮中工具卡缩水乱跳）把「跟尾→钉顶」回翻挡住，重试期间 `agent_running` 恒 true → 卡在「跟尾 + 垫片 0 + 内容短」的中间态整个退避窗：Bottom 对齐把整块内容拽到屏底、顶部露出上一轮、等待行推到屏底边（探针 `[pop]` 实测 top=170/phase=810）；重试重启再跳一次、轮末才重钉。屏幕 pop 本身是多余的——pi 的 `context_edit(null)` 只剔模型上下文，它 TUI 活体重开都不摘。
-- 修法：`on_event.rs` AutoRetryStart 不再 pop 尾部失败尝试（不摘、不重钉顶，用户定夺）；中间失败回复留在屏幕上（红框数回 3-4 条）；`turn_outcome_tests` 改锁「屏幕上全留」；`docs/agents/pi-rpc.md` 重试剔除条改口径。磁盘回放读路径仍应用投影（重开后中间失败尝试不显示），与 pi TUI 不一致，暂留未定夺。
-- 验证：`cargo test -p app --bin pi-flash turn_outcome_tests`。
+- 修法：`on_event.rs` AutoRetryStart 不再 pop 尾部失败尝试（不摘、不重钉顶，用户定夺）；中间失败回复留在屏幕上；`turn_outcome_tests` 改锁「屏幕上全留」；`docs/agents/pi-rpc.md` 重试剔除条改口径。磁盘回放读路径仍应用投影（重开后中间失败尝试不显示），与 pi TUI 不一致，暂留未定夺。
+- 分级展示（同日用户定调，重试 N=1/2/3 不一样烦）：轮末整形尾随兑底循环里，末条 error assistant 保留原框（限速黄/其它红），其余 error 降为一行 placeholder 色小字「自动重试未成功：<friendly_error_message 截 80>」（`render.rs::retry_attempt_dim_row`，不画模型名/半截内容/框）；运行中平铺分支本就跳过无可见块的失败消息，退避期只有等待行，不动。判定纯函数 `last_error_gix` 单测锁定。
+- 验证：`cargo test -p app --bin pi-flash turn_outcome_tests` + `retry_dim_tests` + i18n 审计。
 
 ## 已修（2026-12-22）——设置页幽灵商：插件卸了它的商还在，「移除」等于没按
 

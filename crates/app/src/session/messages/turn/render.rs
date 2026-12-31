@@ -315,12 +315,22 @@ pub(crate) fn render_assistant_turn(
     // stopReason=error，pi-web 靠逐条 MessageView 的 providerError 红框
     // 露出；缺了这段，「答案之后」的一切整体不可见，表现为会话静默终止、
     // 界面永远停在最后一次文本回答（2026-12-13 现场复现）。
+    // 自动重试的中间失败尝试（2026-12-31 用户定调）：屏幕上**留**（pi 的
+    // context_edit(null) 只剔模型上下文，TUI 也照常显示），但降级为一行
+    // placeholder 色短句——只有本轮最后一条错误保留红框。轮内 error
+    // assistant 按出现序编号，末条 = 终局（pi 耗尽后不剔的那条），其余 =
+    // 中间尝试；重试还在跑时末条暂时按终局画，下一跳失败来了自然降级。
+    let last_err_gix = last_error_gix(&turn[final_pos + 1..], &turn_ixs[final_pos + 1..]);
     for (m, &gix) in turn[final_pos + 1..].iter().zip(&turn_ixs[final_pos + 1..]) {
         if m.role != Role::Assistant {
             continue;
         }
         let m_err = m.stop_reason.as_deref() == Some("error") && !m.is_abort_error();
         let m_truncated = m.stop_reason.as_deref() == Some("length");
+        if m_err && last_err_gix != Some(gix) {
+            col = col.child(retry_attempt_dim_row(m, t));
+            continue;
+        }
         let disp: Vec<&Block> = m.blocks.iter().filter(|b| block_displayable(b)).collect();
         if disp.is_empty() && !m_err && !m_truncated {
             continue;
@@ -527,4 +537,89 @@ fn speech_blocks(
         .filter(|b| matches!(b, Block::Text { .. }) && block_displayable(b))
         .map(|b| render_block(b, gix, weak, collapsed, t, false, None, m.ts).into_any_element())
         .collect()
+}
+
+/// 轮内（最终回答之后）最后一条 error assistant 的全局下标——自动重试的
+/// 终局那条（保留红框）；其余 error 都算中间尝试（降灰字）。无 error → None。
+pub(crate) fn last_error_gix(turn: &[&Msg], turn_ixs: &[usize]) -> Option<usize> {
+    turn.iter()
+        .zip(turn_ixs)
+        .filter(|(m, _)| {
+            m.role == Role::Assistant
+                && m.stop_reason.as_deref() == Some("error")
+                && !m.is_abort_error()
+        })
+        .map(|(_, gix)| *gix)
+        .next_back()
+}
+
+/// 自动重试的中间失败尝试：一行 placeholder 色（text_faint）小字，不画
+/// 模型名、不画半截内容、不画框——用户定调（2026-12-31）：重试 N=1/N=2
+/// 的失败只留一行很短的灰字说明，别让连续红框烦人；终局那条照旧红框。
+/// 文案 = 「第 n 次重试失败：原因」，原因取 friendly_error_message（瞬时
+/// 错误抽 provider 原话），超过 80 字符截断（一行能看完，原文在终局红框
+/// /模型上下文外仍有落盘）。
+fn retry_attempt_dim_row(m: &Msg, t: &theme::Theme) -> gpui::AnyElement {
+    const MAX_CHARS: usize = 80;
+    let reason = m.friendly_error_message();
+    let reason: String = reason.chars().take(MAX_CHARS).collect();
+    let reason = if m.friendly_error_message().chars().count() > MAX_CHARS {
+        format!("{reason}…")
+    } else {
+        reason
+    };
+    div()
+        .mb(px(12.))
+        .text_size(crate::appearance::sess_size(-1.))
+        .text_color(rgb(t.text_faint))
+        .child(SharedString::from(crate::i18n::tf(
+            "messages.retry_attempt_dim",
+            &[("err", reason)],
+        )))
+        .into_any_element()
+}
+
+#[cfg(test)]
+mod retry_dim_tests {
+    use super::*;
+
+    fn err_asst(stop: &str) -> Msg {
+        Msg {
+            stall_notice: None,
+            role: Role::Assistant,
+            bash: None,
+            blocks: Vec::new(),
+            usage: None,
+            entry_id: None,
+            ts: None,
+            end_ts: None,
+            stop_reason: Some(stop.into()),
+            error_message: Some("429".into()),
+            custom_type: None,
+            custom_display: true,
+            details: None,
+            model: None,
+        }
+    }
+
+    /// 三次重试全败：末条 error 是终局（红框），前两条降灰字；abort 类
+    /// 错误不算终局候选（与红框口径一致）。
+    #[test]
+    fn last_error_is_final_attempt() {
+        let a = err_asst("error");
+        let b = err_asst("error");
+        let c = err_asst("error");
+        let abort = err_asst("error");
+        let turn = vec![&a, &b, &c];
+        let ixs = vec![10, 11, 12];
+        assert_eq!(last_error_gix(&turn, &ixs), Some(12));
+        // 终局后若再跟一条 abort 类（不算 error 框），终局仍是 c
+        let turn2 = vec![&a, &b, &c, &abort];
+        let ixs2 = vec![10, 11, 12, 13];
+        assert_eq!(last_error_gix(&turn2, &ixs2), Some(13));
+        // 无 error → None（不会把正常消息误降级）
+        let ok = err_asst("stop");
+        assert_eq!(last_error_gix(&[&ok], &[1]), None);
+        let _ = abort;
+    }
 }

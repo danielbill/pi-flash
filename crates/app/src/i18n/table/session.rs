@@ -57,6 +57,7 @@ pub(super) const TABLE: &[(&str, &str, &str, &str)] = &[
     ("messages.too_large", "消息内容过大，已按纯文本显示", "", ""),
     ("messages.truncated", "回复因达到模型输出长度上限而被截断。发送一条后续消息以继续。", "", ""),
     ("messages.transient_error", "限流或服务波动（已自动重试仍未成功，稍后再试或换个模型）", "限流或服務波動（已自動重試仍未成功，稍後再試或換個模型）", "Rate-limited or transient provider issue (auto-retries exhausted; retry later or switch models)"),
+    ("messages.retry_attempt_dim", "自动重试未成功：{err}", "自動重試未成功：{err}", "Auto-retry failed: {err}"),
     ("psp.confirm_delete", "确认删除", "", ""),
     ("psp.delete_project", "删除所有会话移除项目", "删除所有会话移除项目", "delete all sessions and remove project"),
     ("psp.list_mode", "列表方式", "列表方式", "List mode"),
