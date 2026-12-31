@@ -141,6 +141,7 @@ pub(super) const TABLE: &[(&str, &str, &str, &str)] = &[
     // 082 设置「快捷键」页
     ("shortcuts.count", "{n} 条", "{n} 條", "{n} keys"),
     ("shortcuts.double_tap", "双击", "雙擊", "Double"),
+    ("shortcuts.focus_mode", "隐藏面板/专注模式", "隱藏面板/專注模式", "Hide panels / focus mode"),
     ("shortcuts.group_editor", "编辑器", "編輯器", "Editor"),
     ("shortcuts.group_file_tree", "文件树", "檔案樹", "File tree"),
     ("shortcuts.group_global", "全局", "全域", "Global"),

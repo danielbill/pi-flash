@@ -64,9 +64,16 @@ pub(crate) fn mc_shortcuts_view(window: &Window) -> gpui::AnyElement {
             KeyHint::Stroke(Some(bare_key("ctrl-right"))),
         ),
     ];
-    // 编辑器：双击 Ctrl 切 edit/preview（绑定见 main.rs ToggleEditPreview）
-    let editor: Vec<(&str, &str, KeyHint)> =
-        vec![(tr("shortcuts.toggle_edit_preview"), "", KeyHint::DoubleCtrl)];
+    // 编辑器：双击 Ctrl 切 edit/preview（绑定见 main.rs ToggleEditPreview）；
+    // F11 专注模式 keymap 反查（单一事实源，改绑定自动跟随）
+    let editor: Vec<(&str, &str, KeyHint)> = vec![
+        (tr("shortcuts.toggle_edit_preview"), "", KeyHint::DoubleCtrl),
+        (
+            tr("shortcuts.focus_mode"),
+            "",
+            KeyHint::Stroke(action_key(&crate::ToggleFocusMode, window)),
+        ),
+    ];
     let file_tree: Vec<(&str, &str, KeyHint)> = vec![(
         tr("file_tree.rename"),
         tr("shortcuts.rename_hint"),
