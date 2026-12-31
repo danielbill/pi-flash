@@ -32,8 +32,8 @@ pub(crate) fn sysmsg_view(
     let weak_tasks = weak.clone();
     let weak_filter = weak.clone();
     // 右组筛选钮（2026-12 用户令）：只看当日 / 所有日志两态直切，图标随
-    // 当前态换（当日 = calendar-1、全部 = calendar-days），tip = 点击后
-    // 切入的另一态；切换即落盘（UiState.sysmsg_today_only，跨重启记住，
+    // 当前态换（当日 = calendar-1、全部 = calendar-days），tip 同步当前态
+    // （2026-12-31 用户令：原反着写）；切换即落盘（UiState.sysmsg_today_only，跨重启记住，
     // 默认所有日志）。自动隐藏同 psp 控制栏右组（autohide_icons 总开关）
     let autohide = |b: gpui::Stateful<gpui::Div>| {
         if crate::services::workspace::autohide_icons() {
@@ -57,9 +57,9 @@ pub(crate) fn sysmsg_view(
             .text_color(rgb(t.text_dim))
             .hover(|s| s.bg(rgb(t.bg_hover)).text_color(rgb(t.text)))
             .with_tip(if chat.sys_msgs.today_only {
-                "sysmsg.filter_all"
-            } else {
                 "sysmsg.filter_today"
+            } else {
+                "sysmsg.filter_all"
             })
             .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                 let _ = weak_filter.update(cx, |c, cx| {
@@ -100,13 +100,13 @@ pub(crate) fn sysmsg_view(
     let empty = rows.is_empty();
 
     let list: gpui::AnyElement = if empty {
-        // 空态（任务日志区空壳同款：44px；本面板 border=0，2026-12-17
+        // 空态整面板居中（2026-12-31 用户令）；本面板 border=0（2026-12-17
         // 用户令）
         div()
-            .h(px(44.))
+            .flex_1()
             .flex()
             .items_center()
-            .px(px(12.))
+            .justify_center()
             .text_size(ui_size(11.))
             .text_color(rgb(t.text_dim))
             .child(tr("sysmsg.empty"))
